@@ -29,7 +29,7 @@ import { CONNECTOR_ICONS } from "../../web-ui/src/connector-icons.js";
 }
 
 // The directory's rows, in order.
-const OFFERED = ["GitHub", "Notion", "Atlassian", "Linear", "Context7", "Hugging Face", "DeepWiki", "Canva", "Sentry", "Stripe", "Cloudflare Docs"];
+const OFFERED = ["GitHub", "Notion", "Atlassian", "Linear", "Context7", "Hugging Face", "DeepWiki", "Canva", "Sentry", "Stripe", "Cloudflare Docs", "Floo"];
 const ROOM = "Connector Room";
 
 /** A signed-in page on Home; with `remote`, the page takes itself for a remote device. */

@@ -70,7 +70,7 @@ own account can read.
 The page also includes a **directory** of verified connectors
 (`apps/web-ui/src/connector-catalog.ts`): open servers that work with no
 login, one-click OAuth servers (dynamic client registration verified),
-and token-based servers (GitHub: paste an API token once).
+and token-based servers (GitHub and Floo: paste an API token once).
 
 Servers that expect their key in a header of their own (for example
 `X-Api-Key`) are added under **Extra headers** in the add-connector form,

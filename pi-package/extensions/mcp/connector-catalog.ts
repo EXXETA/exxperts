@@ -109,6 +109,15 @@ export const CONNECTOR_DIRECTORY: ConnectorDirectoryEntry[] = [
 		kind: "open",
 		url: "https://docs.mcp.cloudflare.com/mcp",
 	},
+	{
+		id: "floo",
+		name: "Floo",
+		description: "Build and run production web apps: hosting, Postgres, auth, scheduled jobs, and storage.",
+		kind: "token",
+		url: "https://api.getfloo.com/mcp",
+		tokenHint: "Floo API key",
+		docsUrl: "https://getfloo.com/docs/guides/mcp",
+	},
 ];
 
 /**
