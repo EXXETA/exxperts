@@ -104,10 +104,11 @@ export function createStreamTrace(ids: { agentId: string; conversationId: string
 	let seq = 0;
 	const write = (dir_: "out" | "in" | "note", payload: Record<string, unknown>) => {
 		const line = JSON.stringify({ ts: Date.now(), seq: seq++, conn: ids.connectionId, dir: dir_, ...payload });
-		// Fire-and-forget append: tracing must never slow down or break the stream.
-		fs.appendFile(file, line + "\n", () => {});
+		// Written at once, never left on its way: deleting messages removes the trace, and a write landing after that would
+		// bring their words back. Callers catch a failure, so tracing never breaks the stream.
+		fs.appendFileSync(file, line + "\n");
 	};
-	write("note", { note: "trace_start", agentId: ids.agentId, conversationId: ids.conversationId });
+	try { write("note", { note: "trace_start", agentId: ids.agentId, conversationId: ids.conversationId }); } catch {}
 	return {
 		frameOut(msg) {
 			try { write("out", summarizeFrame(msg)); } catch {}

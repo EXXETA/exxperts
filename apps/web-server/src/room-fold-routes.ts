@@ -2,8 +2,9 @@ import { getAbsorbAvailability, createPersistentAgentInstance, parseAssessmentRe
 import { waitForMemoryRoomTurn } from "./memory-entries-store.js";
 import { registerReviewAssessRoutes } from "./review-assess-routes.js";
 import { withRoomSaveLock } from "./memory-commit.js";
+import { registerStartupResume, startedModelCanRun } from "./memory-resume.js";
 import { cancelFirstRead, firstReadAsk, clearKeptDiscussion, firstReadOnce, askerLeftSignal, keepDiscussionTurns } from "./memorize-discussion-keep.js";
-import { absorbRunStatusFields, startAbsorbRun, parseAbsorbRunProposeRequest, getAbsorbRun, keepAbsorbRunEntries, editAbsorbRunEntry, moveAbsorbRunSortedNote, chooseAbsorbRunBeside, setAbsorbRunBudget, cancelAbsorbRun, resumeAbsorbRun, approveAbsorbRun } from "./absorb-run.js";
+import { absorbRunStatusFields, startAbsorbRun, parseAbsorbRunProposeRequest, getAbsorbRun, keepAbsorbRunEntries, editAbsorbRunEntry, moveAbsorbRunSortedNote, chooseAbsorbRunBeside, setAbsorbRunBudget, cancelAbsorbRun, resumeAbsorbRun, approveAbsorbRun, continueCutAbsorbRun } from "./absorb-run.js";
 import { roomCallWait, withRoomCallWait } from "./model-call-causes.js";
 import { FOLD_TRIGGER_PROMPT } from "./absorb-ops.js";
 import { registerReviewRunRoutes } from "./review-run-routes.js";
@@ -108,6 +109,9 @@ function absorbRunCalls(id: string): Pick<Parameters<typeof startAbsorbRun>[0], 
 		probe: (prompt, modelLock, options) => runIsolatedLifecycleWorker(prompt, modelLock, resolveAbsorbModel, "memorize probe worker", prompt, "the probe worker produced no text", { agent: id, kind: "upkeep" }, { ...options, callKind: "probe" }),
 	};
 }
+
+// A run a restart cut mid-work continues once by itself at start-up, on the model it started with.
+registerStartupResume("memorize", (agentId) => continueCutAbsorbRun(agentId, absorbRunCalls(agentId), startedModelCanRun));
 
 // Memorize v2: propose no longer drafts. It starts a RUN — the server folds the
 // room's sessions one at a time and the client polls what it did — so the

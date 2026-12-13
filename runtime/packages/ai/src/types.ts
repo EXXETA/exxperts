@@ -345,7 +345,7 @@ export interface AssistantMessage {
 	errorMessage?: string;
 	/** A failed call's HTTP status, when the provider answered with one. */
 	errorStatus?: number;
-	/** The provider's own type or code for a failed call ("rate_limit_error", "insufficient_quota"), when it sent one. */
+	/** The provider's own type or code for a failed call ("rate_limit_error", "insufficient_quota"), or the safety check that declined it ("cyber"), when it sent one. */
 	errorType?: string;
 	/** Set by the session on a refusal whose own words leave size or tokens open: a shortening did not cure it, so it was for the request's bytes. */
 	refusedForSize?: true;
@@ -615,6 +615,12 @@ export interface Model<TApi extends Api> {
 		output: number; // $/million tokens
 		cacheRead: number; // $/million tokens
 		cacheWrite: number; // $/million tokens
+		/**
+		 * The prices a request pays instead when its prompt (input, cache reads
+		 * and cache writes) is over `over` tokens: on the whole request, output
+		 * included. Set only where the provider's own price page says so.
+		 */
+		longPrompt?: { over: number; input: number; output: number; cacheRead: number; cacheWrite: number };
 	};
 	contextWindow: number;
 	maxTokens: number;

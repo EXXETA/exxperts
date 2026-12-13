@@ -13,8 +13,9 @@
 //
 // Run: node scripts/run-smokes.mjs searxng-setup
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -75,10 +76,7 @@ try {
 
 	port = await freePort();
 	baseUrl = `http://127.0.0.1:${port}`;
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome,

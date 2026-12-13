@@ -203,24 +203,29 @@ interface SavePlant {
 	caughtBy?: RegExp;
 }
 
-const EVERY_SPAN = ["forget save", "forget settle", "memory save", "memory settle", "remember save", "remember settle"];
+const EVERY_SPAN = ["forget save", "forget settle", "memory save", "memory settle", "remember save", "remember settle", "forget-note save", "forget-note settle"];
+const WORD_PLACES = inServer("room-word-places.ts");
 
 const SAVE_PLANTS: readonly SavePlant[] = [
 	{ name: "an async write in Forget", file: FORGET, after: FORGET_INTENT, code: ASYNC_WRITE, fails: ["forget save"] },
 	{ name: "an async write in Remember", file: REMEMBER, after: `writeCommitIntent(root, "remember", intent);`, code: ASYNC_WRITE, fails: ["remember save"] },
-	{ name: "an async write in a memory save", file: MEMORY, after: `writeCommitIntent(rootDir, "memory", intent);`, code: ASYNC_WRITE, fails: ["memory save"] },
+	{ name: "an async write in a memory save", file: MEMORY, after: `writeCommitIntent(rootDir, "memory", intent, input.withinForget ? { withinForget: true } : {});`, code: ASYNC_WRITE, fails: ["memory save"] },
 	{ name: "an async write in Forget's settle", file: FORGET, after: "function settleForgetCommit(agentId: string, roomDir: string, intent: ForgetCommitIntent): void {", code: ASYNC_WRITE, fails: ["forget settle"] },
 	{ name: "an async write in Remember's settle", file: REMEMBER, after: "function settleRememberCommit(agentId: string, roomDir: string, intent: RememberCommitIntent): void {", code: ASYNC_WRITE, fails: ["remember settle"] },
 	{ name: "an async write in a memory save's settle", file: MEMORY, after: `registerCommitSettler("memory", (agentId, rootDir, intent: MemoryCommitIntent) => {`, code: ASYNC_WRITE, fails: ["memory settle"] },
 	{ name: "an await", file: FORGET, after: FORGET_INTENT, code: `await Promise.resolve();`, fails: ["forget save"], caughtBy: /an await/ },
+	{ name: "a signal that may run a handler later", file: FORGET, after: FORGET_INTENT, code: `process.kill(process.pid, "SIGUSR2");`, fails: ["forget save"], caughtBy: /Node's kill/ },
 	{ name: "a write by callback", file: FORGET, after: FORGET_INTENT, code: `fs.writeFile("planted", "planted", () => {});`, fails: ["forget save"], caughtBy: /Node's writeFile/ },
-	{ name: "a write by Node's callback form of a named call", file: MEMORY, after: `writeCommitIntent(rootDir, "memory", intent);`, code: `crypto.randomBytes(1, () => fs.writeFileSync("planted", "planted"));`, fails: ["memory save"], caughtBy: /hands a function to Node/ },
+	{ name: "a write by Node's callback form of a named call", file: MEMORY, after: `writeCommitIntent(rootDir, "memory", intent, input.withinForget ? { withinForget: true } : {});`, code: `crypto.randomBytes(1, () => fs.writeFileSync("planted", "planted"));`, fails: ["memory save"], caughtBy: /hands a function to Node/ },
 	{ name: "a write after a timer", file: FORGET, after: FORGET_INTENT, code: `setTimeout(() => fs.writeFileSync("planted", "planted"), 0);`, fails: ["forget save"], caughtBy: /setTimeout/ },
 	{ name: "a write after a then", file: FORGET, after: FORGET_INTENT, code: `Promise.resolve().then(() => fs.writeFileSync("planted", "planted"));`, fails: ["forget save"], caughtBy: /gives a promise/ },
 	{ name: "a write behind an any", file: FORGET, after: FORGET_INTENT, code: `(fs as any).promises.writeFile("planted", "planted");`, fails: ["forget save"], caughtBy: /writeFile this check cannot read/ },
 	{ name: "an async helper handed to a list", file: FORGET, after: FORGET_INTENT, code: `["planted"].forEach(async (name) => { fs.writeFileSync(name, name); });`, fails: ["forget save"], caughtBy: /an async function/ },
 	{ name: "an async write two calls down", file: THREADS, after: "export function closePersistentAgentThreadForMemento(agentIdRaw: string, threadIdRaw: string, mementoIdRaw: string", code: "", fails: ["forget save"] },
 	{ name: "an async write in the runtime's safe write", file: RUNTIME_SAFE_WRITE, after: "export function writeFileAtomic(file: string, content: string | Uint8Array, options: WriteFileAtomicOptions = {}): void {", code: ASYNC_WRITE, fails: EVERY_SPAN.filter((span) => span.endsWith("save")) },
+	// A note erase reaches every eraser through ROOM_WORD_PLACES: one that writes later fails the save and its settle.
+	{ name: "an async write in a place's eraser", file: WORD_PLACES, after: "function eraseCopies(agentId: string, notes: readonly NoteToErase[]): void {", code: ASYNC_WRITE, fails: ["forget-note save", "forget-note settle"] },
+	{ name: "a place's eraser written as a method", file: WORD_PLACES, after: `{ id: "search-cache", holds: "memory", files: () => [], eraseNotes: (agentId) => eraseSearchCache(agentId) },`, code: `{ id: "planted", holds: "memory", files: () => [], eraseNotes(agentId: string) { eraseSearchCache(agentId); } },`, fails: ["forget-note save", "forget-note settle"], caughtBy: /not written as "eraseNotes: value"/ },
 	{ name: "a synchronous write inside a save", file: FORGET, after: FORGET_INTENT, code: `fs.writeFileSync("planted", "planted");`, fails: [] },
 	{ name: "an async write after the clear", file: FORGET, after: FORGET_CLEAR, code: ASYNC_WRITE, fails: [] },
 ];

@@ -4,7 +4,8 @@
 // - where it can't be made smaller, one line that says so and how to go on, with
 //   no Try again and no Choose another model, since the same request would be
 //   refused again; after a reload too, and the room answers the next message;
-// - a refusal that is not for size, beside it, keeps its two buttons.
+// - a refusal that is not for size, beside it, keeps its ways on: Choose another
+//   model on the line and Try again on the message, shown below, not sent.
 import fs from "node:fs";
 import { chromium, type Page } from "playwright";
 import { ANTHROPIC_TOO_LARGE, assert, REQUEST_TOO_LARGE, SizeLimitRooms, waitUntil } from "./size-limit-setup.js";
@@ -27,8 +28,8 @@ function pass(label: string): void {
 const newest = (page: Page) => page.locator(".failure-line:not(.is-folded)");
 
 async function enter(page: Page, name: string): Promise<void> {
-	await page.evaluate(() => { window.location.hash = "#/"; });
-	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await page.evaluate(() => { window.location.hash = "#/rooms"; });
+	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 	await page.locator('button[title="Send"]').first().waitFor();
 }
 
@@ -58,7 +59,7 @@ try {
 	// Every failure line the page ever draws, however briefly.
 	await page.addInitScript({ content: 'window.__lines = 0; var seen = new WeakSet(); new MutationObserver(function () { document.querySelectorAll(".failure-line").forEach(function (el) { if (!seen.has(el)) { seen.add(el); window.__lines++; } }); }).observe(document, { childList: true, subtree: true });' });
 	const linesDrawn = () => page.evaluate(() => (window as any).__lines as number);
-	await page.goto(rooms.signInUrl);
+	await page.goto(`${rooms.signInUrl}#/rooms`);
 	await page.locator(".persistent-agent-card").first().waitFor();
 	const dismiss = page.locator(".whats-new-close");
 	if (await dismiss.count()) await dismiss.click();
@@ -100,8 +101,9 @@ try {
 		await say(page, "hello");
 		await newest(page).waitFor();
 		const buttons = async () => (await newest(page).locator(".rs-btn").allInnerTexts()).map((text) => text.trim()).join("|");
-		await waitUntil(async () => (await buttons()) === "Try again|Choose another model", `a refusal that is not for size keeps its buttons, got ${await buttons()}`);
-		pass("a refusal that is not for size keeps Try again and Choose another model");
+		const tryAgain = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: "hello" }) }).getByRole("button", { name: "Try again" });
+		await waitUntil(async () => (await buttons()) === "Choose another model" && (await tryAgain.count()) === 1, "a refusal that is not for size offers Choose another model on the line and Try again on the message");
+		pass("a refusal that is not for size keeps Choose another model on the line and Try again on its message, shown not sent");
 	}
 	console.log("request-too-large ui smoke passed");
 } catch (error) {

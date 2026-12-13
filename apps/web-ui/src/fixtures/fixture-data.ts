@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import type { CreateRoomFormValues } from "../components/create-room-panel";
 import { GaugeIcon, GearIcon, PaperclipIcon, TrashIcon } from "../components/icons";
 import type { InRoomChatUsage } from "../components/in-room-chat";
-import type { LauncherRoomThread } from "../components/launcher-room-card";
 import type { ProductSidebarActive } from "../components/product-shell";
 import { modelDisplayName } from "../model-names";
 import type { ChatItem, ContextHealthStatus, PersistentAgentAiProfileSelectionStatus, PersistentAgentStatus, WebChatModelOption, WebChatModelStatus } from "../types";
@@ -289,15 +288,6 @@ const liveLikeZephyrRoom = roomStatus({
 	},
 });
 
-export const standbyThread: LauncherRoomThread = {
-	state: "standby",
-	agentId: standbyRoom.id,
-	displayName: standbyRoom.displayName ?? standbyRoom.id,
-	conversationId: "fixture-thread-standby",
-	model: fixtureModelOptions[0],
-	items: [],
-};
-
 export interface HomeFixtureState {
 	kind: "home";
 	id: string;
@@ -306,8 +296,6 @@ export interface HomeFixtureState {
 	statuses: PersistentAgentStatus[];
 	modelStatus: WebChatModelStatus;
 	aiProfileStatus: PersistentAgentAiProfileSelectionStatus;
-	thread: LauncherRoomThread | null;
-	live: boolean;
 }
 
 export interface SidebarFixtureState {
@@ -373,7 +361,7 @@ export type FixtureState = HomeFixtureState | SidebarFixtureState | CreateRoomFi
 
 export const sidebarFixtureStates: SidebarFixtureState[] = [
 	{ kind: "sidebar", id: "sidebar-home", label: "ProductSidebar / Home active", description: "Product navigation with Home selected.", active: "home" },
-	{ kind: "sidebar", id: "sidebar-ai-setup", label: "ProductSidebar / AI setup active", description: "Product navigation with AI setup selected.", active: "ai-setup" },
+	{ kind: "sidebar", id: "sidebar-ai-setup", label: "ProductSidebar / AI models active", description: "Product navigation with AI models selected.", active: "ai-setup" },
 	{ kind: "sidebar", id: "sidebar-dashboard", label: "ProductSidebar / Dashboard active", description: "Product navigation with Dashboard selected.", active: "dashboard" },
 	{ kind: "sidebar", id: "sidebar-connection-lost", label: "Connection lost banner", description: "The only connectivity surface the app has: shown after a sustained, confirmed failure, never during boot or an ordinary screen change.", active: "home", connectionLost: true },
 ];
@@ -387,8 +375,6 @@ export const homeFixtureStates: HomeFixtureState[] = [
 		statuses: [],
 		modelStatus: readyModelStatus,
 		aiProfileStatus: readyAiProfileStatus,
-		thread: null,
-		live: false,
 	},
 	{
 		kind: "home",
@@ -398,8 +384,6 @@ export const homeFixtureStates: HomeFixtureState[] = [
 		statuses: [oneReadyRoom],
 		modelStatus: readyModelStatus,
 		aiProfileStatus: readyAiProfileStatus,
-		thread: null,
-		live: false,
 	},
 	{
 		kind: "home",
@@ -409,8 +393,6 @@ export const homeFixtureStates: HomeFixtureState[] = [
 		statuses: [personalCoordinator, deliveryRoomA, deliveryRoomB, researchRoom],
 		modelStatus: readyModelStatus,
 		aiProfileStatus: readyAiProfileStatus,
-		thread: null,
-		live: false,
 	},
 	{
 		kind: "home",
@@ -420,8 +402,6 @@ export const homeFixtureStates: HomeFixtureState[] = [
 		statuses: [liveLikeAdaRoom, liveLikeNocturneRoom, liveLikeZephyrRoom],
 		modelStatus: readyModelStatus,
 		aiProfileStatus: readyAiProfileStatus,
-		thread: null,
-		live: false,
 	},
 	{
 		kind: "home",
@@ -431,19 +411,15 @@ export const homeFixtureStates: HomeFixtureState[] = [
 		statuses: [personalCoordinator, standbyRoom, needsAbsorbRoom, errorRoom],
 		modelStatus: readyModelStatus,
 		aiProfileStatus: readyAiProfileStatus,
-		thread: standbyThread,
-		live: false,
 	},
 	{
 		kind: "home",
 		id: "home-ai-setup-needed",
-		label: "Home / AI setup needed or no model",
+		label: "Home / no AI models yet or no model",
 		description: "A ready room when the active fixture AI profile has no available model.",
 		statuses: [setupNeededRoom],
 		modelStatus: noModelStatus,
 		aiProfileStatus: notConfiguredAiProfileStatus,
-		thread: null,
-		live: false,
 	},
 ];
 

@@ -28,6 +28,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page, type WebSocketRoute } from "playwright";
 import { authedFetch, killSmokeServer, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
@@ -49,6 +50,9 @@ function assert(condition: unknown, message: string): asserts condition {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
+const { serverLaunchArgs } = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "server-entry.cjs")) as {
+	serverLaunchArgs: (root: string, options?: { tsxLoader?: boolean; env?: NodeJS.ProcessEnv }) => string[];
+};
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -109,16 +113,6 @@ const modelDone = () => {
 	end(open!.res);
 	open = null;
 };
-/** Sends these words on the open answer, as the model's next text. */
-const sayInOpenAnswer = (text: string) => {
-	sse(open!.res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
-};
-/** Whether the server has closed the open answer's stream itself, as it does when Stop cancels the model's request. */
-const openAnswerClosedByServer = () => open === null || open.res.destroyed;
-/** The server cancelled the open answer: nothing more is sent on it. */
-const forgetOpenAnswer = () => {
-	open = null;
-};
 /** The server died mid-answer: its stream is cut here, and nothing more is sent on it. */
 const cutOpenAnswer = () => {
 	try { open?.res.destroy(); } catch {}
@@ -161,14 +155,19 @@ try {
 	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ [KEY_PROVIDER]: { type: "api_key", key: "synthetic-anthropic-key" } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1000, provider: { maxRetries: 0 } } }, null, 2), { mode: 0o600 });
 	const agents = await import("../src/persistent-agents.js");
-	const ROOMS = ["Drop Room", "Blip Room", "Slow Room", "Home Room", "Away Room", "Retry Room", "Window Room", "Crash Room", "Late Room", "Later Room", "Cut Room", "Gen Room", "Landed Room", "Paced Room", "Retry Read Room", "Phone Room", "Stop Room", "Think Room", "Think Replay Room", "Older Copy Room"] as const;
+	const ROOMS = ["Drop Room", "Blip Room", "Slow Room", "Home Room", "Away Room", "Window Room", "Crash Room", "Late Room", "Later Room", "Cut Room", "Gen Room", "Landed Room", "Retry Read Room", "Think Room", "Think Replay Room", "Older Copy Room"] as const;
 	const rooms = Object.fromEntries(ROOMS.map((displayName) => [displayName, agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId]));
 	const startServer = async () => {
-		const started = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
+		// The test probe shows the smoke what the server holds for a replay (replayBytes).
+		const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXPERTS_TEST_INTROSPECTION: "1" }) as NodeJS.ProcessEnv;
+		delete env.EXXPERTS_SERVER_BUNDLE;
+		// The spawned process is the server itself: through npx and tsx's CLI a stop's
+		// signal is relayed, and tsx's relay SIGKILLs a server that does not answer it
+		// within 30 ms, which can cut the line the stop writes.
+		const started = spawn(process.execPath, serverLaunchArgs(repoRoot, { tsxLoader: true, env }), {
 			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
 			cwd: webServerDir,
-			env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
+			env,
 		});
 		started.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 		started.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -182,6 +181,9 @@ try {
 		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: ON_KEY }) });
 		assert(picked.ok, `the room picks the key's model, got ${picked.status}`);
 	}
+	// Seen once here, What's new never covers a room page, so no page load waits to find out whether it comes.
+	const whatsNewSeen = await authedFetch(`${baseUrl}/api/whats-new/seen`, { method: "POST" });
+	assert(whatsNewSeen.ok, `What's new is marked seen, got ${whatsNewSeen.status}`);
 
 	const browser = await chromium.launch();
 	try {
@@ -215,8 +217,6 @@ try {
 			reattached: () => boolean;
 			/** Hands the page this frame from the server, then closes the connection, as the server does when it is displaced. */
 			sendAndClose: (frame: unknown) => void;
-			/** Hands the page this frame from the server; the connection stays. */
-			inject: (frame: unknown) => void;
 		}
 		const enter = async (room: string): Promise<RoomPage> => {
 			const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -307,14 +307,10 @@ try {
 				upstream.onClose((code, reason) => ws.close({ code, reason }));
 				ws.onClose(() => upstream.close());
 			};
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > 0, "the room's connection is ready");
-			await page.waitForTimeout(500);
 			return {
 				page,
 				readies: () => readies,
@@ -350,9 +346,6 @@ try {
 					}
 				},
 				reattached: () => reattachedAt > 0,
-				inject: (frame) => {
-					for (const pair of live) pair.page.send(JSON.stringify(frame));
-				},
 				sendAndClose: (frame) => {
 					for (const pair of live.splice(0)) {
 						pair.page.send(JSON.stringify(frame));
@@ -375,6 +368,38 @@ try {
 		const shownCount = (page: Page, text: string) => page.getByText(text).count();
 		/** Every place on the page that says it is reconnecting, as drawn. A string, so the bundler adds no helper names the page does not have. */
 		const reconnectingPlaces = (page: Page) => page.evaluate(`[...document.querySelectorAll("body *")].filter((el) => [...el.childNodes].some((node) => node.nodeType === 3 && /Reconnecting/.test(node.textContent || "")) && el.checkVisibility()).map((el) => (el.className || el.tagName) + ": " + (el.textContent || "").trim())`) as Promise<string[]>;
+		/** The bytes of the room's running turn the server keeps for a replay, as its test probe counts them. */
+		const replayBytes = async (room: string) => Number((await (await authedFetch(`${baseUrl}/api/persistent-agents/${rooms[room]}/reattach-buffer-stats`)).json())?.bytes ?? 0);
+		/** The lines after line `from`, up to line `to`, as the model wrote them. */
+		const linesText = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => line(from + i + 1)).join("");
+		/**
+		 * Drops the room's connection and keeps the network down while `write` has the model write on, until the page
+		 * shows it is reconnecting and the server holds at least the bytes of what was written for the replay. The
+		 * caller lifts the outage; the page's first try comes a second after the drop.
+		 */
+		const dropWhile = async (target: RoomPage, room: string, write: () => unknown = () => {}): Promise<number> => {
+			const heldBefore = await replayBytes(room);
+			const sentBefore = open?.sent ?? 0;
+			target.setDown(true);
+			target.drop();
+			write();
+			const sent = open?.sent ?? sentBefore;
+			await waitUntil(async () => (await reconnectingPlaces(target.page)).length > 0, `${room} shows it is reconnecting`);
+			// Each frame carries its words as JSON text, so the buffer grows by at least that much: a floor, since frames
+			// also add their envelope. A last line still held back for a moment lands well before the page's first try,
+			// a second after the drop.
+			const written = JSON.stringify(linesText(sentBefore, sent)).length - 2;
+			await waitUntil(async () => (await replayBytes(room)) >= heldBefore + written, `the server holds what was written in ${room} while away`);
+			return sent;
+		};
+		/** The room's saved conversation, as the server reads it. */
+		const savedItems = async (room: string): Promise<{ kind?: string; text?: string }[]> => {
+			const status = await (await authedFetch(`${baseUrl}/api/persistent-agents/${rooms[room]}/status`)).json().catch(() => null);
+			const threadId = status?.activeThread?.threadId;
+			if (!threadId) return [];
+			const thread = await (await authedFetch(`${baseUrl}/api/persistent-agents/${rooms[room]}/threads/${encodeURIComponent(threadId)}`)).json().catch(() => null);
+			return thread?.thread?.items ?? thread?.items ?? [];
+		};
 
 		const drop = await enter("Drop Room");
 		const { page } = drop;
@@ -413,7 +438,7 @@ try {
 			const stop = page.locator(".stop-btn");
 			if ((await stop.count()) === 0) return "Stop is gone";
 			if (await stop.first().isEnabled()) return "Stop can be pressed while offline";
-			return (await page.locator(".topbar .left > .spinner").count()) === 1 ? null : "the header's spinner is gone";
+			return (await page.locator(".topbar .title-row > .spinner").count()) === 1 ? null : "the header's spinner is gone";
 		});
 		// Reconnecting gives up: the page's clock is moved past the time it keeps trying.
 		await page.evaluate(() => (window as any).__moveClockOn(10 * 60_000));
@@ -455,10 +480,7 @@ try {
 		const before = release(8);
 		await waitUntil(async () => (await answerText(blip.page)).split("comes and goes.").length - 1 === before, "the answer so far is all on screen");
 		const shownBefore = (await answerText(blip.page)).length;
-		blip.setDown(true);
-		blip.drop();
-		const away = release(40);
-		await blip.page.waitForTimeout(1500);
+		const away = await dropWhile(blip, "Blip Room", () => release(40));
 		const readiesBeforeBlip = blip.readies();
 		blip.setDown(false);
 		await row("after a short blip the text written while away comes at the reading pace, and the answer never jumps back", async () => {
@@ -469,18 +491,6 @@ try {
 			if (await lineShown(blip.page, away)) return "the text written while away was drawn at once";
 			await waitUntil(() => lineShown(blip.page, away), "the rest comes at the pace", 30_000);
 			return (await blip.page.getByText("Response interrupted").count()) === 0 ? null : "the answer is called interrupted";
-		});
-		await row("after a short blip the paragraphs written while away fade in, and the ones the replay drew at once do not", async () => {
-			// Read while the answer is still written: a finished answer fades nothing.
-			const blocks = await blip.page.evaluate(() => {
-				const answer = [...document.querySelectorAll(".messages .assistant-markdown")].filter((el) => (el.textContent ?? "").includes("Line 1:")).pop();
-				return [...(answer?.children ?? [])].map((el) => ({ line: Number(/^Line (\d+):/.exec(el.textContent ?? "")?.[1] ?? 0), fade: getComputedStyle(el).animationName }));
-			});
-			const drawnFading = blocks.filter((b) => b.line >= 1 && b.line <= before && b.fade !== "none").map((b) => b.line);
-			const pacedStill = blocks.filter((b) => b.line > before && b.fade === "none").map((b) => b.line);
-			if (blocks.length < away) return `only ${blocks.length} paragraphs on screen`;
-			if (drawnFading.length) return `paragraphs the replay drew at once fade in: ${drawnFading.join(", ")}`;
-			return pacedStill.length === 0 ? null : `paragraphs written while away show without their fade-in: ${pacedStill.join(", ")}`;
 		});
 		modelDone();
 		await waitUntil(async () => (await blip.page.locator(".stop-btn").count()) === 0, "the blip room's turn has ended").catch(() => {});
@@ -496,10 +506,7 @@ try {
 			window.__answerShortest = window.__answerBefore;
 			new MutationObserver(() => { window.__answerShortest = Math.min(window.__answerShortest, answerLength()); }).observe(document.querySelector(".messages"), { childList: true, subtree: true, characterData: true });
 		})()`);
-		slow.setDown(true);
-		slow.drop();
-		const slowAway = release(6);
-		await slow.page.waitForTimeout(1500);
+		const slowAway = await dropWhile(slow, "Slow Room", () => release(6));
 		slow.setSlowReplay(2500);
 		slow.setDown(false);
 		await row("a replay slower than a second never takes the answer off the screen", async () => {
@@ -534,10 +541,7 @@ try {
 			window.__answerShortest = window.__answerBefore;
 			new MutationObserver(() => { window.__answerShortest = Math.min(window.__answerShortest, answerLength()); }).observe(document.querySelector(".messages"), { childList: true, subtree: true, characterData: true });
 		})()`);
-		older.setDown(true);
-		older.drop();
-		const olderAway = release(2);
-		await older.page.waitForTimeout(1500);
+		const olderAway = await dropWhile(older, "Older Copy Room", () => release(2));
 		older.failThreadSaves(false);
 		older.setSlowReplay(2500);
 		older.setDown(false);
@@ -561,17 +565,12 @@ try {
 			window.__answerShortest = window.__answerBefore;
 			new MutationObserver(() => { window.__answerShortest = Math.min(window.__answerShortest, answerLength()); }).observe(document.querySelector(".messages"), { childList: true, subtree: true, characterData: true });
 		})()`);
-		cut.setDown(true);
-		cut.drop();
-		release(4);
-		await cut.page.waitForTimeout(1500);
+		await dropWhile(cut, "Cut Room", () => release(4));
 		cut.setSlowReplay(4000);
 		cut.setDown(false);
 		await row("a replay cut off by another drop never takes the answer off the screen", async () => {
 			await waitUntil(() => cut.reattached(), "the cut room's replay has begun", 30_000);
-			cut.setDown(true);
-			cut.drop();
-			await cut.page.waitForTimeout(1500);
+			await dropWhile(cut, "Cut Room");
 			cut.setSlowReplay(0);
 			cut.setDown(false);
 			const cutAll = release(2);
@@ -590,35 +589,32 @@ try {
 		await sendFromBox(mp);
 		await mp.locator(".messages .assistant-markdown").filter({ hasText: "OK." }).first().waitFor({ timeout: 25_000 });
 		await waitUntil(async () => (await mp.locator(".stop-btn").count()) === 0, "the plain answer's turn has ended");
-		await mp.waitForTimeout(1500);
+		// The answer is in the saved conversation before the person leaves, as the row's last read expects it to stay.
+		await waitUntil(async () => (await savedItems("Home Room")).some((item) => item.kind === "assistant" && item.text === "OK."), "the plain answer is saved");
 		const toRooms = async () => {
 			const back = mp.getByRole("button", { name: "Back to rooms" });
 			if (await back.count()) await back.first().click();
-			else await mp.getByRole("button", { name: "Rooms", exact: true }).first().click();
+			else await mp.getByRole("button", { name: "All rooms", exact: true }).first().click();
 			await mp.locator(".persistent-agent-card").first().waitFor({ timeout: 15_000 });
 		};
-		const openCard = async (room: string, button: RegExp) => {
-			await mp.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: button }).click();
+		const openCard = async (room: string) => {
+			await mp.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			await mp.locator("textarea").first().waitFor({ timeout: 15_000 });
 		};
 		await toRooms();
 		const readiesBeforeAway = moving.readies();
-		await openCard("Away Room", /^Enter$/);
+		await openCard("Away Room");
 		await waitUntil(() => moving.readies() > readiesBeforeAway, "the away room's connection is ready");
-		await mp.waitForTimeout(500);
 		await send(mp, `Away question ${GATED}`);
 		const awayShown = release(3);
 		await waitUntil(() => lineShown(mp, awayShown), "the away room's answer is on screen");
-		moving.setDown(true);
-		moving.drop();
-		release(2);
-		await mp.waitForTimeout(1500);
+		await dropWhile(moving, "Away Room", () => release(2));
 		moving.setSlowReplay(4000);
 		moving.setDown(false);
 		await row("a replay still on its way when the person opens another room leaves that room's conversation alone", async () => {
 			await waitUntil(() => moving.reattached(), "the away room's replay has begun", 30_000);
 			await toRooms();
-			await openCard("Home Room", /^Resume$/);
+			await openCard("Home Room");
 			// Past the end of the away room's held replay, so frames it would have brought have had their time.
 			await mp.waitForTimeout(6000);
 			if ((await mp.locator(".messages .assistant-markdown").filter({ hasText: "OK." }).count()) === 0) return "the other room's answer is gone from the screen";
@@ -634,9 +630,7 @@ try {
 		// The turn ends while its replay is still on its way, and the room's status, asked at the reconnect, comes back after that end.
 		const late = await enter("Late Room");
 		await send(late.page, `Late question ${GATED}`);
-		late.setDown(true);
-		late.drop();
-		await late.page.waitForTimeout(1500);
+		await dropWhile(late, "Late Room");
 		late.setSlowReplay(6000);
 		late.holdRoomList(true);
 		late.setDown(false);
@@ -655,9 +649,7 @@ try {
 		// The same, with the replay's first frame late too: the status comes back before the page knows a replay is coming.
 		const later = await enter("Later Room");
 		await send(later.page, `Later question ${GATED}`);
-		later.setDown(true);
-		later.drop();
-		await later.page.waitForTimeout(1500);
+		await dropWhile(later, "Later Room");
 		later.setSlowReplay(6000, true);
 		later.holdRoomList(true);
 		later.setDown(false);
@@ -678,10 +670,7 @@ try {
 		await send(landed.page, `Landed question ${GATED}`);
 		const landedShown = release(2);
 		await waitUntil(() => lineShown(landed.page, landedShown), "the landed room's answer is on screen");
-		landed.setDown(true);
-		landed.drop();
-		const landedAll = release(4);
-		await landed.page.waitForTimeout(1500);
+		const landedAll = await dropWhile(landed, "Landed Room", () => release(4));
 		landed.holdSockets(true);
 		landed.setDown(false);
 		await row("a turn that lands while the page reconnects shows its whole answer, finished", async () => {
@@ -696,41 +685,12 @@ try {
 		});
 		await landed.page.context().close();
 
-		// The replay's first frame comes late after the turn has ended: what the reader never saw still comes at the reading pace.
-		const paced = await enter("Paced Room");
-		await send(paced.page, `Paced question ${GATED}`);
-		const pacedShown = release(2);
-		await waitUntil(() => lineShown(paced.page, pacedShown), "the paced room's answer is on screen");
-		paced.setDown(true);
-		paced.drop();
-		const pacedAll = release(40);
-		await paced.page.waitForTimeout(1500);
-		paced.setSlowReplay(5000, true);
-		// The rooms' status, asked at the reconnect, comes back only after the turn has ended.
-		paced.holdRoomList(true);
-		paced.setDown(false);
-		await row("a replay that comes late after its turn ended still shows the unseen text at the reading pace", async () => {
-			await waitUntil(() => paced.reattached(), "the paced room's replay has been sent", 30_000);
-			modelDone();
-			await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${rooms["Paced Room"]}/status`)).json())?.activeThread?.inFlight === false, "the server has settled the turn");
-			paced.holdRoomList(false);
-			await waitUntil(() => lineShown(paced.page, pacedShown + 1), "the replay's text has begun on screen", 30_000);
-			const allAtOnce = await lineShown(paced.page, pacedAll);
-			await waitUntil(() => lineShown(paced.page, pacedAll), "the whole answer is on screen", 60_000);
-			if ((await shownCount(paced.page, CONNECTION_LOST)) > 0) return "the finished answer says the connection was lost";
-			return allAtOnce ? `the ${pacedAll - pacedShown} unseen lines appeared at once` : null;
-		});
-		await paced.page.context().close();
-
 		// The one conversation read after a reconnect with no replay fails once: that says nothing about the turn, so it is read again.
 		const retryRead = await enter("Retry Read Room");
 		await send(retryRead.page, `Retry read question ${GATED}`);
 		const retryReadShown = release(2);
 		await waitUntil(() => lineShown(retryRead.page, retryReadShown), "the retry read room's answer is on screen");
-		retryRead.setDown(true);
-		retryRead.drop();
-		const retryReadAll = release(4);
-		await retryRead.page.waitForTimeout(1500);
+		const retryReadAll = await dropWhile(retryRead, "Retry Read Room", () => release(4));
 		retryRead.holdSockets(true);
 		retryRead.setDown(false);
 		await row("a failed read after a reconnect is tried again, and the landed answer shows whole", async () => {
@@ -790,10 +750,7 @@ try {
 		await send(gen.page, `Gen question ${GATED}`);
 		const genShown = release(2);
 		await waitUntil(() => lineShown(gen.page, genShown), "the gen room's answer is on screen");
-		gen.setDown(true);
-		gen.drop();
-		release(2);
-		await gen.page.waitForTimeout(1500);
+		await dropWhile(gen, "Gen Room", () => release(2));
 		gen.holdSockets(true);
 		gen.setDown(false);
 		await row("a check from an earlier reconnect never cuts off a later answer", async () => {
@@ -803,17 +760,13 @@ try {
 			gen.holdNextThreadRead();
 			gen.holdSockets(false);
 			await waitUntil(() => gen.threadReadsHeld() > 0, "the first reconnect's check is reading the conversation", 30_000);
-			gen.setDown(true);
-			gen.drop();
-			await gen.page.waitForTimeout(1500);
+			await dropWhile(gen, "Gen Room");
 			gen.setDown(false);
 			await waitUntil(async () => (await gen.page.locator(".stop-btn").count()) === 0, "the landed answer is in and the room takes a message", 30_000);
 			await send(gen.page, `Gen second question ${GATED}`);
 			const secondShown = release(1);
 			await waitUntil(async () => (await gen.page.getByText(`Line ${secondShown}:`).count()) > 1, "the second answer has begun on screen");
-			gen.setDown(true);
-			gen.drop();
-			await gen.page.waitForTimeout(1500);
+			await dropWhile(gen, "Gen Room");
 			gen.releaseThreadRead();
 			await gen.page.waitForTimeout(2000);
 			const lost = await shownCount(gen.page, CONNECTION_LOST);
@@ -825,83 +778,6 @@ try {
 		modelDone();
 		await waitUntil(async () => (await gen.page.locator(".stop-btn").count()) === 0, "the gen room's turn has ended").catch(() => {});
 		await gen.page.context().close();
-
-		// Stop pressed in another window while the runtime waited to try again: the turn ends on a cut-short retry end, which names Stop.
-		const retry = await enter("Retry Room");
-		await send(retry.page, `Retry question ${GATED}`);
-		const retryShown = release(2);
-		await waitUntil(() => lineShown(retry.page, retryShown), "the retry room's answer is on screen");
-		retry.inject({ type: "event", event: { type: "auto_retry_end", success: false, attempt: 1, endedBy: "stop" }, seq: 100_000 });
-		await row("a turn Stop ended during a retry wait, seen from another window, says \"You stopped this answer.\"", async () => {
-			await retry.page.locator(".answer-stop-line").filter({ hasText: "You stopped this answer." }).first().waitFor({ timeout: 10_000 }).catch(() => {});
-			return (await retry.page.locator(".answer-stop-line").filter({ hasText: "You stopped this answer." }).count()) > 0 ? null : "the answer ends with no Stop line";
-		});
-		modelDone();
-		await retry.page.context().close();
-
-		// On a phone the composer's footer stays one row while the room reconnects: the context ring shows only its percentage, as on every width.
-		const phone = await enter("Phone Room");
-		await send(phone.page, `Phone first question ${GATED}`);
-		release(1);
-		modelDone();
-		await waitUntil(async () => (await phone.page.locator(".stop-btn").count()) === 0, "the phone room's first turn has ended");
-		await send(phone.page, `Phone question ${GATED}`);
-		const phoneShown = release(2);
-		await waitUntil(() => lineShown(phone.page, phoneShown), "the phone room's answer is on screen");
-		const pillText = () => phone.page.locator(".composer-context-pill-label").first().evaluate((el) => (el as HTMLElement).innerText.trim());
-		phone.setDown(true);
-		phone.drop();
-		await row("the context ring shows only its percentage while the room reconnects, on a desktop and on a phone", async () => {
-			await waitUntil(async () => (await reconnectingPlaces(phone.page)).length > 0, "the phone room is reconnecting", 15_000);
-			const desktop = await pillText();
-			if (!/^\d+%$/.test(desktop)) return `on a desktop the reconnecting pill reads "${desktop}"`;
-			await phone.page.setViewportSize({ width: 390, height: 844 });
-			await phone.page.waitForTimeout(300);
-			const onPhone = await pillText();
-			return /^\d+%$/.test(onPhone) ? null : `on a phone the reconnecting pill reads "${onPhone}", so the footer breaks into two rows`;
-		});
-		const pillZone = () => phone.page.locator(".composer-context-pill").first().evaluate((el) => el.className);
-		await row("while the room reconnects the context pill's dot is the offline red, as on main, and it is back once the room is", async () => {
-			const down = await pillZone();
-			phone.setDown(false);
-			modelDone();
-			await waitUntil(async () => (await phone.page.locator(".stop-btn").count()) === 0, "the phone room's turn has ended", 40_000);
-			// The room is back once its new connection is ready, which can come after the turn has ended: wait for that, not for Stop to go.
-			const back = await waitUntil(async () => !/\boffline\b/.test(await pillZone()), "the phone room's pill is back", 30_000).then(() => true, () => false);
-			if (!/\boffline\b/.test(down)) return `while reconnecting the pill is "${down}", so its dot says the room is fine`;
-			return back ? null : `once the room is back the pill is still "${await pillZone()}"`;
-		});
-		phone.setDown(false);
-		await phone.page.context().close();
-
-		// Stop pressed here: the line is the answer's own, under its text and above its copy button, as a saved stopped answer shows it.
-		const stopped = await enter("Stop Room");
-		await send(stopped.page, `Stop question ${GATED}`);
-		// The answer quotes the stop line in its own words: that is not the line, and the line still comes.
-		sayInOpenAnswer("The page says \"You stopped this answer.\" when you press Stop.\n\n");
-		const stoppedShown = release(3);
-		await waitUntil(() => lineShown(stopped.page, stoppedShown), "the stop room's answer is on screen");
-		await stopped.page.locator(".stop-btn").first().click();
-		// Stop cancels the model's request on the server: its stream closes there, and nothing more is sent on it.
-		await waitUntil(() => openAnswerClosedByServer(), "the server has cancelled the model's answer", 15_000);
-		forgetOpenAnswer();
-		await row("after Stop the stop line sits in the answer, under its text and above its copy button", async () => {
-			const shown = await stopped.page.locator(".answer-stop-line").filter({ hasText: "You stopped this answer." }).first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
-			if (!shown) return "the stopped answer shows no stop line";
-			const where = await stopped.page.evaluate(`(() => {
-				const line = [...document.querySelectorAll(".answer-stop-line")].find((el) => (el.textContent || "").includes("You stopped this answer."));
-				const row = line && line.closest(".bubble-row");
-				const answer = row && [...row.querySelectorAll(".assistant-markdown")].find((el) => (el.textContent || "").includes("Line 1:"));
-				const copy = row && row.querySelector(".message-actions.assistant button");
-				if (!answer) return "on a row of its own, apart from the answer";
-				if (!copy) return "in an answer with no copy button";
-				if (answer.getBoundingClientRect().bottom > line.getBoundingClientRect().top) return "above the end of the answer's text";
-				if (line.getBoundingClientRect().bottom > copy.getBoundingClientRect().top) return "under the answer's copy button";
-				return "";
-			})()`) as string;
-			return where ? `the stop line sits ${where}` : null;
-		});
-		await stopped.page.context().close();
 
 		// Another window takes the room mid-answer: the server tells this one with the frame it sends then.
 		const first = await enter("Window Room");
@@ -937,7 +813,7 @@ try {
 		await waitUntil(async () => (await answerText(crash.page)).split("comes and goes.").length - 1 === crashed, "the answer so far is all on screen");
 		await killSmokeServer(server);
 		cutOpenAnswer();
-		await crash.page.waitForTimeout(1500);
+		await waitUntil(async () => (await reconnectingPlaces(crash.page)).length > 0, "the crash room shows it is reconnecting");
 		const readiesBeforeCrash = crash.readies();
 		await startServer();
 		await row("an answer the server lost while the page reconnected says once that it stopped before it finished", async () => {

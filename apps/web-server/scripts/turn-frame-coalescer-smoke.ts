@@ -173,6 +173,35 @@ function coalescerOnItsOwn(): void {
 		check(!JSON.stringify(out).includes("Weighing"), "with words off, no thinking word reaches the page");
 	}
 
+	// A printing step's bare progress merges into one frame however long it prints; an update naming a
+	// connector or a Python wait never merges, two steps never merge with each other, and any other frame ends the run.
+	{
+		const { out, c } = coalescer();
+		const project = createWebClientEventProjector();
+		const update = (toolCallId: string, details: unknown = { truncation: { truncated: true } }) => c.push({ type: "event", event: project({ type: "tool_execution_update", toolCallId, toolName: "bash", args: { command: "make" }, partialResult: { content: [{ type: "text", text: "line\n".repeat(100) }], details } }) });
+		const updatesOf = () => out.filter((f) => kindOf(f) === "tool_execution_update").map((f: any) => `${f.event.toolCallId}${f.event.details ? `:${JSON.stringify(f.event.details)}` : ""}`);
+		for (let tick = 0; tick < 600; tick++) update("call-1");
+		check(JSON.stringify(out) === JSON.stringify([{ type: "event", event: { type: "tool_execution_update", toolCallId: "call-1" } }]), `a minute of one step's bare progress is one frame, got ${out.length}: ${JSON.stringify(out.slice(0, 3))}`);
+		update("call-2");
+		update("call-2");
+		update("call-1");
+		check(JSON.stringify(updatesOf()) === JSON.stringify(["call-1", "call-2", "call-1"]), `two steps never merge with each other, got ${JSON.stringify(updatesOf())}`);
+		const connector = { connector: "Toy web", connectorId: "toy-web", use: "Search in Toy web" };
+		update("call-1", connector);
+		update("call-1", connector);
+		update("call-1", { pythonWait: "preparing" });
+		update("call-1", { pythonWait: "preparing" });
+		update("call-1");
+		update("call-1");
+		const named = `call-1:${JSON.stringify(connector)}`;
+		check(JSON.stringify(updatesOf().slice(3)) === JSON.stringify([named, named, 'call-1:{"pythonWait":"preparing"}', 'call-1:{"pythonWait":"preparing"}', "call-1"]), `an update naming a connector or a Python wait never merges, and bare progress after it starts a run, got ${JSON.stringify(updatesOf().slice(3))}`);
+		c.push(text("Still "));
+		c.push(text("going."));
+		update("call-1");
+		update("call-1");
+		check(JSON.stringify(out.slice(-3).map((f) => [kindOf(f), deltaOf(f)])) === JSON.stringify([["text_delta", "Still "], ["text_delta", "going."], ["tool_execution_update", null]]), `another frame ends the run, and what is pending goes first, got ${JSON.stringify(out.slice(-3))}`);
+	}
+
 	// The first words go out at once also when the text's start opened the window.
 	{
 		const { out, c } = coalescer();
@@ -300,7 +329,7 @@ async function seqCountsPerTurn(): Promise<void> {
 
 try {
 	coalescerOnItsOwn();
-	console.log("  ok  text and thinking deltas of one block merge, previews of one call merge to the newest, the first words go out at once, the size cap sends at once, nothing overtakes text written before it");
+	console.log("  ok  text and thinking deltas of one block merge, previews of one call merge to the newest, a step's bare progress merges into one frame, the first words go out at once, the size cap sends at once, nothing overtakes text written before it");
 	await startDetachedServer();
 	await seqLiveAndReplayed();
 	await seqCountsPerTurn();

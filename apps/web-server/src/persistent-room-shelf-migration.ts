@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
 import { listTaskLedgerRecords, rewriteTaskLedgerRecord, type TaskLedgerArtifact, type TaskLedgerRecord } from "./persistent-room-task-ledger.js";
+import { PURGE_TOMBSTONE_INFIX } from "./persistent-agent-create.js";
 import {
 	allocateShelfFilename,
 	isShelfRelativePath,
@@ -268,13 +269,15 @@ export function migrateTaskArtifactsToShelves(options: ShelfMigrationOptions): S
 	const summary: ShelfMigrationSummary = { roomsMigrated: 0, roomsSkipped: 0, filesMoved: 0, recordsRewritten: 0, orphanEntriesDeleted: 0, entriesMovedAside: 0, errors: [] };
 
 	let roomIds: string[] = [];
+	let sweepWaits = false;
 	try {
-		roomIds = fs.readdirSync(agentsRoot, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory())
-			.map((entry) => entry.name)
-			.filter((name) => ROOM_ID_PATTERN.test(name));
-	} catch {
-		// No rooms root yet — nothing to migrate; the store sweep below still runs.
+		const names = fs.readdirSync(agentsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+		roomIds = names.filter((name) => ROOM_ID_PATTERN.test(name));
+		// A deleted room's clean-up still has to find the task folders its ledger names.
+		sweepWaits = names.some((name) => name.includes(PURGE_TOMBSTONE_INFIX));
+	} catch (error) {
+		// No rooms root yet: nothing to migrate, and the store sweep below still runs. Rooms that cannot be listed may name any folder in it.
+		sweepWaits = (error as NodeJS.ErrnoException).code !== "ENOENT";
 	}
 
 	const migratedTaskIds = new Set<string>();
@@ -352,6 +355,7 @@ export function migrateTaskArtifactsToShelves(options: ShelfMigrationOptions): S
 		summary.errors.push("orphan sweep skipped: at least one room did not migrate cleanly");
 		return summary;
 	}
+	if (sweepWaits) return summary;
 	// Second pass over the FINAL record state (post-rewrite): any live row still
 	// pointing a tasks/ path protects that task folder from the sweep.
 	for (const roomId of roomIds) {

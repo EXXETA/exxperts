@@ -246,8 +246,9 @@ try {
 	assert(String(afterOwn.find((item) => item.kind === "tool")?.result ?? "").includes("NOTES-NEEDLE"), "the finished read keeps its result");
 	console.log("ok 2b a stale save keeps the landed steps, finished, and never doubles the page's own");
 
-	// --- 2c. The room asks to run a command, the page keeps the card, the person leaves, and the next model
-	// call fails, so the turn ends with no answer: the step of the command says it did not run, after the card.
+	// --- 2c. The room asks to run a command, the page keeps the card, and the person leaves: the card waits and
+	// nothing runs. Back in the room they say Not now and leave again, and the next model call fails, so the turn
+	// ends with no answer: the step of the command says it did not run, after the card.
 	const commandCreated = await json("/api/persistent-agents", { method: "POST", body: JSON.stringify({ displayName: "Away Command Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) });
 	const commandRoom = String(commandCreated.body?.agent?.id ?? commandCreated.body?.agent?.agentId ?? "");
 	assert(commandCreated.status === 201 && commandRoom, `the command room was created, got ${commandCreated.status}`);
@@ -267,6 +268,21 @@ try {
 	const keptCard = { kind: "approval", id: "card-command", requestId: question.id, uiKind: "run", title: question.title, command: question.command, folder: question.folder };
 	assert((await json(commandThread, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model: commandModel, items: [{ kind: "user", id: "u-command", text: "Remove the old report while I close the window." }, keptCard] }) })).status === 200, "the page's save with the card is taken");
 	commandSocket.close();
+	// The card waits for the person: the room says so, and the model is asked nothing more.
+	const waitsBy = Date.now() + 10_000;
+	for (;;) {
+		const status = (await json(`/api/persistent-agents/${encodeURIComponent(commandRoom)}/status`)).body;
+		if (status?.waitsForYou === true) break;
+		assert(Date.now() < waitsBy, `the room says the card waits for the person, got ${JSON.stringify(status?.waitsForYou)}`);
+		await new Promise((resolve) => setTimeout(resolve, 150));
+	}
+	assert(gatewayLog.at(-1) === "bash", `nothing ran while the card waited, the gateway answered ${gatewayLog.join(",")}`);
+	const back = new WebSocketImpl(`ws://127.0.0.1:${port}/ws?persistentAgentId=${commandRoom}&conversationId=conv-command&modelProvider=openai-compatible&model=room-model&reattach=1`, { headers: { ...SMOKE_AUTH_HEADERS } });
+	const shownAgain = new Promise<any>((resolve) => back.addEventListener("message", (event: any) => { try { const frame = JSON.parse(String(event.data)); if (frame?.type === "ui_request" && frame.id === question.id) resolve(frame); } catch {} }));
+	await new Promise<void>((resolve, reject) => { back.addEventListener("open", () => resolve()); back.addEventListener("error", () => reject(new Error("websocket failed to connect"))); });
+	await Promise.race([shownAgain, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("the card was not shown again on the way back")), 30_000))]);
+	back.send(JSON.stringify({ type: "ui_response", id: question.id, value: false }));
+	back.close();
 	// A landing nobody watched leaves the conversation on standby.
 	const commandLandedBy = Date.now() + 60_000;
 	let commandItems: any[] = [];
@@ -279,13 +295,13 @@ try {
 	}
 	assert(gatewayLog.slice(-2).join(",") === "bash,fail", `the room asked for the command, then its next model call failed, got ${gatewayLog.join(",")}`);
 	const commandStep = commandItems.find((item) => item.kind === "tool" && item.name === "bash");
-	assert(commandStep?.status === "error" && String(commandStep.result ?? "").startsWith("The user left the room"), `a turn with no answer keeps the step of the command nobody approved, got ${steps(commandItems) || "(none)"} in ${JSON.stringify(commandItems.map((item) => `${item.kind}:${item.id}`))}`);
+	assert(commandStep?.status === "error" && String(commandStep.result ?? "").startsWith("The user declined this command."), `a turn with no answer keeps the step of the command the person declined, got ${steps(commandItems) || "(none)"} in ${JSON.stringify(commandItems.map((item) => `${item.kind}:${item.id}`))}`);
 	assert(commandItems.findIndex((item) => item.id === "card-command") < commandItems.indexOf(commandStep) && !commandItems.some((item) => item.kind === "assistant"), `the card, then the step, and no answer, got ${JSON.stringify(commandItems.map((item) => `${item.kind}:${item.id}`))}`);
 	// The page's last save, sent before it closed, arrives after the landing: the landed step stays.
 	assert((await json(commandThread, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model: commandModel, items: [{ kind: "user", id: "u-command", text: "Remove the old report while I close the window." }, keptCard] }) })).status === 200, "the late save is taken");
 	const afterLate: any[] = (await json(commandThread)).body?.thread?.items ?? [];
 	assert(steps(afterLate) === "bash:error" && afterLate.findIndex((item) => item.id === "card-command") < afterLate.findIndex((item) => item.kind === "tool"), `a late save keeps the landed step after the card, got ${JSON.stringify(afterLate.map((item) => `${item.kind}:${item.id}`))}`);
-	console.log("ok 2c a turn that failed after a question nobody answered keeps that question's step, a late save too");
+	console.log("ok 2c a card waits while the person is away; a turn that failed after their Not now keeps that question's step, a late save too");
 	// The page stays open and the person goes on: each later save keeps the landed step under its own message, and the new turn's step under the new one.
 	const firstPrompt = { kind: "user", id: "u-command", text: "Remove the old report while I close the window." };
 	const secondTurn = [{ kind: "user", id: "u-next", text: "Now list the folder." }, { kind: "tool", id: "call-next", name: "ls", args: { path: "." }, status: "done", result: "notes.txt" }];
@@ -382,8 +398,8 @@ try {
 	takeover.ws.close();
 	console.log("ok 2e a person who comes back mid-answer gets the command card, and the tab that came back last answers it");
 
-	// --- 2f. A viewing-only device comes back mid-answer: it cannot answer, so the room's next command is
-	// declined at once with the words for a room nobody is in, as before anyone came back.
+	// --- 2f. A viewing-only device comes back mid-answer: it is shown the room's next command card, which waits,
+	// since it cannot answer; the computer, back in the room, answers it.
 	assert((await json("/api/remote/enable", { method: "POST" })).status === 200, "remote access is on");
 	const viewerCookie = (await pairDevice(port, "Viewing phone", "read-only")).cookie;
 	const viewConversation = "conv-view";
@@ -401,38 +417,28 @@ try {
 	writer.ws.send(JSON.stringify({ type: "prompt", text: "Read the notes, then list the folder." }));
 	const viewedBy = Date.now() + 30_000;
 	while (!viewing) { if (hookFailure) throw hookFailure; assert(Date.now() < viewedBy, "the viewing-only device came back"); await new Promise((resolve) => setTimeout(resolve, 50)); }
-	await viewing.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "the command was declined at once and the turn ended");
-	assert(!viewing.frames.some((frame) => frame.type === "ui_request" && frame.kind === "run"), "the viewing-only device got no card it cannot answer");
-	assert(gatewayLog.slice(-3).join(",") === "read,bash,text" && lastToolResult.startsWith("The user left the room"), `the room was told nobody is there to approve, got ${gatewayLog.join(",")} with ${JSON.stringify(lastToolResult.slice(0, 200))}`);
+	const viewedCard = await viewing.waitFor((frame) => frame.type === "ui_request" && frame.kind === "run", "the viewing-only device is shown the command card");
+	// Its answer counts for nothing: the card still waits for the computer.
+	viewing.ws.send(JSON.stringify({ type: "ui_response", id: viewedCard.id, value: true }));
 	viewing.ws.close();
-	console.log("ok 2f a viewing-only device that comes back mid-answer leaves the room's questions declined as if nobody were there");
-	// --- 2g. The same with a keyed turn (thread-items-by-id.ts): the watched landing writes the declined question's notice under the turn's key;
-	// a turn whose page kept the card gets none.
-	const keyedView = "conv-view-keyed";
+	const computer = await openRoomSocket(viewConversation);
+	// Once the computer has taken the answer over, the same card comes to it, still waiting.
+	await computer.waitFor((frame) => frame.type === "turn_reattach_replay_done", "the computer takes the answer over");
+	const replayed = computer.frames.findIndex((frame) => frame.type === "turn_reattach_replay_done");
+	await computer.waitFor((frame) => frame.type === "ui_request" && frame.id === viewedCard.id && computer.frames.indexOf(frame) > replayed, "the computer is shown the same card, still waiting");
+	const waiting = viewedCard;
+	assert(gatewayLog.at(-1) === "bash", `nothing ran while the card waited, the gateway answered ${gatewayLog.join(",")}`);
+	// A floor after the card was sent again, as a person reads first: a yes sooner is asked again.
+	await new Promise((resolve) => setTimeout(resolve, ANSWER_FLOOR_MS + 50));
+	computer.ws.send(JSON.stringify({ type: "ui_response", id: waiting.id, value: true }));
+	await computer.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "the answer ends after the computer's yes");
+	assert(gatewayLog.slice(-3).join(",") === "read,bash,text" && lastToolResult.includes("notes.txt"), `the command ran on the computer's yes, got ${gatewayLog.join(",")} with ${JSON.stringify(lastToolResult.slice(0, 200))}`);
+	computer.ws.close();
+	console.log("ok 2f a viewing-only device that comes back mid-answer is shown the card, which waits for the computer's answer");
+	// --- 2g. A keyed turn (thread-items-by-id.ts) whose page kept the card: the person leaves, comes back and says
+	// Not now, and the turn fails after; no notice of a declined question lands beside the card.
 	await waitForTurnSettled(json, commandRoom, `${viewConversation}: the turn has settled before the next seed`);
-	const keyedViewThread = `/api/persistent-agents/${encodeURIComponent(commandRoom)}/threads/${keyedView}`;
-	assert((await json(keyedViewThread, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model: commandModel, items: [] }) })).status === 200, "the keyed viewing thread was seeded");
-	const keyedWriter = await openRoomSocket(keyedView);
-	await keyedWriter.waitFor((frame) => frame.type === "ready", "the computer's window is ready for the keyed turn");
-	let keyedViewing: Awaited<ReturnType<typeof openRoomSocket>> | undefined;
-	script = [read("notes.txt", async () => {
-		keyedWriter.ws.close();
-		await waitDetached();
-		keyedViewing = await openRoomSocket(keyedView, viewerCookie);
-		await keyedViewing.waitFor((frame) => frame.type === "turn_reattach_replay_done", "the viewing-only device watches the keyed turn");
-	}), { name: "bash", args: { command: "ls" } }];
-	const keyedAsk = "Read the notes, then list the folder, keyed.";
-	keyedWriter.ws.send(JSON.stringify({ type: "prompt", text: keyedAsk, id: "kv2g", shown: { text: keyedAsk, files: [] } }));
-	const keyedViewedBy = Date.now() + 30_000;
-	while (!keyedViewing) { if (hookFailure) throw hookFailure; assert(Date.now() < keyedViewedBy, "the viewing-only device came back to the keyed turn"); await new Promise((resolve) => setTimeout(resolve, 50)); }
-	await keyedViewing.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "the keyed command was declined and the turn ended");
-	keyedViewing.ws.close();
-	await waitForTurnSettled(json, commandRoom, `${keyedView}: the keyed turn has settled`);
-	const keyedViewItems: any[] = (await json(keyedViewThread)).body?.thread?.items ?? [];
-	const keyedNotice = keyedViewItems.find((item) => item.id === "kv2g-declined-1");
-	assert(keyedNotice?.kind === "system" && String(keyedNotice.text).includes("asked to run a command") && keyedNotice.landed === true, `the watched keyed landing writes the notice, got ${JSON.stringify(keyedViewItems.map((item) => `${item.kind}:${item.id}`))}`);
-	assert(keyedViewItems.findIndex((item) => item.id === "kv2g") < keyedViewItems.indexOf(keyedNotice), "after its question");
-	// The page showed the card and kept it: the notice would say again what the card says.
+	// The page showed the card and kept it: a notice would say again what the card says.
 	const keptView = "conv-kept-keyed";
 	const keptThread = `/api/persistent-agents/${encodeURIComponent(commandRoom)}/threads/${keptView}`;
 	assert((await json(keptThread, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model: commandModel, items: [] }) })).status === 200, "the kept-card thread was seeded");
@@ -444,10 +450,17 @@ try {
 	const keptQuestion = await keptSocket.waitFor((frame) => frame.type === "ui_request" && frame.kind === "run", "the room asks to run the command");
 	assert((await json(keptThread, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model: commandModel, items: [{ kind: "user", id: "kv2h", text: keptAsk }, { kind: "approval", id: "card-kept", requestId: keptQuestion.id, uiKind: "run", title: keptQuestion.title, command: keptQuestion.command, folder: keptQuestion.folder }] }) })).status === 200, "the page's save with the card is taken");
 	keptSocket.ws.close();
+	await waitDetached();
+	const keptBack = await openRoomSocket(keptView);
+	await keptBack.waitFor((frame) => frame.type === "turn_reattach_replay_done", "the window takes the answer over on the way back");
+	const keptReplayed = keptBack.frames.findIndex((frame) => frame.type === "turn_reattach_replay_done");
+	await keptBack.waitFor((frame) => frame.type === "ui_request" && frame.id === keptQuestion.id && keptBack.frames.indexOf(frame) > keptReplayed, "the card is shown again on the way back");
+	keptBack.ws.send(JSON.stringify({ type: "ui_response", id: keptQuestion.id, value: false }));
+	keptBack.ws.close();
 	await waitForTurnSettled(json, commandRoom, `${keptView}: the kept-card turn has settled`);
 	const keptItems: any[] = (await json(keptThread)).body?.thread?.items ?? [];
 	assert(keptItems.some((item) => item.id === "card-kept") && keptItems.some((item) => item.id === "kv2h-t1") && !keptItems.some((item) => String(item.id).startsWith("kv2h-declined-")), `the card stays and no notice lands beside it, got ${JSON.stringify(keptItems.map((item) => `${item.kind}:${item.id}`))}`);
-	console.log("ok 2g a keyed turn's declined question gets its notice when nobody could answer, and none beside a kept card");
+	console.log("ok 2g a keyed turn whose page kept the card gets no notice beside it after the person's Not now");
 	// The searching model is offered to rooms, for row 3b's scheduled run.
 	const approved = await json("/api/persistent-agent-ai-profiles/custom", { method: "PUT", body: JSON.stringify({ providerId: SEARCH.provider, label: "Claude API key", roomModels: [SEARCH.model], learnModel: SEARCH.model }) });
 	assert(approved.status === 200, `the search model is approved, got ${approved.status}`);

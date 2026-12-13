@@ -12,7 +12,7 @@
 // ids or label eras collapses into one group ("claude-opus-4-8" and
 // "claude-opus-4.8" share a key). A group renders as `canonicalModelName(...)`
 // once; selecting it must match ALL underlying raw model strings in the group.
-// The Wallet names a gateway's model by `realModelName(...)` instead: a name
+// The Usage page names a gateway's model by `realModelName(...)` instead: a name
 // a gateway's owner saved is not the model, and two gateways can save one
 // name for two models.
 //
@@ -55,7 +55,7 @@ function isGatewayProvider(providerId: string | null | undefined): boolean {
 	return id.startsWith(GATEWAY_PROVIDER_ID_PREFIX) || id === "openai-compatible";
 }
 
-// The names AI setup shows, also for the Wallet and the built-in profiles.
+// The names AI setup shows, also for the Usage page and the built-in profiles.
 // The server still writes the older "Anthropic / Claude" into new rows'
 // labels (WEB_CHAT_PROVIDER_LABELS), so that one is read as the sign-in.
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
@@ -223,6 +223,18 @@ function prettifyModelId(rawId: string): string {
 const KNOWN_FAMILY_ID = /^(gpt|claude|gemini|o[13457]\b|kimi|deepseek|moonshotai\.|glm|qwen|llama|mistral|codestral|grok)/i;
 
 /**
+ * A known family's id behind a router's vendor ("openai/gpt-6.3-astra" is
+ * "gpt-6.3-astra"), else null. A variant after a colon ("…:batch") is priced
+ * apart, so it is none.
+ */
+export function vendorFamilyId(rawId: string): string | null {
+	const id = rawId.trim();
+	const match = /^[a-z0-9~][a-z0-9._~-]*\/([^/:]+)$/i.exec(id);
+	// An id whose vendor already names the family ("deepseek/deepseek-chat") is read whole, as before.
+	return match && !KNOWN_FAMILY_ID.test(id) && KNOWN_FAMILY_ID.test(match[1]) ? match[1] : null;
+}
+
+/**
  * Canonical display name for a model however it was persisted.
  * Same model (any label era, any raw-id spelling) → same name.
  */
@@ -273,7 +285,7 @@ const BEDROCK_LLAMA = /^meta\.llama(\d+)(?:-(\d+))?(?=-)/i;
  * from the id alone, through Bedrock's region and version shapes, so
  * "eu.anthropic.claude-sonnet-4-5-20250929-v1:0" reads as
  * `{ name: "Claude Sonnet 4.5", date: "29 Sep 2025" }`. For counting real
- * models (the Wallet). A list to choose from
+ * models (the Usage page). A list to choose from
  * keeps canonicalModelName, where a gateway's region variants of one model
  * still read apart.
  */

@@ -13,7 +13,7 @@ import { agentsRoot, assert, copiesIn, MODEL, openRoom, personsNewest, requestJs
 const LIVE_REPLACE = "Before you write a file, look: if a file with that name exists, the user did not ask to change it and you did not make it for them, ask, or write under a new name and say so. Changing or recreating a file the user asked to change, or one you made for them, needs no question.";
 const SCHEDULED_REPLACE = "Never replace an existing file unless the task names that file: look first, and if it exists, write under a new name and say so.";
 const SCHEDULED_RUN = "This is a scheduled run: no one is present and no one can answer. Never ask, offer or wait: make the reasonable choice, say which, finish the work, and list what you could not do.";
-const RUN_LACKS = "This run has no skills or Attachments tools, so this message leaves them out.";
+const RUN_LACKS = "This run has no skills or Files tools, so this message leaves them out.";
 const READ_TOOLS = ["read", "ls", "find", "grep"];
 
 type Folder = { access: "bounded" | "localFiles"; bash?: boolean; tools?: string[] };

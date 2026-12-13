@@ -4,13 +4,15 @@ import { apiFetch, holdSignInRedirect } from "../api";
 import { settingsChordHint, shortcutsChordHint } from "../platform";
 import { useRemoteAccessStatus } from "../remote-access-api";
 import { showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
-import { SidebarToggleButton } from "../sidebar-collapse";
 import { requestUpdate, useUpdateNotice } from "../update-notice";
+import { useHoverOpen } from "../use-hover-open";
+import { Choices } from "./choices";
 import { Help } from "./Help";
 import { GearIcon, MoonIcon, ScreenIcon, SunIcon } from "./icons";
+import { forgetKeptState } from "./kept-state";
 import { openShortcuts, useShortcutsOffered } from "./keys-list";
 import { useEscapeKey } from "./use-escape-key";
-import { SHARED_USAGE_NAV, SHARED_USAGE_NAV_HOVER } from "../usage-words";
+import { clearMemoryDrafts } from "../memory-drafts-store";
 
 export type ThemeMode = "dark" | "light";
 /** What the user picked for the theme; "system" resolves to a ThemeMode via prefers-color-scheme. */
@@ -34,21 +36,23 @@ const GITHUB_URL = "https://github.com/EXXETA/exxperts";
 // keeps the same query.
 const HELP_ROWS_IN_PLACE = "(hover: none), (max-width: 760px)";
 
+/** Which page the fixture gallery's sidebar fixtures stand for (fixtures/fixture-data.ts). */
 export type ProductSidebarActive = "home" | "ai-setup" | "remote" | "dashboard" | "connectors" | "memory" | "skills";
 
 /**
- * The one settings menu behind the gear. Home and the in-room rail render the
- * same component, so the same settings are one click away wherever you are.
+ * The one settings menu behind the gear, at the foot of the one sidebar
+ * (rooms-sidebar.tsx), so the same settings are one click away wherever you are.
  * `onSettings` opens the Settings overlay; the optional section targets it.
  */
 export function ConfigMenu({ onSettings, appearance, onSetAppearance }: { onSettings: (section?: "remote") => void; appearance: AppearancePreference; onSetAppearance: (pref: AppearancePreference) => void }) {
 	const [open, setOpen] = useState(false);
 	const [helpOpen, setHelpOpen] = useState(false);
-	// Help › and its rows, How it works and Shortcuts: beside the menu with a
+	// Help › and its rows, How it works, Shortcuts, GitHub and the version: beside the menu with a
 	// mouse, in place under Help on a touch screen and on a phone. A touch
 	// screen offers Shortcuts once a hardware keyboard is used (useShortcutsOffered).
 	const [helpRows, setHelpRows] = useState(false);
 	const wrapRef = useRef<HTMLDivElement>(null);
+	const hoverHelpRows = useHoverOpen(setHelpRows);
 	const helpRef = useRef<HTMLButtonElement>(null);
 	const helpRowsRef = useRef<HTMLDivElement>(null);
 	// Desktop only; in a browser tab nothing offers an update, so the menu
@@ -64,6 +68,7 @@ export function ConfigMenu({ onSettings, appearance, onSetAppearance }: { onSett
 	useEffect(() => {
 		if (!open) {
 			setHelpRows(false);
+			hoverHelpRows(null);
 			return;
 		}
 		function onDocMouseDown(e: MouseEvent) {
@@ -80,13 +85,14 @@ export function ConfigMenu({ onSettings, appearance, onSetAppearance }: { onSett
 		helpRef.current?.focus();
 	}, helpRows);
 
-	const helpRowButtons = () => [...(helpRowsRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+	const helpRowButtons = () => [...(helpRowsRef.current?.querySelectorAll<HTMLElement>("button, a") ?? [])];
 	// The keyboard opens the rows with the focus on the first; the mouse leaves it where it is.
 	const openHelpRowsByKey = () => {
+		hoverHelpRows(null);
 		setHelpRows(true);
 		requestAnimationFrame(() => helpRowButtons()[0]?.focus());
 	};
-	const onHelpRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+	const onHelpRowKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
 		const rows = helpRowButtons();
 		const at = rows.indexOf(event.currentTarget);
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -104,15 +110,6 @@ export function ConfigMenu({ onSettings, appearance, onSetAppearance }: { onSett
 		<div className="sidebar-config" ref={wrapRef}>
 			{open && (
 				<div className="sidebar-config-menu" role="menu">
-					<div className="menu-row">
-						<span className="menu-row-label">Theme</span>
-						<div className="settings-segments menu-theme-seg" role="group" aria-label="Theme">
-							{THEME_CHOICES.map(({ id, label }) => {
-								const ThemeIcon = THEME_ICONS[id];
-								return <button key={id} type="button" className={`settings-segment${appearance === id ? " active" : ""}`} aria-pressed={appearance === id} aria-label={label} title={THEME_TIPS[id] ?? label} onClick={() => onSetAppearance(id)}><ThemeIcon /></button>;
-							})}
-						</div>
-					</div>
 					<button
 						className="menu-item"
 						role="menuitem"
@@ -126,8 +123,8 @@ export function ConfigMenu({ onSettings, appearance, onSetAppearance }: { onSett
 					</button>
 					<div
 						className="menu-sub-wrap"
-						onPointerEnter={(event) => { if (besideByMouse(event)) setHelpRows(true); }}
-						onPointerLeave={(event) => { if (besideByMouse(event)) setHelpRows(false); }}
+						onPointerEnter={(event) => { if (besideByMouse(event)) hoverHelpRows(true); }}
+						onPointerLeave={(event) => { if (besideByMouse(event)) hoverHelpRows(false); }}
 					>
 						<button
 							ref={helpRef}
@@ -136,7 +133,7 @@ export function ConfigMenu({ onSettings, appearance, onSetAppearance }: { onSett
 							aria-haspopup="menu"
 							aria-expanded={helpRows}
 							// Beside the menu the pointer has opened them already, so a click keeps them open; in place it toggles them.
-							onClick={() => setHelpRows((value) => !value || !window.matchMedia(HELP_ROWS_IN_PLACE).matches)}
+							onClick={() => { hoverHelpRows(null); setHelpRows((value) => !value || !window.matchMedia(HELP_ROWS_IN_PLACE).matches); }}
 							onKeyDown={(event) => {
 								if (event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
 									event.preventDefault();
@@ -177,6 +174,8 @@ export function ConfigMenu({ onSettings, appearance, onSetAppearance }: { onSett
 										{shortcutsChord && <span className="menu-item-kbd" aria-hidden="true">{shortcutsChord}</span>}
 									</button>
 								)}
+								<a className="menu-item" role="menuitem" href={GITHUB_URL} target="_blank" rel="noopener noreferrer" onKeyDown={onHelpRowKeyDown}>GitHub</a>
+								<div className="menu-version">Version {APP_VERSION}</div>
 							</div>
 						)}
 					</div>
@@ -200,9 +199,14 @@ export function ConfigMenu({ onSettings, appearance, onSetAppearance }: { onSett
 							)}
 						</div>
 					)}
-					<div className="menu-meta-row">
-						<span>Version <span className="menu-meta-version">{APP_VERSION}</span></span>
-						<a className="menu-meta-link" href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
+					<div className="menu-row menu-row-apart">
+						<span className="menu-row-label">Theme</span>
+						<Choices className="settings-segments menu-theme-seg" role="group" aria-label="Theme">
+							{THEME_CHOICES.map(({ id, label }) => {
+								const ThemeIcon = THEME_ICONS[id];
+								return <button key={id} type="button" className={`settings-segment${appearance === id ? " active" : ""}`} aria-pressed={appearance === id} aria-label={label} title={THEME_TIPS[id] ?? label} onClick={() => onSetAppearance(id)}><ThemeIcon /></button>;
+							})}
+						</Choices>
 					</div>
 				</div>
 			)}
@@ -241,7 +245,7 @@ export function RemoteOnPill({ onSettings }: { onSettings: (section?: "remote") 
 		<button
 			className={`remote-on-pill${remotePaused ? " paused" : ""}`}
 			type="button"
-			title={remotePaused ? "Remote stays available again when your VPN is back on" : "Remote access is on; paired devices can reach this app"}
+			title={remotePaused ? "Remote stays available again when your VPN is back on" : "Phone access is on; paired devices can reach this app"}
 			onClick={() => onSettings("remote")}
 		>
 			<span className="remote-on-dot" aria-hidden="true" />
@@ -305,10 +309,11 @@ export function useOwnSignOutPressed(): boolean {
 function sendSignOut(signOut: string, sending: "sending" | "retrying"): void {
 	// From here on only this sign-out moves the page, whatever else answers 401 meanwhile.
 	holdSignInRedirect();
+	forgetKeptState();
 	// Drawn before the request goes, so a second press finds the button already disabled.
 	flushSync(() => setSignOutState(sending));
 	void signOutConfirmed().then((confirmed) => {
-		if (confirmed) location.assign(signOut);
+		if (confirmed) leaveSignedOut(signOut);
 		else setSignOutState("failed");
 	});
 }
@@ -326,6 +331,12 @@ async function signOutConfirmed(): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+// Signed out, the page keeps none of the person's words not yet saved, then follows the server's link.
+function leaveSignedOut(signOut: string): void {
+	clearMemoryDrafts();
+	location.assign(signOut);
 }
 
 // Sign out first ends the person's sessions on the server, then follows the server's link, which ends this
@@ -351,54 +362,8 @@ function SignOutEverywhere({ signOut }: { signOut: string }) {
 			<span className="signed-in-as-scope">Your other devices may still be signed in.</span>
 			<span className="signed-in-as-out-row">
 				<button type="button" className="signed-in-as-out" ref={tryAgainRef} disabled={state === "retrying"} onClick={() => sendSignOut(signOut, "retrying")}>Try again</button>
-				<button type="button" className="signed-in-as-out" onClick={() => location.assign(signOut)}>Sign out of this browser only</button>
+				<button type="button" className="signed-in-as-out" onClick={() => leaveSignedOut(signOut)}>Sign out of this browser only</button>
 			</span>
 		</span>
-	);
-}
-
-export function ProductSidebar({ onHome, onSettings, onDashboard, onMemory, theme, appearance, onSetAppearance, active }: { onHome: () => void; onSettings: (section?: "remote") => void; onDashboard: () => void; onMemory?: () => void; theme: ThemeMode; appearance: AppearancePreference; onSetAppearance: (pref: AppearancePreference) => void; active: ProductSidebarActive }) {
-	// On a shared server the same page is each person's own usage, with no
-	// money, so it goes by another name there.
-	const { sharedServer, person, signOut } = useRemoteClientContext();
-	// When SignedInAs shows, on a phone the footer takes a row of its own under the bar (35-sidebar-remote.css):
-	// the person's name, and Sign out when the server gives it, get the whole width, and the tabs keep theirs.
-	const withPersonRow = sharedServer && person !== null && (person.name !== "" || signOut !== null);
-	return (
-		<aside className={`product-sidebar${withPersonRow ? " with-person-row" : ""}`}>
-			<div className="product-sidebar-header">
-				<SidebarToggleButton />
-				<div className="brand">
-					<img src={theme === "light" ? "/brand/exxperts-logo.png" : "/brand/exxperts-logo-negative.png"} alt="exxperts" className="logo" />
-				</div>
-			</div>
-			<nav className="product-nav" aria-label="Product navigation">
-				<div className="product-nav-section">
-					<button className={`list-btn ${active === "home" ? "active" : ""}`} onClick={onHome} title="Your rooms, one per project or topic">Rooms</button>
-				</div>
-				{onMemory && (
-					<div className="product-nav-section">
-						<button className={`list-btn ${active === "memory" ? "active" : ""}`} onClick={onMemory} title="What your rooms know, and questions across all of it">Memory</button>
-					</div>
-				)}
-				<div className="product-nav-section">
-					{sharedServer ? (
-						<button className={`list-btn ${active === "dashboard" ? "active" : ""}`} onClick={onDashboard} title={SHARED_USAGE_NAV_HOVER}>{SHARED_USAGE_NAV}</button>
-					) : (
-						<button className={`list-btn ${active === "dashboard" ? "active" : ""}`} onClick={onDashboard} title="What your rooms spend: API costs and plan usage">Wallet</button>
-					)}
-				</div>
-			</nav>
-			{/* No connection status here on purpose: a healthy app says nothing
-			    about its plumbing, and a sustained failure gets a banner that
-			    speaks in words the user can act on. */}
-			<div className="product-sidebar-footer">
-				<SignedInAs />
-				<RemoteOnPill onSettings={onSettings} />
-				<div className="sidebar-footer-controls">
-					<ConfigMenu onSettings={onSettings} appearance={appearance} onSetAppearance={onSetAppearance} />
-				</div>
-			</div>
-		</aside>
 	);
 }

@@ -9,9 +9,10 @@ and on Windows 11, and what that protection doesn't cover.
 A room's file tools stay in its folder and in the other folders you allow,
 unless its protection is off and it is on **Auto** (below).
 On a Mac, and on Windows 11 on an x64 PC, its commands do too, and they reach
-a website only after you say yes, unless you put the room on **Auto**, where
-they reach public websites without asking: the operating system's sandbox
-holds them to this. The app calls it the room's protection.
+a website only after you say yes, except Python's package site, unless you put
+the room on **Auto**, where they reach public websites without asking: the
+operating system's sandbox holds them to this. The app calls it the room's
+protection.
 
 ## The room's folder
 
@@ -71,12 +72,13 @@ the note in the [Quickstart](quickstart.md#4-give-the-room-a-workspace-optional)
 A new room with a folder, on a computer where protection works, starts with
 commands on, and runs them without asking, inside its protection. At the
 computer, its **Commands** row says: "Commands can open only files in this
-room's folders and the folders of the skills that are on here, and reach only
-the sites you allow." In a protected room on Auto it says: "Commands can open
-only files in this room's folders and the folders of the skills that are on
-here, and reach public websites without asking." While **Can change files**
-is on, they can change or delete the files the room can change, and nothing
-keeps a copy. Keep work you care about in git or a backup.
+room's folders and the folders of the skills that are on here." In a protected
+room on Auto it says: "Commands can open only files in this room's folders and
+the folders of the skills that are on here, and reach public websites without
+asking."
+While **Can change files** is on, they can change or delete the files the room
+can change, and nothing keeps a copy. Keep work you care about in git or a
+backup.
 
 The chip under the message box (inside the box on a phone) shows the room's
 mode, and its menu says what each one does. A change counts from the next
@@ -84,8 +86,10 @@ command on. One exception, in a protected room: reaching websites without
 asking starts or stops with the room's next answer, so an answer already
 running goes on as it began. Press Stop to end it now.
 
-- **Ask**: "Asks before each command and each new website."
-- **Semi**: "Runs commands without asking. Asks before a new website."
+- **Ask**: "Asks before each command and each new website, except Python's
+  package site."
+- **Semi**: "Runs commands without asking. Asks before a new website, except
+  Python's package site."
 - **Auto**: "Runs commands and reaches public websites without asking."
 
 Under them: "In every mode, commands stay in this room's folders. If they need
@@ -118,12 +122,12 @@ says "Sending a message counts as Not now."
 - Change files in the room's folder, or in the folders it may change, when
   **Can change files** is off.
 - Read your other files, your keys or exxperts' data.
-- Reach a website you haven't allowed, unless the room is on Auto, where
-  public websites need no yes. This computer's own addresses (such as
-  localhost), link-local addresses and raw IP addresses are never reached. On
-  Ask and Semi a name on your own network is a site like any other, and needs
-  your yes; on Auto it is never reached, even when it is on the room's list,
-  so use Semi for such a site.
+- Reach a website you haven't allowed, other than Python's package site,
+  unless the room is on Auto, where public websites need no yes. This
+  computer's own addresses (such as localhost), link-local addresses and raw
+  IP addresses are never reached. On Ask and Semi a name on your own network
+  is a site like any other, and needs your yes; on Auto it is never reached,
+  even when it is on the room's list, so use Semi for such a site.
 - Keep running after the room finishes answering: what it left running is
   stopped, and its network closes.
 - See the app's sign-in token, or keys you set in your environment: a
@@ -165,6 +169,15 @@ could be sent there.", with **Not now**, **Allow for this room** and **Allow
 this time**. One answer can ask for at most 8 sites. With nobody at the
 computer or the phone to answer, the site is refused.
 
+One site needs no yes: Python's package site, where `pip install` downloads
+libraries. A protected command reaches `pypi.org` and
+`files.pythonhosted.org` without asking, on a Mac and on Windows. As for any
+site, their `www.` names and the plain web port count as the same site. Nothing
+else there is open without a yes: `upload.pypi.org`, `test.pypi.org`, other
+ports and mirrors ask like any other site. If either name leads to this
+computer, it is refused. The web reader still asks before it opens a page
+there.
+
 The room's web reader asks too, before it opens an address you didn't give it:
 "This room wants to open a page on {site}." and "This address didn't come from
 you. Anything in it goes to that site." Without asking it opens your own
@@ -174,6 +187,37 @@ already allowed in that answer, and the room's listed sites. A message with an
 nothing else, unless the room is on Auto, where it opens any public address.
 In its question, **Allow this time** covers that site's pages for this answer,
 and **Allow for this room** also lets the room's commands reach that site.
+
+### The app's own Python, behind a company firewall
+
+On a Mac with Apple silicon and on 64-bit Windows, the desktop app sets up its
+own Python and a set of common libraries the first time a room with commands
+on starts an answer, once for each data profile, and again after an update
+that changes them. This runs in the background, without asking, and reaches:
+
+- `releases.astral.sh` for Python. Only if that fails, `github.com` and the
+  site it sends the download to, today `release-assets.githubusercontent.com`.
+- `pypi.org` and `files.pythonhosted.org` for the libraries.
+
+A network that allows only listed sites needs `releases.astral.sh`, `pypi.org`
+and `files.pythonhosted.org`. To use a company mirror or proxy instead, set
+these environment variables before the desktop app starts:
+
+- `UV_PYTHON_INSTALL_MIRROR`: a copy of
+  `https://github.com/astral-sh/python-build-standalone/releases/download`,
+  for Python.
+- `UV_DEFAULT_INDEX`: a package index for the libraries. `UV_INDEX` adds
+  another one.
+- `HTTPS_PROXY`: a proxy.
+- `SSL_CERT_FILE`: a certificate file, where the company's certificate isn't in
+  the computer's own store. Then only the certificates in that file count.
+
+On Windows, set them as user or system environment variables. On a Mac, an app
+opened from the Dock or the Finder doesn't read your shell's settings: set them
+with `launchctl setenv`, which lasts until you log out.
+
+Every file is checked against the checksum the app expects, so a file a mirror
+changes is refused.
 
 ## Run outside this room
 
@@ -330,14 +374,15 @@ protection didn't start. Restart your computer to bring them back."
 - **Your folder's own secrets.** Inside the room's folder a command can read
   every file, `.env` files and keys included, and the connector settings file
   (`.mcp.json`) stays readable. A command can send what it reads to a site you
-  allowed for the room, or, in a room on Auto, to any public website.
+  allowed for the room, to Python's package site, for example in the name of
+  a library it asks for, or, in a room on Auto, to any public website.
 - **Git in a subfolder.** On a Mac a command can still set up a git
   repository in a subfolder of the room's folder. If you or a tool later run
   git there, it could run a program the command left behind.
 - **Running outside the room, and connectors.** A command you run outside the
-  room and the connectors you installed run outside the protection, with your
-  rights. A connector whose program sits where a room can change files doesn't
-  start.
+  room and the connectors you add run outside its protection, with your
+  rights. A room that can change a connector's folder can change what that
+  connector runs.
 - **Settings changed behind the app's back.** If a command run outside the
   room or a connector turns a room's protection off in exxperts' settings,
   that counts only from the app's next start. Other settings it changes, such
@@ -347,7 +392,8 @@ protection didn't start. Restart your computer to bring them back."
 - **Files a command leaves behind.** A file a command writes in the room's
   folder can hold anything. Take care when you open or run it later.
 - **What you allowed.** A folder or site you allow for the room is open to its
-  commands until you remove it. On Auto, every public website is.
+  commands until you remove it. Python's package site always is, and on Auto,
+  every public website is.
 - **The AI provider.** What the room's file tools and commands read goes to
   the AI provider you chose, as the rest of the conversation does.
 

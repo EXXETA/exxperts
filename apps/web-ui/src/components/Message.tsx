@@ -1,21 +1,30 @@
-import { memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ChatItem } from "../types";
 import type { MessageSender } from "../../../web-server/src/thread-items-by-id";
 import { copyAnswer } from "../answer-copy";
 import { formatAbsoluteTime, formatRelativeTime } from "../message-time";
 import { CopyButton } from "./CopyButton";
-import { CloseIcon, PencilIcon } from "./icons";
+import { DeleteFromHere, DeleteHolder } from "./delete-messages";
+import { CloseIcon, FileGlyph, PencilIcon, TrashIcon } from "./icons";
+import { type AnswerFile, MadeFiles } from "./made-files";
 import { ImageActions } from "./ImageActions";
 import { MarkdownRenderer, unwrapOuterMarkdownFence } from "./Markdown";
-import { artifactBasename, artifactKindLabel, isSvgArtifact, taskArtifactUrl } from "../task-stream";
+import { artifactBasename, isSvgArtifact, taskArtifactUrl } from "../task-stream";
 import { MEMORY_RECALL_STEP, memoryRecallDisplayText } from "../memory-recall-display";
-import { answerStopNote, failureButtons, failureLineForMember, failureLineParts, failureLineWords, isStopLine, withoutSendAgain } from "../turn-failure-line";
+import { answerStopNote, failureButtons, failureLineForMember, failureLineParts, failureLineWords, isStopLine, STOPPED_LINE, turnEndedLine, withoutSendAgain } from "../turn-failure-line";
 import { commandAborted, commandDeclined, isCommandStep, lastName, missingToolName, nobodyToApprove, readableToolName, stepOutcome, stoppedBeforeAnswer, stoppedBeforeAsking } from "../step-lines";
 import { SPECIALIST_TEMPLATE_LABELS } from "../../../web-server/src/specialist-template-labels";
-import { sharedServerRole, useRemoteClientContext } from "../remote-client-context";
-import { WAITING_CAPTION, type QueuedBubble } from "../outgoing-messages";
-import { askingWords } from "../mention-popover";
+import { PYTHON_WAIT_LINE } from "../../../web-server/src/room-box/card-text";
+import { knownOnThisComputer, sharedServerRole, useRemoteClientContext } from "../remote-client-context";
+import { LINE_CAPTION, type LineMessage, type QueuedBubble } from "../outgoing-messages";
+import { SHARED_ROOM_EDIT_WORDS } from "../../../web-server/src/shared-room-label";
+import { ANOTHER_ROOM, askingWords } from "../mention-popover";
+import { REMOVE_FROM_CONVERSATION, STOPPED_LATE_LINE } from "../consult-stream";
 import { isMacPlatform } from "../platform";
+import { ROOM_MODEL_READ_ONLY_LINE, ROOM_OVERFLOW_READ_ONLY_LINE, useRoomReadOnly } from "../room-read-only";
+import { PERSISTENT_ROOM_FORGET_TOOL_NAME, PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME } from "../../../web-server/src/persistent-room-tool-policy";
+import { FORGET_STEP, forgetStepDone, forgetStepLine, LEARN_NOW_STEP } from "../memory-surface-copy";
+import { fitBox, type FittedBox, keepDraftOutOfPage } from "../draft-textarea";
 
 // The message copy control (CopyButton.tsx): on assistant replies it sits
 // permanently below the text (the thing people quote); on the user's own
@@ -110,6 +119,8 @@ export const GENERIC_TOOL_VIEWS: Record<string, { icon: string; running: string;
 	read_file: { icon: "📄", running: "Reading file", done: "Read file", failed: "Couldn't read file" },
 	search_file: { icon: "🔎", running: "Searching file", done: "Searched file", failed: "Couldn't search file" },
 	memory_recall: { icon: "🗄️", ...MEMORY_RECALL_STEP },
+	[PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME]: { icon: "🗄️", ...LEARN_NOW_STEP },
+	[PERSISTENT_ROOM_FORGET_TOOL_NAME]: { icon: "🗄️", ...FORGET_STEP },
 	kb_search: { icon: "📚", running: "Searching knowledge base", done: "Searched knowledge base", failed: "Couldn't search knowledge base" },
 	artifact_list: { icon: "🗂️", running: "Listing artifacts", done: "Listed artifacts", failed: "Couldn't list artifacts" },
 	artifact_read: { icon: "🗂️", running: "Reading artifact", done: "Read artifact", failed: "Couldn't read artifact" },
@@ -118,8 +129,8 @@ export const GENERIC_TOOL_VIEWS: Record<string, { icon: string; running: string;
 	delegate_task: { icon: "🤝", running: "Handing off", done: "Handed off", failed: "Couldn't hand off" },
 };
 
-function genericChipName(name: string, status: ToolChatItem["status"]): string {
-	const view = GENERIC_TOOL_VIEWS[name];
+function genericChipName(name: string, status: ToolChatItem["status"], details?: unknown): string {
+	const view = name === PERSISTENT_ROOM_FORGET_TOOL_NAME ? { ...GENERIC_TOOL_VIEWS[name], done: forgetStepDone(details) } : GENERIC_TOOL_VIEWS[name];
 	// A stopped call keeps the in-flight verb: it WAS reading the file, and it
 	// never got to have read it. The icon and the body say how it ended. A
 	// command says Stopped instead (stateLabel): "Running command" read as running.
@@ -183,6 +194,7 @@ export function isMarkdownResult(item: ToolChatItem): boolean {
 /** What a finished write or edit did, in the person's words; the model keeps the tool's own text. */
 function plainDoneLine(item: ToolChatItem): string | null {
 	if (item.status !== "done" || !item.result) return null;
+	if (item.name === PERSISTENT_ROOM_FORGET_TOOL_NAME) return forgetStepLine(item.details);
 	const path = String(item.args?.path ?? "");
 	const name = lastName(path) || path;
 	if (item.name === "write" && /^Successfully wrote \d+ bytes to /.test(item.result)) return `Saved ${name}.`;
@@ -206,61 +218,75 @@ export function ResultBody({ text, markdown }: { text: string; markdown: boolean
 
 /** What a queued bubble's buttons do, by the message's id. */
 export interface QueuedBubbleActions {
-	/** Stops the answer at the words on screen and sends the queued messages; a held message goes on its own. */
+	/** Stops the answer at the words on screen and sends the queued messages; a held message goes on its own (a not-sent one's Try again). */
 	onSendNow: (id: string) => void;
-	/** The message back into the box. */
+	/** The message's words into the box: a queued one leaves the queue, a held one stays held until the box's Send replaces it. */
 	onEdit: (id: string) => void;
 	onRemove: (id: string) => void;
 }
 
 /**
  * The messages the room has not taken, under the answer, oldest first, each
- * filled like a sent message. With a mouse, Edit, Copy and Remove show to its
+ * filled like a sent message. With a mouse, Copy, Edit and Remove show to its
  * left on hover; on a touch screen they sit in the row under it, beside Send
  * now. Copy is on every one; Edit and Remove on the ones nothing is sending
- * right now (QueuedBubble.takeBack). Under each, a quiet "Queued", then Send
- * now, with the chord's keys on the one Cmd/Ctrl+Enter sends; with words or
+ * right now (QueuedBubble.takeBack). Under each, a quiet caption (QueuedBubble.caption), then Send
+ * now where it can send now (QueuedBubble.sendsNow), with the chord's keys on the one Cmd/Ctrl+Enter sends; with words or
  * a room's label in the message box the chord is the box's instead
- * (`boxHolds`), so the keys go. When the room takes one it becomes the conversation's own bubble
- * in the same place.
+ * (`boxHolds`), so the keys go. While the room can't take a message (`heldWaits`), a held message's Send and Try again
+ * are grey, as the box's Send is. Until the room has caught this connection up, or once it has gone (`heldStays`), its
+ * Remove is grey too: only the room lets a held message go. When the room takes one it becomes the conversation's own
+ * bubble in the same place.
  */
-export const QueuedBubbles = memo(function QueuedBubbles({ messages, actions, boxHolds }: { messages: ReadonlyArray<QueuedBubble>; actions: QueuedBubbleActions; boxHolds: boolean }) {
+export const QueuedBubbles = memo(function QueuedBubbles({ messages, actions, boxHolds, heldWaits = false, heldStays = false }: { messages: ReadonlyArray<QueuedBubble>; actions: QueuedBubbleActions; boxHolds: boolean; heldWaits?: boolean; heldStays?: boolean }) {
 	const mac = isMacPlatform();
 	return (
 		<div className="queued-messages">
 			{messages.map((message) => {
 				const chord = message.chord && !boxHolds;
 				return (
-					<div key={message.id} className="bubble-row user queued" data-queued-id={message.id} data-held={message.held || undefined}>
+					<div key={message.id} className="bubble-row user queued" data-queued-id={message.id} data-held={message.held || undefined} data-not-sent={message.notSent || undefined}>
 						<div className="queued-col">
 							<div className="queued-tools">
+								<CopyButton text={message.text} className="queued-tool" />
 								{message.takeBack && (
 									<button type="button" className="rs-btn rs-btn-icon rs-btn-sm" title="Edit" aria-label="Edit" onClick={() => actions.onEdit(message.id)}>
 										<PencilIcon size={15} />
 									</button>
 								)}
-								<CopyButton text={message.text} className="queued-tool" />
 								{message.takeBack && (
-									<button type="button" className="rs-btn rs-btn-icon rs-btn-sm" title="Remove" aria-label="Remove" onClick={() => actions.onRemove(message.id)}>
+									<button type="button" className="rs-btn rs-btn-icon rs-btn-sm" title="Remove" aria-label="Remove" disabled={heldStays && (message.held || message.notSent)} onClick={() => actions.onRemove(message.id)}>
 										<CloseIcon size={15} />
 									</button>
 								)}
 							</div>
 							<div className="bubble user queued">
 								{message.asking && <span className="bubble-asking">{askingWords(message.asking)}</span>}
-								<UserMessageText text={message.text} />
+								{message.text && <UserMessageText text={message.text} />}
 							</div>
-							<div className="bubble-queued-caption">
-								<span className="bubble-queued-word">{WAITING_CAPTION}</span>
-								<button type="button" className="bubble-queued-action" aria-keyshortcuts={chord ? (mac ? "Meta+Enter" : "Control+Enter") : undefined} onClick={() => actions.onSendNow(message.id)}>
-									Send now
-									{chord && (
-										<span className="queued-keys" aria-hidden="true">
-											<kbd>{mac ? "\u2318" : "Ctrl"}</kbd>
-											<kbd>{"\u21b5"}</kbd>
+							{message.files.length > 0 && (
+								<div className="task-artifact-strip user-attachment-strip">
+									{message.files.map((name) => (
+										<span key={name} className="task-file-chip user-attachment-chip" title={name}>
+											<FileGlyph name={name} />
+											<span className="task-file-name">{name}</span>
 										</span>
-									)}
-								</button>
+									))}
+								</div>
+							)}
+							<div className="bubble-queued-caption">
+								<span className="bubble-queued-word">{message.caption}</span>
+								{message.sendsNow && (
+									<button type="button" className="bubble-queued-action" disabled={heldWaits && (message.held || message.notSent)} aria-keyshortcuts={chord ? (mac ? "Meta+Enter" : "Control+Enter") : undefined} onClick={() => actions.onSendNow(message.id)}>
+										{message.sendWords}
+										{chord && (
+											<span className="queued-keys" aria-hidden="true">
+												<kbd>{mac ? "\u2318" : "Ctrl"}</kbd>
+												<kbd>{"\u21b5"}</kbd>
+											</span>
+										)}
+									</button>
+								)}
 							</div>
 						</div>
 					</div>
@@ -270,7 +296,96 @@ export const QueuedBubbles = memo(function QueuedBubbles({ messages, actions, bo
 	);
 });
 
-function UserMessageText({ text }: { text: string }) {
+/** What a waiting message's buttons do, by its id: only its sender's page offers them. */
+export interface WaitingLineActions {
+	/** New words for it, in its place in the line; false when they could not go (no connection), so the editor stays open. */
+	onEdit: (id: string, text: string) => boolean;
+	onRemove: (id: string) => void;
+	/** The words in its open editor as they change (`was`: its words when the editor opened), and null once it closes. */
+	onDraft: (draft: LineDraft | null) => void;
+	/** The editor open now, kept by the page: a line drawn again (the connection back, say) opens it again with its words. */
+	draft: () => LineDraft | null;
+}
+
+/** One of the reader's own waiting messages open in its editor. */
+export type LineDraft = { id: string; text: string; was: string };
+
+/**
+ * The room's waiting line on a shared server, under the answer and above the
+ * reader's own queued messages, oldest first: every person's message drawn as
+ * the conversation draws a sent one (another person's on the left under their
+ * name, the reader's own on the right), each with a quiet "Waiting" under it.
+ * The reader's own, until its answer begins, has Edit, which opens it in place,
+ * and Remove; Copy is on every one. When its turn starts it becomes the
+ * conversation's own message.
+ */
+export const WaitingLine = memo(function WaitingLine({ messages, actions }: { messages: ReadonlyArray<LineMessage>; actions: WaitingLineActions }) {
+	const [editing, setEditing] = useState<string | null>(() => actions.draft()?.id ?? null);
+	return (
+		<div className="queued-messages">
+			{messages.map((message) => {
+				const other = message.sender.is !== "you" ? message.sender : undefined;
+				const changes = !other && !message.started;
+				if (changes && editing === message.id) {
+					const kept = actions.draft();
+					return <BubbleEditor key={message.id} text={kept?.id === message.id ? kept.text : message.text} was={message.text} onDraft={(text) => actions.onDraft({ id: message.id, text, was: message.text })} onCancel={() => { actions.onDraft(null); setEditing(null); }} onSend={(text) => { if (!actions.onEdit(message.id, text)) return; actions.onDraft(null); setEditing(null); }} />;
+				}
+				const files = message.files.length > 0 && (
+					<div className="task-artifact-strip user-attachment-strip">
+						{message.files.map((file) => (
+							<span key={file.name} className="task-file-chip user-attachment-chip" title={file.name}>
+								<FileGlyph name={file.name} />
+								<span className="task-file-name">{file.name}</span>
+							</span>
+						))}
+					</div>
+				);
+				if (other) {
+					const name = senderWords(other);
+					return (
+						<div key={message.id} className="bubble-row user others" data-line-id={message.id}>
+							<div className="bubble-col user others">
+								{name !== null && <div className="bubble-sender">{name}</div>}
+								<div className="bubble user">
+									{message.text && <UserMessageText text={message.text} />}
+									{files}
+								</div>
+								<div className="bubble-queued-caption"><span className="bubble-queued-word">{LINE_CAPTION}</span></div>
+							</div>
+						</div>
+					);
+				}
+				return (
+					<div key={message.id} className="bubble-row user queued" data-line-id={message.id}>
+						<div className="queued-col">
+							<div className="queued-tools">
+								{message.text && <CopyButton text={message.text} className="queued-tool" />}
+								{changes && (
+									<button type="button" className="rs-btn rs-btn-icon rs-btn-sm" title="Edit" aria-label="Edit" onClick={() => { actions.onDraft({ id: message.id, text: message.text, was: message.text }); setEditing(message.id); }}>
+										<PencilIcon size={15} />
+									</button>
+								)}
+								{changes && (
+									<button type="button" className="rs-btn rs-btn-icon rs-btn-sm" title="Remove" aria-label="Remove" onClick={() => actions.onRemove(message.id)}>
+										<CloseIcon size={15} />
+									</button>
+								)}
+							</div>
+							<div className="bubble user queued">
+								{message.text && <UserMessageText text={message.text} />}
+								{files}
+							</div>
+							<div className="bubble-queued-caption"><span className="bubble-queued-word">{LINE_CAPTION}</span></div>
+						</div>
+					</div>
+				);
+			})}
+		</div>
+	);
+});
+
+/** A person's own words, drawn as typed: no Markdown, and a long one folds. */
+export function UserMessageText({ text }: { text: string }) {
 	const contentId = useId();
 	const [expanded, setExpanded] = useState(false);
 	const isLong = text.split(/\r\n|\r|\n/).length > 6 || text.length > 400;
@@ -332,15 +447,80 @@ function ConsultThreadExchange({ label, question, answer, asOf, defaultExpanded 
 	);
 }
 
+/** How a question to another room ended without joining the chat: a line on how, and whether the same question can go again. */
+export type AskedEnd = { readonly line: string | null; readonly again: boolean };
+
 /**
- * The permanent thread item a Consult transfer leaves behind. Visitor (lila)
+ * On the desktop, the answers that joined this chat after the person's Stop on this page (stoppedLate, by consult id),
+ * and the Remove that takes one out while no message has brought it to this chat's model.
+ */
+export const AskedAnswers = createContext<{ stoppedLate: ReadonlySet<string>; onRemove: (consultId: string) => void } | null>(null);
+
+/**
+ * A question to another room as the chat shows it: the person's words naming the room, then the room's answer under
+ * its name. While it is asked the name says so and Stop ends it; one that ended without its answer says how under it.
+ * A room the page no longer lists (`room` null) is never named.
+ */
+function AskedExchange({ id, room, question, answer, asking = false, end, onStop, onAskAgain, onRemove, removeLabel = "Remove" }: { id: string; room: string | null; question: string; answer: string; asking?: boolean; end?: AskedEnd; onStop?: () => void; onAskAgain?: () => void; onRemove?: () => void; removeLabel?: string }) {
+	const waiting = asking && !answer;
+	const name = room ?? ANOTHER_ROOM;
+	return (
+		<>
+			<div className="bubble-row user">
+				<div className="bubble-col user">
+					<div className="bubble user">{room !== null && <><span className="asked-name">@{room}</span> </>}{question}</div>
+				</div>
+			</div>
+			<div className="asked-answer">
+				<div className="asked-room">
+					<span className={waiting ? "is-asking" : undefined}>{waiting ? `Asking ${name}` : name}</span>
+					{asking && onStop && <button type="button" onClick={onStop}>Stop</button>}
+				</div>
+				{answer && <Message item={{ kind: "assistant", id, text: answer, streaming: asking }} />}
+				{end && (
+					<div className="asked-room asked-ended" role="status">
+						{end.line && <p>{end.line}</p>}
+						{end.again && onAskAgain && <button type="button" onClick={onAskAgain}>Ask again</button>}
+						{onRemove && <button type="button" onClick={onRemove}>{removeLabel}</button>}
+					</div>
+				)}
+			</div>
+		</>
+	);
+}
+
+/** The question to another room while it is asked, or once it ended without joining the chat; a joined one is the chat's item. */
+export function AskedRoom({ id, room, question, answer, end, onStop, onAskAgain, onRemove }: { id: string; room: string | null; question: string; answer: string; end?: AskedEnd; onStop: () => void; onAskAgain: () => void; onRemove: () => void }) {
+	return <AskedExchange id={id} room={room} question={question} answer={answer} asking={!end} end={end} onStop={onStop} onAskAgain={onAskAgain} onRemove={onRemove} />;
+}
+
+/**
+ * Another room's answer in the chat. On the desktop it reads as part of the chat, each question and its answer. On a
+ * shared server it is the card the person added, as before: the answer stays theirs until they add it.
+ */
+export function ConsultThreadItem({ item, pending }: { item: Extract<ChatItem, { kind: "consult" }>; pending: boolean }) {
+	useRemoteClientContext();
+	const asked = useContext(AskedAnswers);
+	// Joined after this page's Stop, and no message has brought it to this chat's model yet: the person may take it out.
+	// Only a server that joins answers by itself gives one, so it reads as part of the chat, with its Remove, also on a
+	// desktop page that never heard where it runs.
+	const consultId = item.consultId;
+	const late = pending && asked && consultId && asked.stoppedLate.has(consultId) ? () => asked.onRemove(consultId) : undefined;
+	if (!knownOnThisComputer() && !late) return <ConsultAddedCard item={item} pending={pending} />;
+	const exchanges = item.exchanges && item.exchanges.length > 0 ? item.exchanges : [{ question: item.question, answer: item.answer }];
+	const last = exchanges.length - 1;
+	return <>{exchanges.map((exchange, index) => <AskedExchange key={index} id={`${item.id} ${index}`} room={item.targetDisplayName} question={exchange.question} answer={exchange.answer} {...(late && index === last ? { end: { line: STOPPED_LATE_LINE, again: false }, onRemove: late, removeLabel: REMOVE_FROM_CONVERSATION } : {})} />)}</>;
+}
+
+/**
+ * The permanent thread item a Consult transfer leaves behind on a shared server. Visitor (lila)
  * accent, `@room` chip, question line, a collapsed answer (expandable), and a
  * human-readable provenance footer. The raw sha256 is NEVER rendered — it
  * lives in the item data and the handoff block only. `pending` drives the
  * "included with your next message" hint, shown until the next send consumes
  * the pending-transfer queue.
  */
-export function ConsultThreadItem({ item, pending }: { item: Extract<ChatItem, { kind: "consult" }>; pending: boolean }) {
+function ConsultAddedCard({ item, pending }: { item: Extract<ChatItem, { kind: "consult" }>; pending: boolean }) {
 	// §8.4: a stacked item (N≥2) carries the whole conversation in `exchanges[]`;
 	// a legacy/N=1 item renders from the flat fields as a single-exchange stack.
 	const exchanges = item.exchanges && item.exchanges.length > 0
@@ -430,9 +610,9 @@ function TaskThreadArtifact({ item, artifact, isFirst, onOpen }: { item: TaskCha
 		}
 	}
 	return (
-		<button className="task-file-chip" type="button" onClick={open} title={`Open ${name}`}>
-			<span className="task-kind">{artifactKindLabel(artifact.extension, item.template)}</span>
-			<span className="task-file-name">{name}</span>
+		<button className="made-file" type="button" onClick={open} title={`Open ${name}`}>
+			<FileGlyph name={name} />
+			<span className="made-file-name">{name}</span>
 		</button>
 	);
 }
@@ -465,7 +645,7 @@ export function TaskThreadItem({ item, onOpenTaskArtifact }: { item: TaskChatIte
 			    cut-off echo; the artifact and the notes identify the result). */}
 			<div className="head-row">
 				<span className="task-who">{item.templateLabel} specialist</span>
-				<span className="task-item-sub">delegated from this room</span>
+				{footerDate && <span className="task-item-sub">{footerDate}</span>}
 			</div>
 			{item.artifacts.length > 0 && (
 				<div className="task-artifact-strip">
@@ -486,9 +666,6 @@ export function TaskThreadItem({ item, onOpenTaskArtifact }: { item: TaskChatIte
 					)}
 				</div>
 			)}
-			<div className="task-item-foot">
-				<span className="meta" title={item.template}>{footerDate || item.templateLabel || item.template}</span>
-			</div>
 		</div>
 	);
 }
@@ -568,9 +745,10 @@ function ToolChip({ item: shown, saidOnCard = false, elsewhere = false }: { item
 	const item: ToolChatItem = isCommandStep(shown.name) && shown.status === "error" && commandAborted(shown.result) ? { ...shown, status: "stopped", result: undefined } : shown;
 	// Read through the hook, so a card shown before the server answered takes its words once it does.
 	const { sharedServer, remote } = useRemoteClientContext();
+	const settingsReadOnly = useRoomReadOnly();
 	const failed = item.status === "error";
 	// A refusal (the app's rules, the room's settings or the person kept the step from running) looks calm; a failure stays red.
-	const outcome = failed && typeof item.result === "string" ? stepOutcome(item.result, item, sharedServer, remote) : null;
+	const outcome = failed && typeof item.result === "string" ? stepOutcome(item.result, item, sharedServer, remote, settingsReadOnly) : null;
 	const refused = outcome?.refused === true;
 	const summary = summariseToolArgs(item.name, item.args);
 	const goesOnElsewhere = elsewhere && item.status === "running";
@@ -591,7 +769,7 @@ function ToolChip({ item: shown, saidOnCard = false, elsewhere = false }: { item
 			? (failed ? "🌐 Couldn't read page" : `🌐 ${String(item.details?.title || "Fetch URL")}`)
 			: isWebSearch
 				? (failed ? "🔍 Couldn't search the web" : `🔍 ${searchQuery || "Web search"}`)
-				: mcpView ? mcpView.name : genericChipName(item.name, item.status);
+				: mcpView ? mcpView.name : genericChipName(item.name, item.status, item.details);
 	const chipSummary = state ? state.summary : isFetchUrl ? fetchDomain || summary : isWebSearch ? (failed ? searchQuery : "") : mcpView ? mcpView.summary : summary;
 	// One line in the person's words: why a failed step did not work (written for the model, which keeps it), or what a write or an edit did.
 	const plainLine = outcome?.line ?? plainDoneLine(item);
@@ -633,7 +811,7 @@ function ToolChip({ item: shown, saidOnCard = false, elsewhere = false }: { item
 					)
 				) : (
 					<div className="chip-empty">
-						{goesOnElsewhere ? "It goes on in the window that has the room now." : item.status === "running" ? "Working…" : item.status === "stopped" ? "Stopped before it finished." : "No output."}
+						{goesOnElsewhere ? "It goes on in the window that has the room now." : item.status === "running" ? (item.details?.pythonWait === "preparing" ? PYTHON_WAIT_LINE : "Working…") : item.status === "stopped" ? "Stopped before it finished." : "No output."}
 					</div>
 				)}
 			</div>
@@ -717,8 +895,11 @@ export function isBundleableToolItem(item: ChatItem): item is ToolChatItem {
 }
 
 export interface MessageAttachmentAccess {
-	/** Open this shelf file in the right-pane viewer: the same act as clicking its Attachments row. */
-	onOpen: (name: string) => void;
+	/**
+	 * Open this shelf file in the right-pane viewer: the same act as clicking its Attachments row. `fromRoom` is the
+	 * room a picture's address names: a file opens only from the open room, or from the room a linked room reads.
+	 */
+	onOpen: (name: string, fromRoom?: string) => void;
 	/**
 	 * The route that serves this shelf file inline, for the thumbnail an
 	 * image attachment shows above its chip. Undefined when there is no room
@@ -732,6 +913,8 @@ export interface MessageAttachmentAccess {
 	 * accusing a file of being deleted on the strength of a pending fetch.
 	 */
 	existingNames?: ReadonlySet<string>;
+	/** Opens a file an answer made in the room's folder, beside the chat; none on another device. */
+	onOpenFolderFile?: (path: string) => Promise<void>;
 }
 
 // The extensions the viewer renders inline as a picture (ArtifactViewer.tsx):
@@ -756,11 +939,13 @@ function UserAttachmentThumb({ name, src, onOpen }: { name: string; src: string;
 /** Above another person's message: who sent it. Your own messages name nobody. */
 export const SENDER_UNNAMED = "Someone else";
 export const SENDER_LEFT = "Someone who left";
-function senderWords(sender: Exclude<MessageSender, { is: "you" }>): string {
+// A message nobody is known to have sent claims no name.
+export function senderWords(sender: Exclude<MessageSender, { is: "you" }>): string | null {
 	switch (sender.is) {
 		case "named": return sender.name;
 		case "unnamed": return SENDER_UNNAMED;
 		case "left": return SENDER_LEFT;
+		case "unknown": return null;
 	}
 }
 
@@ -770,7 +955,7 @@ function senderWords(sender: Exclude<MessageSender, { is: "you" }>): string {
 // clock at render, and the row's mouseenter forces a render, so every hover
 // reads fresh. Rendered only for items that carry a `ts` — items from before
 // the field existed show no time rather than a wrong one.
-function MessageTime({ ts }: { ts: number }) {
+export function MessageTime({ ts }: { ts: number }) {
 	return (
 		<time className="message-time" dateTime={new Date(ts).toISOString()} title={formatAbsoluteTime(ts)}>
 			{formatRelativeTime(ts, Date.now())}
@@ -784,6 +969,8 @@ type SystemChatItem = Extract<ChatItem, { kind: "system" }>;
 export interface FailureLineActions {
 	shared: boolean;
 	reviewsMemory: boolean;
+	/** Whether this person may choose the room's model: someone who can only chat is told who can instead. */
+	choosesModel: boolean;
 	tryAgainUnavailable: boolean;
 	onTryAgain: (line: SystemChatItem) => void;
 	onReviewMemory: () => void;
@@ -793,22 +980,28 @@ export interface FailureLineActions {
 }
 
 // Only the newest failure line is drawn in full, with its buttons; an older one
-// folds to its cause and keeps its Details. On a shared server the provider's
+// only says that its message got no answer. On a shared server the provider's
 // own words are the admin's: a member reads the line without Details, the
 // plain cause's way on sending them to the admin (failureLineForMember).
 function FailureLine({ item: saved, newest, actions }: { item: SystemChatItem; newest: boolean; actions?: FailureLineActions }) {
 	const saidId = useId();
 	const [open, setOpen] = useState(false);
 	const member = sharedServerRole(useRemoteClientContext()) === "member";
+	const settingsReadOnly = useRoomReadOnly();
 	const item = member ? failureLineForMember(saved) : saved;
 	const details = member ? undefined : item.details;
 	const decided = newest && actions ? failureButtons(item.failure, item.quotaWay, actions.shared, item.gatewayFind) : null;
-	const buttons = decided && { ...decided, replaceKey: decided.replaceKey && Boolean(item.provider), reviewMemory: decided.reviewMemory && actions!.reviewsMemory };
-	const shown = failureLineParts(item);
-	const [cause, rest] = buttons ? [failureLineWords(shown.cause, buttons), failureLineWords(shown.rest, buttons)] : [shown.cause, shown.rest];
+	const buttons = decided && { ...decided, tryAgain: decided.tryAgain && !item.messageHeld, chooseModel: decided.chooseModel && actions!.choosesModel, replaceKey: decided.replaceKey && Boolean(item.provider), reviewMemory: decided.reviewMemory && actions!.reviewsMemory };
+	// Someone who can only chat can neither shrink memory nor choose another model: a too-full conversation's way on says who can, newest or not.
+	const overflowWay = settingsReadOnly && item.failure === "overflow" ? item.parts?.wayOn : undefined;
+	const parts = failureLineParts(item);
+	const shown = overflowWay ? { ...parts, rest: parts.rest.replace(overflowWay, ROOM_OVERFLOW_READ_ONLY_LINE) } : parts;
+	// Someone who can only chat reads who can choose another model, where the line would send them to its settings.
+	const othersChoose = decided?.chooseModel && !actions!.choosesModel ? ROOM_MODEL_READ_ONLY_LINE : undefined;
+	const [cause, rest] = buttons ? [failureLineWords(shown.cause, buttons, othersChoose), failureLineWords(shown.rest, buttons, othersChoose)] : [shown.cause, shown.rest];
 	const toggle = details ? (
 		<button type="button" className="failure-details-toggle" aria-expanded={open} aria-controls={saidId} onClick={() => setOpen((value) => !value)}>
-			{newest ? (open ? "Hide details" : "Show details") : "Details"}
+			{open ? "Hide details" : "Show details"}
 		</button>
 	) : null;
 	const said = details ? (
@@ -817,18 +1010,8 @@ function FailureLine({ item: saved, newest, actions }: { item: SystemChatItem; n
 			<span className="failure-said-words">{details}</span>
 		</div>
 	) : null;
-	if (!newest) {
-		return (
-			<div className="system-line error failure-line is-folded">
-				<span className="failure-mark" aria-hidden="true" />
-				<div className="failure-body">
-					<p className="system-line-text failure-cause">{cause}</p>
-					{toggle}
-					{said}
-				</div>
-			</div>
-		);
-	}
+	// What to do about it stands on the newest one. A cut-off answer has words, so it says what happened.
+	if (!newest) return <p className="failure-line is-folded">{item.failure && item.failure !== "cut-off" ? "Not answered" : cause}</p>;
 	const anyButton = Boolean(buttons && (buttons.tryAgain || buttons.reviewMemory || buttons.chooseModel || buttons.replaceKey || buttons.aiSetup));
 	return (
 		<div className="system-line error failure-line">
@@ -844,7 +1027,7 @@ function FailureLine({ item: saved, newest, actions }: { item: SystemChatItem; n
 						{buttons?.reviewMemory && <button type="button" className="rs-btn rs-btn-sm" onClick={() => actions?.onReviewMemory()}>Review memory</button>}
 						{buttons?.chooseModel && <button type="button" className="rs-btn rs-btn-sm" onClick={() => actions?.onChooseModel()}>Choose another model</button>}
 						{buttons?.replaceKey && <button type="button" className="rs-btn rs-btn-sm" onClick={() => actions?.onReplaceKey(item.provider ?? "")}>Replace key</button>}
-						{buttons?.aiSetup && <button type="button" className="rs-btn rs-btn-sm" onClick={() => actions?.onOpenAiSetup(item.provider ?? "")}>Open AI setup</button>}
+						{buttons?.aiSetup && <button type="button" className="rs-btn rs-btn-sm" onClick={() => actions?.onOpenAiSetup(item.provider ?? "")}>Open AI models</button>}
 						{toggle}
 					</div>
 				)}
@@ -859,26 +1042,29 @@ function FailureLine({ item: saved, newest, actions }: { item: SystemChatItem; n
  * Cancel and Send. Esc cancels and Enter sends, as in the message box; Send
  * waits for a change.
  */
-export function BubbleEditor({ text, onCancel, onSend }: { text: string; onCancel: () => void; onSend: (text: string) => void }) {
+/**
+ * `onDraft`: told each change to the words, for a caller that keeps them when the editor must close. `was`: the
+ * message's own words, when the editor opens again on words typed earlier (`text`): Send needs a change from those.
+ */
+export function BubbleEditor({ text, was = text, onCancel, onSend, onDraft }: { text: string; was?: string; onCancel: () => void; onSend: (text: string) => void; onDraft?: (text: string) => void }) {
 	const [draft, setDraft] = useState(text);
 	const boxRef = useRef<HTMLTextAreaElement | null>(null);
+	const fittedRef = useRef<FittedBox | null>(null);
 	const fit = () => {
 		const box = boxRef.current;
 		if (!box) return;
-		box.style.height = "auto";
-		// The border counts in the height (border-box), so a box as tall as its text shows no scrollbar until the cap.
-		const wanted = box.scrollHeight + box.offsetHeight - box.clientHeight;
-		box.style.height = `${Math.min(wanted, 320)}px`;
-		box.style.overflowY = wanted > 320 ? "auto" : "hidden";
+		fittedRef.current = fitBox(box, fittedRef.current, 320);
+		box.style.overflowY = box.scrollHeight > box.clientHeight ? "auto" : "hidden";
 	};
 	useLayoutEffect(() => {
 		const box = boxRef.current;
 		if (!box) return;
+		keepDraftOutOfPage(box);
 		fit();
 		box.focus();
 		box.setSelectionRange(box.value.length, box.value.length);
 	}, []);
-	const changed = draft.trim() !== "" && draft.trim() !== text.trim();
+	const changed = draft.trim() !== "" && draft.trim() !== was.trim();
 	return (
 		<div className="bubble-row user editing">
 			<div className="bubble-col user bubble-edit-col">
@@ -888,7 +1074,7 @@ export function BubbleEditor({ text, onCancel, onSend }: { text: string; onCance
 					aria-label="Edit your message"
 					value={draft}
 					rows={1}
-					onChange={(event) => { setDraft(event.target.value); fit(); }}
+					onChange={(event) => { setDraft(event.target.value); onDraft?.(event.target.value); fit(); }}
 					onKeyDown={(event) => {
 						// Enter that confirms a Japanese, Chinese or Korean word is the input method's, never a send.
 						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -924,10 +1110,20 @@ export function BubbleEditor({ text, onCancel, onSend }: { text: string; onCance
  * `elsewhere`: another window took the room, so a running step goes on there.
  * `followed`: a message, an answer or a queued or held message comes after
  * this item, so the server stop's line is shown without its last sentence
- * (`withoutSendAgain`). `onEdit`: this is the newest message and may be
- * edited, so its row shows the pencil.
+ * (`withoutSendAgain`). `stopToldBelow`: a room's line below says who
+ * stopped this answer, so it draws no stop mark of its own. `stopMarkedAbove`:
+ * this person's own stop line, whose answer shows its mark already. `answerShown`:
+ * another person's failure line whose answer showed words: it draws the plain
+ * mark under them. `onEdit`: this is the newest message and may be
+ * edited, so its row shows the pencil. `editHint`: it would be, but the room
+ * is shared with others, so its row says how to correct it instead.
+ * `sendToTeam`: beside a reply's Copy, the button that sends that reply on (a private conversation's, room-additions.ts).
+ * `deletable`: a message she typed that a delete takes on its own (deletable-message.ts), so it shows the bin where
+ * the room offers it.
  */
-function MessageImpl({ item: saved, attachmentAccess, copyText, copyTs, saidOnCard, newestFailure, failureActions, drawnAtOnce, elsewhere, followed, onEdit, sender }: { item: ChatItem; attachmentAccess?: MessageAttachmentAccess; copyText?: string; copyTs?: number; saidOnCard?: boolean; newestFailure?: boolean; failureActions?: FailureLineActions; drawnAtOnce?: boolean; elsewhere?: boolean; followed?: boolean; onEdit?: (id: string) => void; sender?: MessageSender }) {
+function MessageImpl({ item: saved, madeFiles, attachmentAccess, copyText, copyTs, saidOnCard, newestFailure, failureActions, drawnAtOnce, elsewhere, followed, stopToldBelow, stopMarkedAbove, answerShown, onEdit, editHint, sender, sendToTeam, deletable }: { item: ChatItem; madeFiles?: readonly AnswerFile[]; attachmentAccess?: MessageAttachmentAccess; copyText?: string; copyTs?: number; saidOnCard?: boolean; newestFailure?: boolean; failureActions?: FailureLineActions; drawnAtOnce?: boolean; elsewhere?: boolean; followed?: boolean; stopToldBelow?: boolean; stopMarkedAbove?: boolean; answerShown?: boolean; onEdit?: (id: string) => void; editHint?: boolean; sender?: MessageSender; sendToTeam?: { readonly label: string; readonly onSend: (answerId: string) => void }; deletable?: boolean }) {
+	const deleteFrom = useContext(DeleteFromHere);
+	const holder = useContext(DeleteHolder);
 	// Bumped on every hover of the row so the relative time is recomputed.
 	const [, refreshTime] = useReducer((n: number) => n + 1, 0);
 	const markdownRef = useRef<HTMLDivElement>(null);
@@ -939,9 +1135,13 @@ function MessageImpl({ item: saved, attachmentAccess, copyText, copyTs, saidOnCa
 	const item: ChatItem = followed && (saved.kind === "system" || saved.kind === "assistant") ? { ...saved, text: withoutSendAgain(saved.text) } : saved;
 	if (item.kind === "system") {
 		// Keyed by whether it is the newest, so a line that folds closes its Details.
+		// Another person's failed turn: the plain mark under the part of its answer this page saw, with nothing to do, or nothing.
+		if (item.level === "error" && item.forOthers) return answerShown ? <div className="bubble-row"><div className="answer-stop-line">{turnEndedLine("failed")}</div></div> : null;
 		if (item.level === "error") return <FailureLine key={newestFailure ? "newest" : "folded"} item={item} newest={newestFailure === true} actions={failureActions} />;
+		// This person's own stop, as the room's line keeps it: the answer's mark, where the answer shows none of its own.
+		if (item.stopMine) return stopMarkedAbove ? null : <div className="bubble-row"><div className="answer-stop-line">{STOPPED_LINE}</div></div>;
 		// Stop before any words: the answer's muted line stands alone.
-		if (isStopLine(item.text)) return <div className="bubble-row"><div className="answer-stop-line">{answerStopNote(item.text).stopLine}</div></div>;
+		if (isStopLine(item.text)) return stopToldBelow ? null : <div className="bubble-row"><div className="answer-stop-line">{answerStopNote(item.text).stopLine}</div></div>;
 		return (
 			<div className="system-line">
 				<span className="system-line-text">{item.text}</span>
@@ -958,7 +1158,9 @@ function MessageImpl({ item: saved, attachmentAccess, copyText, copyTs, saidOnCa
 
 	const isUser = item.kind === "user";
 	// Stop's note ends the answer's text as saved; it is drawn as the answer's own muted line.
-	const { answer: assistantText, stopLine } = isUser ? { answer: "", stopLine: null } : answerStopNote(String((item as any).text ?? ""));
+	const { answer: assistantText, stopLine: ownStopLine } = isUser ? { answer: "", stopLine: null } : answerStopNote(String((item as any).text ?? ""));
+	// A room's line below says who stopped it: the answer draws no mark of its own.
+	const stopLine = stopToldBelow ? null : ownStopLine;
 	const assistantStreaming = !isUser && Boolean((item as any).streaming);
 	const userTs = isUser && typeof item.ts === "number" && Number.isFinite(item.ts) ? item.ts : undefined;
 	const replyTs = !isUser && typeof copyTs === "number" && Number.isFinite(copyTs) ? copyTs : undefined;
@@ -981,7 +1183,7 @@ function MessageImpl({ item: saved, attachmentAccess, copyText, copyTs, saidOnCa
 	return (
 		<div className={`bubble-row ${side}`} onMouseEnter={refreshTime}>
 			<div className={`bubble-col ${side}`}>
-				{isUser && other && <div className="bubble-sender">{senderWords(other)}</div>}
+				{isUser && other && senderWords(other) !== null && <div className="bubble-sender">{senderWords(other)}</div>}
 				<div className={`bubble ${isUser ? "user" : ""}`}>
 					{isUser ? (
 						<>
@@ -1010,15 +1212,14 @@ function MessageImpl({ item: saved, attachmentAccess, copyText, copyTs, saidOnCa
 									{chipAttachments.map((attachment) => {
 										const gone = attachmentGone(attachment.name);
 										const openable = Boolean(attachmentAccess) && !gone;
-										const kind = attachment.extension.replace(/^\./, "").toUpperCase() || "FILE";
 										if (!openable) {
 											return (
 												<span
 													key={attachment.name}
 													className={`task-file-chip user-attachment-chip${gone ? " gone" : ""}`}
-													title={gone ? `${attachment.name}: no longer in Attachments` : attachment.name}
+													title={gone ? `${attachment.name}: no longer in Files` : attachment.name}
 												>
-													<span className="task-kind">{kind}</span>
+													<FileGlyph name={attachment.name} />
 													<span className="task-file-name">{attachment.name}</span>
 												</span>
 											);
@@ -1031,7 +1232,7 @@ function MessageImpl({ item: saved, attachmentAccess, copyText, copyTs, saidOnCa
 												title={`${attachment.name} — open`}
 												onClick={() => attachmentAccess!.onOpen(attachment.name)}
 											>
-												<span className="task-kind">{kind}</span>
+												<FileGlyph name={attachment.name} />
 												<span className="task-file-name">{attachment.name}</span>
 											</button>
 										);
@@ -1048,30 +1249,38 @@ function MessageImpl({ item: saved, attachmentAccess, copyText, copyTs, saidOnCa
 					)}
 				</div>
 				{stopLine && <div className="answer-stop-line">{stopLine}</div>}
+				{madeFiles && <MadeFiles files={madeFiles} access={attachmentAccess} />}
 				{/* Action row under the bubble. A person's sits on its bubble's side,
 				    revealed on hover: under your own, the time before the buttons;
 				    under another person's, the button before the time, as under a
 				    reply. A reply's sits under its last segment (one per reply, once
-				    it has settled) with the button always visible and its start time
-				    revealed on hover. */}
+				    it has settled), the button revealed while the pointer or the
+				    keyboard is on any part of the reply (12-messages.css) and its
+				    start time on hover. */}
 				{isUser
-					? item.text && (
-						other ? (
+					? other ? (
+						item.text && (
 							<div className={`message-actions ${side}`}>
 								<CopyButton text={item.text} className="message-copy-user" />
 								{userTs !== undefined && <MessageTime ts={userTs} />}
 							</div>
-						) : (
+						)
+					) : (
+						// A message with only files has no words to copy or edit, and is deleted as any other.
+						(item.text || (deleteFrom && deletable)) && (
 							<div className={`message-actions ${side}`}>
 								{userTs !== undefined && <MessageTime ts={userTs} />}
-								{onEdit && <button type="button" className="message-edit-user" title="Edit" aria-label="Edit" onClick={() => onEdit(item.id)}><PencilIcon size={15} /></button>}
-								<CopyButton text={item.text} className="message-copy-user" />
+								{item.text && <CopyButton text={item.text} className="message-copy-user" />}
+								{item.text && onEdit && <button type="button" className="message-edit-user" title="Edit" aria-label="Edit" onClick={() => onEdit(item.id)}><PencilIcon size={15} /></button>}
+								{item.text && editHint && <span className="message-edit-hint">{SHARED_ROOM_EDIT_WORDS.hint}</span>}
+								{deleteFrom && deletable && <button type="button" className="message-edit-user" title="Delete…" aria-label="Delete" onClick={() => deleteFrom(item.id, holder)}><TrashIcon size={15} /></button>}
 							</div>
 						)
 					)
 					: copyText && (
 						<div className="message-actions assistant">
 							<CopyButton text={copyText} className="message-copy-assistant" copy={copyAnswer} />
+							{sendToTeam && <button type="button" className="message-send-to-team" onClick={() => sendToTeam.onSend(item.id)}>{sendToTeam.label}</button>}
 							{replyTs !== undefined && <MessageTime ts={replyTs} />}
 						</div>
 					)}

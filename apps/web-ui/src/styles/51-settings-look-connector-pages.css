@@ -150,9 +150,6 @@
 .settings-dialog.settings-look-next .connector-page > :is(.connector-notice, .settings-group) {
 	margin: 12px 0 0;
 }
-.settings-dialog.settings-look-next .connector-page > .settings-group + .settings-group {
-	margin-top: 32px;
-}
 
 /* Technical details: a disclosure line, its 16 px chevron turning 90° in
    150 ms, 13/20 at 500; opened, its text mono 12/18 and Copy small and quiet. */
@@ -218,15 +215,6 @@
 		flex-basis: 160px;
 	}
 }
-
-/* --- The facts: one card of rows 44 tall at least. The label 13/18 muted in
-   a 160 column, 12, the value 13/18 in the text colour, left-aligned, then
-   the row's button at the right padding, every one on one right edge. A
-   label sits on its value's first line when the value wraps. */
-.settings-dialog.settings-look-next .connector-page .connector-facts {
-	padding: 0 16px;
-	background: var(--exx-surface-card);
-}
 .settings-dialog.settings-look-next .connector-page .connector-facts > .connector-fact {
 	display: grid;
 	grid-template-columns: 160px minmax(0, 1fr);
@@ -234,8 +222,6 @@
 	align-content: center;
 	gap: 0 12px;
 	box-sizing: border-box;
-	min-height: 44px;
-	padding: 8px 0;
 }
 .settings-dialog.settings-look-next .connector-page .connector-fact > .settings-row-main {
 	display: contents;
@@ -246,7 +232,6 @@
 	color: var(--muted);
 	font-size: 13px;
 	line-height: 18px;
-	font-weight: 400;
 }
 /* The Status row: its dot and words, a note and Technical details under them at
    their left edge, its step on the words' first line, level with the label. */
@@ -364,7 +349,7 @@
 		grid-template-columns: 1fr max-content;
 		gap: 8px;
 	}
-	.settings-dialog.settings-look-next .connector-page .connector-fact .connector-fact-value:has(> :is(.rs-btn, .connector-slot-btn) + :is(.rs-btn, .connector-slot-btn)) > :not(.rs-btn, .connector-slot-btn) {
+	.settings-dialog.settings-look-next .connector-page .connector-fact .connector-fact-value:has(> :is(.rs-btn, .connector-slot-btn) + :is(.rs-btn, .connector-slot-btn)) > :is(.connector-item-state, .connector-status) {
 		grid-column: 1 / -1;
 		justify-self: start;
 	}
@@ -640,26 +625,13 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") center / contain no-repeat;
 	transform: translateY(-50%);
 }
-
-/* --- Remove: its own card, last; its name 14/20 at 500 over its line 13/18
-   muted, the soft red Remove at the right padding. Where it can't be removed
-   here, today's note, muted, and no card. */
-.settings-dialog.settings-look-next .connector-page .connector-remove-group > .settings-rows {
-	padding: 0 16px;
-	background: var(--exx-surface-card);
-}
 .settings-dialog.settings-look-next .connector-page .connector-remove-group .settings-row {
 	align-items: center;
 	gap: 12px;
 	box-sizing: border-box;
-	min-height: 64px;
-	padding: 12px 0;
 }
 .settings-dialog.settings-look-next .connector-page .connector-remove-group .settings-row-main {
 	gap: 2px;
-}
-.settings-dialog.settings-look-next .connector-page .connector-remove-group .settings-row-sub {
-	color: var(--muted);
 }
 .settings-dialog.settings-look-next .connector-page .connector-remove-group .rs-btn {
 	width: auto;
@@ -960,4 +932,11 @@ body:has(.settings-dialog.settings-look-next .connector-page) > .ai-profile-menu
 	.settings-dialog.settings-look-next .connector-custom-form .connector-form-field[role="group"] > .connector-header-row + .connector-header-add {
 		margin-top: 4px;
 	}
+}
+
+:root:root:root .settings-dialog.settings-look-next {
+	/* A choice that can't change ends where the others end, and a key's line starts under its value. */
+	& .connector-page .connector-choice > .connector-choice-words { padding: 0; color: var(--exx-text-muted); text-align: end; }
+	& .connector-page .connector-fact > .settings-row-main > .settings-row-sub { grid-column: 2; }
+	& .connector-page .connector-tools-unreadable { align-items: flex-start; gap: 12px; padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); &::before { margin: 6px 0 0; } & > p { font-size: 13.5px; line-height: 20px; } }
 }

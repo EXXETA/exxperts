@@ -264,6 +264,31 @@ export function absorbRunNotesChanged(run: AbsorbRun): number {
 	return changeRowsOf(run).reduce((sum, session) => sum + (session.summary ? session.summary.added + session.summary.updated + session.summary.superseded + session.summary.closed : 0), 0);
 }
 
+const COUNTED_CHANGES = new Set<AbsorbRunChangeKind>(["added", "updated", "superseded", "closed"]);
+
+/** Notes the save landed: those absorbRunNotesChanged counts, less each counted change to a note that waits for her pick. */
+export function absorbRunNotesSaved(run: AbsorbRun, heldNoteIds: ReadonlySet<string>): number {
+	const waiting = changeRowsOf(run).flatMap((session) => session.changes ?? []).filter((change) => COUNTED_CHANGES.has(change.kind) && heldNoteIds.has(change.id)).length;
+	return Math.max(0, absorbRunNotesChanged(run) - waiting);
+}
+
+/**
+ * The notes a saved update added, in the card's order, as memory holds them now: a later conversation of the same update
+ * may have reworded one, and one that has since left memory is not offered. A row she chose to put in another note's
+ * place added none.
+ */
+export function absorbRunAddedNotes(run: AbsorbRun, saved: readonly EntryCard[]): EntryCard[] {
+	const byId = new Map(saved.map((entry) => [entry.id, entry]));
+	const ids = new Set(changeRowsOf(run)
+		.flatMap((session) => session.changes ?? [])
+		.filter((change) => change.kind === "added" && change.choice !== "replace")
+		.map((change) => change.id));
+	return [...ids].flatMap((id) => byId.get(id) ?? []);
+}
+
+/** The heading over the notes a saved update added, each with Pin (draft). */
+export const SAVED_ADDED_NOTES_HEADING = "New notes";
+
 /** Notes leaving for the archive if the update is saved as it stands. The server counts; the card reads. */
 export function absorbRunArchiveCount(run: AbsorbRun): number {
 	return run.demotion.counts.leaving;
@@ -318,7 +343,7 @@ export function archiveCountsLine(counts: RunDemotion["counts"]): string {
 export const MEMORY_LIMIT_BAR_LABEL = "Memory budget";
 
 /** The one sentence under the bar: what the budget does, what Keep does, and where the archive is. */
-export const ARCHIVE_EXPLANATION = "Keep holds a note for this update only; another note leaves in its place. The budget decides how many stay. Notes in the archive stay readable in Room settings and can come back any time.";
+export const ARCHIVE_EXPLANATION = "Keep holds a note for this update only; another note leaves in its place. The budget decides how many stay. Notes that leave stay under Archived notes in the Memory tab and can come back any time.";
 
 export interface ArchiveLimitSummary {
 	/** How full memory is after saving, kept notes included. */
@@ -504,6 +529,42 @@ export function overLimitFirstRead(input: { reviewTargetTokens: number; budgetTo
 		reviewLabel: REVIEW_FIRST_LABEL,
 	};
 }
+
+/** Which run a held change came from, as the card names it. */
+export type HeldRunName = "Memorize" | "Review";
+
+/** A run's change that met a note she changed while it ran: the line above her version and the run's. */
+export function heldChangeLine(run: HeldRunName, deletedByHer: boolean): string {
+	return deletedByHer ? `You deleted this note while ${run} ran.` : `You changed this note while ${run} ran.`;
+}
+export const HELD_YOURS_LABEL = "Yours";
+export const HELD_KEEP_YOURS_LABEL = "Keep yours";
+export const heldRunSideLabel = (run: HeldRunName): string => `${run}'s`;
+export const heldUseRunLabel = (run: HeldRunName): string => `Use ${run}'s`;
+/** A side with no note: hers after she deleted it, the run's when it takes the note out. */
+export const HELD_DELETED_SIDE = "Deleted.";
+export const heldRunTakesOutSide = (run: HeldRunName): string => `${run} takes this note out.`;
+export const HELD_KEPT_YOURS_SENTENCE = "Yours is kept.";
+/** Over the other notes a run's version changes with this one (a Review merge), which her pick answers too. */
+export const heldTogetherLine = (run: HeldRunName, count: number): string => (count === 1 ? `${run}'s version also changes this note:` : `${run}'s version also changes these notes:`);
+export const HELD_TAKEN_OUT_LABEL = "Taken out:";
+export const heldUsedRunSentence = (run: HeldRunName): string => `${run}'s version is saved.`;
+/** A save whose every change met a note she changed: nothing landed until she picks. */
+export const HELD_ONLY_KICKER = "Your choice";
+export const heldOnlyHeadline = (count: number, run: HeldRunName): string => (count === 1 ? `Choose yours or ${run}'s.` : "Choose for each note.");
+export const heldOnlySentence = (count: number, run: HeldRunName): string => (count === 1 ? `Your note stays as you left it unless you pick ${run}'s.` : `Each note stays as you left it unless you pick ${run}'s.`);
+/** The same screen once every note has her pick: its heading says what memory holds now. */
+export const HELD_DONE_KICKER = "Done";
+export function heldDoneHeadline(run: HeldRunName, usedRun: number, total: number): string {
+	// A save told again once none wait: this page saw no pick.
+	if (total === 0) return "Done.";
+	if (total === 1) return usedRun === 1 ? heldUsedRunSentence(run) : HELD_KEPT_YOURS_SENTENCE;
+	if (usedRun === 0) return "Yours are kept.";
+	if (usedRun === total) return `${run}'s versions are saved.`;
+	return `${run}'s version is saved for ${usedRun} of ${total} notes. Yours is kept for the rest.`;
+}
+/** A save that landed beside changes still waiting for her pick, under its counts sentence. */
+export const heldWaitingSentence = (count: number): string => (count === 1 ? "1 note waits for your choice below." : `${count} notes wait for your choice below.`);
 
 /** The saved screen's line when the save also wrote a higher budget. The number stays on the button that chose it. */
 export const LIMIT_RAISED_ON_SAVE_SENTENCE = "The memory budget was raised with this save.";
@@ -705,9 +766,12 @@ export function plainMemoryText(markdown: string): string {
 	return withoutMarkers(PLAIN_PAGE_LABELS.reduce((text, [label, plain]) => text.replace(label, plain), withoutMustKeep(markdown)));
 }
 
-/** The budget refusal as Room settings' Memory pane says it: the Model pane is in the same list (draft). */
+/** Where Room settings' Memory pane sends a refused budget: the Memory model row stands on General, in the same list. */
+export const BUDGET_REFUSAL_WAY_ON = "Choose a larger Memory model in General first.";
+
+/** The budget refusal as Room settings' Memory pane says it. */
 export function roomSettingsBudgetRefusal(message: string): string {
-	return message.replace(/ Choose one in Room settings, Model first\.$/, " Choose a larger Memory model in Model first.");
+	return message.replace(/ Choose one in Room settings, Model first\.$/, ` ${BUDGET_REFUSAL_WAY_ON}`);
 }
 
 /** The memory file's section names in the app's words, as Memory's legend says them. */
@@ -783,6 +847,8 @@ const ARCHIVE_REASONS: Record<ArchivedEntryCard["why"], string> = {
 	duplicate: "already said elsewhere",
 	history: "older value",
 	sorted: "sorted into topics",
+	asked: "removed in the chat",
+	update: "left out when this room's memory was updated",
 };
 
 /** Whether an archived note can come back: an older value kept as history cannot be made current again, nor a text whose note still stands in memory. */
@@ -1042,7 +1108,7 @@ export const FIRST_READ_MISSING_SENTENCE = "No first read this time. Read again,
 export const REVIEW_RUN_ACTIVE_SENTENCE = "This room is still working on a previous tidy of its notes.";
 export const REVIEW_RUN_ACTIVE_ACTION = "Stop that tidy";
 
-/** The one sentence a busy room shows instead of its memory editing actions. */
+/** Why a busy room's memory editing actions are off: their hover, and what a screen reader adds. */
 export const MEMORY_EDIT_BLOCKED_SENTENCE = "Memory can be edited once the room finishes its answer.";
 
 /** Lost contact with a run after the poll retries ran out. */

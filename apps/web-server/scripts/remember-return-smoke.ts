@@ -1,11 +1,12 @@
 // Remember when the person is not looking: a read that finished while the tab
 // was closed shows its entry on return, with no second read; a restart during
-// the read says so with Generate again; and a line that asks to Generate again
-// has the button for it.
+// the read says so with Generate again, which reads again, and Discard, which
+// costs nothing; and a line that asks to Generate again has the button for it.
 //
-// Browser smoke: a real server, a synthetic provider, Chromium.
+// Browser smoke: a real server, a synthetic provider, Chromium. The server is
+// shared, the one place Remember stays (the desktop learns from the chat).
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -13,7 +14,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -93,13 +96,9 @@ const providers = http.createServer((req, res) => {
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
+/** A shared server: the entry that registers the hooks goes before the server's own. */
 function startServer(): void {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	server = startSmokeServer({ env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv }, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 }
@@ -130,14 +129,11 @@ try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		let page = await ctx.newPage();
 		const open = async (target: typeof page) => {
-			await target.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await target.waitForLoadState("networkidle");
-			const dismiss = target.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(target, baseUrl);
 		};
 		const enterRoom = async (target: typeof page) => {
 			const card = target.locator(".persistent-agent-card").filter({ hasText: "Return Room" });
-			if (!(await target.evaluate(() => window.location.hash)).startsWith("#/room/")) await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			if (!(await target.evaluate(() => window.location.hash)).startsWith("#/room/")) await card.getByRole("link").click();
 			await waitUntil(async () => (await target.locator("textarea").first().isVisible().catch(() => false)) && !(await card.count()), "the room is open");
 			await target.waitForTimeout(800);
 		};
@@ -199,13 +195,21 @@ try {
 		console.log("  ok  a Remember that finished while the tab was closed shows on return");
 
 		// 2. The conversation changes after Remember read it: the line has its Generate again, which reads again.
+		// One tab at a time, as on a shared server a second tab waits while the first holds the room.
+		await page.close();
 		const other = await ctx.newPage();
 		await open(other);
 		await other.evaluate((id) => { window.location.hash = `#/room/${id}`; }, agentId);
 		await enterRoom(other);
+		// The entry waits on entry too: the tab closes it to type.
+		await dialogOf(other).getByRole("button", { name: "Save to memory" }).waitFor({ timeout: 15000 });
+		await other.keyboard.press("Escape");
+		await dialogOf(other).waitFor({ state: "detached", timeout: 10000 });
 		await say(other, "One more thing: dinner on Saturday.");
 		await other.close();
-		await dialogOf(page).getByRole("button", { name: "Save to memory" }).click();
+		page = await ctx.newPage();
+		await open(page);
+		await enterRoom(page);
 		await dialogOf(page).getByText("This conversation changed after Remember read it. Generate again.", { exact: true }).waitFor({ timeout: 15000 });
 		const generateAgain = dialogOf(page).getByRole("button", { name: "Generate again" });
 		assert(await generateAgain.count() === 1, "the line that says Generate again has its button");
@@ -215,18 +219,19 @@ try {
 		await discard(page);
 		console.log("  ok  a conversation that changed after the read offers Generate again");
 
-		// 3. The app restarts while Remember reads: the tab that was open, and a room entered afresh, say so with Generate again.
+		// 3. The app restarts while Remember reads: nothing continues it. The open tab, and a room entered afresh, say
+		// so with Generate again, and Generate again reads again.
 		holdRemember = true;
 		await page.getByRole("button", { name: "Remember", exact: true }).click();
 		await waitUntil(() => rememberCalls() === 3, "the third Remember call reaches the provider");
 		await stopSmokeServer(server);
 		held.splice(0);
+		holdRemember = false;
 		const restartedAt = Date.now();
 		startServer();
 		await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready again");
-		holdRemember = false;
 		const restarted = "The app restarted while Remember was reading. Generate again to finish.";
-		await dialogOf(page).getByText(restarted, { exact: true }).waitFor({ timeout: 30000 }).catch(() => { throw new Error("the open tab says the app restarted while Remember was reading"); });
+		await dialogOf(page).getByText(restarted, { exact: true }).waitFor({ timeout: 30000 }).catch(() => { throw new Error("the open tab says the app restarted"); });
 		assert(await dialogOf(page).getByRole("button", { name: "Generate again" }).count() === 1, "the restart line has its Generate again");
 		await reconnectedSince(restartedAt);
 		await page.close();
@@ -234,9 +239,11 @@ try {
 		await open(fresh);
 		await enterRoom(fresh);
 		await dialogOf(fresh).getByText(restarted, { exact: true }).waitFor({ timeout: 15000 }).catch(() => { throw new Error("a room entered afresh after the restart says so too"); });
+		assert(rememberCalls() === 3, `nothing reads again by itself, got ${rememberCalls() - 3} more Remember calls`);
 		await dialogOf(fresh).getByRole("button", { name: "Generate again" }).click();
-		await dialogOf(fresh).getByRole("button", { name: "Save to memory" }).waitFor({ timeout: 20000 });
-		console.log("  ok  a restart during Remember says so, with Generate again, in the open tab and on return");
+		await dialogOf(fresh).getByRole("button", { name: "Save to memory" }).waitFor({ timeout: 30000 }).catch(() => { throw new Error("Generate again ends on the entry to save"); });
+		assert(rememberCalls() === 4, `Generate again reads once, got ${rememberCalls() - 3} Remember calls`);
+		console.log("  ok  a restart during Remember says so with Generate again, in the open tab and on entry, and Generate again reads again");
 
 		// 4. At phone width the sidebar never covers the review, even after "Show sidebar" was chosen on a wide screen.
 		await discard(fresh);
@@ -245,8 +252,6 @@ try {
 		await fresh.setViewportSize({ width: 390, height: 844 });
 		await fresh.reload({ waitUntil: "domcontentloaded" });
 		await fresh.waitForTimeout(1500);
-		const dismissPhone = fresh.locator(".whats-new-close");
-		if (await dismissPhone.count()) await dismissPhone.click();
 		await fresh.getByRole("button", { name: "Remember", exact: true }).click();
 		const save = dialogOf(fresh).getByRole("button", { name: "Save to memory" });
 		await save.waitFor({ timeout: 20000 });
@@ -297,17 +302,25 @@ try {
 		await waitUntil(() => rememberCalls() === before6 + 1, "the sixth step's Remember call reaches the provider");
 		await stopSmokeServer(server);
 		held.splice(0);
+		holdRemember = false;
 		const restartedAgainAt = Date.now();
 		startServer();
 		await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready after the second restart");
-		holdRemember = false;
-		await dialogOf(back).getByText(restarted, { exact: true }).waitFor({ timeout: 30000 });
-		const discardRestart = dialogOf(back).getByRole("button", { name: "Discard" });
-		assert(await discardRestart.count() === 1, "the restart line has Discard");
-		await discardRestart.click();
-		await dialogOf(back).waitFor({ state: "detached", timeout: 10000 });
+		await dialogOf(back).getByText(restarted, { exact: true }).waitFor({ timeout: 30000 }).catch(() => { throw new Error("a read cut by a restart says the app restarted"); });
+		assert(await dialogOf(back).getByRole("button", { name: "Generate again" }).count() === 1, "the restart line has its Generate again");
+		// A room entered afresh says so too, with its Generate again and Discard.
 		await reconnectedSince(restartedAgainAt);
 		await back.close();
+		const entered = await ctx.newPage();
+		await open(entered);
+		await enterRoom(entered);
+		await dialogOf(entered).getByText(restarted, { exact: true }).waitFor({ timeout: 15000 }).catch(() => { throw new Error("a room entered afresh after the restart says so too"); });
+		assert(await dialogOf(entered).getByRole("button", { name: "Generate again" }).count() === 1, "on entry the restart line has its Generate again");
+		const discardRestart = dialogOf(entered).getByRole("button", { name: "Discard" });
+		assert(await discardRestart.count() === 1, "the restart line has Discard");
+		await discardRestart.click();
+		await dialogOf(entered).waitFor({ state: "detached", timeout: 10000 });
+		await entered.close();
 		const after = await ctx.newPage();
 		// Entering asks the server how this conversation's Remember stands, and
 		// a restart line still kept would open the dialog on that answer.
@@ -317,7 +330,7 @@ try {
 		await asked;
 		await after.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 		assert(await dialogOf(after).count() === 0, "after Discard the next entry opens no dialog");
-		assert(rememberCalls() === before6 + 1, `Discard costs no read, got ${rememberCalls() - before6} calls`);
+		assert(rememberCalls() === before6 + 1, `Discard costs no read, got ${rememberCalls() - before6 - 1} more calls`);
 		console.log("  ok  the restart line's Discard lets it go");
 		await ctx.close();
 	} finally {

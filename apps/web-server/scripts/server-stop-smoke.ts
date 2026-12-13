@@ -7,13 +7,13 @@
 // (stopWaitSeconds is empty), so the stop waits two seconds. A stand-in model
 // in this process answers over the OpenAI-compatible API, chosen by a marker in
 // the prompt: a slow answer of about one second, an answer that never ends, one
-// memory_recall call (and one whose short answer comes 400 ms after the
+// memory_recall call (and one that ends without words 400 ms after the
 // recall's result), one memory_recall call followed by silence, and a busy
 // reply the runtime waits three seconds to ask again. It counts the room's
-// recovery asks for a thin answer after a tool.
+// recovery asks for a missing answer after a tool.
 //
-// First, on every platform and with no server: a run the stop cancelled reads
-// "Stopped when exxperts stopped." in the Scheduled tasks pane.
+// First, on every platform and with no server: a task whose run the stop
+// cancelled says so on its row in Scheduled.
 //
 // Rows, each with its own server, its own signals and a bounded wait for the
 // process's end:
@@ -31,12 +31,16 @@
 //   - a request sent on a busy connection after the server's close began goes
 //     through the stop's door: a route that starts work gets its code, a
 //     plain read is served, neither the framework's bare 503;
-//   - a stop while the runtime waits to ask a busy model again hands the
-//     message back as stopped, not with the busy reply's cause;
+//   - a stop while the runtime waits to ask a busy model again holds the
+//     message for its sender, not sent, as stopped, not with the busy reply's
+//     cause, before the server ends;
+//   - the same stop with two messages queued for that answer, taken by the
+//     answer or held by the page: started again, the room holds the not-sent
+//     message first, then the two in the order they were queued;
 //   - a stop once a watched answer has ended, while the runtime's post-turn
 //     work (held open by a preloaded patch) outlasts the stop's close: the
 //     answer lands whole as watched, neither parked nor marked unseen;
-//   - a thin answer after a recall that ends during the stop's wait starts
+//   - a missing answer after a recall that ends during the stop's wait starts
 //     no recovery ask; the control, before the signal, does;
 //   - SIGINT then SIGTERM within 1 s is one stop, as is a process-group
 //     SIGTERM with a direct one; a SIGINT 1 s or more after the first signal
@@ -70,12 +74,14 @@ import { SERVER_STOPPED_REASON, SERVER_STOPPING_CODE, SERVER_STOPPING_SENTENCE, 
 
 const SMOKE = "server-stop-smoke";
 
-// The stopped run's line in the pane, before the Windows skip so it is read on every platform.
+// The stopped run's line on its task's row in Scheduled, before the Windows skip so it is read on every platform.
 {
-	const { formatFriendlyRunReason } = await import("../../web-ui/src/scheduled-run-reason.js") as { formatFriendlyRunReason: (run: unknown) => string | null };
-	const line = formatFriendlyRunReason({ status: "cancelled", reason: SERVER_STOPPED_REASON });
-	if (line !== "Stopped when exxperts stopped.") throw new Error(`the stopped run's line: a run cancelled with the stop's reason reads ${JSON.stringify(line)}, not "Stopped when exxperts stopped."`);
-	console.log(`${SMOKE}: a run cancelled with the stop's reason reads "Stopped when exxperts stopped." in the Scheduled tasks pane`);
+	const { lastWords, TASK_STOPPED_WHEN_CLOSED_LINE } = await import("../../web-ui/src/components/scheduled-tasks.js");
+	const at = new Date().toISOString(), next = new Date(Date.now() + 86_400_000).toISOString();
+	const job = { id: "sched_00000000000000000000000000000000", name: "Daily", enabled: true, type: "cron", schedule: "0 0 8 * * *", prompt: "Look it up.", createdAt: at, updatedAt: at, lastRunAt: null, lastStatus: null, lastError: null, nextRunAt: next };
+	const said = lastWords({ job, run: { status: "cancelled", reason: SERVER_STOPPED_REASON, warnings: [] }, room: { status: { waitsForYou: false } } } as any);
+	if (said?.text !== TASK_STOPPED_WHEN_CLOSED_LINE) throw new Error(`the stopped run's line: a task whose run was cancelled with the stop's reason reads ${JSON.stringify(said)}, not "${TASK_STOPPED_WHEN_CLOSED_LINE}"`);
+	console.log(`${SMOKE}: a task whose run was cancelled with the stop's reason reads "${TASK_STOPPED_WHEN_CLOSED_LINE}" on its row in Scheduled`);
 }
 
 if (process.platform === "win32") {
@@ -104,6 +110,8 @@ const RECALL = "stop-smoke:recall";
 // Its text holds no other marker's text: the markers are matched with includes.
 const SILENT_AFTER_TOOL = "stop-smoke:silent-after-tool";
 const BUSY = "stop-smoke:busy";
+// The same busy reply, its first one kept back until the smoke lets it go (letBusyGo), so the answer is still asking.
+const LATE_BUSY = "stop-smoke:late-busy";
 const HELD_RECALL = "stop-smoke:held-recall";
 const TAIL = "stop-smoke:tail";
 /** The runtime's wait before it asks a busy model again (settings.json). */
@@ -117,9 +125,11 @@ let recallResultText = "";
 let silentResultAt = 0;
 /** How many busy replies the stand-in sent. */
 let busyReplies = 0;
+/** Sends the busy reply the stand-in keeps back, once it has one. */
+let letBusyGo: (() => void) | undefined;
 /** When the stand-in received the held recall's result. */
 let heldResultAt = 0;
-/** When the stand-in received each recovery ask for a thin answer after a tool. */
+/** When the stand-in received each recovery ask for a missing answer after a tool. */
 const recoveryAsks: number[] = [];
 
 function sseChunk(payload: unknown): string {
@@ -148,9 +158,13 @@ const gateway = http.createServer((req, res) => {
 		const prompt = textOf([...messages].reverse().find((message) => message?.role === "user" && !textOf(message.content).startsWith(ROOM_STATE_HEADING))?.content);
 		const toolResults = messages.filter((message) => message?.role === "tool").map((message) => textOf(message.content));
 		if (prompt.includes("[INTERNAL_RETRIEVAL_SYNTHESIS_REQUEST]") || prompt.includes("[INTERNAL_TOOL_SUMMARY_REQUEST]")) recoveryAsks.push(Date.now());
-		if (prompt.includes(BUSY)) {
-			busyReplies += 1;
-			res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "The model is overloaded right now.", type: "server_error" } }));
+		if (prompt.includes(BUSY) || prompt.includes(LATE_BUSY)) {
+			const busy = () => {
+				busyReplies += 1;
+				res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "The model is overloaded right now.", type: "server_error" } }));
+			};
+			if (prompt.includes(LATE_BUSY) && busyReplies === 0 && !letBusyGo) letBusyGo = busy;
+			else busy();
 			return;
 		}
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -176,10 +190,7 @@ const gateway = http.createServer((req, res) => {
 				return finish("tool_calls");
 			}
 			heldResultAt = Date.now();
-			setTimeout(() => {
-				delta("Noted.");
-				finish("stop");
-			}, 400);
+			setTimeout(() => finish("stop"), 400);
 			return;
 		}
 		if (prompt.includes(RECALL) && toolResults.length === 0) {
@@ -189,7 +200,6 @@ const gateway = http.createServer((req, res) => {
 		if (prompt.includes(RECALL)) {
 			recallResultAt = Date.now();
 			recallResultText = toolResults.join("\n");
-			delta("Noted.");
 			return finish("stop");
 		}
 		if (prompt.includes(SLOW) || prompt.includes(ENDLESS)) {
@@ -221,8 +231,9 @@ const running = new Set<Server>();
 let homes = 0;
 let gatewayPort = 0;
 
-async function startServer(what: string, options: { preload?: string } = {}): Promise<Server> {
-	const home = path.join(tempRoot, `home-${++homes}`);
+async function startServer(what: string, options: { preload?: string; home?: string } = {}): Promise<Server> {
+	// Another server's home starts the app again on what it left.
+	const home = options.home ?? path.join(tempRoot, `home-${++homes}`);
 	const agentDir = path.join(home, ".exxperts", "agent");
 	const appRoot = path.join(home, ".exxperts", "app");
 	fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
@@ -556,11 +567,12 @@ async function requestsDuringClose(): Promise<void> {
 }
 
 // The stop's endings end the runtime's wait to ask a busy model again: the
-// message goes back to the box as stopped, without the busy reply's cause.
+// message is held for its sender, not sent, as stopped, without the busy reply's
+// cause, and its page hears it before the server ends.
 async function retryWaitStopped(): Promise<void> {
 	const what = "the stop in a retry wait";
 	const s = await startServer(what);
-	const { roomId, conversationId } = await makeRoom(s, "Busy Room");
+	const { roomId, conversationId, roomDir } = await makeRoom(s, "Busy Room");
 	const live = await openLive(s, roomId, conversationId, what);
 	busyReplies = 0;
 	const text = `Are you there? ${BUSY}`;
@@ -571,9 +583,80 @@ async function retryWaitStopped(): Promise<void> {
 	const ended = await endWithin(s, 8_000, what);
 	assertCleanExit(ended, what);
 	assert(busyReplies === 1, `control: the stand-in sent ${busyReplies} busy replies, so the stop did not end the ${RETRY_WAIT_MS / 1000} s wait before the runtime asked again`);
-	const returned = live.frames.find((entry) => entry.frame.type === "prompt_returned")?.frame;
-	assert(returned?.text === text && returned.stopped === true && returned.failure === undefined && returned.words === undefined, `${what}: the message did not come back as stopped: ${JSON.stringify(returned)}`);
-	pass(`a stop while the runtime waits ${RETRY_WAIT_MS / 1000} s to ask a busy model again: the message comes back as stopped, with no cause or words of the busy reply; exit code 0 ${ended.at - signalledAt} ms after the signal. Control: one busy reply, so the wait was ended before the next ask`);
+	// Its page heard it held before the close: one not-sent copy, as stopped, with nothing of the busy reply.
+	const told = live.frames.filter((entry) => entry.frame.type === "held_changed").at(-1)?.frame as { held?: Array<{ text?: unknown; notSent?: unknown; cause?: Record<string, unknown> }> } | undefined;
+	const copies = (told?.held ?? []).filter((message) => message.text === text);
+	const stoppedOnly = (cause: Record<string, unknown> | undefined) => cause?.stopped === true && cause.failure === undefined && cause.quotaWay === undefined && cause.notice === undefined;
+	assert(copies.length === 1 && copies[0]!.notSent === true && stoppedOnly(copies[0]!.cause), `${what}: the message was not held once, not sent, as stopped: ${JSON.stringify(told)}`);
+	assert(live.frames.some((entry) => entry.frame.type === "returned_prompt_outcome" && entry.frame.held === true && entry.frame.kept === false), `${what}: the page was not told the message is held: ${JSON.stringify(live.frames.map((entry) => entry.frame.type))}`);
+	// The same on disk, for the next start: the words once, and none of the busy reply's.
+	const heldFile = path.join(roomDir, "runtime", "held-messages", `${conversationId}.json`);
+	const onDisk = ((JSON.parse(fs.readFileSync(heldFile, "utf8")) as { messages?: Array<{ text?: unknown; notSent?: unknown; cause?: Record<string, unknown> }> }).messages ?? []).filter((message) => message.text === text);
+	assert(onDisk.length === 1 && onDisk[0]!.notSent === true && stoppedOnly(onDisk[0]!.cause) && !fs.readFileSync(heldFile, "utf8").includes("verloaded"), `${what}: the held file does not keep the message once, as stopped, without the busy reply: ${fs.readFileSync(heldFile, "utf8")}`);
+	pass(`a stop while the runtime waits ${RETRY_WAIT_MS / 1000} s to ask a busy model again: the message is held once, not sent, as stopped, with no cause or words of the busy reply, and its page is told before the close; exit code 0 ${ended.at - signalledAt} ms after the signal. Control: one busy reply, so the wait was ended before the next ask`);
+}
+
+// A quit while the first message's answer waits to ask a busy model again, with
+// two more queued for that answer: started again, the room holds the three in the
+// order they were sent, the not-sent first above the two queued after it. Both
+// ways a page's queued message is kept: the answer took it while it was still
+// asking, and the quit hands it back; or the answer could not take it in its
+// wait, and the page had the room hold it.
+// Control: the two queued messages keep their order between themselves.
+async function retryWaitStoppedWithQueued(kept: "taken by the answer" | "held by the page"): Promise<void> {
+	const what = `the stop in a retry wait with messages queued, ${kept}`;
+	const s = await startServer(what);
+	const { roomId, conversationId, roomDir } = await makeRoom(s, "Queued Room");
+	const live = await openLive(s, roomId, conversationId, what);
+	busyReplies = 0;
+	letBusyGo = undefined;
+	const first = { id: "stop_first", text: `First, its answer waits. ${kept === "taken by the answer" ? LATE_BUSY : BUSY}` };
+	const queued = [{ id: "stop_second", text: "Second, queued for that answer." }, { id: "stop_third", text: "Third, queued after it." }];
+	live.send({ type: "prompt", ...first });
+	if (kept === "taken by the answer") {
+		const deadline = Date.now() + 30_000;
+		// The stand-in sets it from its own request handler, which the compiler can't see from here.
+		const askedYet = (): (() => void) | undefined => letBusyGo;
+		while (!askedYet() && Date.now() < deadline) await sleep(20);
+		const letGo = askedYet();
+		assert(letGo, `${what}: the model was never asked the first message`);
+		for (const message of queued) {
+			const from = live.frames.length;
+			live.send({ type: "steer", ...message });
+			assert(await live.waitFor((frame) => frame.type === "steer_waiting" && frame.id === message.id, 10_000, from), `${what}: "${message.text}" was not taken by the answer: ${JSON.stringify(live.frames.slice(from).map((entry) => entry.frame))}`);
+		}
+		letGo();
+	}
+	assert(await live.waitFor(isEnd("auto_retry_start"), 30_000), `${what}: the runtime did not wait to ask again: ${JSON.stringify(live.frames.map((entry) => entry.frame.type))}`);
+	if (kept === "held by the page") {
+		// As the page queues them: the answer can't take a message while it waits, so the page keeps each and the room holds it.
+		for (const message of queued) {
+			const from = live.frames.length;
+			live.send({ type: "steer", ...message });
+			assert(await live.waitFor((frame) => frame.type === "steer_refused" && frame.id === message.id, 10_000, from), `${what}: "${message.text}" was taken by the waiting answer: ${JSON.stringify(live.frames.slice(from).map((entry) => entry.frame))}`);
+			live.send({ type: "hold", messages: [message] });
+			assert(await live.waitFor((frame) => frame.type === "held_changed" && (frame.held ?? []).some((held: { id?: unknown }) => held.id === message.id), 10_000, from), `${what}: "${message.text}" was not held: ${JSON.stringify(live.frames.slice(from).map((entry) => entry.frame))}`);
+		}
+	}
+	s.process.kill("SIGTERM");
+	assertCleanExit(await endWithin(s, 8_000, what), what);
+	// Started again on the same home, the page opening the room is shown the held list as it is stored.
+	const again = await startServer(`${what}, started again`, { home: s.home });
+	const reopened = await openLive(again, roomId, conversationId, `${what}, reopened`);
+	const shown = ((reopened.frames.find((entry) => entry.frame.type === "ready")?.frame.held ?? []) as Array<{ text?: unknown; from?: unknown; notSent?: unknown }>);
+	const heldFile = path.join(roomDir, "runtime", "held-messages", `${conversationId}.json`);
+	const stored = ((JSON.parse(fs.readFileSync(heldFile, "utf8")) as { messages?: Array<{ text?: unknown; from?: unknown; notSent?: unknown }> }).messages ?? []);
+	reopened.close();
+	again.process.kill("SIGTERM");
+	assertCleanExit(await endWithin(again, 8_000, `${what}, started again`), `${what}, started again`);
+	for (const [where, list] of [["the reopened page", shown], ["the held file", stored]] as const) {
+		const texts = list.map((message) => message.text);
+		// Control: the queued two, between themselves, in the order they were queued.
+		assert(texts.indexOf(queued[0]!.text) >= 0 && texts.indexOf(queued[0]!.text) < texts.indexOf(queued[1]!.text), `control: ${where} does not hold the two queued messages in the order they were queued: ${JSON.stringify(list)}`);
+		assert(list[0]?.from === first.id && list[0]?.notSent === true, `${what}: ${where} does not hold the not-sent first message first: ${JSON.stringify(list)}`);
+		assert(JSON.stringify(texts) === JSON.stringify([first.text, queued[0]!.text, queued[1]!.text]), `${what}: ${where} does not hold the three in the order they were sent: ${JSON.stringify(list)}`);
+	}
+	pass(`a quit while the first message's answer waits to ask a busy model again, two more queued for it, ${kept}: started again, the page is shown and the file holds the not-sent first message above the two queued after it, as sent. Control: the two queued keep their order between themselves`);
 }
 
 // The stop comes once a watched answer has ended, while the runtime's
@@ -605,7 +688,7 @@ async function watchedTail(): Promise<void> {
 	pass(`a stop once a watched answer has ended, while the runtime's post-turn work outlasts the stop's close: the answer lands whole as watched (no stop line, conversation ${thread.state}, no unseen marker); exit code 0. Control: the answer ended unflagged before the close, and the close came while that work still ran`);
 }
 
-// A thin answer after a recall asks the model once more for a real answer.
+// An answer without words after a recall asks the model once more for one.
 // That ask is a fresh paid turn, so a stop never starts it: the exit would end it.
 async function noRecoveryWhileStopping(): Promise<void> {
 	const what = "the recovery ask during the stop";
@@ -617,7 +700,7 @@ async function noRecoveryWhileStopping(): Promise<void> {
 	c.send({ type: "prompt", text: `Where is the crossing? ${RECALL}` });
 	const controlDeadline = Date.now() + 30_000;
 	while (recoveryAsks.length === 0 && Date.now() < controlDeadline) await sleep(20);
-	assert(recoveryAsks.length > 0, `control: a thin answer after a recall, with no stop, made no recovery ask: ${JSON.stringify(c.frames.map((entry) => entry.frame.type))}`);
+	assert(recoveryAsks.length > 0, `control: an answer without words after a recall, with no stop, made no recovery ask: ${JSON.stringify(c.frames.map((entry) => entry.frame.type))}`);
 	await sleep(500);
 	const h = await openLive(s, held.roomId, held.conversationId, what);
 	heldResultAt = 0;
@@ -630,10 +713,10 @@ async function noRecoveryWhileStopping(): Promise<void> {
 	const ended = await endWithin(s, 8_000, what);
 	assertCleanExit(ended, what);
 	const agentEnd = h.frames.find((entry) => isEnd("agent_end")(entry.frame) && entry.at >= signalledAt);
-	assert(deltasOf(h).includes("Noted.") && agentEnd && agentEnd.frame.event?.stoppedByServer === undefined, `control: the thin answer did not end by itself during the stop's wait: ${JSON.stringify(deltasOf(h))}`);
+	assert(agentEnd && agentEnd.frame.event?.stoppedByServer === undefined, `control: the answer did not end by itself during the stop's wait: ${JSON.stringify(deltasOf(h))}`);
 	const asked = recoveryAsks.filter((at) => at >= signalledAt).length;
-	assert(asked === 0, `${what}: a thin answer that ended during the stop's wait made ${asked} recovery ask(s), a paid turn the exit ends`);
-	pass(`a thin answer after a recall, ended by itself during the stop's wait, makes no recovery ask; exit code 0 ${ended.at - signalledAt} ms after the signal. Control: the same shape before the signal makes one`);
+	assert(asked === 0, `${what}: an answer without words that ended during the stop's wait made ${asked} recovery ask(s), a paid turn the exit ends`);
+	pass(`an answer without words after a recall, ended by itself during the stop's wait, makes no recovery ask; exit code 0 ${ended.at - signalledAt} ms after the signal. Control: the same shape before the signal makes one`);
 }
 
 // Two signals within 1 s, then a SIGINT 1.2 s after the first.
@@ -781,6 +864,8 @@ try {
 	await refusedWhileStopping();
 	await requestsDuringClose();
 	await retryWaitStopped();
+	await retryWaitStoppedWithQueued("taken by the answer");
+	await retryWaitStoppedWithQueued("held by the page");
 	await watchedTail();
 	await noRecoveryWhileStopping();
 	await signals();

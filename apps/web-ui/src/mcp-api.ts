@@ -62,16 +62,8 @@ export interface McpConnectorCheck {
 	reach?: ConnectorReach;
 	/** The server's own words, for Technical details. */
 	error?: string;
-	/** A Test on this page found the program can't start; the server keeps no check of it. */
-	startRefused?: ConnectorStartRefusal;
 	/** Why a program didn't start, when the check could tell. */
 	programFailure?: ProgramStartFailure;
-}
-
-/** The room that can change files where a connector program runs from, so the program doesn't start. */
-export interface ConnectorStartRefusal {
-	roomId: string;
-	roomName: string;
 }
 
 /** A room that may use a connector. */
@@ -103,8 +95,6 @@ export interface McpConnectorStatus {
 	/** The rooms that may use it; null where the server does not say. */
 	usedIn: McpConnectorRoomUse[] | null;
 	lastCheck: McpConnectorCheck | null;
-	/** A program that would not start now, because this room can change files where it runs from. */
-	startRefused?: ConnectorStartRefusal;
 	/** A program that fetches what it runs at its first start, so its first check can take minutes. */
 	downloadsAtFirstStart?: true;
 	/** The connector as this answer saw it: a save of Always allow names it. */
@@ -236,8 +226,6 @@ export interface McpServerTestResult {
 	reach?: ConnectorReach;
 	/** The connector changed while it was checked: the result is not about it any more. */
 	superseded?: true;
-	/** The program did not start, because this room can change files where it runs from. */
-	startRefused?: ConnectorStartRefusal;
 	/** Why a program didn't start, when the check could tell. */
 	programFailure?: ProgramStartFailure;
 }

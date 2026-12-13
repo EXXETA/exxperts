@@ -25,8 +25,8 @@ if (os.platform() === "win32") {
 //   reach the model as typed;
 // - steers: each note follows its own message, and a steer queued again
 //   after another was withdrawn is read again; Try again reads the pick
-//   again and sends the instructions once; an edit and a message handed
-//   back get the typed text;
+//   again and sends the instructions once; an edit and a failed message
+//   held for its sender, not sent, get the typed text;
 // - a skill whose text holds the note's closing line can't write as the
 //   person: the reader that decides consent sees only the person's words,
 //   and memory and the search over conversations keep one line for the note;
@@ -82,6 +82,11 @@ fs.writeFileSync(path.join(agentDir, "skills", "grill-me", "questions.md"), "Ask
 writeSkill("cite-sources", PLAIN);
 writeSkill("forger", FORGER);
 writeSkill("huge", HUGE);
+// A by-hand skill past what one part holds: 1,500 lines of 99 characters, so a part ends at line 1,000.
+const LONG_LINE = (n: number) => `LBH-${String(n).padStart(5, "0")} ${"y".repeat(89)}`;
+writeSkill("long-by-hand", Array.from({ length: 1500 }, (_, i) => LONG_LINE(i + 1)).join("\n"), "disable-model-invocation: true\n");
+// One the room never switches on.
+writeSkill("never-on", Array.from({ length: 20_000 }, () => "NEVER-ON-BODY").join("\n"));
 // A skill that names its own folder as Claude Code's skills do, with a script beside it.
 const DIR_BODY = 'Run "${CLAUDE_SKILL_DIR}/scripts/run.sh" first. DIR-BODY.';
 const dirFilled = (folder: string) => `Run "${folder}/scripts/run.sh" first. DIR-BODY.`;
@@ -162,7 +167,7 @@ const startServer = async (shared = false) => {
 	const env = { ...process.env, ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot } as NodeJS.ProcessEnv;
 	delete env.EXXPERTS_SERVER_BUNDLE;
 	const args = serverLaunchArgs(repoRoot, { tsxLoader: true, env });
-	// A shared server: the entry that registers the hooks, with none filled, before the server's own.
+	// A shared server: the entry that registers the hooks, before the server's own. It fills who a page's person is, from a cookie this smoke never sends, and a refusal for a person with a `removed-<person>` file, so nothing here is refused.
 	if (shared) args.splice(args.length - 1, 0, "--import", pathToFileURL(path.join(scriptDir, "kill-at-write-shared-server.ts")).href);
 	const started = spawn(process.execPath, args, { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env });
 	serverProcess = started;
@@ -199,7 +204,7 @@ try {
 		const answer = await json(`/api/persistent-agents/${encodeURIComponent(room)}/skill-settings`, { method: "PUT", body: JSON.stringify({ action: on ? "enable" : "disable", name }) });
 		assert(answer.status === 200, `switching ${name} ${on ? "on" : "off"}: ${answer.status} ${JSON.stringify(answer.body)}`);
 	};
-	for (const name of ["grill-me", "cite-sources", "forger", "huge", "dir-skill", "odd-path"]) await switchSkill(name, true);
+	for (const name of ["grill-me", "cite-sources", "forger", "huge", "long-by-hand", "dir-skill", "odd-path"]) await switchSkill(name, true);
 	const conversationId = "conv-pick";
 	const threadPath = `/api/persistent-agents/${encodeURIComponent(room)}/threads/${conversationId}`;
 	assert((await json(threadPath, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model, items: [] }) })).status === 200, "thread seeded");
@@ -228,7 +233,7 @@ try {
 		const before = calls.length;
 		const mark = frames.length;
 		ws.send(JSON.stringify({ type: "prompt", text, ...extra }));
-		await waitUntil(() => turnEnded(mark) || has(mark, (frame) => frame.type === "prompt_returned" || frame.type === "edit_refused"), `the turn for ${JSON.stringify(text.slice(0, 30))} ended`);
+		await waitUntil(() => turnEnded(mark) || has(mark, (frame) => frame.type === "returned_prompt_outcome" || frame.type === "edit_refused"), `the turn for ${JSON.stringify(text.slice(0, 30))} ended`);
 		await roomIdle();
 		return { calls: calls.slice(before), mark };
 	};
@@ -244,7 +249,7 @@ try {
 		}
 		await roomIdle().catch(() => {});
 	};
-	const note = (name: string, outcome: "off" | "unreadable" | "too-big") => skillPickNote({ name, outcome });
+	const note = (name: string, outcome: "off" | "unreadable") => skillPickNote({ name, outcome });
 
 	// --- 1. A by-hand skill that is on comes with the message that picks it, and with no other.
 	await scene("1", async () => {
@@ -296,13 +301,33 @@ try {
 		console.log("ok 4 a skill switched off before sending loads nothing, with the off note");
 	});
 
-	// --- 5. Over the cap: not loaded, the note says so; read_skill refuses it too.
+	// --- 5. Past what one part holds: the pick gives the first part and says where the rest goes on; read_skill reads on from there.
+	// HUGE is one line longer than a part: read_skill cuts it into pieces of 100,000 characters, each a line of its own.
 	await scene("5", async () => {
-		const big = await turn("/huge Go.", [{ tool: { name: "read_skill", args: { name: "huge" } } }, { text: "Too long." }]);
-		assert(copyOf(big.calls[0], "/huge Go.") === `${note("huge", "too-big")}\n\n/huge Go.`, `a skill over the cap is not loaded, got ${JSON.stringify(copyOf(big.calls[0], "/huge Go.").slice(0, 300))}`);
-		const result = big.calls[1]?.toolTexts.at(-1) ?? "";
-		assert(!result.includes("HUGE-BODY") && /too long/.test(result), `read_skill keeps the same cap, got ${JSON.stringify(result.slice(0, 200))}`);
-		console.log("ok 5 a skill over the cap is not loaded, by the pick or by read_skill");
+		const big = await turn("/huge Go.", [{ tool: { name: "read_skill", args: { name: "huge", from: 2 } } }, { tool: { name: "read_skill", args: { name: "huge", from: 3 } } }, { text: "Read it all." }]);
+		const copy = copyOf(big.calls[0], "/huge Go.");
+		assert(copy.includes(`---\n${HUGE.slice(0, 100_000)}\n\nThe instructions go on past line 1 of 2: read the rest with read_skill for "huge" from line 2.\n---`) && !copy.includes(HUGE), `the pick gives the first part and where the rest goes on, got ${JSON.stringify(copy.slice(-400))}`);
+		const rest = big.calls[1]?.toolTexts.at(-1) ?? "";
+		assert(rest.includes(`lines 2 to 2 of 2`) && rest.endsWith(`\n\n${HUGE.slice(100_000)}`) && !rest.includes("go on past"), `read_skill reads on from line 2 to the end, got ${JSON.stringify(rest.slice(0, 300))}`);
+		const past = big.calls[2]?.toolTexts.at(-1) ?? "";
+		assert(past === `Skill "huge" has 2 lines of instructions, so there is nothing from line 3.`, `a line past the end is refused, got ${JSON.stringify(past.slice(0, 300))}`);
+		console.log("ok 5 a skill past one part: the pick gives the first, read_skill reads on, and nothing past the end");
+	});
+
+	// --- 5b. A by-hand skill reads on only in the conversation where the person picked it; a skill the room doesn't have, never.
+	await scene("5b", async () => {
+		const unpicked = await turn("Read on.", [{ tool: { name: "read_skill", args: { name: "long-by-hand", from: 1001 } } }, { text: "Refused." }]);
+		const refusedHere = unpicked.calls[1]?.toolTexts.at(-1) ?? "";
+		assert(!refusedHere.includes("LBH-") && refusedHere.includes(`ask the person to start a message with "/long-by-hand" again`), `before a pick, reading on is refused and returns nothing of it, got ${JSON.stringify(refusedHere.slice(0, 400))}`);
+		const picked = await turn("/long-by-hand Go.", [{ tool: { name: "read_skill", args: { name: "long-by-hand", from: 1001 } } }, { text: "Read on." }]);
+		const copy = copyOf(picked.calls[0], "/long-by-hand Go.");
+		assert(copy.includes(`${LONG_LINE(1000)}\n\nThe instructions go on past line 1000 of 1500: read the rest with read_skill for "long-by-hand" from line 1001.\n---`) && !copy.includes(LONG_LINE(1001)), `the pick gives the first part and where the rest goes on, got ${JSON.stringify(copy.slice(-400))}`);
+		const readOn = picked.calls[1]?.toolTexts.at(-1) ?? "";
+		assert(readOn.includes("lines 1001 to 1500 of 1500") && readOn.includes(LONG_LINE(1001)) && readOn.endsWith(LONG_LINE(1500)) && !readOn.includes(LONG_LINE(1000)), `after the pick, read_skill reads on from the line it named, got ${JSON.stringify(readOn.slice(0, 300))}`);
+		const notHere = await turn("And that one.", [{ tool: { name: "read_skill", args: { name: "never-on", from: 2 } } }, { text: "Refused." }]);
+		const neverOn = notHere.calls[1]?.toolTexts.at(-1) ?? "";
+		assert(!neverOn.includes("NEVER-ON-BODY") && neverOn.includes("is not enabled for this room"), `a skill the room doesn't have is refused with a line to read on from, got ${JSON.stringify(neverOn.slice(0, 300))}`);
+		console.log("ok 5b a by-hand skill reads on only after the person's pick; a skill the room doesn't have, never");
 	});
 
 	// --- 6. Any other "/" text reaches the model exactly as typed. ("/mcp", a command the runtime runs itself, is row 13's.)
@@ -392,7 +417,7 @@ try {
 	// --- 9. Try again after a failed answer: the instructions are in the request once.
 	await scene("9", async () => {
 		const failedTurn = await turn("/cite-sources Retry me.", [{ dropAfter: "Part one of the answer. " }]);
-		assert(!has(failedTurn.mark, (frame) => frame.type === "prompt_returned"), "a failed answer with text stays on screen");
+		assert(!has(failedTurn.mark, (frame) => (frame.type === "returned_prompt_outcome" && frame.kept === false) || (frame.type === "held_changed" && Array.isArray(frame.held) && frame.held.some((message: any) => message?.notSent === true))), "a failed answer with text stays on screen, its message not held");
 		legs = [{ text: "The whole answer." }];
 		const before = calls.length;
 		const mark = frames.length;
@@ -410,7 +435,7 @@ try {
 		await switchSkill("cite-sources", false);
 		try {
 			const failedTurn = await turn("/cite-sources Switched on later.", [{ dropAfter: "Part one of the answer. " }]);
-			assert(!has(failedTurn.mark, (frame) => frame.type === "prompt_returned"), "a failed answer with text stays on screen");
+			assert(!has(failedTurn.mark, (frame) => (frame.type === "returned_prompt_outcome" && frame.kept === false) || (frame.type === "held_changed" && Array.isArray(frame.held) && frame.held.some((message: any) => message?.notSent === true))), "a failed answer with text stays on screen, its message not held");
 			assert(copyOf(calls[calls.length - 1], "/cite-sources Switched on later.") === `${note("cite-sources", "off")}\n\n/cite-sources Switched on later.`, "sent while off, the note says so");
 			await switchSkill("cite-sources", true);
 			legs = [{ text: "The whole answer." }];
@@ -434,7 +459,7 @@ try {
 		const failedTurn = await turn(typed, [{ dropAfter: "Part one of the answer. " }]);
 		const copy = copyOf(failedTurn.calls[0], typed);
 		assert(copy.includes(dirFilled(folder)) && copy.includes(`This skill's bundled files live at:\n${folder}\n`), `the pick's note fills the folder the files section names, got ${JSON.stringify(copy.slice(0, 700))}`);
-		assert(!has(failedTurn.mark, (frame) => frame.type === "prompt_returned"), "a failed answer with text stays on screen");
+		assert(!has(failedTurn.mark, (frame) => (frame.type === "returned_prompt_outcome" && frame.kept === false) || (frame.type === "held_changed" && Array.isArray(frame.held) && frame.held.some((message: any) => message?.notSent === true))), "a failed answer with text stays on screen, its message not held");
 		legs = [{ text: "The whole answer." }];
 		const before = calls.length;
 		const mark = frames.length;
@@ -458,12 +483,17 @@ try {
 		console.log("ok 18 a folder whose path could close the note reads as the marker, and the note ends once");
 	});
 
-	// --- 10. A picked message handed back after a failure returns the typed text.
+	// --- 10. A picked message that fails is held for its sender, not sent, with the typed text, never the pick's note.
 	await scene("10", async () => {
 		const refused = await turn("/grill-me Hand me back.", [{ refused: "synthetic refusal" }]);
-		const returned = since(refused.mark).find((frame) => frame.type === "prompt_returned");
-		assert(returned?.text === "/grill-me Hand me back.", `the box gets the typed text, got ${JSON.stringify(returned)}`);
-		console.log("ok 10 a picked message handed back returns the typed text");
+		const heldCopy = () => since(refused.mark).filter((frame) => frame.type === "held_changed").flatMap((frame) => (Array.isArray(frame.held) ? frame.held : [])).find((message: any) => message?.notSent === true && String(message?.text ?? "").includes("Hand me back."));
+		await waitUntil(() => heldCopy() !== undefined, "the failed picked message is held for its sender, not sent", 10_000);
+		assert(heldCopy()?.text === "/grill-me Hand me back.", `the held message has the typed text, got ${JSON.stringify(heldCopy())}`);
+		// Removed, so the edit in row 11 is not refused for a held message waiting.
+		const dropMark = frames.length;
+		ws.send(JSON.stringify({ type: "held_drop", id: heldCopy()!.id }));
+		await waitUntil(() => since(dropMark).some((frame) => frame.type === "held_changed" && Array.isArray(frame.held) && !frame.held.some((message: any) => message?.id === heldCopy()!.id)), "the held message is removed", 10_000);
+		console.log("ok 10 a picked message that fails is held for its sender, not sent, with the typed text");
 	});
 
 	// --- 11. Edit: an edit of a picked message is taken; one that removes "/cite-sources" removes the instructions.
@@ -503,6 +533,28 @@ try {
 		const none = copyOf((await turn("/grill-me No folder.")).calls[0], "/grill-me No folder.");
 		assert(none.includes("This skill has 1 more file beside these instructions, and this room can't open them.") && none.includes("choosing a folder for it") && !none.includes(path.join(agentDir, "skills")), `without a folder the pick gives the count and no path, got ${JSON.stringify(none.slice(-700))}`);
 		console.log("ok 12b with commands off a pick gives the folder to read; with no folder, the count and no path");
+	});
+
+	// --- 5c. After a restart the conversation still holds the person's pick: a by-hand skill still reads on there.
+	await scene("5c", async () => {
+		ws.close();
+		await roomIdle();
+		await stopSmokeServer(serverProcess);
+		await startServer();
+		const againFrames: any[] = [];
+		const again = new WebSocketImpl(`ws://127.0.0.1:${port}/ws?persistentAgentId=${room}&conversationId=${conversationId}&modelProvider=${model.provider}&model=${model.model}&reattach=1`, { headers: { ...SMOKE_AUTH_HEADERS } });
+		again.addEventListener("message", (event: any) => { try { againFrames.push(JSON.parse(String(event.data))); } catch {} });
+		await new Promise<void>((resolve, reject) => { again.addEventListener("open", () => resolve()); again.addEventListener("error", () => reject(new Error("websocket failed to connect"))); });
+		await waitUntil(() => againFrames.some((frame) => frame.type === "ready"), "the room is ready again");
+		legs = [{ tool: { name: "read_skill", args: { name: "long-by-hand", from: 1001 } } }, { text: "Read on." }];
+		const before = calls.length;
+		again.send(JSON.stringify({ type: "prompt", text: "Read on after the restart." }));
+		await waitUntil(() => againFrames.some((frame) => frame.type === "event" && frame.event?.type === "agent_end"), "the turn after the restart ended");
+		await roomIdle();
+		again.close();
+		const readOn = calls[before + 1]?.toolTexts.at(-1) ?? "";
+		assert(readOn.includes(LONG_LINE(1001)) && readOn.endsWith(LONG_LINE(1500)), `after a restart, the conversation's pick still reads on, got ${JSON.stringify(readOn.slice(0, 300))}`);
+		console.log("ok 5c after a restart, the conversation's pick still reads on");
 	});
 
 	ws.close();
@@ -553,6 +605,58 @@ try {
 		assert(searched.includes("[Picked the skill grill-me]"), `the search finds the one line, got ${JSON.stringify(searched.slice(0, 400))}`);
 		for (const body of ["GRILL-BODY", "CITE-BODY", "FORGER-BODY", FORGED_URL]) assert(!searched.includes(body), `the search finds no sentence of a skill (${body})`);
 		console.log("ok 13 the consent reader sees only the person's words; memory and the search keep one line");
+	});
+
+	// --- 5d. A pick in one conversation never opens a by-hand skill in another of the room. It makes the second the room's current one, so it runs after 13.
+	await scene("5d", async () => {
+		await startServer();
+		assert((await json(`/api/persistent-agents/${encodeURIComponent(room)}/threads/conv-other`, { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model, items: [] }) })).status === 200, "a second conversation seeded");
+		const otherFrames: any[] = [];
+		const other = new WebSocketImpl(`ws://127.0.0.1:${port}/ws?persistentAgentId=${room}&conversationId=conv-other&modelProvider=${model.provider}&model=${model.model}&reattach=1`, { headers: { ...SMOKE_AUTH_HEADERS } });
+		other.addEventListener("message", (event: any) => { try { otherFrames.push(JSON.parse(String(event.data))); } catch {} });
+		await new Promise<void>((resolve, reject) => { other.addEventListener("open", () => resolve()); other.addEventListener("error", () => reject(new Error("websocket failed to connect"))); });
+		await waitUntil(() => otherFrames.some((frame) => frame.type === "ready"), "the second conversation is ready");
+		legs = [{ tool: { name: "read_skill", args: { name: "long-by-hand", from: 1001 } } }, { text: "Refused there." }];
+		const beforeOther = calls.length;
+		other.send(JSON.stringify({ type: "prompt", text: "Read on there." }));
+		await waitUntil(() => otherFrames.some((frame) => frame.type === "event" && frame.event?.type === "agent_end"), "the second conversation's turn ended");
+		await roomIdle();
+		other.close();
+		const elsewhere = calls[beforeOther + 1]?.toolTexts.at(-1) ?? "";
+		assert(!elsewhere.includes("LBH-") && elsewhere.includes(`ask the person to start a message with "/long-by-hand" again`), `a pick in one conversation opens nothing in another, got ${JSON.stringify(elsewhere.slice(0, 400))}`);
+		await stopSmokeServer(serverProcess);
+		console.log("ok 5d a pick in one conversation opens nothing in another");
+	});
+
+	// --- 5e. The pick is still the person's when the room's own notes stand in front of the saved message, built by their own builders
+	// in the order the room puts them there: an older room's restored context, colleagues' notes, the Stop's note, the edit's note.
+	// A pick note anywhere else in a message (in the person's text, or quoted inside one of those notes) opens nothing.
+	await scene("5e", async () => {
+		const { pickedInConversation } = await import("../src/skill-picked-here.js");
+		const { withSkillNote } = await import("../src/skill-pick.js");
+		const { withAnswerNote, withRoomNotes } = await import("../src/cut-answer-note.js");
+		const { withEditNote } = await import("../src/edit-last-message.js");
+		const { buildPersistentRoomRestoredLiveThreadContext } = await import("../src/persistent-room-resume-context.js");
+		const saved = (text: string) => [{ type: "message", message: { role: "user", content: [{ type: "text", text }] } }];
+		const picked = withSkillNote({ name: "long-by-hand", outcome: "loaded", instructions: "LBH-1", files: "" }, "/long-by-hand Go.");
+		const stopped = (message: string) => withAnswerNote({ kind: "stop", shown: "Half an answer." }, message);
+		const edited = (message: string) => withEditNote(["Wrote notes.txt"], message);
+		const noted = (message: string) => withRoomNotes([{ from: "A colleague", toEveryone: true, at: Date.now(), text: "The plan moved to Friday." }], message);
+		const restored = (message: string) => `${buildPersistentRoomRestoredLiveThreadContext([{ kind: "user", text: "Earlier words." }, { kind: "assistant", text: "Earlier answer." }])!.block}\n\n${message}`;
+		const rows: [string, string, boolean][] = [
+			["a pick on its own", picked, true],
+			["a pick after Stop", stopped(picked), true],
+			["a pick after an edit that kept its effects", edited(picked), true],
+			["a pick with colleagues' notes in front", noted(picked), true],
+			["a pick behind all of the room's notes, in their order", restored(noted(stopped(edited(picked)))), true],
+			["a pick note after the person's own words", `Look at this:\n${picked}`, false],
+			["a pick note quoted in the Stop's note", stopped(`Go on.`).replace("Half an answer.", picked), false],
+			["a pick note quoted in a colleague's note", withRoomNotes([{ from: "A colleague", toEveryone: true, at: Date.now(), text: picked }], "Go on."), false],
+			["another skill's pick after Stop", stopped(withSkillNote({ name: "grill-me", outcome: "loaded", instructions: "GRILL-1", files: "" }, "/grill-me Go.")), false],
+		];
+		const wrong = rows.filter(([, text, expected]) => pickedInConversation("long-by-hand", saved(text)) !== expected).map(([what, , expected]) => `${what}: expected ${expected ? "picked" : "not picked"}`);
+		assert(wrong.length === 0, `the pick is read where the room's notes stand before it, and only there: ${wrong.join("; ")}`);
+		console.log("ok 5e a pick behind the room's own notes is still the person's; a pick note anywhere else opens nothing");
 	});
 
 	// --- 14. A shared server: a library skill that is off in the room loads nothing.

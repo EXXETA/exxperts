@@ -21,7 +21,7 @@
 //
 // Run: node scripts/run-smokes.mjs skills-update-page-ui
 
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -55,7 +55,9 @@ import {
 	UPDATE_SKILL,
 	UPDATE_SKILL_ANYWAY,
 } from "../../web-ui/src/skill-source-copy.js";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, smokeHomeEnv, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -116,7 +118,6 @@ const PERSON = {
 /** Settings, Skills in a fresh page; `probe` stands in for the client-context answer of a phone or a shared server. Every request to the two routes is kept. */
 async function openSkills(browser: Browser, probe?: Record<string, unknown>, options: { clock?: boolean } = {}): Promise<{ ctx: BrowserContext; page: Page; updateRequests: Array<{ path: string; body: string }>; beforeSkills: number }> {
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-	await ctx.addInitScript(() => localStorage.setItem("exxperts.first-run-guide-seen", "1"));
 	const page = await ctx.newPage();
 	// A clock the row moves on by itself; it runs on as a real one meanwhile.
 	if (options.clock) await page.clock.install();
@@ -129,10 +130,7 @@ async function openSkills(browser: Browser, probe?: Record<string, unknown>, opt
 	// On this computer the page's own check is answered with nothing; from a phone or on a shared server there must be none, so it counts.
 	if (!probe) await page.route("**/api/skills/updates/check", (route) => JSON.parse(route.request().postData() ?? "{}").quiet === true ? route.fulfill({ contentType: "application/json", body: JSON.stringify({ checkedAt: new Date().toISOString(), results: [] }) }) : route.fallback());
 	if (probe) await page.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(probe) }));
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
+	await openAppHome(page, baseUrl);
 	const beforeSkills = await showSkills(page);
 	return { ctx, page, updateRequests, beforeSkills };
 }
@@ -184,10 +182,7 @@ async function row(name: string, run: () => Promise<void>): Promise<void> {
 let server: ChildProcessWithoutNullStreams | null = null;
 let browser: Browser | null = null;
 async function startServer(): Promise<void> {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXETA_SKILLS_ALLOW_LOCAL_REPO: "1" }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;

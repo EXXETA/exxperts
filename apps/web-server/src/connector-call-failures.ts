@@ -21,9 +21,24 @@ export type ConnectorCallFailure =
 	| "removed"
 	| "bad-input"
 	| "connector-error"
-	| "model-declined";
+	| "model-declined"
+	| "changed-since";
 
-const FAILURES: ReadonlySet<string> = new Set<ConnectorCallFailure>(["cant-connect", "needs-sign-in", "needs-sign-in-or-key", "not-allowed", "sign-in-expired", "key-refused", "key-not-allowed", "no-permission", "refused", "no-such-tool", "removed", "bad-input", "connector-error", "model-declined"]);
+const FAILURES: ReadonlySet<string> = new Set<ConnectorCallFailure>(["cant-connect", "needs-sign-in", "needs-sign-in-or-key", "not-allowed", "sign-in-expired", "key-refused", "key-not-allowed", "no-permission", "refused", "no-such-tool", "removed", "bad-input", "connector-error", "model-declined", "changed-since"]);
+
+/** The failures of the way to the connector: reaching it, or its refusal of the key or sign-in. */
+const WAY_IN_FAILURES: ReadonlySet<ConnectorCallFailure> = new Set<ConnectorCallFailure>(["cant-connect", "needs-sign-in", "needs-sign-in-or-key", "not-allowed", "sign-in-expired", "key-refused", "key-not-allowed", "no-permission", "refused"]);
+
+/**
+ * A failure of the way to the connector, which a change to its settings since
+ * the answer began can explain: an open room's session connects with the
+ * settings it started with, and reads a saved change from its next answer.
+ * Such a failure reads as "changed-since" while the connector's settings
+ * differ from those (pi-package/extensions/mcp/room-scope.ts, placedResult).
+ */
+export function failedOnTheWayIn(failure: ConnectorCallFailure): boolean {
+	return WAY_IN_FAILURES.has(failure);
+}
 
 /** The failure a connector step's details name, or null for a step that has none. */
 export function connectorCallFailure(details: unknown): ConnectorCallFailure | null {
@@ -95,16 +110,16 @@ export function connectorFailureLine(failure: ConnectorCallFailure, connector: s
 		case "needs-sign-in":
 			return wayOn(`${connector} needs you to sign in. Sign in on its page in Settings, Connectors.`, `${connector} needs you to sign in. Sign in on the computer itself, in Settings, Connectors.`, `${connector} needs a sign-in: tell your admin.`);
 		case "needs-sign-in-or-key":
-			return wayOn(`${connector} needs a sign-in or a key. Set it up on its page in Settings, Connectors, then open the room again.`, `${connector} needs a sign-in or a key. Set it up on the computer itself, in Settings, Connectors, then open the room again.`, `${connector} needs a sign-in or a key: tell your admin.`);
+			return wayOn(`${connector} needs a sign-in or a key. Set it up on its page in Settings, Connectors.`, `${connector} needs a sign-in or a key. Set it up on the computer itself, in Settings, Connectors.`, `${connector} needs a sign-in or a key: tell your admin.`);
 		case "not-allowed":
-			return wayOn(`${connector} didn't allow this. If it needs a sign-in or a key, set it up on its page in Settings, Connectors, then open the room again.`, `${connector} didn't allow this. If it needs a sign-in or a key, set it up on the computer itself, in Settings, Connectors, then open the room again.`, `${connector} didn't allow this. Your admin can check it.`);
+			return wayOn(`${connector} didn't allow this. If it needs a sign-in or a key, set it up on its page in Settings, Connectors.`, `${connector} didn't allow this. If it needs a sign-in or a key, set it up on the computer itself, in Settings, Connectors.`, `${connector} didn't allow this. Your admin can check it.`);
 		// "Expired" would be untrue for a sign-in the service withdrew.
 		case "sign-in-expired":
 			return wayOn(`${connector}'s sign-in no longer works. Reconnect on its page in Settings, Connectors.`, `${connector}'s sign-in no longer works. Reconnect on the computer itself, in Settings, Connectors.`, `${connector}'s sign-in no longer works. Your admin can check it.`);
 		case "key-refused":
-			return wayOn(`${connector} turned down its key. Change the key on its page in Settings, Connectors, then open the room again.`, `${connector} turned down its key. Change the key on the computer itself, in Settings, Connectors, then open the room again.`, `${connector} turned down its key. Your admin can check it.`);
+			return wayOn(`${connector} turned down its key. Change the key on its page in Settings, Connectors.`, `${connector} turned down its key. Change the key on the computer itself, in Settings, Connectors.`, `${connector} turned down its key. Your admin can check it.`);
 		case "key-not-allowed":
-			return wayOn(`${connector} didn't allow this with its key. If you have a key that's allowed to, change it on its page in Settings, Connectors, then open the room again.`, `${connector} didn't allow this with its key. If you have a key that's allowed to, change it on the computer itself, in Settings, Connectors, then open the room again.`, `${connector} didn't allow this with its key. Your admin can check it.`);
+			return wayOn(`${connector} didn't allow this with its key. If you have a key that's allowed to, change it on its page in Settings, Connectors.`, `${connector} didn't allow this with its key. If you have a key that's allowed to, change it on the computer itself, in Settings, Connectors.`, `${connector} didn't allow this with its key. Your admin can check it.`);
 		case "no-permission":
 			return wayOn(`${connector} says your account can't do this. Ask for access there, or sign in with another account on its page in Settings, Connectors.`, `${connector} says your account can't do this. Ask for access there, or sign in with another account on the computer itself, in Settings, Connectors.`, `${connector} says your account can't do this. Your admin can check it.`);
 		case "refused":
@@ -117,6 +132,8 @@ export function connectorFailureLine(failure: ConnectorCallFailure, connector: s
 			return { line: `${connector} was removed, so the assistant can't use it.`, opensSettings: false };
 		case "model-declined":
 			return { line: `You said no, so ${connector} didn't get to use this room's model.`, opensSettings: false };
+		case "changed-since":
+			return { line: `This answer started before ${connector} was changed. Ask again to use the change.`, opensSettings: false };
 		case "connector-error":
 			return null;
 	}
@@ -145,15 +162,15 @@ export function connectorFailureModelWords(failure: ConnectorCallFailure, named:
 		case "needs-sign-in":
 			return `${named} needs a sign-in before this room can use it. Tell the person; the sign-in happens outside this conversation.`;
 		case "needs-sign-in-or-key":
-			return `${named} needs a sign-in or a key before this room can use it, so the call didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "they can set one up on its page in Settings, Connectors, and the room must be opened again after that"}.`;
+			return `${named} needs a sign-in or a key before this room can use it, so the call didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "they can set one up on its page in Settings, Connectors"}.`;
 		case "not-allowed":
-			return `${named} didn't allow this call, so it didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "if it needs a sign-in or a key, they can set it up on its page in Settings, Connectors, and the room must be opened again after that"}. ${NOT_AGAIN}`;
+			return `${named} didn't allow this call, so it didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "if it needs a sign-in or a key, they can set it up on its page in Settings, Connectors"}. ${NOT_AGAIN}`;
 		case "sign-in-expired":
 			return `${named}'s sign-in has expired or was withdrawn, so the call didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "they can reconnect it on its page in Settings, Connectors"}.`;
 		case "key-refused":
-			return `${named} turned down its key, so the call didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "the key can be changed on its page in Settings, Connectors, and the room must be opened again after that"}.`;
+			return `${named} turned down its key, so the call didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "the key can be changed on its page in Settings, Connectors"}.`;
 		case "key-not-allowed":
-			return `${named} didn't allow this call with its key, so it didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "a key that is allowed to do this can be set on its page in Settings, Connectors, and the room must be opened again after that"}. ${NOT_AGAIN}`;
+			return `${named} didn't allow this call with its key, so it didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "a key that is allowed to do this can be set on its page in Settings, Connectors"}. ${NOT_AGAIN}`;
 		case "no-permission":
 			return `${named} says the signed-in account isn't allowed to do this, so the call didn't run. Tell the person; ${shared ? "the admin of this server can check it" : "they can ask for access there, or sign in with another account"}. ${NOT_AGAIN}`;
 		case "refused":
@@ -162,6 +179,8 @@ export function connectorFailureModelWords(failure: ConnectorCallFailure, named:
 			return `${named} was removed from the connectors, so no room can use it. ${shared ? "Only the admin of this server can add it again." : "It can only be added again in Settings, Connectors."}`;
 		case "model-declined":
 			return `The person said no to ${named} using this room's model, so the call didn't finish. Don't try it again unless the person asks.`;
+		case "changed-since":
+			return `${named} was changed after this answer began, so this call went out with its old settings. Don't try it again in this answer; tell the person to ask again, and the next answer uses the saved settings.`;
 		case "no-such-tool":
 		case "bad-input":
 		case "connector-error":

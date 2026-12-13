@@ -372,8 +372,8 @@ function isGemini4Model(modelId: string): boolean {
 }
 
 // Google's thinking guide (aistudio.google.com/docs/thinking) names xhigh for
-// Gemini 4 Hydrogen only; Carbon and Argon stop at high.
-const GEMINI_4_XHIGH_MODELS = new Set(["gemini-4-hydrogen"]);
+// Gemini 4 Hydrogen and Neon; Carbon and Argon stop at high.
+const GEMINI_4_XHIGH_MODELS = new Set(["gemini-4-hydrogen", "gemini-4-neon"]);
 
 function applyThinkingLevelMetadata(model: Model<any>): void {
 	// A map that already exists here was shaped where the model was built, by a
@@ -1529,8 +1529,8 @@ async function generateModels() {
 	// includes it: platform.claude.com/docs/en/models/haiku-5-5/overview. It
 	// takes all five efforts, so xhigh and max are pinned here (no upstream
 	// ladder to read them from), which also makes it adaptive in the provider.
-	// The catalogue holds one price: the tier for prompts up to 100K tokens
-	// and the 5-minute cache write, as earlier tiered rows store their base.
+	// Its price is the tier for prompts up to 100K tokens and the 5-minute
+	// cache write; the tier above is set below.
 	if (!allModels.some(m => m.provider === "anthropic" && m.id === "claude-haiku-5-5")) {
 		allModels.push({
 			id: "claude-haiku-5-5",
@@ -1551,27 +1551,13 @@ async function generateModels() {
 			maxTokens: 128000,
 		});
 	}
-
-	// Add missing Gemini 3.1 Flash Lite Preview until models.dev includes it.
-	if (!allModels.some((m) => m.provider === "google" && m.id === "gemini-3.1-flash-lite-preview")) {
-		allModels.push({
-			id: "gemini-3.1-flash-lite-preview",
-			name: "Gemini 3.1 Flash Lite Preview",
-			api: "google-generative-ai",
-			baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-			provider: "google",
-			reasoning: true,
-			input: ["text", "image"],
-			cost: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-			},
-			contextWindow: 1048576,
-			maxTokens: 65536,
-		});
-	}
+	// Anthropic prices a Haiku 5.5 request whose prompt, cache reads and writes
+	// included, is over 100,000 tokens at five times every price, on the whole
+	// request (platform.claude.com/docs/en/about-claude/pricing, "Long context
+	// pricing"). Set on whichever entry the catalogue holds, so it survives
+	// models.dev adding the model; its other providers' pages were not read.
+	const haiku55 = allModels.find(m => m.provider === "anthropic" && m.id === "claude-haiku-5-5");
+	if (haiku55) haiku55.cost.longPrompt = { over: 100000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 };
 
 	// Add missing gpt models
 	if (!allModels.some(m => m.provider === "openai" && m.id === "gpt-5-chat-latest")) {
@@ -1634,26 +1620,6 @@ async function generateModels() {
 		});
 	}
 
-	if (!allModels.some(m => m.provider === "openai" && m.id === "gpt-5.3-codex-spark")) {
-		allModels.push({
-			id: "gpt-5.3-codex-spark",
-			name: "GPT-5.3 Codex Spark",
-			api: "openai-responses",
-			baseUrl: "https://api.openai.com/v1",
-			provider: "openai",
-			reasoning: true,
-			input: ["text"],
-			cost: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-			},
-			contextWindow: 128000,
-			maxTokens: 16384,
-		});
-	}
-
 	// Add missing GitHub Copilot GPT-5.3 models until models.dev includes them.
 	const copilotBaseModel = allModels.find(
 		(m) => m.provider === "github-copilot" && m.id === "gpt-5.2-codex",
@@ -1665,6 +1631,33 @@ async function generateModels() {
 				id: "gpt-5.3-codex",
 				name: "GPT-5.3 Codex",
 			});
+		}
+	}
+
+	// GPT-6.3 Astra on Copilot, until models.dev includes it: generally
+	// available (github.blog changelog, 2026-12-11), at the prices of GPT-6.2
+	// Astra (docs.github.com, copilot-billing/models-and-pricing). GitHub's pages
+	// give no id or window, so both follow GPT-6.2 Astra's row.
+	const copilotAstra = allModels.find((m) => m.provider === "github-copilot" && m.id === "gpt-6.2-astra");
+	if (copilotAstra && !allModels.some((m) => m.provider === "github-copilot" && m.id === "gpt-6.3-astra")) {
+		allModels.push({ ...structuredClone(copilotAstra), id: "gpt-6.3-astra", name: "GPT-6.3 Astra" });
+	}
+
+	// OpenAI prices a request over 272K input tokens, cached ones included, at
+	// its long-context prices, on the whole request: the "Long context" columns
+	// of developers.openai.com/api/docs/pricing ("Long context: >272K input
+	// tokens"), and GitHub's for the same models on Copilot (docs.github.com,
+	// copilot-billing/models-and-pricing, the "> 272K" rows). The ChatGPT
+	// subscription rows have no such price.
+	const OPENAI_LONG_CONTEXT_PRICES: Record<string, NonNullable<Model<Api>["cost"]["longPrompt"]>> = {
+		"gpt-6.3-astra": { over: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 },
+		"gpt-6.2-astra": { over: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 },
+		"gpt-6.2-sol": { over: 272000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 },
+	};
+	for (const candidate of allModels) {
+		const long = OPENAI_LONG_CONTEXT_PRICES[candidate.id];
+		if (long && (candidate.provider === "openai" || candidate.provider === "github-copilot") && candidate.contextWindow > long.over) {
+			candidate.cost.longPrompt = { ...long };
 		}
 	}
 
@@ -1899,7 +1892,7 @@ async function generateModels() {
 			// the backend's own window (GET backend-api/codex/models, 2026-09-23:
 			// every served model reports context_window 272000); output mirrors
 			// the API row, 2026-09-22
-			cost: { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 0 },
+			cost: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 0 },
 			contextWindow: 272000,
 			maxTokens: CODEX_MAX_TOKENS,
 		},
@@ -1911,7 +1904,7 @@ async function generateModels() {
 			baseUrl: CODEX_BASE_URL,
 			reasoning: true,
 			input: ["text", "image"],
-			cost: { input: 1, output: 6, cacheRead: 0.1, cacheWrite: 0 },
+			cost: { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0 },
 			contextWindow: 272000,
 			maxTokens: CODEX_MAX_TOKENS,
 		},
@@ -1923,7 +1916,7 @@ async function generateModels() {
 			baseUrl: CODEX_BASE_URL,
 			reasoning: true,
 			input: ["text", "image"],
-			cost: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 0 },
+			cost: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0 },
 			contextWindow: 272000,
 			maxTokens: CODEX_MAX_TOKENS,
 		},
@@ -1965,11 +1958,49 @@ async function generateModels() {
 			contextWindow: 272000,
 			maxTokens: CODEX_MAX_TOKENS,
 		},
-		// GPT-6.1 Sol (released 2026-09-29) on the ChatGPT subscription
-		// endpoint, shaped like the GPT-6 Sol row: the 272000 window the backend
-		// serves, the 5.6 output, the cost of the openai API row. Like Astra it
-		// has no "none" effort (its model page lists low to max), so off is
-		// pinned to null; the family rule adds minimal, xhigh and max.
+		// GPT-6.3 and GPT-6.2 Astra, GPT-6.2 and GPT-6.1 Sol on the ChatGPT subscription endpoint:
+		// the window is the default OpenAI's Codex models page gives each, the
+		// cost the openai API row's. They have no "none" effort, so off is pinned
+		// to null; the family rule adds minimal, xhigh and max.
+		{
+			id: "gpt-6.3-astra",
+			name: "GPT-6.3 Astra",
+			api: "openai-codex-responses",
+			provider: "openai-codex",
+			baseUrl: CODEX_BASE_URL,
+			reasoning: true,
+			thinkingLevelMap: { off: null },
+			input: ["text", "image"],
+			cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 0 },
+			contextWindow: 272000,
+			maxTokens: CODEX_MAX_TOKENS,
+		},
+		{
+			id: "gpt-6.2-astra",
+			name: "GPT-6.2 Astra",
+			api: "openai-codex-responses",
+			provider: "openai-codex",
+			baseUrl: CODEX_BASE_URL,
+			reasoning: true,
+			thinkingLevelMap: { off: null },
+			input: ["text", "image"],
+			cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 0 },
+			contextWindow: 272000,
+			maxTokens: CODEX_MAX_TOKENS,
+		},
+		{
+			id: "gpt-6.2-sol",
+			name: "GPT-6.2 Sol",
+			api: "openai-codex-responses",
+			provider: "openai-codex",
+			baseUrl: CODEX_BASE_URL,
+			reasoning: true,
+			thinkingLevelMap: { off: null },
+			input: ["text", "image"],
+			cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+			contextWindow: 500000,
+			maxTokens: CODEX_MAX_TOKENS,
+		},
 		{
 			id: "gpt-6.1-sol",
 			name: "GPT-6.1 Sol",
@@ -1980,7 +2011,7 @@ async function generateModels() {
 			thinkingLevelMap: { off: null },
 			input: ["text", "image"],
 			cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
-			contextWindow: 272000,
+			contextWindow: 500000,
 			maxTokens: CODEX_MAX_TOKENS,
 		},
 		// GPT-6.1 Terra on the ChatGPT subscription endpoint, listed on
@@ -2254,8 +2285,10 @@ async function generateModels() {
 
 	const azureOpenAiModels: Model<Api>[] = allModels
 		.filter((model) => model.provider === "openai" && model.api === "openai-responses")
-		.map((model) => ({
+		// The long-context prices are OpenAI's own; Azure's price page was not read.
+		.map(({ cost: { longPrompt: _openAiLongContext, ...cost }, ...model }) => ({
 			...model,
+			cost,
 			api: "azure-openai-responses",
 			provider: "azure-openai-responses",
 			baseUrl: "",
@@ -2277,6 +2310,17 @@ async function generateModels() {
 		if (!providers[model.provider][model.id]) {
 			providers[model.provider][model.id] = model;
 		}
+	}
+
+	// `--keep-committed=<provider>,<provider>`: those providers' sections are
+	// written exactly as committed, for a refresh that leaves them for later.
+	// Without it, every provider is refreshed.
+	const keepCommitted = process.argv.find((arg) => arg.startsWith("--keep-committed="))?.slice("--keep-committed=".length).split(",").filter(Boolean) ?? [];
+	for (const providerId of keepCommitted) {
+		const committed = (COMMITTED_MODELS as Record<string, Record<string, Model<any>>>)[providerId];
+		if (!committed) throw new Error(`--keep-committed names ${providerId}, which the committed catalogue does not have`);
+		providers[providerId] = { ...committed };
+		console.log(`Kept ${providerId} as committed`);
 	}
 
 	// A row the committed catalogue has and today's sources lack stays as it
@@ -2337,6 +2381,9 @@ export const MODELS = {
 			output += `\t\t\t\toutput: ${model.cost.output},\n`;
 			output += `\t\t\t\tcacheRead: ${model.cost.cacheRead},\n`;
 			output += `\t\t\t\tcacheWrite: ${model.cost.cacheWrite},\n`;
+			if (model.cost.longPrompt) {
+				output += `\t\t\t\tlongPrompt: ${JSON.stringify(model.cost.longPrompt)},\n`;
+			}
 			output += `\t\t\t},\n`;
 			output += `\t\t\tcontextWindow: ${model.contextWindow},\n`;
 			output += `\t\t\tmaxTokens: ${model.maxTokens},\n`;

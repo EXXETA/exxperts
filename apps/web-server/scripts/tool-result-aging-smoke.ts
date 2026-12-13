@@ -338,6 +338,19 @@ const aged = ageToolResults(long.messages);
 	pass("the shared history is byte-identical between boundary steps, so a warm cache survives");
 }
 
+{
+	// A live chat ages its results as of when its cache was last written whole:
+	// the turns since then leave every earlier byte as it was sent.
+	const MINUTE = 60_000;
+	const sentAt = (turns: number) => buildConversation(turns).messages.map((message, index) => ({ ...message, timestamp: Math.floor(index / MESSAGES_PER_TURN) * MINUTE }));
+	const written = 11 * MINUTE;
+	const then = JSON.stringify(ageToolResults(sentAt(12)).messages);
+	const now = ageToolResults(sentAt(20), written);
+	assert(now.stats.agedCount > 0 && JSON.stringify(now.messages.slice(0, 12 * MESSAGES_PER_TURN)) === then, "eight turns on, the results are aged as they were when the cache was written");
+	assert(ageToolResults(sentAt(20), 19 * MINUTE).stats.agedCount === ageToolResults(sentAt(20)).stats.agedCount, "as of the newest turn, every result due is aged");
+	pass("results are aged as of a time, so the turns after it leave what was sent alone");
+}
+
 // ---------------------------------------------------------------------------
 // 6. The saving is real, and reported honestly.
 // ---------------------------------------------------------------------------

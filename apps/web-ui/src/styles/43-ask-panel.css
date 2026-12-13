@@ -15,7 +15,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 16px 18px 14px;
+	padding: 16px 18px 14px 23px;
 	border: 1px solid var(--border-soft);
 	border-radius: 14px;
 	background: var(--panel);
@@ -23,6 +23,9 @@
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
 	animation: wk-fade 200ms both;
 }
+/* One thing above the message box at a time: the folder line waits while the room asks something. */
+:has(> .ask-panel) > .room-workspace-nudge:not(.room-model-notice),
+.main:has(.wk-ask) .room-workspace-nudge:not(.room-model-notice) { display: none; }
 /* The facts: they give way first, keeping at least a line in view. Each end has a fade slot that stands in the gap beside it: in its place it covers nothing, and while words wait past that end it holds still over the last words in view and fades them into the panel. The slot takes 8px of the 12px gap, so the 4px next to the question's line and to the answers stay clear for a focus ring. */
 .ask-panel-in { flex: 0 1 auto; min-height: 35px; margin: -8px 0; overflow: auto; overscroll-behavior: contain; }
 .ask-words { display: grid; gap: 12px; }
@@ -55,6 +58,10 @@
 /* A command or an address, as written: a long one scrolls in its own few lines. */
 .ask-fact dd code { display: block; max-height: 4.5lh; overflow: auto; font-family: var(--exx-font-mono); font-size: 12.5px; color: var(--fg-soft); }
 .ask-line { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+/* What the lasting answer reaches stands with the answers, outside the words that scroll. */
+.ask-answer-line { flex: none; }
+/* How long the card has waited, under its title: it stays in view while the words under it scroll. */
+.ask-asked { flex: none; display: block; }
 /* What just happened (a folder the room can't use), and what a yes gives where commands reach all of a person's files, read louder than the standing lines, by weight: the text colour is the room's own words'. */
 .ask-line.ask-warning, .ask-line.ask-risk { font-weight: 600; }
 /* Where the answers don't fit on one line (the narrowest desktop window with the wider Windows hint), the yeses drop to a second line, still at the right edge. */
@@ -66,17 +73,18 @@
 /* The scrolling part reaches 6px into the panel's sides and gives them back as padding, so a focused field's ring (2px, 2px out) is never cut at its edge or drawn under the scroll bar. */
 .ask-panel-in:has(> .ask-words .ask-form) { margin-inline: -6px; padding-inline: 6px; }
 .ask-form-field { min-width: 0; }
-.ask-form-field .launcher-path-input { box-sizing: border-box; min-width: 0; padding: 8px 10px; font-size: 14px; }
+/* Fields a step lighter than the panel, with one calm line when in use. */
+.ask-form .launcher-path-input { box-sizing: border-box; min-width: 0; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background-color: color-mix(in srgb, var(--exx-text) 6%, transparent); box-shadow: none; font-size: 14px; }
+.ask-form .launcher-path-input:is(:focus, :focus-visible) { outline: none; border-color: color-mix(in srgb, var(--exx-text) 45%, transparent); box-shadow: none; }
 /* Scoped to the form so it outranks the settings forms' own `.settings-field > span`, which a several-of-a-list field's name (a span, not a label) would otherwise take. */
-.ask-form .ask-form-name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; color: var(--fg); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.ask-form .ask-form-name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; color: var(--fg); font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
 .ask-form-required { color: var(--muted); font-size: 12px; font-weight: 400; }
 .ask-form-field > .ask-form-about { color: var(--muted); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .ask-form-choices { display: grid; gap: 6px; }
 .ask-form-check { display: flex; align-items: baseline; gap: 8px; color: var(--fg); font-size: 14px; overflow-wrap: anywhere; }
 .ask-form-check > input { flex: none; margin: 0; }
-/* The line under a value that doesn't fit reads in the text colour, by weight, as the panel's warning does; the field's edge says which. */
-.ask-form-field > .ask-form-line { color: var(--fg); font-size: 13px; font-weight: 600; }
-.ask-form-field[data-wrong="1"] .launcher-path-input { border-color: var(--error); }
+.ask-form-field > .ask-form-line { color: var(--exx-danger); font-size: 13px; }
+.ask-form-field[data-wrong="1"] .launcher-path-input.launcher-path-input { border-color: var(--exx-danger); }
 /* A group of choices that doesn't fit is marked at its edge, as a field is by its border. */
 .ask-form-field[data-wrong="1"] > .ask-form-choices, .ask-form-field[data-wrong="1"] > .ask-form-check { box-shadow: inset 2px 0 var(--error); padding-left: 10px; }
 /* The browser draws a date's picker icon and a choice's box: they take the theme from color-scheme, as the schedule form's time field does (23-room-settings.css), and a ticked box the text colour. */
@@ -86,8 +94,8 @@
 /* A drop-down's prompt reads quieter than a choice, as a field's placeholder does; the list keeps every choice in the text colour. */
 .ask-form select.launcher-path-input:has(> option[value=""]:checked) { color: var(--muted); }
 .ask-form select.launcher-path-input > option { color: var(--fg); }
-/* The browser sets a drop-down's words 4px in from its padding: 4px less keeps them on the other fields' line. */
-.ask-form-field select.launcher-path-input { padding-left: 6px; }
+/* A drop-down draws the app's own arrow. */
+.ask-form select.launcher-path-input { appearance: none; padding-right: 34px; background-repeat: no-repeat; background-position: right 12px center; background-size: 10px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23929292' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 3.2 5 6.8l3.5-3.6'/%3E%3C/svg%3E"); }
 /* Text, date and drop-down fields stand one height. */
 .ask-form-field .launcher-path-input { height: 38px; }
 /* By touch, every field and every choice's whole row is at least a fingertip tall. */
@@ -130,16 +138,24 @@
 	/* On a phone a command's box gives way first: it shrinks, down to one line with its padding and border, before the words around it scroll, so only the box scrolls and the words under it keep their place above the answers. For that the box and those words stand in one column with the fades, the same space apart as before. */
 	.ask-panel-in:has(.ask-command) { display: flex; flex-direction: column; }
 	.ask-panel-in:has(.ask-command) > .ask-words { display: contents; }
-	.ask-panel-in:has(.ask-command) .ask-words > * + * { margin-top: 12px; }
+	.ask-panel-in:has(.ask-command) .ask-words > * + :is(.ask-line, .ask-command, .ask-facts, .ask-form) { margin-top: 12px; }
 	.ask-panel-in:has(.ask-command) > .ask-fade { flex: none; }
 	.ask-panel-in .ask-command { min-height: calc(1lh + 18px); }
+	/* A connector's text gives way the same way: its box shrinks, down to one line, before the line and the label above it scroll, so the text's box is the one that scrolls. */
+	.ask-panel-in:has(.ask-fact-stacked code) { display: flex; flex-direction: column; }
+	.ask-panel-in:has(.ask-fact-stacked code) > .ask-words { display: contents; }
+	.ask-panel-in:has(.ask-fact-stacked code) .ask-words > * + :is(.ask-line, .ask-command, .ask-facts, .ask-form) { margin-top: 12px; }
+	.ask-panel-in:has(.ask-fact-stacked code) > .ask-fade { flex: none; }
+	.ask-panel-in .ask-facts:has(> .ask-fact-stacked code) { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+	.ask-panel-in .ask-fact-stacked:has(code) > dd { display: flex; flex-direction: column; min-height: 0; max-height: none; overflow: visible; }
+	.ask-panel-in .ask-fact-stacked > dd code { min-height: 1lh; }
 }
 /* A narrow screen no taller than 740px, where a phone's keyboard leaves too little height for two stacked answers: a question with two answers keeps them on one row, Not now left, sharing it evenly where the panel would stack them, and the facts give way down to what is left between the question's line and the answers. Nothing a press changes, such as where the focus is, decides this, so an answer never moves under the finger or the pointer that presses it. */
 @media (max-width: 760px) and (max-height: 740px) {
 	.ask-panel:has(.ask-actions-end > :only-child) .ask-panel-in { min-height: 0; }
 	@container (max-width: 420px) {
 		.ask-actions:has(.ask-actions-end > :only-child) { flex-direction: row; flex-wrap: nowrap; }
-		.ask-actions:has(.ask-actions-end > :only-child) > * { flex: 1 1 50%; }
+		.ask-actions:has(.ask-actions-end > :only-child) > :is(.rs-btn, .ask-actions-end) { flex: 1 1 50%; }
 	}
 }
 @media (prefers-reduced-motion: reduce) {

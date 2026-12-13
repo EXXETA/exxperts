@@ -23,70 +23,59 @@ export function effortDisplayName(label: string): string {
 }
 
 /**
- * A speedometer whose needle stands on the rung in use: one position per rung
- * the model offers, spread over the dial. Only drawn for two rungs or more.
+ * The panel's speedometer made small: the arc filled up to the rung in use and the needle on it. Only drawn for two
+ * rungs or more.
  */
-export function SpeedometerIcon({ index, count, size = 14 }: { index: number; count: number; size?: number }) {
-	// The dial's arc runs from -135° to 135° from straight up; the needle stays
-	// a little inside its ends so the first and last rung read as on the dial.
-	const span = 115;
-	const angle = count <= 1 ? 0 : -span + (2 * span * Math.min(count - 1, Math.max(0, index))) / (count - 1);
-	const radians = (angle * Math.PI) / 180;
-	const tipX = 8 + 4.4 * Math.sin(radians);
-	const tipY = 8.5 - 4.4 * Math.cos(radians);
+export function SpeedometerIcon({ index, count, size = 20 }: { index: number; count: number; size?: number }) {
+	const at = count <= 1 ? 0.5 : Math.min(count - 1, Math.max(0, index)) / (count - 1);
+	const end = (115 * Math.PI) / 180;
+	const x = 7.6 * Math.sin(end);
+	const y = 11 - 7.6 * Math.cos(end);
+	const arc = `M${(10 - x).toFixed(2)} ${y.toFixed(2)}A7.6 7.6 0 1 1 ${(10 + x).toFixed(2)} ${y.toFixed(2)}`;
 	return (
-		<svg className="ui-icon speedometer-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-			<path d="M3.4 13.1a6.5 6.5 0 1 1 9.2 0" />
-			<path className="speedometer-needle" d={`M8 8.5L${tipX.toFixed(2)} ${tipY.toFixed(2)}`} />
-			<circle className="speedometer-hub" cx="8" cy="8.5" r="0.9" fill="currentColor" stroke="none" />
+		<svg className="ui-icon speedometer-icon" width={size} height={size} viewBox="0 0 20 20" fill="none" strokeLinecap="round" aria-hidden="true" focusable="false" style={{ "--effort-at": at } as CSSProperties}>
+			<path className="speedometer-track" d={arc} />
+			<path className="speedometer-fill" d={arc} pathLength={100} />
+			<g transform="translate(10 11)"><path className="speedometer-needle" d="M-1.5 0L-.35 -5.2Q0 -5.6 .35 -5.2L1.5 0A1.5 1.5 0 0 1 -1.5 0Z" /></g>
 		</svg>
 	);
 }
 
-// The dial's drawing box. Its arc spans the closed control's speedometer's
-// angles, so the panel reads as that icon made large; the CSS sizes the box
-// and the pointer maths scales from it.
+// The dial's drawing box: the CSS sizes the box and the pointer maths scales from it.
 // `endSlack` is how far past an end of the arc a press still picks that end.
-const DIAL = { width: 240, height: 150, cx: 120, cy: 100, r: 58, labelR: 92, span: 115, endSlack: 12 };
+const DIAL = { width: 264, height: 168, cx: 132, cy: 122, r: 100, span: 90, endSlack: 14 };
+// Each level has its own place on the dial, whatever else the model offers, so Medium never moves when the model changes.
+const LEVEL_PLACE: Record<string, number> = { Off: 0, Minimal: 0.1, Low: 0.2, Medium: 0.4, High: 0.6, "Extra high": 0.8, Max: 1 };
+/** Where the rungs of a ladder stand, 0 to 1; evenly spread when a provider names a level we don't know. */
+function placesOf(ladder: readonly EffortRung[]): number[] {
+	const known = ladder.map((rung) => LEVEL_PLACE[effortDisplayName(rung.label)]);
+	return known.every((place, i) => place !== undefined && (i === 0 || place > known[i - 1]!)) ? known as number[] : ladder.map((_, i) => i / Math.max(1, ladder.length - 1));
+}
+// The ring: sixty fine ticks, a tick apart; a level or an end of the arc is at the tick less than half of one away.
+const RING_STEPS = 60;
+const RING = Array.from({ length: RING_STEPS + 1 }, (_, tick) => tick / RING_STEPS);
+const HALF_TICK = 1 / (2 * RING_STEPS + 1);
 /** The angle of a share of the arc, 0 at its start and 1 at its end. */
 function dialAngle(share: number): number {
 	return -DIAL.span + 2 * DIAL.span * share;
 }
-function dialPoint(angle: number, r: number): [number, number] {
-	const radians = (angle * Math.PI) / 180;
-	return [DIAL.cx + r * Math.sin(radians), DIAL.cy - r * Math.cos(radians)];
-}
-function dialArc(from: number, to: number): string {
-	const [x0, y0] = dialPoint(from, DIAL.r);
-	const [x1, y1] = dialPoint(to, DIAL.r);
-	return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${DIAL.r} ${DIAL.r} 0 ${to - from > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
-}
-
-// SVG has no gradient along a curve, so the arc's ramp is short pieces, each a
-// shade further on: the same colours sit at the same place on any ladder.
-const RAMP_STEPS = 96;
-const RAMP_PIECES = Array.from({ length: RAMP_STEPS }, (_, piece) => ({
-	d: dialArc(dialAngle(piece / RAMP_STEPS), dialAngle((piece + 1) / RAMP_STEPS)),
-	share: (piece + 0.5) / RAMP_STEPS,
-}));
 
 /**
- * How the needle and knob reach a rung: a swing; on the pointer through a drag;
+ * How the needle reaches a rung: a swing; on the pointer through a drag;
  * a settle at the drag's end, since they are already there. A drag keeps the way
  * it last went, for its settle to carry on that way.
  */
 type DialMotion = "swing" | "follow-up" | "follow-down" | "settle-up" | "settle-down";
 
 /**
- * The effort slider of the model panel, drawn as a dial: the closed control's
- * speedometer opened up, an arc over the rungs of the model's own ladder,
- * filled up to a knob on the one in use, each rung named around it and a
- * needle from the hub. The whole dial is one press area that snaps to the
- * rung nearest the pointer's angle. Drag, click or the arrow keys (Home and
+ * The effort slider of the model panel, drawn as a speedometer: a ring of fine
+ * ticks lit up to the level in use, a long one at each level this model has,
+ * and a needle from the hub. The whole dial is one press area that snaps to the
+ * level nearest the pointer's angle. Drag, click or the arrow keys (Home and
  * End too) move it; a drag commits once, on release, since every stop
  * crossed would otherwise be a frame on the wire and a write on the server.
- * While the knob moves, `onPreview` lets the panel's title follow. The arc's
- * fill deepens towards the top, and the moves spring (see 16-composer.css).
+ * While the needle moves, `onPreview` lets the panel's title follow. The ring's
+ * light deepens towards the top, and the moves spring (see 16-composer.css).
  */
 export function EffortSlider({ level, ladder, disabled = false, onSelect, onPreview, sliderRef }: { level: string; ladder: EffortRung[]; disabled?: boolean; onSelect: (level: string) => void; onPreview?: (level: string | null) => void; sliderRef?: Ref<HTMLDivElement> }) {
 	// Where the thumb sits mid-drag; null means the level prop is the truth.
@@ -94,12 +83,11 @@ export function EffortSlider({ level, ladder, disabled = false, onSelect, onPrev
 	const draggingLevelRef = useRef<string | null>(null);
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const [motion, setMotion] = useState<DialMotion>("swing");
-	const reachId = useId();
+	const needleId = useId();
 
 	const shownLevel = draggingLevel ?? level;
 	const activeIndex = Math.max(0, ladder.findIndex((rung) => rung.level === shownLevel));
-	const lastIndex = Math.max(1, ladder.length - 1);
-	const angleOf = (index: number) => dialAngle(index / lastIndex);
+	const places = placesOf(ladder);
 
 	function setDragging(next: string | null): void {
 		draggingLevelRef.current = next;
@@ -133,7 +121,7 @@ export function EffortSlider({ level, ladder, disabled = false, onSelect, onPrev
 		const angle = (Math.atan2(clientX - cx, cy - clientY) * 180) / Math.PI;
 		if (Math.abs(angle) > DIAL.span + DIAL.endSlack) return null;
 		const ratio = (Math.min(DIAL.span, Math.max(-DIAL.span, angle)) + DIAL.span) / (2 * DIAL.span);
-		return ladder[Math.round(ratio * lastIndex)]?.level ?? null;
+		return ladder[places.reduce((best, place, i) => (Math.abs(place - ratio) < Math.abs(places[best]! - ratio) ? i : best), 0)]?.level ?? null;
 	}
 
 	const valueText = effortDisplayName(ladder[activeIndex]?.label ?? shownLevel);
@@ -186,39 +174,29 @@ export function EffortSlider({ level, ladder, disabled = false, onSelect, onPrev
 			<div
 				className={`effort-dial is-${motion}`}
 				ref={trackRef}
-				style={{ "--effort-at": activeIndex / lastIndex, "--effort-span": `${DIAL.span}deg` } as CSSProperties}
+				style={{ "--effort-at": places[activeIndex] ?? 0, "--effort-span": `${DIAL.span}deg` } as CSSProperties}
 				onAnimationEnd={() => setMotion("swing")}
 			>
+				<span className="effort-ring-light" aria-hidden="true" />
 				<svg viewBox={`0 0 ${DIAL.width} ${DIAL.height}`} aria-hidden="true" focusable="false">
-					<path className="effort-dial-track" d={dialArc(-DIAL.span, DIAL.span)} />
-					<mask id={reachId} maskUnits="userSpaceOnUse" x={0} y={0} width={DIAL.width} height={DIAL.height}>
-						<path className="effort-dial-reach" pathLength={100} d={dialArc(-DIAL.span, DIAL.span)} />
-					</mask>
-					<g mask={`url(#${reachId})`}>
-						{RAMP_PIECES.map((piece) => <path key={piece.share} className="effort-dial-fill" style={{ "--effort-at": piece.share } as CSSProperties} d={piece.d} />)}
-					</g>
-					{ladder.map((rung, index) => {
-						const [x, y] = dialPoint(angleOf(index), DIAL.r);
-						return <circle key={rung.level} className={`effort-dial-tick${index <= activeIndex ? " is-on" : ""}`} cx={x.toFixed(2)} cy={y.toFixed(2)} r={1.8} />;
-					})}
-					{/* Drawn pointing straight up from the hub: the CSS turns them with the level. */}
+					<defs><linearGradient id={needleId} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="-82"><stop className="effort-needle-root" offset="0" /><stop className="effort-needle-tip" offset=".6" /></linearGradient></defs>
 					<g transform={`translate(${DIAL.cx} ${DIAL.cy})`}>
-						<g className="effort-dial-hand">
-							<line className="effort-dial-needle" x1={0} y1={0} x2={0} y2={16 - DIAL.r} />
-							<circle className="effort-slider-thumb" cx={0} cy={-DIAL.r} r={7} />
-						</g>
+						{RING.map((share) => {
+							const long = places.some((place) => Math.abs(place - share) < HALF_TICK);
+							const outside = share < places[0]! - HALF_TICK || share > places[places.length - 1]! + HALF_TICK;
+							return (
+								<g key={share} transform={`rotate(${dialAngle(share).toFixed(2)})`}>
+									<line className={`effort-ring-tick${outside ? " is-outside" : ""}`} style={{ "--share": share } as CSSProperties} y1={-DIAL.r} y2={(long ? 15 : 8) - DIAL.r} strokeWidth={long ? 2.8 : 1.8} />
+								</g>
+							);
+						})}
+						{/* Drawn pointing straight up from the hub: the CSS turns it with the level. */}
+						<g className="effort-dial-hand"><path d="M-2 0L-.7 -80Q0 -82 .7 -80L2 0Z" fill={`url(#${needleId})`} /></g>
+						<circle className="effort-ring-hub" r={3.2} />
 					</g>
-					<circle className="effort-dial-hub" cx={DIAL.cx} cy={DIAL.cy} r={3.5} />
 				</svg>
-				{/* The rungs' names around the arc, the knob's lit; the slider's value text already says the one in use. */}
-				{ladder.map((rung, index) => {
-					const [x, y] = dialPoint(angleOf(index), DIAL.labelR);
-					return (
-						<span key={rung.level} className={`effort-dial-label${index === activeIndex ? " is-current" : ""}`} aria-hidden="true" style={{ left: `${(100 * x) / DIAL.width}%`, top: `${(100 * y) / DIAL.height}%` }}>
-							{effortDisplayName(rung.label)}
-						</span>
-					);
-				})}
+				<span className="effort-ring-end is-low" aria-hidden="true">Faster</span>
+				<span className="effort-ring-end is-high" aria-hidden="true">Smarter</span>
 			</div>
 		</div>
 	);

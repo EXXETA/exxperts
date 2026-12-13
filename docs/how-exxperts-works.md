@@ -10,18 +10,18 @@ exxperts is a local-first platform for **persistent AI colleagues**. Rooms
 are where you work with them, and they replace traditional chats: a room is
 a durable place where you set up the tools, folders, connections, and skills
 for your interactions, and the *exxpert* living in it is the colleague you
-talk to, with its own identity and durable, human-governed memory. You work
-with it over weeks, not sessions. The core of the product is
-not chat; it is the **memory engine**: an approval-gated lifecycle
-(Remember → Memorize → Review) that turns conversations into durable,
-auditable memory the agent boots from next time. Chat orbits the memory
-engine, not the other way around.
+talk to, with its own identity and durable memory you can see and edit.
+You work with it over weeks, not sessions. The core of the product is
+not chat; it is the **memory engine**: a room that learns by itself from
+the chat, shows each change it makes in the chat, with Undo, forgets on request,
+and keeps its notes in a file the agent boots from next time. Chat
+orbits the memory engine, not the other way around.
 
 Everything runs on your machine: the web server binds to localhost
 only (with an off-by-default remote mode for your own paired devices
 over your private tunnel, see `SECURITY.md`), state lives under
-`~/.exxperts/`, and no memory changes without
-your explicit approval.
+`~/.exxperts/`, and every change to memory
+shows in the room's History.
 
 ## Lineage
 
@@ -51,7 +51,7 @@ ordered deliberately: primacy for identity, recency for runtime state.
 | **L0**, platform kernel | Identity, privacy, style rules | Code | Auto-ships with every release |
 | **L1a**, constitution | Per-agent charter and mode preset, versioned | Scaffolded at creation | Explicit migration path (see [`l1a-constitution-upgrade.md`](l1a-constitution-upgrade.md)) |
 | **Instructions** | The user's standing guidance: the global instructions every room follows (`~/.exxperts/app/instructions.md`), then this room's own (`instructions.md`) | **User-owned, edited directly** | Settings → Instructions and Room settings → Instructions, any time; absent until written |
-| **L1b**, durable memory | The agent's long-term memory file | **User-governed** | Only through approved memory workflows |
+| **L1b**, durable memory | The agent's long-term memory file | **Visible and editable by the user** | Learned from the chat, each change shown with Undo; edited by the user on the Memory tab |
 | **L2**, runtime envelope | Session metadata, workspace grants | Code | Auto-ships; read last |
 
 Instructions are what a person would otherwise repeat at the start of
@@ -89,104 +89,99 @@ memory budget belongs to actual memory.
 
 ## L1b: the memory file
 
-Each room owns one Markdown file (`L1b/current.md`), readable by you,
-with four fixed sections:
-
-- **Chronos**: a concise temporal spine of the room's history.
-- **Notes**: lasting understanding, grouped by topic. Every note carries
-  a hidden line with its id, the day it was saved, whether it is pinned
-  and the conversation it came from; the room reads the notes without
-  that line.
-- **Open items**: unresolved loops worth carrying forward.
-- **Waiting conversations**: the conversations you remembered but have
-  not yet memorized, newest last.
+Each room owns one Markdown file (`L1b/current.md`), readable by you. Its
+**notes** are grouped by topic, beside the **open items**, the list the
+person asked for. Every note carries a hidden line with its id, the days
+it was saved and learned, where it came from (the chat, a file, a web
+page, an email, a tool, or the person), and whether it is pinned; the
+room reads the notes without that line.
 
 Notes that leave memory go to the archive beside the file
 (`L1b/archive/entries.md`), each with the reason it left; the room can
 read its archive on demand.
 
-## The memory lifecycle
+## How memory changes
 
-Three workflows move material through that file. Each follows the same
-contract: an isolated worker **proposes**, the human **approves**, the
-system **writes**, never the worker.
+Memory changes in four ways, and every change shows in the room's
+History. A note added, changed, moved, pinned or archived has its own
+Undo there; a note forgotten in the chat has its Undo on the chat's line,
+and a note deleted for good has none. The person-facing walkthrough is [`memory.md`](memory.md).
 
-### Remember: end of a work session
+### Learning from the chat
 
-Freezes the active thread and asks a compression worker to distill it
-into a proposed summary of the conversation. The default Remember button
-runs a fast path at standard density and shows you the proposal before
-it is saved; a room can be set to save without that preview (Room
-settings, Memory, **Remember without the preview**). The arrow beside Remember, "Choose what to keep", opens the full flow, where you
-choose a density (compact/standard/rich) and can add an optional
-steering note. Things
-you explicitly asked the agent to remember are carried through and
-become pinned notes when the conversation is memorized. Remember runs on
-the room's Memory model and reads the whole conversation: in one pass
-when it fits that model's window, in parts when it does not. Very long
-tool outputs are shortened for the reading; nothing else is cut. On approval, the summary joins the waiting conversations, the thread closes at
-a clean boundary, and the previous memory file is archived. Remember
-warns when one more save would fill the room's waiting list; the
-budget behavior behind that is in [`memory.md`](memory.md).
+The room learns by itself (`apps/web-server/src/memory-learn.ts`), behind
+its answers: as the person pauses, about five minutes after the last
+answer (`memory-pause.ts`); when a long chat reaches the point where what
+the model reads is shortened; after three quiet hours; and when the chat
+model asks for it because the person asked it to remember something. A
+learn reads the chat not yet learned, with secrets masked
+(`memory-learn-mask.ts`), in parts, each beside the notes closest to it.
+It runs on the conversation's own chat model, in an isolated worker with
+no tools, and the model returns a short list of operations against notes
+named by id: add, change, mark done, remove (`memory-learn-prompt.ts`).
+Code applies them with its own checks: a learn never writes a pinned
+note, changes a note the person wrote only on that person's own
+messages, refuses a note that still holds a secret, and moves the
+lowest-ranked notes to the archive when memory would go over its budget,
+never a pinned note, an open item or a note the person wrote or edited.
+Notes marked lasting (a rule, a preference, a contact) are among the
+last to leave. One save per learn, then one line in the chat saying what
+changed, which leads to that learn in History, with Undo for each note
+and for the whole learn. A journal of finished parts lets a learn cut
+short go on from the next part without paying for a part twice.
 
-### Memorize (absorb): consolidating the buffer
+### Forgetting in the chat
 
-Once conversations are waiting, Memorize reads them *in chronological
-order* (later conversations supersede earlier ones), one at a time: for
-each, a worker proposes a short list of changes to the notes (add,
-update, supersede, close an open item, or let the conversation go with
-a reason), the system applies them to a working copy and fills in the
-ids, dates and provenance. Anything you asked the room to remember
-becomes a pinned note. The goal is memory that gets **denser, not
-merely larger**. You see a first read, can discuss it, and the card
-shows what each conversation added or changed before you save. The
-memory budget is the system's own arithmetic on the result: what would
-not fit is listed for the archive, and you keep, raise or save
-([`memory.md`](memory.md)).
+When the person asks in the chat to forget something, the room deletes
+the notes that say it during its answer, with no question first
+(`persistent-room-forget-tool.ts`). Code, never the model, decides
+whether it may: only in an answer to a message the person typed, asking
+for it in that message, never in a scheduled run. The delete takes every
+wording the note ever had out of every place the room keeps for memory
+(`forget-note.ts`) and leaves one History row with who and when, never
+the words. The line under the answer keeps the words for its Undo. The
+chat itself keeps the person's messages. The answers and the room's
+reads from before the forget are never learned again, and the learn's
+call is told to keep nothing the ask named from the person's messages
+above it. The other way round holds too: deleting a
+message, or the whole conversation, never deletes a note.
 
-### Review: tightening stable memory
+### By hand
 
-Review works on the notes and open items (Chronos and the waiting
-conversations are withheld and grafted back byte-exact), and it works
-on notes rather than on prose: every note is addressable, so a review is a
-short list of operations against notes named by id, a group of topics
-at a time. That is what keeps a tidy honest: a note nobody names is
-never touched, so ids, saved-on dates and pins survive by construction;
-a pinned note may be worded better and nothing else; an update or merge
-whose text outgrows what it replaced is refused, so "tidy" can never
-mean "write more"; and nothing is deleted, because the archive is the
-only exit and every row carries the reason it left. A group whose call
-fails costs that group alone, named on the card. The room's memory
-budget is the server's own arithmetic after the tidy (by rank,
-disclosed and reversible), and nothing is written until you approve
-([`memory.md`](memory.md)).
+On the Memory tab the person adds, edits, pins, archives, brings back and
+deletes notes; each change is saved at once and shows in History.
+
+### The one-time update of an older room
+
+At the app's first start, a room made before learning existed has its
+earlier conversations become the earlier part of its one chat
+(`memory-update-pass.ts`), where they stay searchable. Behind the first
+answer to the person's message there, on the model that answered
+(`memory-summaries-to-notes.ts`), its saved summaries become notes, and
+its other notes are rewritten in the same short form, except those the
+person added, edited or pinned, and open items. What the
+notes leave out of a summary goes to the archive, and the chat line says
+so. What the room still read of the chat that was open, and the summary
+it had shortened the rest to, are learned too, unless the person moved
+the Learning switch first.
 
 ### Safety rails
 
-- Workers are ephemeral, **tool-less**, isolated model sessions with
-  locked models; they cannot touch files or the network.
-- Every proposal is `writesMemory: false`; only the approval endpoint
-  writes, after fingerprint checks detect any staleness between
-  proposal and approval.
-- Every write archives the prior L1b (copy-on-write) and records an
-  event with SHA-256 fingerprints, so history is reconstructable.
-
-See [`memory.md`](memory.md) for the user-facing walkthrough. How well a
-room answers from its memory, against having the whole history in the
-prompt, is measured there under
-[How well it works, measured](memory.md#how-well-it-works-measured).
+- Learning calls are isolated and **tool-less**: they read text and
+  return a list of changes; only code writes memory.
+- Every save archives the prior L1b (copy-on-write) and records an event
+  with SHA-256 fingerprints, so history is reconstructable.
+- With the room's Learning switch off, nothing is learned.
 
 ## Models and providers
 
 Each signed-in provider (Claude, ChatGPT Plus/Pro, an OpenAI-compatible
-gateway, or another provider added in AI setup) brings its approved
-models. Every room has two rows in **Room settings, Model**:
-**Conversation**, the model it talks with and runs its scheduled tasks
-on, and **Memory**, the model for Remember, Memorize, Review and its
-other memory work. A row without its own model follows the **Defaults
-for new rooms** in AI setup. A conversation keeps the model it started
-on until you switch it in the Model pane, which refuses a model too
-small to hold it. The model is checked at call time, so a room cannot
+gateway, or another provider added in AI models) brings its approved
+models. Every room has one model in **Room settings, General**: it answers,
+runs the room's scheduled tasks and makes its notes. A room without its
+own model follows the **Default models** in AI models. A conversation keeps the model it started
+on until you switch it in the model panel under the message box. A model
+too small even for a new chat of the room can't be picked. The model is checked at call time, so a room cannot
 silently run on a model that is not approved. Setup is described in
 [`provider-setup.md`](provider-setup.md).
 
@@ -207,8 +202,8 @@ Rooms get tools through a per-room policy rather than a global grant:
   ([`workspace-and-bash.md`](workspace-and-bash.md)).
 - **Commands**: on a Mac and on Windows 11, a room's commands run inside its
   protection: they change files only in the room's folders, can't read your
-  other files or keys, and reach a website only after your yes, or, on Auto,
-  public websites without it. A new room with a folder starts with commands
+  other files or keys, and reach a website only after your yes, except
+  Python's package site, or, on Auto, public websites without it. A new room with a folder starts with commands
   on, running without asking; the chip under the message box (inside it on a
   phone) switches between Ask, Semi and Auto. Only you can turn a room's
   protection off, at the computer. Where protection isn't available, commands
@@ -219,13 +214,13 @@ Rooms get tools through a per-room policy rather than a global grant:
   allowed in that answer, or on a site listed for the room, or the room is on
   Auto, where it opens any public address.
 - **Web search**: built in via DuckDuckGo; local SearXNG is the reliable path for heavy use or networks where DuckDuckGo blocks automated queries ([`web-search.md`](web-search.md)).
-- **Attachments**: documents you add and outputs a room produced, shown
+- **Files**: documents you add in the chat and outputs a room produced, shown
   as cards beside the chat and opened in a sandboxed file viewer; files that earlier visual specialists
   made stay there as ordinary files, marked as made by the room. PDFs
   and Word documents are read through an isolated parser, with page
   counts noted and offset/limit paging like any text file; a scanned
   PDF with no text layer is called out honestly instead of returning
-  nothing. The room reads an `.xlsx` added to Attachments as a table
+  nothing. The room reads an `.xlsx` added to Files as a table
   (the legacy `.xls` format stays refused).
 - **`read_skill`**: rooms read the skills enabled for them through this
   tool; skills are the sanctioned way to give rooms new instructions
@@ -261,14 +256,14 @@ Rooms get tools through a per-room policy rather than a global grant:
 Tool permissions are checked and explained per call, and the folder
 fence is enforced: a tool that is supposed to be blocked fails the
 session loudly instead of slipping through. On a Mac and on Windows 11,
-the operating system holds a room's commands to its folders and the
-sites you allowed; what that covers and what it doesn't is in
+the operating system holds a room's commands to its folders, the
+sites you allowed and Python's package site; what that covers and what it doesn't is in
 [`workspace-and-bash.md`](workspace-and-bash.md).
 
 Where your file goes: when you attach a file to a room, it is stored
 on your machine under that room's own folder; it is not uploaded
 anywhere. The room can read it, and files you attach show up in the
-room's Attachments panel, where you can download, rename or delete them.
+room's Files panel, where you can download, rename or delete them.
 
 ## Security posture
 
@@ -277,11 +272,10 @@ room's Attachments panel, where you can download, rename or delete them.
   over your private tunnel),
   validates Host/Origin headers against DNS rebinding, and requires a
   client auth token on API and WebSocket requests (see `SECURITY.md`).
-- Durable memory has no silent write path: every mutation goes through
-  the proposal/approval workflow and a server-side fingerprint check.
-  Proposals from an action you triggered can apply automatically when
-  they hold no decision for you; anything you need to weigh always comes
-  back for a manual approval screen.
+- Durable memory has no hidden write path: a learn, a forget and a hand
+  edit each write through one save with a fingerprint check, and each
+  shows in History. Learning is off while the room's Learning switch is
+  off.
 - State directories are created with restrictive modes under
   `~/.exxperts/`.
 - On a Mac and on Windows 11, a room's commands run inside its

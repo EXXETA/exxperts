@@ -2,8 +2,8 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { CreateRoomPanelView } from "../components/create-room-panel";
 import { InRoomChatShellView } from "../components/in-room-chat";
 import { PersistentAgentCard } from "../components/launcher-room-card";
-import { ProductSidebar, type ProductSidebarActive, type ThemeMode } from "../components/product-shell";
-import { Sidebar } from "../components/Sidebar";
+import { type ProductSidebarActive, type ThemeMode } from "../components/product-shell";
+import { RoomsSidebar, type SidebarScreen } from "../components/rooms-sidebar";
 import { ConnectionLostBanner } from "../components/connection-lost-banner";
 import type { PersistentAgentAiProfileSelectionStatus, PersistentAgentStatus, WebChatModelStatus } from "../types";
 import { FIXTURE_DEFAULT_AGENT_ID, fixtureStates, type CreateRoomFixtureState, type FixtureState, type HomeFixtureState, type InRoomChatActionItem, type InRoomChatFixtureState, type SidebarFixtureState, type TaskCardsFixtureState } from "./fixture-data";
@@ -13,18 +13,31 @@ import type { TaskState } from "../task-stream";
 
 const noop = () => {};
 
-function sidebarFixtureFor(active: ProductSidebarActive, theme: ThemeMode) {
+// The sidebar with no rooms and nothing to order: its links and footer, inert.
+function fixtureSidebar(screen: SidebarScreen, theme: ThemeMode) {
 	return (
-		<ProductSidebar
-			onHome={noop}
-			onSettings={noop}
-			onDashboard={noop}
+		<RoomsSidebar
+			screen={screen}
+			statuses={[]}
+			backgroundReadyRooms={new Set()}
+			order={{ order: null, listed: null, saving: false, saveError: null, lastUsed: new Map() }}
+			failedSave={null}
+			onChooseOrder={() => Promise.resolve(false)}
+			onArrange={noop}
+			archived={{ rooms: [], loadFailed: false, asked: { count: 0, keepsWords: false }, retry: noop, drop: noop }}
+			onGo={noop}
+			onOpenArchived={noop}
+			onNewRoom={noop}
 			theme={theme}
 			appearance={theme}
 			onSetAppearance={noop}
-			active={active}
+			onSettings={noop}
 		/>
 	);
+}
+
+function sidebarFixtureFor(active: ProductSidebarActive, theme: ThemeMode) {
+	return fixtureSidebar({ page: active === "dashboard" || active === "memory" ? active : "home" }, theme);
 }
 
 function SidebarFixtureScreen({ fixture, theme }: { fixture: SidebarFixtureState; theme: ThemeMode }) {
@@ -54,7 +67,7 @@ function sortedRoomStatuses(statuses: PersistentAgentStatus[]): PersistentAgentS
 function homeAiProfileStatus(modelStatus: WebChatModelStatus | null, aiProfileStatus: PersistentAgentAiProfileSelectionStatus | null): { message: string; ready: boolean | undefined } | null {
 	if (!modelStatus && !aiProfileStatus) return null;
 	const configured = aiProfileStatus ? aiProfileStatus.state.source !== "default" : true;
-	if (!configured) return { message: "AI setup needed · connect a provider to start", ready: false };
+	if (!configured) return { message: "No AI models yet · connect a provider to start", ready: false };
 	const activeProfile = aiProfileStatus?.activeProfile;
 	const ready = activeProfile ? activeProfile.ready : modelStatus?.ready;
 	const label = modelStatus?.activeProfileLabel || activeProfile?.label || "AI profile";
@@ -76,21 +89,16 @@ function HomeFixtureScreen({ fixture, theme }: { fixture: HomeFixtureState; them
 		return key ? (displayNameCounts.get(key) ?? 0) > 1 : false;
 	};
 	const aiProfileStatus = homeAiProfileStatus(fixture.modelStatus, fixture.aiProfileStatus);
-	const onEnter = (_status: PersistentAgentStatus) => {};
-	const onResume = (_status: PersistentAgentStatus) => {};
-	const onMaintain = (_target: { agentId: string; displayName: string }) => {};
 
 	function roomCard(status: PersistentAgentStatus) {
 		return (
 			<PersistentAgentCard
 				key={status.id}
 				status={status}
-				thread={fixture.thread?.agentId === status.id ? fixture.thread : null}
-				live={fixture.live && fixture.thread?.agentId === status.id}
 				duplicateDisplayName={hasDuplicateDisplayName(status)}
-				onEnter={onEnter}
-				onResume={onResume}
-				onMaintain={onMaintain}
+				onOpen={noop}
+				onOpenSettings={noop}
+				onMaintain={noop}
 			/>
 		);
 	}
@@ -185,15 +193,7 @@ function InRoomChatFixtureScreen({ fixture, theme }: { fixture: InRoomChatFixtur
 	const onResolveApproval = (_requestId: string, _value: any, _label: string) => {};
 	return (
 		<InRoomChatShellView
-			sidebar={
-				<Sidebar
-					onHome={noop}
-					theme={theme}
-					appearance={theme}
-					onSetAppearance={noop}
-					onSettings={noop}
-				/>
-			}
+			sidebar={fixtureSidebar({ page: "room", roomId: null }, theme)}
 			activeDisplay={fixture.activeDisplay}
 			ownerSecondary={fixture.ownerSecondary}
 			busy={fixture.busy}

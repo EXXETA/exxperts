@@ -6,7 +6,8 @@
 // offered is refused with the room's sentence. With no provider signed in it
 // names the default's model for the same check; resolving never creates
 // runtime auth or model state. A gateway's Memorize-only model is never a
-// conversation model. Each call hands back its own copy of the lock.
+// conversation model. Each call hands back its own copy of the lock. A room
+// whose models file can't be read is refused, never run on the default.
 //
 // Offline: no server, no provider, no network.
 
@@ -51,7 +52,7 @@ try {
 	// Nothing signed in: the run names the model the room would run on (the
 	// default), so its readiness check blocks it as not connected; resolving
 	// creates no state.
-	assertModelLock(roomModels.resolveScheduledRoomModel(agentId), { provider: "openai-codex", model: "gpt-6.1-sol" }, "with nothing signed in a scheduled run names the default's model");
+	assertModelLock(roomModels.resolveScheduledRoomModel(agentId), { provider: "openai-codex", model: "gpt-6.2-sol" }, "with nothing signed in a scheduled run names the default's model");
 	assert(!fs.existsSync(path.join(tempAgentRuntimeRoot, "models.json")), "resolving must not create runtime models.json");
 	assert(!fs.existsSync(path.join(tempAgentRuntimeRoot, "auth.json")), "resolving must not create runtime auth.json");
 	console.log("  ok  with nothing signed in a scheduled run names the default's model for the readiness check to block, and nothing is created");
@@ -106,6 +107,22 @@ try {
 	roomModels.writeRoomModels(agentId, { conversation: null });
 	assertModelLock(roomModels.resolveScheduledRoomModel(agentId), primary, "a room on a default whose provider is signed out names the default, whatever else is signed in");
 	console.log("  ok  with the room's provider signed out a scheduled run names the room's model to be blocked, never a model of another signed-in provider");
+
+	// A models file that can't be read: the run is refused with the room's
+	// sentence, never run on the default nor named for the readiness check, with
+	// the default's provider signed in. A file that is not there follows the default.
+	writeJson(path.join(tempAgentRuntimeRoot, "auth.json"), { "openai-compatible": { type: "api_key", key: "synthetic-scheduled-key" } });
+	const modelsFile = roomModels.roomModelsPath(agentId);
+	for (const [label, text] of [["text that isn't JSON", "{\"schemaVersion\": 1, \"conversation\""], ["a schema this version does not know", JSON.stringify({ schemaVersion: 3, conversation: secondary })], ["a malformed row", JSON.stringify({ schemaVersion: 1, conversation: { model: "secondary-room-model" } })]] as const) {
+		fs.writeFileSync(modelsFile, text);
+		let damaged: unknown = null;
+		try { roomModels.resolveScheduledRoomModel(agentId); } catch (error) { damaged = error; }
+		assert(damaged instanceof roomModels.RoomModelUnavailableError && damaged.code === "room_model_unavailable" && damaged.reason === "damaged", `${label}: the run is refused, nothing runs in its place, got ${String(damaged)}`);
+		assert(damaged.message === "This room's model choices can't be read. Choose its models again in Room settings.", `${label}: the run's line says why, got ${damaged.message}`);
+	}
+	fs.rmSync(modelsFile);
+	assertModelLock(roomModels.resolveScheduledRoomModel(agentId), primary, "a room with no models file runs on the default");
+	console.log("  ok  a room whose model choices can't be read refuses its scheduled run instead of running on the default; one with no file runs on the default");
 
 	console.log("scheduled-room model policy smoke passed");
 } finally {

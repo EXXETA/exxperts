@@ -20,7 +20,7 @@
 // and the gateway ignores the pointer line it was given; the room answers "I
 // don't know", memory_recall is never called, and the smoke fails on the
 // archived words it never got. That is the failure this smoke exists to catch.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -28,7 +28,8 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -284,10 +285,7 @@ try {
 	], new Date("2026-05-12T09:00:00.000Z"));
 
 	// --- The server, and one question ----------------------------------------
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,

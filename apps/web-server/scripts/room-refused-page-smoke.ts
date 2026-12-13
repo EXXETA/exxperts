@@ -16,9 +16,10 @@ import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext, type BrowserContextOptions, type Page } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { openAllRooms } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(150);
-const waitForASecondWithoutChange = waitEvery(1000);
+const waitForQuiet = waitEvery(250);
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -39,7 +40,8 @@ const OTHER_SENTENCE = "The stand-in door refuses this for another reason.";
 const REFUSED = { error: REFUSED_SENTENCE, code: "room_not_yours" };
 const OTHER_403 = { error: OTHER_SENTENCE, code: "another_refusal" };
 // The page's retries on a shared server start at about a second and double, each
-// spread by half: this window holds at least one of them, however far they got.
+// spread by half: this much of the page's time holds at least one of them,
+// however far they got.
 const QUIET_MS = 8_000;
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -245,6 +247,9 @@ try {
 	makeRoom("Lost Room");
 	const otherFirstRoom = makeRoom("Other First Room");
 	const otherDroppedRoom = makeRoom("Another Refusal Room");
+	const homeSendRoom = makeRoom("Home Send Room");
+	const setAsideRoom = makeRoom("Set Aside Room");
+	makeRoom("Quay");
 
 	startServer();
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
@@ -258,6 +263,9 @@ try {
 		assert(whatsNewVersion, "the server names its version for What's new");
 		const signedIn = async (device: BrowserContextOptions = { viewport: { width: 1280, height: 900 } }): Promise<BrowserContext> => {
 			const ctx = await browser.newContext(device);
+			// The page's clock runs with the wall's until a row moves it. Installed
+			// before any page loads, so the socket's and the retries' timers are on it.
+			await ctx.clock.install();
 			await ctx.addInitScript((version) => {
 				try { localStorage.setItem("exxperts.whats-new-seen", version); } catch {}
 			}, whatsNewVersion);
@@ -287,7 +295,7 @@ try {
 				} as typeof fetch;
 			});
 			const page = await ctx.newPage();
-			await page.goto(`${frontUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await page.goto(`${frontUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.close();
 			return ctx;
 		};
@@ -296,12 +304,12 @@ try {
 		};
 		const openHome = async (ctx: BrowserContext): Promise<Page> => {
 			const page = await ctx.newPage();
-			await page.goto(`${frontUrl}/`);
+			await openAllRooms(page, frontUrl);
 			await onHome(page);
 			return page;
 		};
 		const enterFromCard = async (page: Page, name: string) => {
-			await page.locator(".persistent-agent-card").filter({ hasText: name }).locator(".landing-action").click();
+			await page.locator(".persistent-agent-card").filter({ hasText: name }).locator(".door-link").click();
 			await page.locator("textarea").first().waitFor({ timeout: 15000 });
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		};
@@ -316,32 +324,40 @@ try {
 			return page;
 		};
 		const screen = (page: Page) => page.locator(".room-refused");
-		// The page has stopped: the sentence and the way back, no box, nothing that
-		// says it is still working, and no request for the room in a window that
-		// holds a retry. Leaving the room sends Home's own reads, the refused room's
-		// among them, and on a slow machine they reach the door seconds after the
-		// screen: the count starts once the page has had no room request open and
-		// started none for a second, and the door has had none in that second. A
-		// retry that came sooner keeps that second from ever passing. A fixed wait
-		// after it, because nothing happening has no state to wait on. The counts
-		// print before anything is asserted.
-		const expectStopped = async (page: Page, room: string, label: string) => {
-			const shown = await screen(page).getByText(REFUSED_SENTENCE, { exact: true }).waitFor({ timeout: 12000 }).then(() => true, () => false);
+		// Returns the door's count for the room once the page has had no room
+		// request open and started none for a second, and the door has had none in
+		// that second. A retry that came sooner keeps that second from ever passing.
+		const quietForASecond = async (page: Page, room: string, label: string): Promise<number> => {
 			let last = "";
-			let lastCount = -1;
-			await waitForASecondWithoutChange(async () => {
+			let since = 0;
+			await waitForQuiet(async () => {
 				const asks = await page.evaluate(() => (window as any).__roomAsks as { started: number; open: number });
 				const now = JSON.stringify([countFor(room), asks.started]);
-				const same = asks.open === 0 && now === last;
-				last = now;
-				lastCount = countFor(room);
-				return same;
-			}, "the page has asked nothing for a second and the door is quiet");
-			const atStop = lastCount;
-			await page.waitForTimeout(QUIET_MS);
-			console.log(`${label}: ${atStop} requests for the room until the page stopped, ${countFor(room) - atStop} more in the next ${QUIET_MS / 1000} s: ${JSON.stringify(requestsFor.get(room))}`);
+				if (asks.open > 0 || now !== last) {
+					last = now;
+					since = Date.now();
+					return false;
+				}
+				return Date.now() - since >= 1000;
+			}, label);
+			return countFor(room);
+		};
+		// The page has stopped: the sentence and the way back, no box, nothing that
+		// says it is still working, and no request for the room in the page's next
+		// QUIET_MS, which holds a retry. Leaving the room sends Home's own reads, the
+		// refused room's among them, and on a slow machine they reach the door
+		// seconds after the screen, so the count starts once they are quiet. Then
+		// the page's clock runs through QUIET_MS, firing every timer due in it, and
+		// a second of quiet lets anything those timers sent reach the door. The
+		// counts print before anything is asserted.
+		const expectStopped = async (page: Page, room: string, label: string) => {
+			const shown = await screen(page).getByText(REFUSED_SENTENCE, { exact: true }).waitFor({ timeout: 12000 }).then(() => true, () => false);
+			const atStop = await quietForASecond(page, room, "the page has asked nothing for a second and the door is quiet");
+			await page.clock.runFor(QUIET_MS);
+			await quietForASecond(page, room, `what the page's next ${QUIET_MS / 1000} s sent has reached the door`);
+			console.log(`${label}: ${atStop} requests for the room until the page stopped, ${countFor(room) - atStop} more in the page's next ${QUIET_MS / 1000} s: ${JSON.stringify(requestsFor.get(room))}`);
 			assert(shown, "the refused screen shows the answer's sentence");
-			assert(countFor(room) === atStop, "no further tries");
+			assert(countFor(room) === atStop, `no further tries in the page's next ${QUIET_MS / 1000} s`);
 			assert(await screen(page).getByRole("button", { name: "Back to rooms", exact: true }).isVisible(), "Back to rooms shows");
 			assert(await page.locator("textarea").count() === 0, "no message box");
 			assert(await page.getByText(/Reconnecting|Opening/).count() === 0, "nothing says it is still working");
@@ -351,7 +367,7 @@ try {
 			await screen(page).getByRole("button", { name: "Back to rooms", exact: true }).click();
 			await onHome(page);
 			assert(await screen(page).count() === 0, "the refused screen is gone");
-			await waitUntil(() => new URL(page.url()).hash === "#/" || new URL(page.url()).hash === "", "the address is Home's");
+			await waitUntil(() => new URL(page.url()).hash === "#/rooms", "the address is All rooms'");
 		};
 
 		await row("a waiting conversation is made for the first open", async () => {
@@ -359,7 +375,7 @@ try {
 			const page = await openHome(ctx);
 			await enterFromCard(page, "Waiting Room");
 			await askAndGetAnswer(page);
-			await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+			await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
 			await onHome(page);
 			await ctx.close();
 		});
@@ -393,7 +409,7 @@ try {
 			await backToRooms(page);
 			await enterFromCard(page, "Own Room");
 			await askAndGetAnswer(page);
-			await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+			await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
 			await onHome(page);
 			await ctx.close();
 		});
@@ -522,7 +538,100 @@ try {
 			letHeldAnswerGo = null;
 		};
 
-		await row("a refusal that lands after Back leaves Home alone", async () => {
+		await row("words sent from Home into a room that then refuses show as the unsent message, and Discard drops them", async () => {
+			const WORDS = "Words sent from Home.";
+			const ctx = await signedIn();
+			const page = await openHome(ctx);
+			await page.getByRole("button", { name: "Home", exact: true }).first().click();
+			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home");
+			doors.set(homeSendRoom, REFUSED);
+			const rooms = page.getByRole("button", { name: /^Rooms to ask: / });
+			await rooms.click();
+			await page.getByRole("menuitemradio", { name: "All rooms" }).click();
+			await rooms.click();
+			await page.getByRole("menuitemcheckbox", { name: "Home Send Room" }).click();
+			await page.keyboard.press("Escape");
+			await page.getByRole("textbox", { name: "Write to Home Send Room" }).fill(WORDS);
+			await page.locator(".memory-ask-home").getByRole("button", { name: "Send", exact: true }).click();
+			await screen(page).getByText(REFUSED_SENTENCE, { exact: true }).waitFor({ timeout: 12000 });
+			const unsent = screen(page).locator("blockquote");
+			const shown = await unsent.waitFor({ timeout: 5000 }).then(() => unsent.textContent(), () => null);
+			assert(shown === WORDS, `the words show as the unsent message, got ${JSON.stringify(shown)}`);
+			await screen(page).getByRole("button", { name: "Discard", exact: true }).click();
+			await waitUntil(async () => await unsent.count() === 0, "Discard takes the words off the screen");
+			await backToRooms(page);
+			doors.delete(homeSendRoom);
+			await enterFromCard(page, "Home Send Room");
+			const box = await page.locator("textarea").first().inputValue();
+			assert(box === "", `the words Discard dropped never reach the room's box, got ${JSON.stringify(box)}`);
+			await ctx.close();
+		});
+
+		await row("a draft set aside for words sent from Home stays for its room, and Discard drops only the Home words it shows", async () => {
+			const DRAFT = "Is Friday free?";
+			const EARLIER = "Words sent from Home into a room that did not open.";
+			const WORDS = "Words sent from Home past a draft.";
+			const asking = () => page.locator(".composer-asking-name").textContent({ timeout: 1_000 }).catch(() => null);
+			const ctx = await signedIn();
+			const page = await openHome(ctx);
+			await enterFromCard(page, "Set Aside Room");
+			const box = page.locator("textarea").first();
+			await box.click();
+			await box.pressSequentially(`@Quay ${DRAFT}`);
+			await waitUntil(async () => (await asking())?.includes("Quay") === true && (await box.inputValue()) === DRAFT, "the room's draft asks Quay");
+			await page.getByRole("button", { name: "Home", exact: true }).first().click();
+			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home");
+			// The open Home's words make is saved, and from then on the door refuses the room: the words never go.
+			const THREADS = /\/api\/persistent-agents\/[^/]+\/threads\/[^/?]+$/;
+			const sendFromHome = async (words: string) => {
+				const rooms = page.getByRole("button", { name: /^Rooms to ask: / });
+				await rooms.click();
+				await page.getByRole("menuitemradio", { name: "All rooms" }).click();
+				await rooms.click();
+				await page.getByRole("menuitemcheckbox", { name: "Set Aside Room" }).click();
+				await page.keyboard.press("Escape");
+				await page.getByRole("textbox", { name: "Write to Set Aside Room" }).fill(words);
+				await page.locator(".memory-ask-home").getByRole("button", { name: "Send", exact: true }).click();
+			};
+			// Earlier words from Home whose open failed: the room's conversation can't be read once, so they stay parked for it.
+			let failedOpen = false;
+			await page.route(THREADS, async (route) => {
+				const request = route.request();
+				if (failedOpen || request.method() !== "GET" || !request.url().includes(setAsideRoom)) return route.fallback();
+				failedOpen = true;
+				await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "The stand-in could not read the conversation." }) });
+			});
+			await sendFromHome(EARLIER);
+			await waitUntil(() => failedOpen, "the earlier words' open is refused");
+			await page.unroute(THREADS);
+			await page.getByRole("button", { name: "Home", exact: true }).first().click();
+			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home again");
+			await page.route(THREADS, async (route) => {
+				const request = route.request();
+				if (request.method() !== "PUT" || !request.url().includes(setAsideRoom) || request.postDataJSON()?.state !== "active") return route.fallback();
+				const response = await route.fetch();
+				doors.set(setAsideRoom, REFUSED);
+				await route.fulfill({ response });
+			});
+			await sendFromHome(WORDS);
+			await screen(page).getByText(REFUSED_SENTENCE, { exact: true }).waitFor({ timeout: 15000 });
+			const unsent = screen(page).locator("blockquote");
+			const shown = await unsent.waitFor({ timeout: 5000 }).then(() => unsent.textContent(), () => null);
+			// Discard drops every word from Home parked for the room, so the page shows them all: the earlier ones too.
+			assert(shown === `${EARLIER}\n\n${WORDS}`, `every word from Home that Discard drops shows as the unsent message, got ${JSON.stringify(shown)}`);
+			await screen(page).getByRole("button", { name: "Discard", exact: true }).click();
+			await waitUntil(async () => await unsent.count() === 0, "Discard takes the words off the screen");
+			await page.unroute(THREADS);
+			await backToRooms(page);
+			doors.delete(setAsideRoom);
+			await enterFromCard(page, "Set Aside Room");
+			await waitUntil(async () => (await box.inputValue()) === DRAFT && (await asking())?.includes("Quay") === true, "the draft set aside is back in the box, asking Quay").catch(async (error) => {
+				throw new Error(`${(error as Error).message}; the box holds ${JSON.stringify(await box.inputValue())}, its label ${JSON.stringify(await asking())}`);
+			});
+			await ctx.close();
+		});
+
+		await row("a refusal that lands after Back leaves All rooms alone", async () => {
 			doors.set(lateRoom, REFUSED);
 			heldRoom = lateRoom;
 			shapeList = (rows) => rows.filter((status) => status.id !== lateRoom);
@@ -533,28 +642,28 @@ try {
 			await page.goBack();
 			await waitUntil(() => !new URL(page.url()).hash.startsWith("#/room/"), "Back has left the room's address");
 			await letAnswerLand(page);
-			assert(await screen(page).count() === 0, "the late refusal does not cover Home");
-			assert(await page.locator(".persistent-agent-card").count() > 0, "Home stays");
+			assert(await screen(page).count() === 0, "the late refusal does not cover All rooms");
+			assert(await page.locator(".persistent-agent-card").count() > 0, "All rooms stays");
 			shapeList = null;
 			await ctx.close();
 		});
 
-		await row("a link followed from Memory stops", async () => {
+		await row("a link followed from Home stops", async () => {
 			doors.set(fromMemoryRoom, REFUSED);
 			shapeList = (rows) => rows.filter((status) => status.id !== fromMemoryRoom);
 			const ctx = await signedIn();
 			const page = await openHome(ctx);
-			await page.getByRole("button", { name: "Memory", exact: true }).first().click();
-			await waitUntil(() => new URL(page.url()).hash === "#/memory", "the page is on Memory");
+			await page.getByRole("button", { name: "Home", exact: true }).first().click();
+			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home");
 			await page.evaluate((room) => { window.location.hash = `#/room/${room}`; }, fromMemoryRoom);
-			await expectStopped(page, fromMemoryRoom, "link followed from Memory");
+			await expectStopped(page, fromMemoryRoom, "link followed from Home");
 			expectOneRead(fromMemoryRoom);
 			await backToRooms(page);
 			shapeList = null;
 			await ctx.close();
 		});
 
-		await row("a refusal that lands after a move to Memory leaves Memory alone", async () => {
+		await row("a refusal that lands after a move to Home leaves Home alone", async () => {
 			doors.set(lateMemoryRoom, REFUSED);
 			heldRoom = lateMemoryRoom;
 			shapeList = (rows) => rows.filter((status) => status.id !== lateMemoryRoom);
@@ -562,11 +671,11 @@ try {
 			const page = await openHome(ctx);
 			await page.evaluate((room) => { window.location.hash = `#/room/${room}`; }, lateMemoryRoom);
 			await waitUntil(() => letHeldAnswerGo !== null, "the read is out");
-			await page.getByRole("button", { name: "Memory", exact: true }).first().click();
-			await waitUntil(() => new URL(page.url()).hash === "#/memory", "the page is on Memory");
+			await page.getByRole("button", { name: "Home", exact: true }).first().click();
+			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home");
 			await letAnswerLand(page);
-			assert(await screen(page).count() === 0, "the late refusal does not cover Memory");
-			assert(new URL(page.url()).hash === "#/memory", "the page stays on Memory");
+			assert(await screen(page).count() === 0, "the late refusal does not cover Home");
+			assert(new URL(page.url()).hash === "#/", "the page stays on Home");
 			shapeList = null;
 			await ctx.close();
 		});
@@ -579,7 +688,7 @@ try {
 				: status);
 			const ctx = await signedIn();
 			const page = await openHome(ctx);
-			await page.locator(".persistent-agent-card").filter({ hasText: "Late Card Room" }).locator(".landing-action").click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Late Card Room" }).locator(".door-link").click();
 			await waitUntil(() => letHeldAnswerGo !== null, "the read is out");
 			await enterFromCard(page, "Stays Open Room");
 			await letAnswerLand(page);

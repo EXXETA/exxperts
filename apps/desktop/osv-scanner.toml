@@ -5,3 +5,20 @@
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 reason = "minimatch can blow up a crafted pattern into heavy CPU work; fixed only in 11.0.1. In this lockfile every minimatch copy belongs to electron-builder, which matches the file patterns of our own builder config while packaging; nothing that ships in the app (the bundled shell and electron-updater) depends on it. The 3.x and 5.x copies do not contain the affected code, no fixed 3.x, 5.x or 9.x release exists, and electron-builder 26.18.1 still asks for minimatch ^10.2.5."
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+reason = "minimatch's escape() can match more or less than the text it was given; fixed only in 11.0.8. The same electron-builder copies as above, and no code in this lockfile calls escape()."
+
+# This reason holds for glob 7.2.3 only: delete the entry when this lockfile's glob moves.
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+reason = "glob drops an absolute ignore pattern when its root path holds braces; fixed only in 14.0.6, with no fixed 7.x. Here glob 7.2.3 comes only through electron-builder's packaging tools (@electron/asar, which lists our own dist and assets folders while packing, and rimraf under electron-winstaller's temp), all of them development packages: nothing that ships in the app (the bundled shell and electron-updater) depends on it. glob 7.x also lacks the affected code: it never writes the root path into an ignore pattern."
+
+# Matched by exact version, so this ends by itself once the lockfile moves on.
+[[PackageOverrides]]
+name = "tar"
+version = "7.5.24"
+ecosystem = "npm"
+vulnerability.ignore = true
+reason = "tar mishandles a hostile archive when unpacking it; fixed only in 8.x, and electron-builder 26.18.1 asks for ^7. Nothing that ships in the app depends on it. electron-builder unpacks only its own build tools with it, each checked against a SHA-256 it carries, and node-gyp, the other user, never runs (npmRebuild: false)."

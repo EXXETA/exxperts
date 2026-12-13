@@ -13,6 +13,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { removeLeftCopies } from "./forget-erase.js";
 
 interface KeptRead {
 	assessmentMarkdown: string;
@@ -193,4 +194,22 @@ export function keepDiscussionTurns(roomDir: string, fingerprint: string, messag
 /** The run started (or the person asked for a new first read): nothing is kept. */
 export function clearKeptDiscussion(roomDir: string, kind: KeptReadKind = "memorize"): void {
 	fs.rmSync(filePath(roomDir, kind), { force: true });
+}
+
+/**
+ * A note was forgotten: both first reads and their discussions go, and a first read still being made is not kept when
+ * it ends (its asks still get their answer, read before the Forget, as an answer already shown stays in the chat).
+ */
+export function dropKeptFirstReadsForForget(roomDir: string): void {
+	for (const [key, reading] of READING) if (reading.key.startsWith(`${roomDir}\u0000`)) READING.delete(key);
+	for (const kind of ["memorize", "review"] as const) {
+		const file = filePath(roomDir, kind);
+		fs.rmSync(file, { force: true });
+		if (!removeLeftCopies(file)) throw new Error("a copy of a first read a killed write left can't be removed");
+	}
+}
+
+/** The two files a room keeps its first reads in. */
+export function keptFirstReadFiles(roomDir: string): string[] {
+	return (["memorize", "review"] as const).map((kind) => filePath(roomDir, kind)).filter((file) => fs.existsSync(file));
 }

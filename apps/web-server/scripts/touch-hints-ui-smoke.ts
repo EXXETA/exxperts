@@ -1,20 +1,21 @@
 // Keyboard hints only where there is a keyboard. On a touch screen (no hover)
-// the command question's Not now and Run once show no keys and the @ list no
-// "↑↓ choose · Enter select · Esc dismiss", while the list's "The room's
-// memory is read, never changed" stays; with a mouse both hints show. The @
-// list also shows each room's full name, with "remembered …" on its own line
-// under it, at phone width as well.
+// the command question's Not now and Run once show no keys; with a mouse they
+// do. The @ list names no keys on any device and always says "The room's memory
+// is read, never changed"; it shows each room's full name and nothing else, at
+// phone width as well.
 //
 // Offline: the model is a synthetic gateway on this machine that asks to run
 // one command, so the room asks about it in the panel above the message box.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer, putRunWithoutAsking } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, waitForServer, putRunWithoutAsking } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { NOT_NOW, OUTSIDE_RUN_ONCE } from "../src/room-box/card-text.js";
 import { PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "../src/room-approval-titles.js";
@@ -52,7 +53,6 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 
 const ASK_FOR_COMMAND = "Please list the folder";
 const CONSULTED_ROOM = "Client Contracts and Procurement Archive";
-const KEYS_HINT = "↑↓ choose · Enter select · Esc dismiss";
 const MEMORY_LINE = "The room's memory is read, never changed";
 
 // The gateway: the person's message gets one bash call; anything after the
@@ -108,8 +108,7 @@ try {
 	// One room per device, so each opens a fresh conversation of its own.
 	const mouseRoomId = create("Mouse Room");
 	const touchRoomId = create("Touch Room");
-	// The consulted room remembered something two days ago, so the @ list has a
-	// "remembered …" line to place under its long name.
+	// The consulted room remembered something two days ago, which its row no longer says.
 	const consultedId = create(CONSULTED_ROOM);
 	const consulted = agents.createPersistentAgentInstance(consultedId);
 	const l1bPath = consulted.l1bCurrentPath(consulted.readAgentJson());
@@ -119,10 +118,7 @@ try {
 	assert(stamped !== l1b, "the consulted room's memory takes a checkpoint stamp");
 	fs.writeFileSync(l1bPath, stamped, "utf-8");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -166,42 +162,32 @@ async function checkDevice(browser: Browser, device: string, roomName: string, o
 	const ctx = await browser.newContext(options);
 	try {
 		const page = await ctx.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		assert(await page.evaluate(() => window.matchMedia("(hover: none)").matches) === touch, `the ${device} ${touch ? "has" : "has no"} (hover: none)`);
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
 		const card = page.locator(".persistent-agent-card").filter({ hasText: roomName });
-		await card.waitFor({ timeout: 20000 });
-		await card.getByRole("button", { name: "Enter" }).click();
+		await openAppHome(page, baseUrl, card);
+		assert(await page.evaluate(() => window.matchMedia("(hover: none)").matches) === touch, `the ${device} ${touch ? "has" : "has no"} (hover: none)`);
+		await card.getByRole("link").click();
 		const composer = page.locator(".composer textarea").first();
 		await composer.waitFor({ timeout: 20000 });
 
-		// The @ list: the memory line on every device, the keys only with a mouse.
+		// The @ list: the memory line alone at its foot, on every device.
 		await composer.click();
 		await composer.fill("@");
 		const list = page.locator(".mention-pop");
 		await list.waitFor({ timeout: 10000 });
 		const foot = list.locator(".pop-foot");
 		const footText = (await foot.innerText()).trim();
-		assert(footText.includes(MEMORY_LINE), `the @ list says "${MEMORY_LINE}" on a ${device}, got "${footText}"`);
-		assert(footText.includes(KEYS_HINT) === !touch, `the @ list ${touch ? "hides" : "shows"} "${KEYS_HINT}" on a ${device}, got "${footText}"`);
-		console.log(`  ok  ${device}: the @ list ${touch ? "has no keys line" : "names its keys"} and says the memory is only read`);
+		assert(footText === MEMORY_LINE, `the @ list's foot says "${MEMORY_LINE}" alone on a ${device}, got "${footText}"`);
+		console.log(`  ok  ${device}: the @ list names no keys and says the memory is only read`);
 
-		// Full names: the row shows the whole room name, never cut, and its
-		// "remembered …" line sits under the name.
+		// Full names: the row shows the whole room name, never cut, and nothing else.
 		const row = list.locator(".mention-row").filter({ hasText: CONSULTED_ROOM.slice(0, 12) });
 		await row.waitFor({ timeout: 5000 });
 		const name = row.locator(".m-name");
-		const fresh = row.locator(".m-fresh");
 		assert((await name.innerText()).trim() === CONSULTED_ROOM, `the row shows the full name on a ${device}, got "${await name.innerText()}"`);
 		const cut = await name.evaluate((node) => node.scrollWidth > node.clientWidth + 1);
 		assert(!cut, `the name is not cut short on a ${device}`);
-		assert(/^remembered /.test((await fresh.innerText()).trim()), `the row says when the room last remembered, got "${await fresh.innerText()}"`);
-		const nameBox = await name.boundingBox();
-		const freshBox = await fresh.boundingBox();
-		assert(nameBox && freshBox && freshBox.y >= nameBox.y + nameBox.height - 1, `"remembered …" sits under the name on a ${device}: name ${JSON.stringify(nameBox)}, line ${JSON.stringify(freshBox)}`);
-		console.log(`  ok  ${device}: the @ list shows the full room name with "remembered …" under it`);
+		assert((await row.innerText()).trim() === CONSULTED_ROOM, `the row says the name alone on a ${device}, got "${await row.innerText()}"`);
+		console.log(`  ok  ${device}: the @ list shows the full room name, alone`);
 		await composer.fill("");
 		await waitUntil(async () => (await list.count()) === 0, "the @ list closes once the @ is gone");
 

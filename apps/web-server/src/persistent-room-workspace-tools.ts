@@ -5,14 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { Type, type Static } from "typebox";
-import { applyEditsToNormalizedContent, detectLineEnding, detectSupportedImageMimeTypeFromFile, ensureTool, formatDimensionNote, getToolPath, imageOmittedNote, MAX_SPREADSHEET_BYTES, normalizeToLF, renderSpreadsheetPreview, resizeImage, restoreLineEndings, SpreadsheetPreviewError, stripBom, getAgentDir, type ToolDefinition, withFileMutationQueue, writeFileAtomic } from "@exxeta/exxperts-runtime";
+import { applyEditsToNormalizedContent, detectLineEnding, detectSupportedImageMimeTypeFromFile, ensureTool, formatDimensionNote, getToolPath, imageOmittedNote, MAX_SPREADSHEET_BYTES, normalizeToLF, resizeImage, restoreLineEndings, SpreadsheetPreviewError, stripBom, getAgentDir, type ToolDefinition, withFileMutationQueue, writeFileAtomic } from "@exxeta/exxperts-runtime";
+import { type FileVersion, withFileVersions } from "./changed-since-read.js";
 import { isPersistentRoomWorkspaceToolBundleEnabled, persistentRoomWorkspaceToolNamesForPolicy } from "./persistent-room-tool-policy.js";
 import { PersistentRoomShelfError } from "./persistent-room-shelf.js";
-import { SHELF_READ_MAX_FILE_BYTES, runShelfParseWorker, shelfPdfExtractionIsBlank, sniffShelfFileBuffer } from "./persistent-room-shelf-reading.js";
+import { decodeText, NOT_READ_NOTICE, previewWorkbook, readWindow, SHELF_READ_MAX_FILE_BYTES, runShelfParseWorker, shelfPdfExtractionIsBlank, type ShelfFileSniff, shelfUnreadableOf, sniffShelfFileBuffer, type WorkbookPreview } from "./persistent-room-shelf-reading.js";
 import type { PersistentRoomCapabilityPolicy } from "./persistent-room-workspace-policy.js";
 import { IN_FLIGHT_TEMPORARY_MARK, roomFilesAreTheFolder } from "./room-files-folder.js";
 import { PERSISTENT_ROOM_APP_SIBLING_GLOBS, PERSISTENT_ROOM_APP_STATE_SEGMENTS, PERSISTENT_ROOM_SECRET_FILENAME_TEMPLATES, PERSISTENT_ROOM_ZIP_OPENS_FILENAME_GLOBS } from "./persistent-room-workspace-policy.js";
 import { BeyondNotHeld, type ClosedKeys, closedRefusal, type DataRead, type FenceAccess, type FencedPath, type FenceRoot, fencePath, foldPart, globToRegExp, linkRefused, matchesGlob, normalizeSlashes, RoomFilesError, roomFence as fenceWith, type RoomFence, roomFilesFence, showPath } from "./room-files.js";
+import { ROOM_FILES_FOLDER } from "./shared-room-label.js";
+import { SHELF_UNREADABLE_LINE } from "./shelf-file-unreadable.js";
 import { BoundedPattern, oneSearchAtATime, SearchTooSlow } from "./room-files-search.js";
 import { BoxFiles, boxedCommandSinceStart, FILES_STOPPED_LINE, notEnoughSpace, READ_LIMIT_BYTES, type SearchMatch, tooLargeForTool } from "./room-box/box-files.js";
 import { BoxFault } from "./room-box/box-process.js";
@@ -24,8 +27,6 @@ import type { FolderWait } from "./room-box/windows/folder-wait.js";
 import { roomSkillFolders } from "./skills-executable.js";
 import { agentSkillsDir } from "./skills-store.js";
 
-const DEFAULT_READ_MAX_BYTES = 50 * 1024;
-const DEFAULT_READ_MAX_LINES = 2000;
 const DEFAULT_LS_LIMIT = 500;
 const DEFAULT_FIND_LIMIT = 1000;
 const MAX_FIND_LIMIT = 2000;
@@ -250,8 +251,8 @@ async function inTheBox<T>(box: RoomBox | undefined, run: (box: RoomBox | undefi
 }
 
 // A missing path and a file already there start with sentences the step cards know (web-ui step-lines.ts), so the card says it plainly.
-function guard(fence: RoomFence, rawPath: string, purpose: GuardPurpose, files: Files = null): PersistentRoomWorkspaceToolGuardResult {
-	const fenced = fencePath(fence, rawPath, purpose === "write" ? "write" : "read", { decksInBox: files !== null });
+function guard(fence: RoomFence, rawPath: string, purpose: GuardPurpose, files: Files = null, decksInBox = files !== null): PersistentRoomWorkspaceToolGuardResult {
+	const fenced = fencePath(fence, rawPath, purpose === "write" ? "write" : "read", { decksInBox });
 	try {
 		return { ...fenced, stat: fs.statSync(fenced.real) };
 	} catch {
@@ -266,6 +267,17 @@ export function resolvePersistentRoomWorkspacePath(policy: PersistentRoomCapabil
 
 function newCall(fence: RoomFence): FenceCall {
 	return { fence, leftOut: new Set() };
+}
+
+/**
+ * A folder as the person's Files panel lists it (room-folder-files.ts): the
+ * path checked as a tool's is, and the ls tool's own test for an entry it
+ * leaves out, on the same fence, with how many it left out so far.
+ */
+export function persistentRoomFolderLevel(policy: PersistentRoomCapabilityPolicy, rawPath: string): { guarded: PersistentRoomWorkspaceToolGuardResult; closed: (real: string) => boolean; leftOut: () => number } {
+	const call = newCall(roomFence(policy));
+	const guarded = guard(call.fence, rawPath, "list");
+	return { guarded, closed: (real) => entryClosed(call, guarded.root, real), leftOut: () => call.leftOut.size };
 }
 
 /** Whether a walk leaves this entry out, and notes it when it does. `deck` is what the box found at a deck's name. */
@@ -330,6 +342,8 @@ async function listWorkspace(call: FenceCall, input: WorkspaceLsInput, files: Fi
 			throw new RoomFilesError("not_readable", `${guarded.shown} can't be read.`);
 		}
 	}
+	// A linked room's own files list the room's files it reads as one folder, Room files, which only a Room files path opens.
+	if (call.fence.roomFiles !== undefined && guarded.root.room && guarded.shown === ".") entries = [...entries.filter((entry) => entry.name !== ROOM_FILES_FOLDER), { name: ROOM_FILES_FOLDER, kind: "dir" }];
 	entries.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 	const output: string[] = [];
 	let limitReached = false;
@@ -1043,29 +1057,11 @@ function grepRequest(guarded: PersistentRoomWorkspaceToolGuardResult, input: Wor
 	};
 }
 
-function sliceReadLines(text: string, offset: number | undefined, limit: number | undefined): { text: string; nextOffset?: number; totalLines: number; startLine: number; endLine: number } {
-	const lines = text.split("\n");
-	const totalLines = lines.length;
-	const startLine = offset === undefined ? 1 : Math.max(1, Math.floor(offset));
-	if (!Number.isFinite(startLine) || startLine < 1 || startLine > totalLines) {
-		throw new RoomFilesError("invalid_offset", "Offset is outside the selected file.");
-	}
-	const maxLines = limit === undefined || !Number.isFinite(limit) || limit < 1 ? DEFAULT_READ_MAX_LINES : Math.min(Math.floor(limit), DEFAULT_READ_MAX_LINES);
-	const startIndex = startLine - 1;
-	const endIndex = Math.min(startIndex + maxLines, totalLines);
-	return {
-		text: lines.slice(startIndex, endIndex).join("\n"),
-		nextOffset: endIndex < totalLines ? endIndex + 1 : undefined,
-		totalLines,
-		startLine,
-		endLine: endIndex,
-	};
-}
-
-function truncateReadBytes(text: string): { text: string; truncated: boolean } {
-	const bytes = Buffer.byteLength(text, "utf-8");
-	if (bytes <= DEFAULT_READ_MAX_BYTES) return { text, truncated: false };
-	return { text: Buffer.from(text, "utf-8").subarray(0, DEFAULT_READ_MAX_BYTES).toString("utf-8"), truncated: true };
+/** The lines a read gives (readWindow), an offset past the file refused. */
+function linesRead(text: string, offset: number | undefined, limit: number | undefined): { text: string; notices: string[] } {
+	const window = readWindow(text, offset, limit);
+	if (!window) throw new RoomFilesError("invalid_offset", "Offset is outside the selected file.");
+	return window;
 }
 
 async function detectImageMimeTypeSafe(realpath: string): Promise<string | null> {
@@ -1083,7 +1079,7 @@ interface ReadTarget {
 	size: number;
 }
 
-async function executeWorkspaceReadXlsx(guarded: ReadTarget, input: WorkspaceReadInput): Promise<TextToolResult> {
+async function executeWorkspaceReadXlsx(guarded: ReadTarget, input: WorkspaceReadInput, signal: AbortSignal | undefined): Promise<TextToolResult> {
 	if (guarded.size > MAX_SPREADSHEET_BYTES) {
 		throw new RoomFilesError("file_too_large", "Workbook is too large for this tool.");
 	}
@@ -1093,24 +1089,30 @@ async function executeWorkspaceReadXlsx(guarded: ReadTarget, input: WorkspaceRea
 	} catch {
 		throw new RoomFilesError("not_readable", "Workbook cannot be read.");
 	}
-	let preview: { text: string; details: Record<string, unknown> };
+	let preview: WorkbookPreview;
 	try {
-		preview = renderSpreadsheetPreview(buffer, path.posix.basename(normalizeSlashes(guarded.shown)), {
+		preview = await previewWorkbook(buffer, path.posix.basename(normalizeSlashes(guarded.shown)), {
 			sheet: input.sheet,
 			startRow: input.offset,
 			maxRows: input.limit,
 			maxColumns: input.columns,
-		});
+		}, signal);
 	} catch (error) {
+		if (signal?.aborted) throw new RoomFilesError("aborted", TOOL_STOPPED);
 		if (error instanceof SpreadsheetPreviewError) {
 			if (error.code === "not_readable") {
 				throw new RoomFilesError("not_readable", "Workbook cannot be read.");
 			}
 			throw new RoomFilesError(error.code, error.message);
 		}
+		// Too large says so in the chat files' own words; any other failure of the worker stays generic, as a document's does.
+		if (shelfUnreadableOf(error) === "too_large") throw new RoomFilesError("file_too_large", SHELF_UNREADABLE_LINE.too_large);
+		// Out of time says so: on a busy computer it may be any workbook, so it is neither too large nor unreadable.
+		if (error instanceof PersistentRoomShelfError && (error.code === "busy" || error.code === "parse_timeout")) throw new RoomFilesError(error.code, error.message);
+		if (error instanceof PersistentRoomShelfError) throw new RoomFilesError("not_readable", "Workbook cannot be read.");
 		throw error;
 	}
-	return toolResult(preview.text, { path: guarded.shown, ...preview.details });
+	return toolResult(`${preview.text}\n\n[${NOT_READ_NOTICE.xlsx}]`, { path: guarded.shown, ...preview.details });
 }
 
 async function executeWorkspaceReadImage(guarded: ReadTarget, mimeType: string): Promise<TextToolResult> {
@@ -1139,12 +1141,12 @@ async function executeWorkspaceReadImage(guarded: ReadTarget, mimeType: string):
 const DOCUMENT_SNIFF_BYTES = 8192;
 
 /**
- * pdf/docx detection for workspace reads: the SAME byte signatures the shelf
- * trusts (sniffShelfFileBuffer), read leniently — any file whose head cannot
- * be read simply is not a document here, and the caller's own read path gets
- * to say why it failed.
+ * What a file is, for workspace reads: the SAME byte signatures the shelf
+ * trusts (sniffShelfFileBuffer), read leniently: a file whose head cannot
+ * be read is null here, and the caller's own read path gets to say why it
+ * failed.
  */
-export function sniffWorkspaceDocumentKind(absolutePath: string, name: string): "pdf" | "docx" | null {
+function sniffWorkspaceDocumentKind(absolutePath: string, name: string): ShelfFileSniff | null {
 	let head: Buffer;
 	let fd: number | null = null;
 	try {
@@ -1157,14 +1159,13 @@ export function sniffWorkspaceDocumentKind(absolutePath: string, name: string): 
 	} finally {
 		if (fd !== null) fs.closeSync(fd);
 	}
-	const sniff = sniffShelfFileBuffer(head, name);
-	return sniff.kind === "pdf" || sniff.kind === "docx" ? sniff.kind : null;
+	return sniffShelfFileBuffer(head, name);
 }
 
-const WORKSPACE_DOCUMENT_SCANNED_PDF_NOTE = "This PDF has no extractable text (likely a scanned document). Add it to this room's Attachments to read its pages visually.";
+const WORKSPACE_DOCUMENT_SCANNED_PDF_NOTE = "This PDF has no extractable text (likely a scanned document). Attach it in the chat to read its pages visually.";
 
 /**
- * The shared pdf/docx read path: the shelf's isolated extraction worker, then
+ * The shared pdf/docx/pptx read path: the shelf's isolated extraction worker, then
  * the read tool's own line windowing so offset/limit page documents exactly
  * like text files. No reading cache here: the shelf cache is keyed per room+name and
  * does not fit room folder paths, and extraction is fast enough for typical
@@ -1174,8 +1175,8 @@ const WORKSPACE_DOCUMENT_SCANNED_PDF_NOTE = "This PDF has no extractable text (l
  * lets the worker's PersistentRoomShelfError (timeout/crash/parse failure)
  * pass through — each caller maps that to its own surface's honest phrasing.
  */
-export async function executeWorkspaceDocumentRead(
-	target: { absolutePath: string; sizeBytes: number; kind: "pdf" | "docx"; displayPath: string },
+async function executeWorkspaceDocumentRead(
+	target: { absolutePath: string; sizeBytes: number; kind: "pdf" | "docx" | "pptx"; displayPath: string },
 	offset: number | undefined,
 	limit: number | undefined,
 ): Promise<TextToolResult> {
@@ -1186,22 +1187,23 @@ export async function executeWorkspaceDocumentRead(
 	if (shelfPdfExtractionIsBlank(target.kind, parsed.text)) {
 		return toolResult(WORKSPACE_DOCUMENT_SCANNED_PDF_NOTE, { path: target.displayPath, kind: target.kind, scanned: true });
 	}
-	const sliced = sliceReadLines(parsed.text, offset, limit);
-	const truncated = truncateReadBytes(sliced.text);
+	const window = linesRead(parsed.text, offset, limit);
 	const notices: string[] = [];
 	if (target.kind === "pdf") {
 		notices.push(parsed.pages !== null ? `PDF, ${parsed.pages} page${parsed.pages === 1 ? "" : "s"}; extracted text with [page N] markers.` : "PDF; extracted text.");
+	} else if (target.kind === "pptx") {
+		notices.push(`${parsed.slides}-slide deck; slide text with [slide N] markers, speaker notes after each slide's text.`);
 	} else {
 		notices.push("Word document; extracted text.");
 	}
+	if (NOT_READ_NOTICE[target.kind]) notices.push(NOT_READ_NOTICE[target.kind]!);
 	if (parsed.truncated) notices.push("The extraction itself was capped; the tail of the document is not in the extracted text.");
-	if (truncated.truncated) notices.push(`${DEFAULT_READ_MAX_BYTES / 1024}KB limit reached. Use offset to continue.`);
-	if (sliced.nextOffset !== undefined) notices.push(`Showing lines ${sliced.startLine}-${sliced.endLine} of ${sliced.totalLines}. Use offset=${sliced.nextOffset} to continue.`);
-	return toolResult(`${truncated.text}\n\n[${notices.join(" ")}]`, {
+	notices.push(...window.notices);
+	return toolResult(`${window.text}\n\n[${notices.join(" ")}]`, {
 		path: target.displayPath,
 		kind: target.kind,
 		...(parsed.pages !== null ? { pages: parsed.pages } : {}),
-		truncated: truncated.truncated || sliced.nextOffset !== undefined || parsed.truncated,
+		truncated: window.notices.length > 0 || parsed.truncated,
 	});
 }
 
@@ -1215,16 +1217,16 @@ async function executeWorkspaceRead(policy: PersistentRoomCapabilityPolicy, inpu
 		if (fence.kind === "files") {
 			// What the parsers read is what the open read, and that open follows no link.
 			const { bytes } = await openNoFollow(guarded);
-			return withPrivateCopy(path.basename(guarded.real), bytes, (copy) => readFile({ real: copy, shown: guarded.shown, size: bytes.length }, input));
+			return withPrivateCopy(path.basename(guarded.real), bytes, (copy) => readFile({ real: copy, shown: guarded.shown, size: bytes.length }, input, signal));
 		}
 		const inBox = filesFor(guarded, files);
 		if (!inBox && guarded.root.beyond) {
 			const opened = await readOpened(guarded);
-			return withPrivateCopy(path.basename(guarded.real), opened, (copy) => readFile({ real: copy, shown: guarded.shown, size: opened.length }, input));
+			return withPrivateCopy(path.basename(guarded.real), opened, (copy) => readFile({ real: copy, shown: guarded.shown, size: opened.length }, input, signal));
 		}
-		if (!inBox) return readFile({ real: guarded.real, shown: guarded.shown, size: guarded.stat.size }, input);
+		if (!inBox) return readFile({ real: guarded.real, shown: guarded.shown, size: guarded.stat.size }, input, signal);
 		const bytes = await inBox.read(guarded, input.path, signal);
-		return withPrivateCopy(path.basename(guarded.real), bytes, (copy) => readFile({ real: copy, shown: guarded.shown, size: bytes.length }, input));
+		return withPrivateCopy(path.basename(guarded.real), bytes, (copy) => readFile({ real: copy, shown: guarded.shown, size: bytes.length }, input, signal));
 	});
 }
 
@@ -1245,18 +1247,21 @@ async function withPrivateCopy<T>(name: string, bytes: Buffer, use: (copy: strin
 	}
 }
 
-async function readFile(guarded: ReadTarget, input: WorkspaceReadInput): Promise<TextToolResult> {
+async function readFile(guarded: ReadTarget, input: WorkspaceReadInput, signal: AbortSignal | undefined): Promise<TextToolResult> {
 	if (extensionLowercase(guarded.real) === ".xlsx") {
-		return executeWorkspaceReadXlsx(guarded, input);
+		return executeWorkspaceReadXlsx(guarded, input, signal);
 	}
 	const imageMimeType = await detectImageMimeTypeSafe(guarded.real);
 	if (imageMimeType) {
 		return executeWorkspaceReadImage(guarded, imageMimeType);
 	}
-	const documentKind = sniffWorkspaceDocumentKind(guarded.real, path.posix.basename(normalizeSlashes(guarded.shown)));
-	if (documentKind) {
+	const sniff = sniffWorkspaceDocumentKind(guarded.real, path.posix.basename(normalizeSlashes(guarded.shown)));
+	if (sniff?.kind === "xlsx") return executeWorkspaceReadXlsx(guarded, input, signal);
+	// An old Office file says how to get it read; its bytes would only fill the conversation.
+	if (sniff?.kind === "unreadable" && (sniff.reason === "old_doc" || sniff.reason === "old_xls" || sniff.reason === "old_ppt")) throw new RoomFilesError("unsupported_format", SHELF_UNREADABLE_LINE[sniff.reason]);
+	if (sniff?.kind === "pdf" || sniff?.kind === "docx" || sniff?.kind === "pptx") {
 		try {
-			return await executeWorkspaceDocumentRead({ absolutePath: guarded.real, sizeBytes: guarded.size, kind: documentKind, displayPath: guarded.shown }, input.offset, input.limit);
+			return await executeWorkspaceDocumentRead({ absolutePath: guarded.real, sizeBytes: guarded.size, kind: sniff.kind, displayPath: guarded.shown }, input.offset, input.limit);
 		} catch (error) {
 			// Worker failures (timeout, crash, hostile document) stay generic here:
 			// the bounded surface never relays parser internals.
@@ -1268,17 +1273,48 @@ async function readFile(guarded: ReadTarget, input: WorkspaceReadInput): Promise
 	}
 	let raw: string;
 	try {
-		raw = await fs.promises.readFile(guarded.real, "utf-8");
+		raw = decodeText(await fs.promises.readFile(guarded.real));
 	} catch {
 		throw new RoomFilesError("not_readable", "File cannot be read.");
 	}
-	const sliced = sliceReadLines(raw, input.offset, input.limit);
-	const truncated = truncateReadBytes(sliced.text);
-	const notices: string[] = [];
-	if (truncated.truncated) notices.push(`${DEFAULT_READ_MAX_BYTES / 1024}KB limit reached. Use offset to continue.`);
-	if (sliced.nextOffset !== undefined) notices.push(`Showing lines ${sliced.startLine}-${sliced.endLine} of ${sliced.totalLines}. Use offset=${sliced.nextOffset} to continue.`);
-	const output = notices.length > 0 ? `${truncated.text}\n\n[${notices.join(" ")}]` : truncated.text;
-	return toolResult(output, { path: guarded.shown, truncated: truncated.truncated || sliced.nextOffset !== undefined });
+	const window = linesRead(raw, input.offset, input.limit);
+	const output = window.notices.length > 0 ? `${window.text}\n\n[${window.notices.join(" ")}]` : window.text;
+	return toolResult(output, { path: guarded.shown, truncated: window.notices.length > 0 });
+}
+
+/** A call's result with its file's version, by the path the result shows. */
+const withVersion = (result: TextToolResult, version: FileVersion | null): TextToolResult => withFileVersions(result, [[String(result.details?.path), version]]);
+
+/**
+ * What is at a path now, as far as the fence opens it for reading: its size and time, nothing of its contents.
+ * Nothing for a deck's name either: only its bytes, which aren't read here, tell it from a key.
+ */
+function versionAt(fence: RoomFence, rawPath: string): FileVersion | null {
+	try {
+		const { stat, needsDeck } = guard(fence, rawPath, "read", null, true);
+		return stat.isFile() && !needsDeck ? { bytes: stat.size, mtimeMs: stat.mtimeMs } : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The same for the paths the room read, before its next message; null for a
+ * path that doesn't open now. Null for them all where a boxed command holds the folders:
+ * a file call waits for it, and a message never does.
+ */
+export async function workspaceFileVersions(policy: PersistentRoomCapabilityPolicy, paths: readonly string[], { asksNothing, folderWait }: { asksNothing: boolean; folderWait?: FolderWait }): Promise<Map<string, FileVersion | null> | null> {
+	const look = async (held?: Held) => {
+		const fence = roomFence(policy, undefined, undefined, { free: asksNothing, held });
+		return new Map(paths.map((each) => [each, versionAt(fence, each)] as const));
+	};
+	if (!folderWait) return look();
+	const holding = [...namedFolders(policy, undefined), ...paths.filter((each) => path.isAbsolute(each))];
+	// Free, the look is done by the time hold returns; queued behind a command, this takes it back out.
+	const queued = new AbortController();
+	const looked = folderWait.hold("file", holding, queued.signal, () => look((folder) => holding.some((each) => folderWait.inside(folder, each)))).catch(() => null);
+	queued.abort();
+	return looked;
 }
 
 function extensionLowercase(displayPath: string): string {
@@ -1626,16 +1662,32 @@ async function editInFiles(guarded: PersistentRoomWorkspaceToolGuardResult, edit
 	});
 }
 
-/** The entries right in the room's files a search looks at: open, and no link. */
-async function filesEntries(call: FenceCall, root: FenceRoot): Promise<Array<{ name: string; real: string; stat: fs.Stats }>> {
-	const entries: Array<{ name: string; real: string; stat: fs.Stats }> = [];
+/** An entry a search in the room's files looks at: its plain name, where it is, and how the tools show it. */
+interface FilesEntry {
+	name: string;
+	real: string;
+	stat: fs.Stats;
+	shown: string;
+}
+
+/** The entries right in one files folder a search looks at: open, and no link. */
+async function filesEntries(call: FenceCall, root: FenceRoot): Promise<FilesEntry[]> {
+	const entries: FilesEntry[] = [];
 	for (const name of (await fs.promises.readdir(root.path)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))) {
 		const real = path.join(root.path, name);
 		if (entryClosed(call, root, real)) continue;
 		const stat = await fs.promises.lstat(real).catch(() => null);
-		if (stat && !stat.isSymbolicLink()) entries.push({ name, real, stat });
+		if (stat && !stat.isSymbolicLink()) entries.push({ name, real, stat, shown: showPath(real, root) });
 	}
 	return entries;
+}
+
+/** What a search from this folder looks at: its entries, and from a linked room's own files the room's files it reads too, by their Room files names. */
+async function searchedEntries(call: FenceCall, guarded: PersistentRoomWorkspaceToolGuardResult): Promise<FilesEntry[]> {
+	const own = await filesEntries(call, guarded.root);
+	const roomFiles = call.fence.roomFiles;
+	if (!guarded.root.room || guarded.shown !== "." || !roomFiles || roomFiles === "none") return own;
+	return [...own, ...(await filesEntries(call, roomFiles))];
 }
 
 const GREP_TIME_LINE = `Search stopped after ${GREP_TIME_BUDGET_MS / 1000}s. Refine pattern or path and try again.`;
@@ -1674,8 +1726,8 @@ async function findInFiles(call: FenceCall, input: WorkspaceFindInput, roomId: s
 	const glob = boundedPattern(globToRegExp(pattern).source, "", "Find pattern is not a valid glob.");
 	const limit = normalizeLimit(input.limit, DEFAULT_FIND_LIMIT, MAX_FIND_LIMIT);
 	return oneSearchAtATime(roomId, async () => {
-		const entries = (await filesEntries(call, guarded.root)).filter((entry) => entry.stat.isFile() || entry.stat.isDirectory());
-		const shown = entries.map((entry) => (entry.stat.isDirectory() ? `${entry.name}/` : entry.name));
+		const entries = (await searchedEntries(call, guarded)).filter((entry) => entry.stat.isFile() || entry.stat.isDirectory());
+		const shown = entries.map((entry) => (entry.stat.isDirectory() ? `${entry.shown}/` : entry.shown));
 		const matched = await namesMatching(glob, entries.map((entry) => entry.name), deadline, signal);
 		const results = matched.indexes.map((index) => shown[index]);
 		const notices: string[] = [];
@@ -1701,7 +1753,7 @@ async function grepInFiles(call: FenceCall, guarded: PersistentRoomWorkspaceTool
 		const notices: string[] = [];
 		const details: Record<string, unknown> = {};
 		const matches: GrepMatch[] = [];
-		let candidates = guarded.stat.isFile() ? [{ name: guarded.shown, real: guarded.real, stat: guarded.stat }] : (await filesEntries(call, guarded.root)).filter((entry) => entry.stat.isFile());
+		let candidates = guarded.stat.isFile() ? [{ name: path.basename(guarded.real), real: guarded.real, stat: guarded.stat, shown: guarded.shown }] : (await searchedEntries(call, guarded)).filter((entry) => entry.stat.isFile());
 		let stoppedWith: string | undefined;
 		if (glob) {
 			const matched = await namesMatching(glob, candidates.map((entry) => entry.name), request.deadline, signal);
@@ -1718,7 +1770,7 @@ async function grepInFiles(call: FenceCall, guarded: PersistentRoomWorkspaceTool
 			}
 			let content: string;
 			try {
-				content = (await openNoFollow({ real: entry.real, shown: entry.name })).bytes.toString("utf-8");
+				content = (await openNoFollow(entry)).bytes.toString("utf-8");
 			} catch {
 				continue;
 			}
@@ -1737,7 +1789,7 @@ async function grepInFiles(call: FenceCall, guarded: PersistentRoomWorkspaceTool
 			for (const index of found.hits) {
 				const shown = clippedLine(lines[index] ?? "");
 				if (shown.clipped) details.linesTruncated = true;
-				matches.push({ real: entry.real, shown: entry.name, line: index + 1, text: shown.text });
+				matches.push({ real: entry.real, shown: entry.shown, line: index + 1, text: shown.text });
 			}
 			if (found.ended === "limit") {
 				details.matchLimitReached = request.limit;
@@ -1811,7 +1863,7 @@ function sayingWhatNext<T>(change: () => Promise<T>, next: () => ReadOnlyNext): 
 }
 
 const FENCE_LINE = "Paths may be relative to this room's folder, absolute, or start with ~; only this room's folder and the folders allowed for it open, links are not followed, and secret files and the app's own data stay closed.";
-const FILES_FENCE_LINE = "Paths are names in this room's files, its Attachments, such as notes-plan.md: no folders, absolute paths or ~. Links are not followed, and names that start with a dot stay closed. What you write or edit shows in the room's Attachments.";
+const FILES_FENCE_LINE = "Paths are names in this room's files, its Files, such as notes-plan.md: no folders, absolute paths or ~. Links are not followed, and names that start with a dot stay closed. What you write or edit shows in the room's Files.";
 
 /** What each tool tells the model, for a folder the person chose or for the room's own files on a shared server. */
 function toolWords(inFiles: boolean) {
@@ -1824,10 +1876,10 @@ function toolWords(inFiles: boolean) {
 		find: inFiles
 			? `Find files in this room's files by a glob pattern on their names. ${fence}`
 			: `Find files and folders by a glob pattern (folders end with /), matched against paths relative to the room's folder, or to the allowed folder searched. ${fence}${walks}`,
-		read: `Read a file. ${fence} Supports text files (output is truncated safely; use offset/limit to continue large files), images (jpg, png, gif, webp; sent as attachments), PDF and Word (.docx) documents (extracted as text and paged with offset/limit; scanned PDFs without a text layer are called out honestly), and .xlsx spreadsheets previewed as a markdown table (default 30 rows and 12 columns of the first sheet; use sheet, offset, limit, and columns to control the previewed window).`,
+		read: `Read a file. ${fence} Supports text files (output is truncated safely; use offset/limit to continue large files), images (jpg, png, gif, webp; sent as attachments), PDF, Word (.docx) and PowerPoint (.pptx) documents (extracted as text and paged with offset/limit; a .docx with its footnotes, comments and tracked changes marked where they stand; scanned PDFs without a text layer are called out honestly), and .xlsx spreadsheets previewed as a markdown table (default 30 rows and 12 columns of the first sheet; use sheet, offset, limit, and columns to control the previewed window).`,
 		grep: `Search file contents line by line; matching lines come back as 'path:line: text', and with context the lines around them as 'path-line- text'. ${fence} Use glob to search only some files and literal for a plain string. Output is bounded by match, line-length, file-size, and total-output limits; refine pattern or path for more focused results.${walks}`,
 		write: inFiles
-			? `Create or explicitly overwrite a file in this room's files; any file type. ${fence} A file can be up to ${SHELF_READ_MAX_FILE_BYTES / (1024 * 1024)} MB, and the room's files hold at most 2 GB and 10,000 files. Existing files are rejected unless overwrite=true. Ask before overwriting unless the user explicitly requested it. After success, tell the user the file's name and that it is in the room's Attachments; do not paste the full written content.`
+			? `Create or explicitly overwrite a file in this room's files; any file type. ${fence} A file can be up to ${SHELF_READ_MAX_FILE_BYTES / (1024 * 1024)} MB, and the room's files hold at most 2 GB and 10,000 files. Existing files are rejected unless overwrite=true. Ask before overwriting unless the user explicitly requested it. After success, tell the user the file's name and that it is in the room's Files; do not paste the full written content.`
 			: `Create or explicitly overwrite a file; any file type. ${fence} Only folders this room can change take a write, and files other programs run, such as git settings and editor folders, can be read but not changed. Parent folders are created as needed. Existing files are rejected unless overwrite=true. Ask before overwriting unless the user explicitly requested it. After success, tell the user the file's path and do not paste the full written content.`,
 		edit: `Edit an existing file by replacing exact text. Each edits[].oldText is matched against the original file, must be unique in it, and must not overlap another edit in the same call; if two changes touch the same block or nearby lines, merge them into one edit. ${fence}${inFiles ? "" : " Only folders this room can change take an edit."} Only UTF-8 text files can be edited.`,
 	};
@@ -1900,9 +1952,13 @@ export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabil
 		name: "read",
 		label: "read",
 		description: words.read,
-		promptSnippet: "Read files (text, images, pdf/docx extraction, .xlsx previews) in the folders this room can open",
+		promptSnippet: "Read files (text, images, pdf/docx/pptx extraction, .xlsx previews) in the folders this room can open",
 		parameters: words.schemas.read,
-		execute: async (_toolCallId, params, signal) => waited(signal, TOOL_STOPPED, (answer, reach) => executeWorkspaceRead(policy, params, box, signal, answer, reach)),
+		execute: async (_toolCallId, params, signal) => waited(signal, TOOL_STOPPED, async (answer, reach) => {
+			// Looked at before the read: a change while it runs counts as one after it.
+			const version = versionAt(roomFence(policy, box, answer, reach), params.path);
+			return withVersion(await executeWorkspaceRead(policy, params, box, signal, answer, reach), version);
+		}),
 	};
 	const grepTool: ToolDefinition<typeof workspaceGrepSchema, Record<string, unknown> | undefined> = {
 		name: "grep",
@@ -1920,7 +1976,7 @@ export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabil
 		parameters: words.schemas.write,
 		// A read beside it would start before the file is there, so a message with a write runs its calls in the model's order.
 		executionMode: "sequential",
-		execute: async (_toolCallId, params, signal) => sayingWhatNext(() => waited(signal, CHANGE_STOPPED, (answer, reach) => executeWorkspaceWrite(policy, params, box, signal, answer, reach)), readOnlyNext),
+		execute: async (_toolCallId, params, signal) => sayingWhatNext(() => waited(signal, CHANGE_STOPPED, async (answer, reach) => withVersion(await executeWorkspaceWrite(policy, params, box, signal, answer, reach), versionAt(roomFence(policy, box, answer, reach), params.path))), readOnlyNext),
 	};
 	const editTool: ToolDefinition<typeof workspaceEditSchema, Record<string, unknown> | undefined> = {
 		name: "edit",
@@ -1930,7 +1986,7 @@ export function createPersistentRoomWorkspaceTools(policy: PersistentRoomCapabil
 		parameters: words.schemas.edit,
 		// As the write: a read beside it would see the file before the edit.
 		executionMode: "sequential",
-		execute: async (_toolCallId, params, signal) => sayingWhatNext(() => waited(signal, CHANGE_STOPPED, (answer, reach) => executeWorkspaceEdit(policy, params, box, signal, answer, reach)), readOnlyNext),
+		execute: async (_toolCallId, params, signal) => sayingWhatNext(() => waited(signal, CHANGE_STOPPED, async (answer, reach) => withVersion(await executeWorkspaceEdit(policy, params, box, signal, answer, reach), versionAt(roomFence(policy, box, answer, reach), params.path))), readOnlyNext),
 	};
 	return [lsTool, findTool, grepTool, readTool, writeTool, editTool].filter((tool) => selectedToolNames.has(String(tool.name)));
 }

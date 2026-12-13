@@ -13,6 +13,8 @@ export interface SteerRequest {
 	declines: boolean;
 	/** Cmd/Ctrl+Enter: now, even through a step or through text being written. */
 	now: boolean;
+	/** The page showed Memory off as the person sent it. */
+	memoryOff: boolean;
 }
 
 /** A frame's `shown`: how many characters of the answer the page had shown, or undefined for anything that is no count. */
@@ -28,6 +30,7 @@ export function readSteerRequest(msg: Record<string, unknown>): SteerRequest {
 		...(shown !== undefined ? { shown } : {}),
 		declines: msg.declines === true,
 		now: msg.now === true,
+		memoryOff: msg.memoryOff === true,
 	};
 }
 

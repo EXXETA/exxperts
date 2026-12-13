@@ -20,61 +20,57 @@
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
-	background: var(--panel-2);
-	border: 1px solid var(--border);
+	background: var(--exx-surface-box);
+	border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
 	border-radius: 18px;
-	padding: 12px 12px 10px;
+	padding: 12px 12px 10px 17px;
 	box-sizing: border-box;
 	position: relative; /* anchor for the @-mention consult popover */
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
 }
-/* The box holds focus whenever a room is open, so focus is only a slightly
-   firmer edge, never an outline; it borrows no accent colour. */
+/* The box holds focus whenever a room is open, so its edge stays the same and
+   only its shadow deepens. */
 .composer-box:focus-within {
-	border-color: color-mix(in srgb, var(--fg) 28%, var(--border));
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 20px rgba(0, 0, 0, 0.07);
 }
 
-/* Consult MR-3 — composer @-mention popover. Styling follows the mockup
-   (consult-ui-mockups.html): raised surface, popover shadow, lila prefix
-   highlight via --exx-plan, right-aligned memory-freshness hint. */
+/* The @ list, a small menu above the box. */
 .mention-pop {
 	position: absolute;
 	bottom: calc(100% + 8px);
 	left: 10px;
 	width: 330px;
 	max-width: calc(100% - 20px);
-	background: var(--exx-surface-raised);
-	border: 1px solid var(--exx-border-soft);
+	background: var(--exx-menu-bg);
+	border: 1px solid var(--border);
 	border-radius: 12px;
-	box-shadow: var(--exx-shadow-popover);
-	padding: 6px;
+	box-shadow: var(--exx-menu-shadow);
+	padding: 5px;
 	z-index: 30;
 }
 .mention-pop .pop-kicker {
-	font-size: 10.5px;
+	padding: 6px 10px 4px;
 	color: var(--exx-text-muted);
-	padding: 6px 10px 6px;
-	/* A scrolled row slides under a line, never straight under the words. */
-	border-bottom: 1px solid var(--exx-border-soft);
-	margin-bottom: 4px;
+	font-size: 12px;
 }
 .mention-pop .mention-rows {
-	/* ~5 two-line rows visible; longer lists scroll while kicker + footer stay pinned. */
+	/* Longer lists scroll while the heading and the foot stay. */
 	max-height: 262px;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
 .mention-row {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: 10px;
-	padding: 8px 10px;
-	border-radius: 8px;
+	min-height: 32px;
+	padding: 5px 10px;
+	box-sizing: border-box;
+	border-radius: 7px;
 	cursor: pointer;
 }
 .mention-row.sel {
-	background: var(--exx-surface-hover);
+	background: color-mix(in srgb, var(--exx-text) 8%, transparent);
 }
 .mention-row .m-lines {
 	display: flex;
@@ -83,30 +79,21 @@
 	min-width: 0;
 }
 .mention-row .m-name {
-	font-weight: 700;
-	font-size: 14px;
+	font-size: 13.5px;
 	color: var(--exx-text);
 	overflow-wrap: anywhere;
 }
 .mention-row .m-name .hl {
-	color: var(--exx-plan);
+	font-weight: 600;
 }
 .mention-row .m-fresh {
 	font-size: 11.5px;
 	color: var(--exx-text-muted);
 }
 .mention-pop .pop-foot {
-	font-size: 11px;
-	color: var(--exx-text-disabled);
-	padding: 6px 10px 4px;
-	border-top: 1px solid var(--exx-border-soft);
-	margin-top: 4px;
-}
-/* The keys on a line of their own, the memory line under them. */
-.mention-pop .pop-keys { display: block; }
-/* No keyboard hint where there is no hover: a touch screen has no arrow keys. */
-@media (hover: none) {
-	.mention-pop .pop-keys { display: none; }
+	padding: 6px 10px 5px;
+	color: var(--exx-text-muted);
+	font-size: 12px;
 }
 .mention-pop-disabled {
 	cursor: default;
@@ -152,12 +139,11 @@
 	align-items: center;
 	gap: 2px;
 	max-width: 100%;
-	margin-left: 4px;
-	padding: 1px 2px 1px 10px;
-	border: 1px solid color-mix(in srgb, var(--exx-plan) 55%, transparent);
-	border-radius: 999px;
-	background: color-mix(in srgb, var(--exx-plan) 14%, transparent);
-	color: var(--fg);
+	margin: 2px 0 2px 6px;
+	padding: 1px 2px 1px 8px;
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--exx-plan) 12%, transparent);
+	color: var(--exx-plan);
 	font-size: 13px;
 	line-height: 20px;
 	box-sizing: border-box;
@@ -207,12 +193,12 @@
 .composer-edit-line,
 .composer-room-gone {
 	margin: 0 0 6px;
-	padding-left: calc(1px + 12px + 6px);
+	padding-left: calc(1px + 17px + 6px);
 	font-size: 12.5px;
 	color: var(--muted);
 }
-/* The narrower box's padding, set in 21-approval-preview.css. */
-@media (max-width: 900px) {
+/* The phone box's padding, set in 38-phone.css. */
+@media (max-width: 760px) {
 	.composer-ask-hint,
 	.composer-edit-line,
 	.composer-room-gone { padding-left: calc(1px + 10px + 6px); }
@@ -320,15 +306,12 @@
 	color: var(--muted);
 	font-size: 10px;
 }
-.composer textarea::-webkit-scrollbar { width: 8px; }
-.composer textarea::-webkit-scrollbar-thumb { background: var(--fg); border-radius: 4px; }
-.composer textarea::-webkit-scrollbar-thumb:hover { background: var(--fg-soft); }
-.composer textarea::-webkit-scrollbar-track { background: transparent; }
 .composer textarea:focus { outline: none; }
 /* One height for the composer's bottom row: attach, the box's other actions
    and Send. Set on the row so a single number moves all of them together. */
+.composer-box-bottom,
 .composer-box-controls {
-	--composer-control-size: 34px;
+	--composer-control-size: 30px;
 }
 .send-btn {
 	flex: 0 0 auto;
@@ -337,13 +320,47 @@
 	background: var(--fg);
 	color: var(--bg);
 	border: none;
-	border-radius: 10px;
+	border-radius: 9px;
 	padding: 0;
 	font-weight: 900;
-	font-size: 17px;
+	font-size: 16px;
 	line-height: 1;
 }
-.send-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+/* Send is the box's one call to act, so it takes the Learning switch's lila
+   with a white arrow, as the switch's white knob on it: a look chosen over
+   contrast. Stop keeps the ink fill above. Under the pointer a step darker,
+   as a coloured fill's. */
+.send-btn:not(.stop-btn) {
+	background: var(--exx-plan-shape);
+	color: #ffffff;
+}
+.send-btn:not(.stop-btn):hover:not(:disabled) {
+	background: color-mix(in srgb, var(--exx-plan-shape) 88%, var(--exx-ink));
+}
+/* While an answer runs Send shrinks into Stop: a bare lila square, three fifths of
+   the button and rounded as it is, on the same centre. The whole box still takes
+   the click and the focus ring. */
+.stop-btn:not(:disabled) {
+	display: grid;
+	place-items: center;
+	background: transparent;
+}
+.stop-btn:not(:disabled) > span {
+	width: 60%;
+	height: 60%;
+	border-radius: 30%;
+	background: var(--exx-plan-shape);
+	font-size: 0;
+}
+.stop-btn:hover:not(:disabled) > span {
+	background: color-mix(in srgb, var(--exx-plan-shape) 88%, var(--exx-ink));
+}
+/* Nothing to send yet: a quiet square, in both themes. */
+.composer .send-btn:disabled {
+	background: color-mix(in srgb, var(--fg) 10%, transparent);
+	color: color-mix(in srgb, var(--fg) 45%, transparent);
+	cursor: not-allowed;
+}
 .composer-actions {
 	display: flex;
 	align-items: center;
@@ -387,6 +404,13 @@
 	display: block;
 	flex: 0 0 auto;
 }
+/* A file's icon, in the colour people know its kind by. */
+.file-glyph { flex: none; color: var(--exx-text-muted); }
+.file-glyph.is-word { color: var(--exx-working); }
+.file-glyph.is-excel { color: var(--exx-success); }
+.file-glyph.is-slides { color: var(--exx-input-needed); }
+.file-glyph.is-pdf { color: var(--exx-danger); }
+.file-glyph.is-picture { color: var(--exx-plan); }
 .composer-actions .icon-btn:hover:not(:disabled),
 .composer-actions .icon-btn:focus-visible {
 	background: color-mix(in srgb, var(--fg) 12%, transparent);
@@ -492,7 +516,10 @@
 	justify-content: space-between;
 	gap: 10px;
 	min-width: 0;
-	padding: 5px 4px 0;
+	min-height: 33px;
+	box-sizing: border-box;
+	/* Its words start where the box's do. */
+	padding: 5px 4px 0 24px;
 }
 .composer-under-left,
 .composer-under-right {
@@ -619,6 +646,26 @@
 .composer-context-waiting {
 	cursor: default;
 }
+/* Under the box the share's label is never narrower than three digits, before
+   the room is ready too (the empty label kept for it), so Remember and the
+   model stay put as the share appears and grows: it runs to 250%, a full
+   window (ai-models.ts). An unseen line of no height sets that width; the
+   share keeps to its start, beside the ring, and the spare width falls after
+   it. The phone's box draws the waiting ring alone. */
+.composer-context-keep {
+	display: none;
+}
+.composer-under-row .composer-context-pill-label {
+	display: inline-flex;
+	flex-direction: column;
+	text-align: start;
+}
+.composer-under-row .composer-context-pill-label::after {
+	content: "000%";
+	height: 0;
+	overflow: hidden;
+	visibility: hidden;
+}
 .composer-context-popover-lead {
 	margin: 0 0 2px;
 	color: var(--fg);
@@ -655,6 +702,15 @@
 	background: color-mix(in srgb, var(--fg) 8%, transparent);
 	outline: none;
 }
+/* Read-only: the model shown as text, nothing to press. */
+.model-pick-trigger.model-pick-trigger-static {
+	cursor: default;
+	background: transparent;
+}
+/* In the muted grey of the box's other labels, so it reads as one, not as the picker. */
+.model-pick-trigger-static .model-pick-trigger-name {
+	color: var(--muted);
+}
 .model-pick-trigger:focus-visible {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 35%, transparent);
 }
@@ -665,16 +721,40 @@
 	color: var(--fg);
 	font-weight: 500;
 }
-/* The speedometer after the name keeps its size when a long name shortens;
-   its needle is in the brand lila, so the effort reads at a glance. */
+/* The row under the box is one quiet weight: the model, its level, the mode. */
+.composer-under-row .model-pick-trigger-name,
+.composer .composer-under-row .bash-mode-chip {
+	color: var(--fg-soft);
+	font-weight: 400;
+}
+.model-pick-trigger-level {
+	color: var(--exx-text-muted);
+	font-weight: 400;
+}
+/* The phone's small speedometer: the arc filled up to the level, the needle on it. */
 .model-pick-trigger .speedometer-icon {
 	flex: 0 0 auto;
 }
-.model-pick-trigger .speedometer-needle {
-	stroke: var(--exx-plan-shape);
+.speedometer-track,
+.speedometer-fill {
+	stroke-width: 2.4;
 }
-.model-pick-trigger .speedometer-hub {
-	fill: var(--exx-plan-shape);
+.speedometer-track {
+	stroke: color-mix(in srgb, var(--fg) 20%, transparent);
+}
+.speedometer-fill {
+	stroke: color-mix(in oklch, var(--ring-high) calc(clamp(0, var(--effort-at), 1) * 100%), var(--ring-low));
+	stroke-dasharray: 200px 200px;
+	stroke-dashoffset: calc((2 - var(--effort-at)) * 100px);
+}
+.speedometer-needle {
+	fill: var(--fg);
+	transform: rotate(calc((var(--effort-at) * 2 - 1) * 115deg));
+}
+@media (prefers-reduced-motion: no-preference) {
+	.speedometer-icon {
+		transition: --effort-at 450ms linear(0, 0.074, 0.249, 0.463, 0.673, 0.85, 0.983, 1.069, 1.114, 1.126, 1.117, 1.095, 1.068, 1.041, 1.019, 1.002, 0.991, 0.986, 0.984, 0.985, 1);
+	}
 }
 /* In the phone's header, under the room's name: small and muted. */
 .model-pick-in-header .model-pick-trigger {
@@ -712,21 +792,21 @@
 }
 
 /* The panel: the effort first, then the models. Above the control on wider
-   screens; a bottom sheet on the phone, as Room settings' model sheet. A card
-   of the page's own paper, like the message box it opens from. */
+   screens, on the surface of every small menu; a bottom sheet on the phone, as
+   Room settings' model sheet. */
 .model-pick-panel {
 	position: absolute;
 	right: 0;
 	bottom: calc(100% + 8px);
 	z-index: 40;
-	width: 320px;
+	width: 304px;
 	max-height: min(500px, 70vh);
 	overflow-y: auto;
-	padding: 4px 0;
-	background: var(--panel);
-	border: 1px solid var(--border-soft);
-	border-radius: var(--exx-radius-card);
-	box-shadow: var(--exx-shadow-popover);
+	padding: 6px;
+	background: var(--exx-menu-bg);
+	border: 1px solid var(--border);
+	border-radius: 14px;
+	box-shadow: var(--exx-menu-shadow);
 	color: var(--fg);
 	font-family: var(--exx-font-sans);
 	white-space: normal;
@@ -747,6 +827,7 @@
 	z-index: 95;
 	width: auto;
 	max-height: 75vh;
+	background: var(--panel);
 	border-radius: 16px 16px 0 0;
 	padding: 8px 0 max(12px, env(safe-area-inset-bottom));
 }
@@ -775,48 +856,38 @@
 	border-radius: 999px;
 	background: color-mix(in srgb, var(--fg) 22%, transparent);
 }
-/* The effort view: the closed control's speedometer opened up into a dial,
-   the brand lila up to the knob, the level named under the hub in the
-   display face; under a thin line, the model with its context window as the
-   way to the models. */
+/* The effort view: a speedometer in the brand's lila, pale at the lowest level
+   and full at the highest, its level named under the hub; under it, the model
+   as the way to the models. */
+.model-pick-panel:not(.model-pick-sheet):has(.model-pick-effort) {
+	width: 266px;
+	padding: 0;
+	border-radius: 18px;
+	overflow: hidden;
+}
 .model-pick-effort {
 	display: flex;
 	flex-direction: column;
 	align-items: stretch;
-	padding: 12px 0 0;
-}
-/* A quiet label in small capitals, as the page's section labels. */
-.model-pick-effort-kicker {
-	margin: 0;
-	padding: 0 16px;
-	color: var(--muted);
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.08em;
-	line-height: 1.6;
-	text-transform: uppercase;
 }
 /* The dial's box: the slider fills it and the level's name sits under the hub. */
 .model-pick-effort-dial {
 	position: relative;
 	align-self: center;
-	width: 240px;
-	margin: 6px 0 4px;
+	width: 264px;
 }
 .model-pick-effort-title {
 	position: absolute;
 	left: 50%;
-	/* The hub's height plus the needle's foot in the dial's drawing (EffortControl's DIAL). */
-	top: calc(100% * 126 / 150);
+	/* Under the hub in the dial's drawing (EffortControl's DIAL). */
+	top: calc(100% * 145 / 168);
 	z-index: 1;
 	margin: 0;
 	transform: translate(-50%, -50%);
-	color: var(--exx-plan);
-	/* The static face has 700 only: a 600 draws from the variable one. */
-	font-family: "Bandeins Strange Variable", "Bandeins Strange", "Sen", sans-serif;
-	font-size: 16px;
+	color: var(--fg);
+	font-family: var(--exx-font-sans);
+	font-size: 19px;
 	font-weight: 600;
-	letter-spacing: -0.01em;
 	line-height: 1.25;
 	white-space: nowrap;
 	cursor: default;
@@ -827,15 +898,14 @@
 	align-items: center;
 	gap: 10px;
 	width: 100%;
-	margin: 8px 0 -4px;
-	padding: 12px 16px;
+	padding: 11px 16px;
 	border: none;
 	border-top: 1px solid var(--border-soft);
-	border-radius: 0 0 var(--exx-radius-card) var(--exx-radius-card);
+	border-radius: 0 0 18px 18px;
 	background: none;
 	color: var(--fg);
 	font: inherit;
-	font-size: 14px;
+	font-size: 13px;
 	text-align: left;
 	cursor: pointer;
 }
@@ -865,20 +935,16 @@
 	touch-action: none;
 	outline: none;
 }
-/* A waiting dial fades its shapes only: the rungs' names stay readable, and
-   the line under the dial says why it waits. */
+/* A waiting dial fades its shapes only, and the line under it says why it waits. */
 .effort-slider.is-disabled {
 	cursor: not-allowed;
 }
 .effort-slider.is-disabled .effort-dial svg {
 	opacity: 0.5;
 }
-.effort-slider:focus-visible {
-	box-shadow: 0 0 0 2px color-mix(in srgb, var(--exx-plan) 45%, transparent);
-}
 /* The dial's one moving number, 0 at the arc's start and 1 at its end: the
-   needle, the knob, the fill's reach and the knob's shade all read it, so they
-   cannot part mid swing. Registered so it can transition; a browser without
+   needle, the ring's light and its shade all read it, so they cannot part mid
+   swing. Registered so it can transition; a browser without
    @property jumps to rest. */
 @property --effort-at {
 	syntax: "<number>";
@@ -893,18 +959,15 @@
 }
 .effort-dial {
 	position: relative;
-	aspect-ratio: 240 / 150;
-	/* The ramp's ends. One mix for both themes: the top end leans to the text
-	   colour, so in dark it goes lighter, not darker. */
-	--effort-pale: color-mix(in srgb, var(--exx-plan-shape) 55%, var(--exx-paper));
-	--effort-deep: color-mix(in srgb, var(--exx-plan) 80%, var(--fg));
+	aspect-ratio: 264 / 168;
+	--ring-now: color-mix(in oklab, var(--ring-high) calc(clamp(0, var(--effort-at), 1) * 100%), var(--ring-low));
 }
 /* Motion only for those who have not asked for less; a level set before the
    panel opens has nothing to transition from, so it opens at rest. */
 @media (prefers-reduced-motion: no-preference) {
 	.effort-dial {
-		/* A damped spring: past the rung by an eighth, back, at rest in 450ms. */
-		transition: --effort-at 450ms linear(0, 0.074, 0.249, 0.463, 0.673, 0.85, 0.983, 1.069, 1.114, 1.126, 1.117, 1.095, 1.068, 1.041, 1.019, 1.002, 0.991, 0.986, 0.984, 0.985, 1);
+		/* To its level, a touch past it, and at rest: no second swing. */
+		transition: --effort-at 520ms linear(0, .045, .16, .31, .47, .62, .745, .845, .92, .97, 1, 1.014, 1.018, 1.015, 1.01, 1.005, 1.002, 1);
 	}
 	/* A drag stays on the pointer. */
 	.effort-dial.is-follow-up,
@@ -920,98 +983,83 @@
 		animation: effort-dial-settle 400ms ease-in-out;
 	}
 }
-/* After a drag the knob is already on its rung, so the spring gets a kick the
+/* After a drag the needle is already on its level, so it gets a small kick the
    way the drag was going. */
 @keyframes effort-dial-settle {
-	25% {
-		--effort-nudge: calc(var(--effort-kick) * 0.03);
-	}
-	50% {
-		--effort-nudge: 0;
-	}
-	72% {
-		--effort-nudge: calc(var(--effort-kick) * -0.008);
+	40% {
+		--effort-nudge: calc(var(--effort-kick) * 0.008);
 	}
 }
 .effort-dial svg {
+	position: relative;
 	display: block;
 	width: 100%;
 	height: 100%;
 	overflow: visible;
 }
-.effort-dial-track,
-.effort-dial-fill,
-.effort-dial-reach {
-	fill: none;
-	stroke-width: 10;
+/* The light behind the ring, up to the level. */
+.effort-ring-light {
+	position: absolute;
+	left: calc(100% * 43 / 264);
+	top: calc(100% * 33 / 168);
+	width: calc(100% * 178 / 264);
+	aspect-ratio: 1;
+	border-radius: 50%;
+	clip-path: inset(0 0 50% 0);
+	background: var(--ring-now);
+	opacity: calc(.14 + clamp(0, var(--effort-at), 1) * .3);
+	pointer-events: none;
+	--ring-cone: conic-gradient(from -90deg, rgb(0 0 0 / .15), #000 calc(var(--effort-at) * 180deg), transparent calc(var(--effort-at) * 180deg + .4deg));
+	-webkit-mask: var(--ring-cone), radial-gradient(closest-side, transparent 12%, #000 96%);
+	-webkit-mask-composite: source-in;
+	mask: var(--ring-cone), radial-gradient(closest-side, transparent 12%, #000 96%);
+	mask-composite: intersect;
+}
+.effort-ring-tick {
 	stroke-linecap: round;
+	stroke: color-mix(in srgb, var(--ring-now) calc(clamp(0, (var(--effort-at) + var(--effort-nudge) - var(--share)) * 60 + 1, 1) * 100%), var(--ring-idle));
 }
-.effort-dial-track {
-	stroke: color-mix(in srgb, var(--fg) 12%, transparent);
+/* A level this model does not have: its part of the dial is faint. */
+.effort-ring-tick.is-outside {
+	opacity: .28;
 }
-/* The ramp's shade at --effort-at: pale to the brand lila over the first half,
-   on to deep over the second. */
-.effort-dial-fill,
-.effort-dial .effort-slider-thumb {
-	stroke: color-mix(in srgb, color-mix(in srgb, var(--effort-deep) calc(clamp(0, var(--effort-at) * 2 - 1, 1) * 100%), var(--exx-plan-shape)) calc(clamp(0, var(--effort-at) * 2, 1) * 100%), var(--effort-pale));
-}
-/* The mask over the ramp, so a move shows more of the same colours rather than
-   stretching them: pathLength 100 makes the dash a share of the arc. */
-.effort-dial-reach {
-	stroke: #fff;
-	/* The dash ends at --effort-at and starts far behind the arc, so a swing past
-	   the top cannot bring its gap round to the arc's start. */
-	stroke-dasharray: 200px 200px;
-	stroke-dashoffset: calc((2 - var(--effort-at) - var(--effort-nudge)) * 100px);
-}
-/* A swing stops at the arc's ends, a hair past them, or a long one would throw
-   the knob into the word beside it. */
+/* A swing stops at the arc's ends, a hair past them. */
 .effort-dial-hand {
 	transform: rotate(calc((clamp(-0.015, var(--effort-at) + var(--effort-nudge), 1.015) * 2 - 1) * var(--effort-span)));
 }
-.effort-dial-tick {
-	fill: color-mix(in srgb, var(--fg) 52%, transparent);
+.effort-needle-root {
+	stop-color: var(--fg);
+	stop-opacity: .25;
 }
-.effort-dial-tick.is-on {
-	fill: var(--exx-paper);
+.effort-needle-tip {
+	stop-color: var(--fg);
 }
-/* The needle stays ink: the lila is the arc and the knob. */
-.effort-dial-needle {
+.effort-ring-hub {
+	fill: var(--panel);
 	stroke: var(--fg);
-	stroke-width: 2.5;
-	stroke-linecap: round;
+	stroke-width: 1.8;
 }
-.effort-dial-hub {
-	fill: var(--fg);
-}
-.effort-dial .effort-slider-thumb {
-	fill: var(--exx-paper);
+.effort-slider:focus-visible .effort-ring-hub {
+	stroke: var(--exx-plan);
 	stroke-width: 3;
 }
-.effort-slider:focus-visible .effort-slider-thumb {
-	stroke-width: 5;
-}
-.effort-dial-label {
+.effort-ring-end {
 	position: absolute;
-	transform: translate(-50%, -50%);
-	color: var(--muted);
-	font-size: 11.5px;
-	line-height: 1;
-	white-space: nowrap;
+	top: calc(100% * 146 / 168);
+	transform: translateY(-50%);
+	color: var(--exx-text-muted);
+	font-size: 11px;
 	pointer-events: none;
 }
-/* The knob's word: it ties the knob to its name around the arc. */
-.effort-dial-label.is-current {
-	color: var(--fg);
-}
+.effort-ring-end.is-low { left: 17px; }
+.effort-ring-end.is-high { right: 17px; }
 /* The models view's top: a back arrow to the effort view and "Models". */
 .model-pick-list-head {
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	min-height: 36px;
-	padding: 4px 14px 4px 6px;
-	border-bottom: 1px solid var(--border-soft);
+	gap: 2px;
+	min-height: 32px;
+	padding: 0 4px 0 2px;
 }
 .model-pick-back {
 	display: inline-flex;
@@ -1038,17 +1086,21 @@
 .model-pick-list-title {
 	padding-left: 8px;
 	color: var(--fg);
-	font-size: 13px;
+	font-size: 13.5px;
 	font-weight: 600;
 }
 .model-pick-back + .model-pick-list-title {
 	padding-left: 0;
 }
-/* The models: a check on the one in use, "Recommended" in lila words after
-   the name, each model's context window at the right (after its mark, when it
-   cannot be used as it is); one line each, so the list fits a laptop's height. */
-.model-pick-list {
-	padding: 4px 0;
+/* The models: "Recommended" in lila words after the name, each model's context
+   window at the right (after its mark, when it cannot be used as it is), then a
+   check on the one in use; one line each, so the list fits a laptop's height. */
+.model-pick-list .room-model-menu-kicker {
+	padding: 10px 10px 5px;
+	font-size: 12px;
+}
+.model-pick-group + .model-pick-group {
+	margin-top: 4px;
 }
 .model-pick-list-note {
 	margin: 0;
@@ -1063,14 +1115,15 @@
 .model-pick-row {
 	display: flex;
 	align-items: center;
-	gap: 8px;
 	width: 100%;
-	padding: 7px 14px 7px 10px;
+	min-height: 32px;
+	padding: 0 10px;
 	border: none;
+	border-radius: 8px;
 	background: none;
 	color: var(--fg);
 	font: inherit;
-	font-size: 13px;
+	font-size: 13.5px;
 	text-align: left;
 	cursor: pointer;
 }
@@ -1088,7 +1141,10 @@
 .model-pick-check {
 	display: inline-flex;
 	flex: 0 0 auto;
+	order: 3;
+	justify-content: flex-end;
 	width: 16px;
+	margin-left: 10px;
 	color: var(--exx-plan-shape);
 }
 .model-pick-row-name {
@@ -1098,8 +1154,9 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.model-pick-row.is-current .model-pick-row-name {
-	font-weight: 600;
+.model-pick-row .room-model-option-tag {
+	margin-left: 8px;
+	font-weight: 400;
 }
 .model-pick-row.is-greyed .model-pick-row-name {
 	color: var(--row-muted);
@@ -1134,18 +1191,9 @@
 .model-pick-sheet .model-pick-effort {
 	padding: 8px 0 0;
 }
-.model-pick-sheet .model-pick-effort-kicker {
-	padding: 0 18px;
-}
 /* On the phone the dial is larger, one tap area for a finger. */
 .model-pick-sheet .model-pick-effort-dial {
 	width: 270px;
-}
-.model-pick-sheet .model-pick-effort-title {
-	font-size: 17px;
-}
-.model-pick-sheet .effort-dial-label {
-	font-size: 12.5px;
 }
 .model-pick-sheet .model-pick-effort-model {
 	margin-bottom: 0;
@@ -1178,14 +1226,6 @@
 	background: transparent;
 	color: var(--fg);
 }
-:root[data-theme="light"] .composer-box {
-	background: var(--panel);
-	border-color: var(--border-soft);
-}
-/* Restated here because the themed resting border above outranks the shared focus rule. */
-:root[data-theme="light"] .composer-box:focus-within {
-	border-color: color-mix(in srgb, var(--fg) 28%, var(--border-soft));
-}
 :root[data-theme="light"] .composer textarea {
 	background: transparent;
 	color: var(--fg);
@@ -1204,10 +1244,6 @@
 	color: var(--fg-soft);
 	background: color-mix(in srgb, var(--context-health-color) 12%, transparent);
 }
-:root[data-theme="light"] .composer .send-btn {
-	background: var(--fg);
-	color: var(--bg);
-}
 /* The light theme used to restate these buttons because it wanted a different
    answer: a bordered rest and a full inversion on hover, which then had to be
    fought off again for the split's segments. Ghost needs no such split. Both
@@ -1216,3 +1252,129 @@
    them is also what removes the specificity trap: nothing theme-level outranks
    the shared button rules any more. */
 
+
+/* A note is words only: the paperclip goes while the box writes one, and
+   files already staged stay with a line saying where they go. */
+.composer-box-note .composer-attach-btn {
+	display: none;
+}
+.composer-note-files {
+	color: var(--exx-text-muted);
+	font-size: 12.5px;
+	/* The textarea's own side padding, so the line starts where the hint under it does. */
+	padding: 0 6px 6px;
+}
+/* The line over a note says who reads it, and in a room with notes the box's hint is the one place that says how a
+   note starts, or that one can go now, so both take the muted text colour, not the placeholder grey. */
+.composer-note-line,
+:root .composer .composer-box-notes textarea::placeholder {
+	color: var(--exx-text-muted);
+}
+/* A refused note: the error text colour, in place of the line it contradicts. */
+.composer-note-failed {
+	color: var(--error-text);
+}
+/* The people part of the @ list, under the rooms and their memory line. */
+.mention-pop .mention-people-kicker {
+	padding-top: 8px;
+}
+.mention-pop .pop-memory-line {
+	font-size: 11px;
+	/* The rooms' own caption, the one line saying a consult leaves that room's memory alone: muted, not the footer's grey. */
+	color: var(--exx-text-muted);
+	padding: 2px 10px 4px;
+}
+/* The Memory switch: a small switch and the model a learn runs on, under the box
+   in the Remember slot's place, and at the foot of the phone's model sheet. */
+.memory-switch {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 28px;
+	font-size: 12px;
+	color: var(--muted);
+	cursor: pointer;
+}
+.memory-switch .memory-switch-toggle {
+	width: 28px;
+	height: 16px;
+	/* No checkbox margin: the switch starts on the text edge, as the note under it does. */
+	margin: 0;
+}
+.memory-switch .memory-switch-toggle::before {
+	top: 1px;
+	left: 1px;
+	width: 12px;
+	height: 12px;
+}
+.memory-switch .memory-switch-toggle:checked::before {
+	transform: translateX(12px);
+}
+/* Paused: on, but learning can't run until it is fixed, so it reads neither as working nor as off: the warning's amber, under the box and in the phone's panel alike. */
+.memory-switch-paused .memory-switch-toggle:checked {
+	background: var(--warning);
+	border-color: var(--warning);
+}
+.memory-switch-paused .memory-switch-label {
+	color: var(--warning-text);
+}
+/* It looks the same while the room answers or opens, so it never blinks: its tooltip says why it can't be moved. */
+.memory-switch:has(.memory-switch-toggle:disabled) {
+	cursor: default;
+}
+.memory-switch .memory-switch-toggle:disabled {
+	opacity: 1;
+}
+.composer-under-row .memory-switch {
+	gap: 8px;
+	font-size: 13px;
+}
+.memory-switch-toggle:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.memory-switch-row {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+/* A reason that lasts, on its own line under the switch. */
+.memory-switch-note {
+	flex-basis: 100%;
+	font-size: 12px;
+	color: var(--muted);
+}
+.model-pick-sheet-foot .memory-switch-note {
+	font-size: 14px;
+	padding-bottom: 8px;
+}
+/* Paused: the button that fixes why learning can't run, as a plain link beside the switch. */
+.memory-switch-fix {
+	border: none;
+	background: none;
+	padding: 0;
+	min-height: 28px;
+	font: inherit;
+	font-size: 12px;
+	color: var(--accent);
+	text-decoration: underline;
+	cursor: pointer;
+}
+.memory-switch-fix:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.model-pick-sheet-foot .memory-switch-fix {
+	min-height: 44px;
+	font-size: 14px;
+}
+.model-pick-sheet-foot {
+	border-top: 1px solid var(--border);
+	margin-top: 8px;
+	padding: 10px 16px 0;
+}
+.model-pick-sheet-foot .memory-switch {
+	min-height: 44px;
+	font-size: 14px;
+}

@@ -6,13 +6,13 @@ Audience: users who need to connect a provider before using rooms, and anyone wh
 
 There are two setup paths, depending on how the provider authenticates:
 
-- **Subscription (OAuth) providers (Claude, ChatGPT Plus/Pro):** sign in directly from the web app's **AI setup** page. Each provider that is not connected yet shows a **Sign in** button; it opens the provider's login in a new browser tab, and the page updates when the sign-in completes.
-- **API-key providers, including OpenAI-compatible gateways:** set up in the web app: open **AI setup**, then **Add provider**, then **Add gateway**; give the gateway a name, enter its base URL and API key, load the models it routes, and approve the ones your rooms may use. You can save several gateways, for example a personal endpoint and a company one; each appears as its own row in AI setup, and its approved models join the model pickers.
+- **Subscription (OAuth) providers (Claude, ChatGPT Plus/Pro):** sign in directly from the web app's **AI models** page. Each provider that is not connected yet shows a **Sign in** button; it opens the provider's login in a new browser tab, and the page updates when the sign-in completes.
+- **API-key providers, including OpenAI-compatible gateways:** set up in the web app: open **AI models**, then **Add provider**, then **Add gateway**; give the gateway a name, enter its base URL and API key, load the models it routes, and approve the ones your rooms may use. You can save several gateways, for example a personal endpoint and a company one; each appears as its own row in AI models, and its approved models join the model pickers.
 
 In both cases:
 
 - Credentials stay on your machine in the local runtime auth store (`~/.exxperts/agent/auth.json`), shared between the web app and the desktop app.
-- The web app's **AI setup** page shows every provider's status and room models, and the **Default models** (see [Which model a room uses](#which-model-a-room-uses)).
+- The web app's **AI models** page shows every provider's status and room models, and the **Default models** (see [Which model a room uses](#which-model-a-room-uses)).
 - Persistent-agent room state references provider/model identity only; provider credentials and transport details stay outside room memory/state.
 
 ## Current first-class providers
@@ -26,20 +26,19 @@ These are the providers the product approves for rooms, with the profile ids the
 | `openai-compatible` | The name you gave your first gateway | `openai-compatible` | In-app **Add gateway**; bring-your-own gateway for advanced users/orgs. |
 | `gateway-<name>` | The name you gave that gateway | `gateway-<name>` | In-app **Add gateway**. Every gateway after the first gets ids of its own so the first one's ids never move. |
 
-Any other provider the runtime knows (Google Gemini, Groq, Mistral, DeepSeek, OpenRouter, xAI, and about 25 more) can be added from the web app: open **AI setup** and use **Add provider**, then sign in with a subscription where the provider offers one, or paste an API key. After signing in, approve the models that provider may use in rooms and pick its recommended memory model. Approval creates the provider's AI profile and puts its models in the pickers; without it, the provider is signed in but not usable in rooms.
+**Add provider** in **AI models** also offers GitHub Copilot, with its sign-in, and an API key for Claude, OpenAI, Google Gemini, Mistral or OpenRouter. One OpenRouter key reaches the models of many other providers. After signing in, approve the models that provider may use in rooms. Approval creates the provider's AI profile and puts its models in the pickers; without it, the provider is signed in but not usable in rooms.
+
+A provider you set up earlier that is no longer offered keeps working, and stays in **AI models** until you remove it.
 
 ## Which model a room uses
 
-Every room has two model rows in **Room settings, Model**:
+Every room has one model, in **Room settings, General**. It answers in the chat, makes the room's notes from the chat, and answers when another room asks this one with @. A new chat starts on it, and so do the room's scheduled tasks. **Ask your rooms**, in the Memory page, answers on a model of its own.
 
-- **Conversation**: the model the room talks with. A new conversation starts on it, and so do the room's scheduled tasks.
-- **Memory**: the model that does the room's memory work: Remember, Memorize and Review, and also its file and document tasks, Consult, and a question asked in the Memory page's **Ask your rooms** tab. A question asked across several rooms there runs on the Memory default.
+The picker lists the approved models, grouped by provider.
 
-Each row has one picker with the approved models grouped by provider. In the Memory picker, the models this release recommends for Claude and ChatGPT Plus/Pro are marked **Recommended**, and the Claude API key's models take the Claude sign-in's tag.
+A row without a model of its own reads **Default ·** and the model's name, and follows the **Default models** in **Settings, AI models**. Pick a model on the row to give the room its own. Rooms that existed before 0.14 keep the model they used; the defaults apply to new rooms.
 
-A row without a model of its own reads **Default ·** and the model's name, and follows the **Default models** in **Settings, AI setup** (Conversation and Memory). Pick a model on the row to give the room its own. Rooms that existed before 0.14 keep the model they used; the defaults apply to new rooms and to every Memory row that has no model of its own.
-
-A room never switches models on its own. If a row's model can no longer run (its provider signed out, or the model was removed), the row shows it struck through and the room waits: nothing runs on another model in its place. A new conversation, a scheduled run, Remember, Memorize, Review and the room's other memory work are refused with a sentence that names the model, its provider and the way out: sign in again in **Settings, AI setup**, or pick another model on the row. The same holds for a row that follows a default that can no longer run. So a work room on a company gateway never quietly continues on a personal subscription. Only on a first run, before any default is set, does the first signed-in provider's model serve, and it then becomes the default.
+A room never switches models on its own. If a row's model can no longer run (its provider signed out, or the model was removed), the row shows it struck through and the room waits: nothing runs on another model in its place. An answer or a scheduled run is refused with a sentence that names the model, its provider and the way out: sign in again in **Settings, AI models**, or pick another model on the row. Learning waits too: the **Learning** switch under the message box reads **Learning paused**, with **Sign in** or **Choose another model** where the fix isn't already on screen. The same holds for a row that follows a default that can no longer run. So a work room on a company gateway never quietly continues on a personal subscription. Only on a first run, before any default is set, does the first signed-in provider's model serve, and it then becomes the default.
 
 ### Switching the open conversation
 
@@ -47,19 +46,19 @@ A conversation keeps the model it started on until you pick another under the me
 
 - The conversation continues on the new model, and a line "Continued on" with the model's name marks where it switched. Two switches with nothing said between them leave one line, the last. The first answer after a switch reads the whole conversation again.
 - A model picked while the room answers shows at once and takes over from the next answer: Send waits until the switch has gone through.
-- A model this conversation is too long for is greyed and marked **New conversation**. Picking it asks first, then runs Remember as its own button does; once the memory is saved, the new conversation starts on that model with its "Continued on" line. Cancel or Discard switches nothing. When this save would fill the room, the window offers Remember alone, since a full room opens no new conversation until you Memorize.
+- A model whose window can't hold the whole chat can still be picked. The chat says "Getting the chat ready for" and the model's name: the room first learns what it has not learned yet, then shortens what the new model reads, and continues on it with its "Continued on" line. The whole chat stays on your computer.
 - A model too small even for a new conversation of this room is greyed and marked **Too small**; hover it for why.
-- The switch is refused while the room is remembering or a scheduled task holds the room, with a line that says so.
+- The switch is refused while a scheduled task holds the room, with a line that says so.
 
-A model picked in the chat also becomes the room's Conversation model: Room settings shows it, and new conversations and the room's scheduled tasks start on it. The Memory row doesn't change. A conversation with no messages yet simply follows a new pick at its first message, unless it was switched: then it keeps the model it was switched to.
+A model picked in the chat also becomes the room's model: Room settings shows it, and new conversations and the room's scheduled tasks start on it. A conversation with no messages yet simply follows a new pick at its first message, unless it was switched: then it keeps the model it was switched to.
 
 ### Effort
 
 The effort is set in the same panel, with the slider under the model's name; the speedometer beside the name shows it. A pick applies to the open conversation from its next answer, the conversation keeps it, and it becomes the room's default: a new conversation starts at the effort last picked in the room, or at the app's default when nothing was ever picked, and keeps that level from its first message. Other conversations keep their own. Scheduled tasks follow the same rule.
 
-### Remember reads the whole conversation
+### Learning reads the whole chat
 
-Remember runs on the Memory row and reads the whole conversation: in one pass when it fits the model's window, and in parts when it does not. Very long tool outputs are shortened and counted on the proposal; nothing else is cut.
+The room learns on the chat's own model, in parts that fit its window, so no chat is too long to learn from. A tool's output is read only to its first 4,000 characters, and a single message longer than about 15,000 words only to that length; nothing else is cut.
 
 ## ChatGPT Plus/Pro / Codex setup
 
@@ -72,7 +71,7 @@ Current identities:
 | Product profile id | `chatgpt-codex` |
 | Web profile label | ChatGPT Plus/Pro |
 | Runtime provider id | `openai-codex` |
-| First approved persistent-room model | `openai-codex/gpt-6.1-sol` |
+| First approved persistent-room model | `openai-codex/gpt-6.2-sol` |
 
 Requirements:
 
@@ -81,7 +80,7 @@ Requirements:
 
 ### 1. Sign in from the web app (primary path)
 
-Open the web app's **AI setup** page. On the **ChatGPT Plus/Pro** row, click **Sign in**. The provider's login opens in a new browser tab; complete it there. Back in Exxperts, the page updates automatically once the sign-in finishes (use **Cancel** on the row to abort a stuck attempt, then retry).
+Open the web app's **AI models** page. On the **ChatGPT Plus/Pro** row, click **Sign in**. The provider's login opens in a new browser tab; complete it there. Back in Exxperts, the page updates automatically once the sign-in finishes (use **Cancel** on the row to abort a stuck attempt, then retry).
 
 One sign-in can run at a time. If your browser blocks the login tab, allow pop-ups for the Exxperts page and retry.
 
@@ -89,7 +88,7 @@ Do not paste redirect URLs, auth codes, tokens, screenshots, or raw auth files i
 
 ### 2. Choose where its models run
 
-When ChatGPT Plus/Pro shows as connected, its approved models appear in every model picker. Choose them in **AI setup** under **Default models**, or for one room in **Room settings, Model** (see [Which model a room uses](#which-model-a-room-uses)).
+When ChatGPT Plus/Pro shows as connected, its approved models appear in every model picker. Choose them in **AI models** under **Default models**, or for one room in **Room settings, General** (see [Which model a room uses](#which-model-a-room-uses)).
 
 A provider that is not ready keeps its models out of the pickers, and its row says what is missing. To disconnect later, open the row's menu and use **Sign out**.
 
@@ -113,7 +112,7 @@ Requirements:
 
 ### 1. Sign in from the web app (primary path)
 
-Open the web app's **AI setup** page. On the **Claude** row, click **Sign in**. The provider's login opens in a new browser tab; complete it there. Back in Exxperts, the page updates automatically once the sign-in finishes (use **Cancel** on the row to abort a stuck attempt, then retry).
+Open the web app's **AI models** page. On the **Claude** row, click **Sign in**. The provider's login opens in a new browser tab; complete it there. Back in Exxperts, the page updates automatically once the sign-in finishes (use **Cancel** on the row to abort a stuck attempt, then retry).
 
 The sign-in flow uses a local callback on port `53692`; one sign-in can run at a time. If your browser blocks the login tab, allow pop-ups for the Exxperts page and retry.
 
@@ -123,7 +122,7 @@ Do not paste redirect URLs, auth codes, tokens, screenshots, or raw auth files i
 
 ### 2. Choose where its models run
 
-When Claude shows as connected, its approved models appear in every model picker. Choose them in **AI setup** under **Default models**, or for one room in **Room settings, Model** (see [Which model a room uses](#which-model-a-room-uses)).
+When Claude shows as connected, its approved models appear in every model picker. Choose them in **AI models** under **Default models**, or for one room in **Room settings, General** (see [Which model a room uses](#which-model-a-room-uses)).
 
 A provider that is not ready keeps its models out of the pickers, and its row says what is missing. To disconnect later, open the row's menu and use **Sign out**.
 
@@ -131,7 +130,7 @@ A provider that is not ready keeps its models out of the pickers, and its row sa
 
 Use this path when you or your organization operate an OpenAI Chat Completions-compatible gateway, for example a LiteLLM deployment or another gateway that exposes a compatible `/v1/chat/completions` surface.
 
-You can save as many gateways as you need. Each one has its own name, base URL, API key and approved models, and each appears as its own row in AI setup next to ChatGPT and Claude, and its approved models join the pickers the same way. A personal endpoint and a company gateway can sit side by side without one overwriting the other.
+You can save as many gateways as you need. Each one has its own name, base URL, API key and approved models, and each appears as its own row in AI models next to ChatGPT and Claude, and its approved models join the pickers the same way. A personal endpoint and a company gateway can sit side by side without one overwriting the other.
 
 Current identities:
 
@@ -154,7 +153,7 @@ Rooms call tools on every turn, so a model has to support function calling to be
 
 ### Add a gateway in the web app
 
-Open **AI setup**, then **Add provider**, then **Add gateway**. Give the gateway a name, enter its base URL and API key, and choose **Load models from gateway**. Exxperts calls the gateway's `/models` and shows what it routes, so you approve from a list instead of copying ids by hand. If your gateway does not publish a model list, **enter ids manually** takes exact ids instead.
+Open **AI models**, then **Add provider**, then **Add gateway**. Enter the gateway's address and API key, and a name if you want one, and choose **Connect**. Exxperts calls the gateway's `/models` and shows what it routes, so you approve from a list instead of copying ids by hand. **Add a model by its ID** takes one the list does not show; if your gateway does not publish a model list, **Add its models yourself** takes exact ids instead.
 
 Each model in the list carries four decisions:
 
@@ -163,7 +162,7 @@ Each model in the list carries four decisions:
 - **web search**: whether this model may search the web through the gateway's own search machinery. Ticking it makes Exxperts ask for provider-side search on every request to that model, so the model can look things up itself instead of only through the room's `web_search` tool. Leave it unticked unless the gateway really runs search for that model. A gateway that does not will do one of two things, and only one of them is loud: some reject that model's requests outright, others accept the request, ignore the field and answer without searching. Because the second failure is silent, confirm a newly ticked model with a question about something current before relying on it. The room's own `web_search` tool stays available either way, and the two coexist. Detection ticks this for you where a gateway declares it; otherwise it is yours to set. See [`web-search.md`](web-search.md) for the app's own search, which is a separate setting.
 - **Context window**: the token budget Exxperts assumes for this model. It drives the room's context reading and decides when a conversation is compacted, so a wrong number here is felt as premature compaction or as a chip that never fills.
 
-Below the list, pick the gateway's **Memory model**, the one it suggests for memory work; rooms still choose theirs in Room settings, Model. Save, and the gateway appears as a row in AI setup.
+Save, and the gateway appears as a row in AI models.
 
 Model ids are exact strings supplied by your gateway and are often case-sensitive. If you are unsure whether the id is `gpt-5.5`, `GPT-5.5`, `gpt5.5`, or another alias, ask the gateway owner/admin or check the gateway's API/model documentation before approving it.
 
@@ -177,23 +176,23 @@ Three shapes are understood:
 - **LiteLLM `/models`**: a LiteLLM deployment also states `max_input_tokens` on its ordinary model rows, so context windows fill in from there even when the richer route is unavailable.
 - **OpenRouter `/models`**: modality, `context_length` and prices on the model rows, which fills in image support, the context window and the price. Web search is only ever declared on LiteLLM's `/model/info`, so it stays yours to set here.
 
-A gateway that publishes none of this is not a lesser gateway. The form opens on the defaults, a context window of 128000 shown rather than hidden, and you fill in what you know. Prices and caching have no field of their own: they come from detection only, and a price nobody published is shown in the Wallet as "no price on file", never as zero.
+A gateway that publishes none of this is not a lesser gateway. The form opens on the defaults, a context window of 128000 shown rather than hidden, and you fill in what you know. Prices and caching have no field of their own: they come from detection only, and a price nobody published is shown on the Usage page as "No price", never as zero.
 
 Detection is not a one-time trip. The server re-reads every saved gateway's declarations shortly after it starts and once a day, so prices, capabilities and effort levels that changed on the platform side show up without a visit to this panel. A gateway that cannot be reached or rejects its key is left exactly as it was, a field the gateway did not answer keeps its previous value, and your own overrides are never touched.
 
-**Restricted virtual keys.** A LiteLLM virtual key is often scoped to the `llm_api_routes` group, which does not include the model info route. Such a key gets a `403` naming the allowed routes, and that is a correctly configured company gateway, not a broken one. Detection stays useful: context windows still fill in from `max_input_tokens` on the plain `/models` rows, while the images and web-search ticks are left to you and prices stay unknown (the Wallet shows "no price on file" for that gateway), since no shape available to that key carries them. If you want full detection, the gateway administrator can allow the model info route on virtual keys.
+**Restricted virtual keys.** A LiteLLM virtual key is often scoped to the `llm_api_routes` group, which does not include the model info route. Such a key gets a `403` naming the allowed routes, and that is a correctly configured company gateway, not a broken one. Detection stays useful: context windows still fill in from `max_input_tokens` on the plain `/models` rows, while the images and web-search ticks are left to you and prices stay unknown (the Usage page shows "No price" for that gateway), since no shape available to that key carries them. If you want full detection, the gateway administrator can allow the model info route on virtual keys.
 
 ### Edit and remove a gateway
 
-Every gateway's row on the **AI setup** page carries its own menu:
+Every gateway's row on the **AI models** page carries its own menu:
 
 - **Approve models** changes the model set and the per-model fields. The address and key are untouched.
 - **Edit gateway** owns the name, base URL and API key. Leaving the key field blank keeps the stored key as long as the address still names the same server; an address on a different host or port asks for the key again, so a stored key is never sent to a server it was not given to (correcting the path, say `/v1` to `/`, does not count). Gateway checks stop at the address you typed and do not follow redirects. A conversation already open sends its next message to the new address, with the new key.
 - **Remove gateway…** deletes that gateway's model catalog entry, its stored key, and its profile. Other gateways keep their models and stay signed in.
 
-Removing a gateway is not reversible from inside the app, and it does not migrate rooms. A room row that named one of its models waits, and says so, until you pick another model on it, and a conversation running on one of them cannot continue there until you switch it to another model in Room settings, Model (or Remember or Forget it), so prefer editing a gateway over removing and re-adding one. A gateway added again later gets a new provider id even if you give it the same name, precisely so that rooms still pointing at the removed one do not silently re-attach to a different endpoint.
+Removing a gateway is not reversible from inside the app, and it does not migrate rooms. A room row that named one of its models waits, and says so, until you pick another model on it, and a conversation running on one of them cannot continue there until you switch it to another model under the message box (or delete the conversation), so prefer editing a gateway over removing and re-adding one. A gateway added again later gets a new provider id even if you give it the same name, precisely so that rooms still pointing at the removed one do not silently re-attach to a different endpoint.
 
-### Check the gateway in AI setup
+### Check the gateway in AI models
 
 A gateway is readiness-gated. Its models reach the pickers only when all of these are true:
 
@@ -210,9 +209,6 @@ The local app policy approves only the model ids you approved:
 | Process | Mapping |
 | --- | --- |
 | Conversation row | Explicit `roomModels` for that gateway |
-| Memory row (Remember, Memorize, Review, and the other memory work) | Any approved model; `maintenanceModel` is the gateway's memory model |
-
-A memory-only model is included in runtime `models.json` so memory work can use it, but it is not offered for conversation unless you also list it as a room model.
 
 ### Gateway limitations and responsibilities
 
@@ -227,7 +223,7 @@ You or your organization remain responsible for:
 - prompt caching, TTL, reasoning/thinking controls, and related billing semantics;
 - capability validation with non-confidential prompts before relying on a gateway for real work.
 
-One of those the app does handle for you: a Claude model behind a gateway that declares prompt caching gets Anthropic cache markers on its prompt prefix automatically, so long conversations reuse it; nothing to configure, and the Wallet's "Caching saved" figure shows the effect.
+One of those the app does handle for you: a Claude model behind a gateway that declares prompt caching gets Anthropic cache markers on its prompt prefix automatically, so long conversations reuse it; nothing to configure.
 
 The app's **Add gateway** and **Approve models** steps fetch the model list and read whatever capabilities the gateway publishes, but neither approves anything on your behalf and neither validates that a model actually works. If a disposable validation room later fails with a non-secret error such as "model not found" or "unknown model", correct the model id in **Approve models** to the exact id or alias expected by the gateway.
 
@@ -241,12 +237,11 @@ Current `chatgpt-codex` mapping:
 
 | Process | Approved provider/model |
 | --- | --- |
-| Persistent-room conversation | `openai-codex/gpt-6.1-sol`, `openai-codex/gpt-6.1-terra`, `openai-codex/gpt-6-astra`, `openai-codex/gpt-6-luna`, `openai-codex/gpt-6-sol`, `openai-codex/gpt-5.6-sol`, `openai-codex/gpt-5.6-terra`, `openai-codex/gpt-5.6-luna` |
-| Memory row (Remember, Memorize, Review, and the other memory work) | Any approved model; recommended: `openai-codex/gpt-6.1-sol` |
+| Persistent-room conversation | `openai-codex/gpt-6.2-sol`, `openai-codex/gpt-6.3-astra`, `openai-codex/gpt-6.2-astra`, `openai-codex/gpt-6.1-terra`, `openai-codex/gpt-6-luna`, `openai-codex/gpt-6-astra`, `openai-codex/gpt-6.1-sol`, `openai-codex/gpt-6-sol`, `openai-codex/gpt-5.6-sol`, `openai-codex/gpt-5.6-terra`, `openai-codex/gpt-5.6-luna` |
 
-`gpt-6.1-sol` is the default conversation model and the default Memory model. The list puts the default first and `gpt-6.1-terra` right after it, then follows the order of OpenAI's Codex models page: its recommended models, then the previous ones. On the update, a conversation or Memory default of GPT-6 Sol moves to GPT-6.1 Sol once, unless the app can tell it was chosen: kept from the conversation model last picked before 0.14, or changed after 0.14 first set it. To keep GPT-6 Sol, choose it again in **Settings, AI setup**; it then stays. A room's own pick, and a conversation already under way, keep their model.
+`gpt-6.2-sol` is the default model of a new install. An install already on GPT-6.1 Sol stays on it until you choose another in **Settings, AI models**. The list puts the default first, then the models OpenAI recommends on its Codex models page, then the previous ones. On an update from a version before 0.14.3, a conversation or Memory default of GPT-6 Sol moves to GPT-6.1 Sol once, unless the app can tell it was chosen: kept from the conversation model last picked before 0.14, or changed after 0.14 first set it. To keep GPT-6 Sol, choose it again in **Settings, AI models**; it then stays. A room's own pick, and a conversation already under way, keep their model.
 
-The room list of these two providers is fixed by the release. Each room picks its Conversation and Memory models from it in Room settings, Model. A conversation keeps the model it started on even after a list change; new conversations start on the room's Conversation row.
+The room list of these two providers is fixed by the release. Each room picks its model from it in Room settings, General. A conversation keeps the model it started on even after a list change; new conversations start on the room's model.
 
 ## Current Claude/Anthropic process-model policy
 
@@ -257,11 +252,10 @@ Current `anthropic` mapping:
 | Process | Approved provider/model |
 | --- | --- |
 | Persistent-room conversation | `anthropic/claude-opus-5-5`, `anthropic/claude-fable-5-2`, `anthropic/claude-sonnet-5-5`, `anthropic/claude-haiku-5-5`, `anthropic/claude-fable-5-1`, `anthropic/claude-opus-5`, `anthropic/claude-sonnet-5` |
-| Memory row (Remember, Memorize, Review, and the other memory work) | Any approved model; recommended: `anthropic/claude-opus-5-5` |
 
 `claude-opus-5-5` is the default/recommended model. The list puts the default first, then follows Anthropic's order (Fable, Opus, Sonnet, Haiku), current models before the previous ones. Claude Fable 5, Opus 4.8, Opus 4.7, Opus 4.6, Sonnet 4.6 and Haiku 4.5 are no longer on the list: a conversation started on one of them keeps answering, and a new conversation in a room set on one asks for another model.
 
-The room list of these two providers is fixed by the release. Each room picks its Conversation and Memory models from it in Room settings, Model. A conversation keeps the model it started on even after a list change; new conversations start on the room's Conversation row.
+The room list of these two providers is fixed by the release. Each room picks its model from it in Room settings, General. A conversation keeps the model it started on even after a list change; new conversations start on the room's model.
 
 ### Maintainer checklist for newly released provider models
 
@@ -274,6 +268,8 @@ When adding a newly released provider model to an approved AI profile:
    ```bash
    npm run generate-models --workspace @exxeta/exxperts-ai
    ```
+
+   By default this refreshes every provider. To refresh only some, name the providers whose committed rows must stay as they are, for that run only: `npm run generate-models --workspace @exxeta/exxperts-ai -- --keep-committed=<provider>,<provider>`.
 
 2. Inspect `runtime/packages/ai/src/models.generated.ts` and confirm the exact `provider/model` IDs generated for the target provider.
 3. Only after the runtime registry contains the model, add it to the approved product AI profile policy in `apps/web-server/src/persistent-agent-ai-profiles.ts`, limited to the process or processes explicitly approved.
@@ -300,7 +296,7 @@ Current storage boundaries:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.exxperts/app/` | Product/app state: the Default models, saved gateway policy, and persistent rooms (each room's Conversation and Memory rows live in its `runtime/models.json`). |
+| `~/.exxperts/app/` | Product/app state: the Default models, saved gateway policy, and persistent rooms (each room's model lives in its `runtime/models.json`). |
 | `~/.exxperts/agent/` | Embedded runtime provider/auth/model/settings/session state, including gateway `models.json` and runtime `auth.json`. |
 
 Status endpoints and UI should be used for readiness checks, not for copying or sharing credential files.
@@ -310,14 +306,14 @@ Status endpoints and UI should be used for readiness checks, not for copying or 
 | Symptom | What to check |
 | --- | --- |
 | **Sign in** does nothing or the login tab never opens | Allow pop-ups for the Exxperts page and retry. Only one sign-in can run at a time; use **Cancel** on the provider row to clear a stuck attempt first. |
-| In-app sign-in reports "Sign-in timed out" | The flow expires after 5 minutes. Retry from **AI setup**; if it keeps failing, report a non-secret description. |
+| In-app sign-in reports "Sign-in timed out" | The flow expires after 5 minutes. Retry from **AI models**; if it keeps failing, report a non-secret description. |
 | Gateway validation fails with `model not found`, `unknown model`, or similar | Confirm the exact model id/alias with the gateway owner/admin. Model ids can be case-sensitive. Correct it in **Approve models**; do not paste raw gateway logs or keys. |
 | A gateway model ignores an attached image | The model is registered as text-only. Tick **images** for it in **Approve models**, and confirm with the gateway owner/admin that the model really accepts image input. |
 | A room compacts far too early, or its context reading never moves | The model's context window is wrong. Correct it per model in **Approve models**; auto-detection fills it in only where the gateway declares it. |
-| Sign-in succeeds but the web still shows not connected | Close and reopen AI setup; restart the web app if needed; do not inspect or share raw credential files. |
-| A provider's models are missing from the pickers | The readiness gate likely still sees missing auth, missing runtime model config, or missing/invalid local app policy. Reopen AI setup and read the provider row's status. |
-| A conversation stops because its provider signed out | The room says which provider is signed out, with **Sign in** and **Choose another model**, and your message goes back into the box. Sign in again and send it, or switch the conversation to another model in Room settings, Model. |
-| Switching the open conversation is refused as too long | The new model's window cannot hold the conversation. Remember it and continue on the new model, or Forget it. |
+| Sign-in succeeds but the web still shows not connected | Close and reopen AI models; restart the web app if needed; do not inspect or share raw credential files. |
+| A provider's models are missing from the pickers | The readiness gate likely still sees missing auth, missing runtime model config, or missing/invalid local app policy. Reopen AI models and read the provider row's status. |
+| A conversation stops because its provider signed out | The room says which provider is signed out, with **Sign in** and **Choose another model**, and your message goes back into the box. Sign in again and send it, or switch the conversation to another model under the message box. |
+| A model is greyed and marked **Too small** | Even a new chat of this room does not fit in its window. Pick a model that reads more at once. |
 | Status output appears to contain secrets | Stop and escalate before sharing screenshots/output. |
 
 ## Related docs

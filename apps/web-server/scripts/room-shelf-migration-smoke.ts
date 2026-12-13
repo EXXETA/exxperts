@@ -96,6 +96,17 @@ try {
 	writeStoreFile("tasks/tsk-exp-store/exported.md", "an export's source bytes");
 
 	// ---- First run -----------------------------------------------------------
+	// Rooms that cannot be listed may name any task in the store, and a deleted room's folder still names its own: nothing is moved aside.
+	const otherRooms = fs.mkdtempSync(path.join(tempHome, "other-rooms-"));
+	fs.mkdirSync(path.join(otherRooms, "deleted-room.purging-123"));
+	const storeBefore = fs.readdirSync(path.join(storeRoot, "tasks")).join();
+	for (const mode of process.platform === "win32" || process.getuid?.() === 0 ? [0o700] : [0o000, 0o700]) {
+		fs.chmodSync(otherRooms, mode);
+		const left = migrateTaskArtifactsToShelves({ artifactsRoot: storeRoot, persistentAgentsRoot: otherRooms });
+		fs.chmodSync(otherRooms, 0o700);
+		assert(left.entriesMovedAside === 0 && fs.readdirSync(path.join(storeRoot, "tasks")).join() === storeBefore, `${mode === 0 ? "rooms that cannot be listed" : "an unfinished delete"} must leave the task store alone`);
+	}
+
 	const first = migrateTaskArtifactsToShelves({ artifactsRoot: storeRoot, persistentAgentsRoot: tempAgentsRoot });
 	assert(first.errors.length === 0, `first run must be clean (errors: ${first.errors.join(" | ")})`);
 	assert(first.roomsMigrated === 1, "one room must migrate");

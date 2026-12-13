@@ -32,7 +32,6 @@
 .settings-dialog.settings-look-next .room-connectors-section .room-skills-rows {
 	gap: 0;
 	margin: 0;
-	background: var(--exx-surface-card);
 }
 
 /* A row: tile 32 | 12 | name over its second line | 12 | the switch, or the
@@ -44,15 +43,12 @@
 	align-items: center;
 	column-gap: 12px;
 	box-sizing: border-box;
-	min-height: 48px;
-	padding: 0;
 	border-right: 0;
 	border-bottom: 0;
 	border-left: 0;
 	border-radius: 0;
 }
 .settings-dialog.settings-look-next .room-connectors-section .room-skills-row:has(.room-connector-line) {
-	min-height: 64px;
 	padding: 12px 0;
 }
 /* The line between two rows counts toward the lower one's height. */
@@ -334,5 +330,15 @@
 		content: "";
 		position: absolute;
 		inset: -13px -8px;
+	}
+}
+
+:root:root .settings-dialog.settings-look-next {
+	& .room-connectors-section .room-skills-row { min-height: 60px; }
+	& .room-connectors-section .room-connector-answer { min-height: 64px; padding-block: 10px; }
+}
+@media (max-width: 760px) {
+	:root:root .settings-dialog.settings-look-next {
+		& .room-connectors-section .room-skills-row:has(> .room-skills-row-main > :only-child) { row-gap: 0; & > .room-skills-row-main > .room-skills-name, & > .room-skills-row-actions { grid-row: 1 / span 2; align-self: center; } }
 	}
 }

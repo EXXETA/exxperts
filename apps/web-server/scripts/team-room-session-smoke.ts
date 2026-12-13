@@ -15,16 +15,18 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { AGENT, THREAD, agentDirOf, agentsRootOf, answerIsHeld, endChild, HELD_TAIL, prepareTemplate, provider, readJsonAnswer, releaseAnswer, requestsHeard, roomUrl, startServer, tempRoot, templateCopy, waitReady, type Child, type Run } from "./kill-at-write-harness.js";
+import { AGENT, THREAD, agentDirOf, askedSiteOf, agentsRootOf, answerIsHeld, endChild, HELD_TAIL, prepareTemplate, provider, readJsonAnswer, releaseAnswer, requestsHeard, roomUrl, startServer, tempRoot, templateCopy, waitReady, type Child, type Run } from "./kill-at-write-harness.js";
 import { chromium, type Browser, type Page } from "playwright";
-import { authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
+import { askForget, authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
 import { createWebUiContext } from "../src/web-ui-context.js";
 import { ROOM_MOVED_ON_SENTENCE, roomGoneOnAnotherPage } from "../../web-ui/src/maintenance-errors.js";
-import { STOPPED_LINE } from "../../web-ui/src/turn-failure-line.js";
+import { MESSAGE_WENT_BACK, STOPPED_LINE } from "../../web-ui/src/turn-failure-line.js";
 import { OUTPUT_LIMIT_TRUNCATED_NOTICE } from "../../web-ui/src/assistant-stream.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
+import { STOP_QUESTIONS_SENTENCE } from "../src/server-stop.js";
+import { RECONNECT_QUIETLY_CLOSE_CODE } from "../src/server-hooks.js";
 import { transferId } from "../src/turn-pieces-store.js";
-import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { ifItComes, sendFromBox, waitEvery } from "./smoke-wait.js";
 import { NOT_NOW, onlyAskerAnswers, PAGE_CARD_LINE, SITE_ALLOW_ONCE, WAITING_FOR_OTHERS, waitingForAsker } from "../src/room-box/card-text.js";
 
 if (os.platform() === "win32") {
@@ -35,6 +37,7 @@ if (os.platform() === "win32") {
 const WebSocketImpl: any = (await import("ws")).default;
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const teamEntry = pathToFileURL(path.join(scriptDir, "team-room-shared-server.ts")).href;
+const openHoldPreload = pathToFileURL(path.join(scriptDir, "room-open-hold-preload.mjs")).href;
 const desktopRecord = path.join(scriptDir, "fixtures", "desktop-room-frames.json");
 const waitUntil = waitEvery(20);
 // The room lock as the launcher and the server take it.
@@ -53,6 +56,8 @@ const OTHER_PERSON_ID = "smoke-person-b";
 interface PageSocket {
 	name: string;
 	frames: any[];
+	/** Settles once the server has taken the connection: its handler has begun by then. */
+	opened: Promise<void>;
 	ready: Promise<any>;
 	send(frame: unknown): void;
 	waitFor(match: (frame: any) => boolean, what: string, timeoutMs?: number): Promise<any>;
@@ -61,14 +66,16 @@ interface PageSocket {
 	close(): Promise<void>;
 }
 
-/** A page's live connection, as the page opens it: it steps back into a running answer and is in front of its person. */
-function openPage(run: Run, name: string, options: { person?: string; conversation?: string; sharesWith?: string; unread?: true } = {}): PageSocket {
+/** A page's live connection, as the page opens it: it steps back into a running answer and is in front of its person. `follows`: it can follow a record past the limit, which starts at a message. */
+function openPage(run: Run, name: string, options: { person?: string; conversation?: string; sharesWith?: string; unread?: true; follows?: true } = {}): PageSocket {
 	const frames: any[] = [];
 	const cookie = [`smoke_page=${name}`, ...(options.person ? [`smoke_person=${options.person}`] : []), ...(options.sharesWith ? [`smoke_shares_with=${options.sharesWith}`] : []), ...(options.unread ? ["smoke_person_unread=1"] : [])].join("; ");
-	const socket = new WebSocketImpl(`${run.base.replace("http", "ws")}/ws?persistentAgentId=${AGENT}&conversationId=${options.conversation ?? THREAD}&reattach=1&visible=1`, { headers: { ...SMOKE_AUTH_HEADERS, cookie } });
+	const socket = new WebSocketImpl(`${run.base.replace("http", "ws")}/ws?persistentAgentId=${AGENT}&conversationId=${options.conversation ?? THREAD}&reattach=1${options.follows ? "&follow=1" : ""}&visible=1`, { headers: { ...SMOKE_AUTH_HEADERS, cookie } });
 	let isClosed = false;
 	let code: number | undefined;
 	const closed = new Promise<void>((resolve) => socket.on("close", (closeCode: number) => { isClosed = true; code = closeCode; resolve(); }));
+	const opened = new Promise<void>((resolve, reject) => { socket.on("open", resolve); socket.on("close", () => reject(new Error(`${name}'s connection closed before it opened`))); });
+	opened.catch(() => undefined);
 	const ready = new Promise<any>((resolve, reject) => {
 		socket.on("error", reject);
 		socket.on("close", () => reject(new Error(`${name}'s connection closed before it was ready: ${JSON.stringify(frames).slice(0, 300)}`)));
@@ -82,6 +89,7 @@ function openPage(run: Run, name: string, options: { person?: string; conversati
 	return {
 		name,
 		frames,
+		opened,
 		ready,
 		send: (frame) => socket.send(JSON.stringify(frame)),
 		waitFor: async (match, what, timeoutMs = 8_000) => {
@@ -480,7 +488,7 @@ const rows: Row[] = [
 		},
 	},
 	{
-		name: "B queues a message and A stops: it goes back to B as a Stop's, not sent on",
+		name: "B queues a message and A stops: it is held for B, not sent on",
 		async run(run) {
 			const problems: string[] = [];
 			const a = openPage(run, "a");
@@ -494,10 +502,16 @@ const rows: Row[] = [
 				b.send({ type: "steer", id: "s_stopq_b", text: "queued before A's Stop", shown: 0 });
 				await check(problems, "B's message waits", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_stopq_b", "B's message waits"));
 				a.send({ type: "abort", shown: 0 });
-				await check(problems, "B's message back", async () => {
+				await check(problems, "B's message held", async () => {
 					const back = await b.waitFor((frame) => frame.type === "steer_returned" && frame.messages?.some((message: any) => message.id === "s_stopq_b"), "B's message comes back");
-					if (back.stopped !== true) throw new Error(`the return says it was a Stop, got ${JSON.stringify(back)}`);
+					if (back.held !== true) throw new Error(`the return says it is held, got ${JSON.stringify(back)}`);
 				});
+				await roomIdle(run, "the stopped answer");
+				// Held on the server: a page that opens now lists it once.
+				const later = openPage(run, "b_later");
+				const listed = ((await later.ready).held ?? []).filter((message: any) => message?.id === "s_stopq_b");
+				await later.close();
+				if (listed.length !== 1) problems.push(`a page that opens after the Stop lists B's message once, got ${JSON.stringify(listed)}`);
 			} finally {
 				await settleRow(run, [a, b], [hold]);
 			}
@@ -605,9 +619,12 @@ const rows: Row[] = [
 					const refused = await b.waitFor((frame) => frame.type === "ui_request_refused" && frame.id === card.id, "Ben's refusal");
 					if (JSON.stringify(refused.waitingFor) !== JSON.stringify(waiting)) throw new Error(`it names Lena, got ${JSON.stringify(refused)}`);
 				});
-				// Ben's message goes in, and declines nothing of Lena's.
+				// Ben's message is refused, naming Lena, whose answer only she adds to; it declines nothing of hers.
 				b.send({ type: "steer", id: adopted ? "s_ben_adopted" : "s_ben", text: "Ben's note", declines: true });
-				await check(problems, "Ben's message goes in", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === (adopted ? "s_ben_adopted" : "s_ben"), "Ben's message waits"));
+				await check(problems, "Ben's message is refused, naming Lena", async () => {
+					const refused = await b.waitFor((frame) => frame.type === "steer_refused" && frame.id === (adopted ? "s_ben_adopted" : "s_ben"), "Ben's message is refused");
+					if (JSON.stringify(refused.answering) !== JSON.stringify(waiting)) throw new Error(`it names Lena, got ${JSON.stringify(refused)}`);
+				});
 				// Pages that open now: Ben's is shown the card waiting for Lena, Lena's second page the card to answer.
 				const b2 = open("b2", { person: OTHER_PERSON_ID });
 				await b2.ready;
@@ -633,6 +650,50 @@ const rows: Row[] = [
 			return problems;
 		},
 	})),
+	{
+		name: "a card the server saw answered stays answered in the conversation, whether a page's save of it still open came before the answer or after it",
+		async run(run) {
+			const problems: string[] = [];
+			await webPagesOn(run);
+			const pages: PageSocket[] = [];
+			const siteCard = (frame: any) => frame.type === "ui_request" && frame.kind === "site";
+			const openCard = (card: any) => ({ kind: "approval", id: card.id, requestId: card.id, uiKind: "site", title: card.title });
+			const saveWithOpen = async (card: any, what: string) => {
+				const record = (await readJsonAnswer(roomUrl(run, `/threads/${THREAD}`))).body?.thread;
+				const items = (record?.items ?? []).filter((item: any) => item?.id !== card.id);
+				const saved = await authedFetch(roomUrl(run, `/threads/${THREAD}`), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: record?.state, origin: "unknown", items: [...items, openCard(card)] }) });
+				if (!saved.ok) problems.push(`${what}: the save is refused, ${saved.status} ${await saved.text()}`);
+			};
+			const holds = ["hold-answer-card-saved-first-site", "hold-answer-card-saved-after-site"];
+			try {
+				const a = openPage(run, "a");
+				pages.push(a);
+				await a.ready;
+				const asked = new Set<string>();
+				for (const [index, hold] of holds.entries()) {
+					const savedFirst = index === 0;
+					const what = savedFirst ? "the card saved open, then answered" : "the card answered, then saved open";
+					a.send({ type: "prompt", id: `k_card_${index}`, text: `A question that asks ${hold}` });
+					await waitUntil(() => answerIsHeld(hold), "the model holds the answer");
+					releaseAnswer(hold);
+					const card = await a.waitFor((frame) => siteCard(frame) && !asked.has(frame.id), `${what}: the card`);
+					asked.add(card.id);
+					if (savedFirst) await saveWithOpen(card, what);
+					// A press sooner than the floor after the card shows is taken for a stray one.
+					await new Promise((resolve) => setTimeout(resolve, 900));
+					a.send({ type: "ui_response", id: card.id, value: "decline" });
+					await check(problems, `${what}: the card closes with the answer`, () => a.waitFor((frame) => frame.type === "ui_request_closed" && frame.id === card.id && frame.taken === "decline", "the card closes"));
+					await roomIdle(run, `${what}: the answer`);
+					if (!savedFirst) await saveWithOpen(card, what);
+					const stored = (await threadItems(run)).find((item) => item?.requestId === card.id);
+					if (JSON.stringify(stored?.closed) !== JSON.stringify({ reason: "answered", taken: "decline" })) problems.push(`${what}: the stored card says how it closed, got ${JSON.stringify(stored)}`);
+				}
+			} finally {
+				await settleRow(run, pages, holds);
+			}
+			return problems;
+		},
+	},
 	{
 		name: "where the asking page's person can't be read, that page alone answers its question; another page's answer is refused",
 		async run(run) {
@@ -676,6 +737,60 @@ const rows: Row[] = [
 				await check(problems, "the answer ends", () => a.waitFor(ended, "the answer ends", 15_000));
 			} finally {
 				await settleRow(run, pages, [hold]);
+			}
+			return problems;
+		},
+	},
+	{
+		name: "a question in Lena's answer waits when her page leaves while Ben's stays: the room says it waits for her, not for Ben; removing her from the room declines it and the answer goes on, and Ben's next answer asks him as before",
+		async run(run) {
+			const problems: string[] = [];
+			const hold = "hold-answer-removed-asker-site";
+			const next = "hold-answer-after-removal-site";
+			await webPagesOn(run);
+			const as = (person: string) => ({ headers: { cookie: `smoke_person=${person}` } });
+			const waitsFor = async (person: string) => {
+				const status = (await (await authedFetch(roomUrl(run, "/status"), as(person))).json()) as { waitsForYou?: boolean };
+				const rooms = (await (await authedFetch(`${run.base}/api/persistent-agents`, as(person))).json()) as { agents?: Array<{ id: string; waitsForYou?: boolean }> } | Array<{ id: string; waitsForYou?: boolean }>;
+				return { status: status.waitsForYou, list: (Array.isArray(rooms) ? rooms : rooms.agents ?? []).find((row) => row.id === AGENT)?.waitsForYou };
+			};
+			const a = openPage(run, "a", { sharesWith: OTHER_PERSON_ID });
+			const b = openPage(run, "b", { person: OTHER_PERSON_ID });
+			try {
+				await a.ready;
+				await b.ready;
+				a.send({ type: "prompt", id: "k_removed_asker", text: `A question that asks ${hold}` });
+				await waitUntil(() => answerIsHeld(hold), "the model holds the answer");
+				releaseAnswer(hold);
+				const siteCard = (frame: any) => frame.type === "ui_request" && frame.kind === "site";
+				const card = await a.waitFor(siteCard, "Lena's page is asked whether to open the site");
+				await b.waitFor((frame) => siteCard(frame) && frame.id === card.id, "Ben's page shows the card waiting for Lena");
+				await a.close();
+				let read = {};
+				await check(problems, "the card waits for Lena, and only she is told so", () => waitUntil(async () => {
+					const [lena, ben] = [await waitsFor("smoke-person-a"), await waitsFor(OTHER_PERSON_ID)];
+					read = { lena, ben };
+					return lena.status === true && lena.list === true && ben.status === false && ben.list === false;
+				}, "Lena is waited for and Ben isn't").catch((error: Error) => { throw new Error(`${error.message}, last read ${JSON.stringify(read)}`); }));
+				if (b.frames.some((frame) => frame.type === "ui_request_closed" && frame.id === card.id)) problems.push("the card closed when Lena's page left");
+				const removed = await authedFetch(`${run.base}/smoke/remove-person?room=${encodeURIComponent(AGENT)}`, { method: "POST", ...as("smoke-person-a") });
+				if (removed.status !== 200) problems.push(`the removal was refused: ${removed.status}`);
+				await check(problems, "removing Lena declines her card on Ben's page", () => b.waitFor((frame) => frame.type === "ui_request_closed" && frame.id === card.id, "the card closes"));
+				await check(problems, "and the answer goes on to its end", () => b.waitFor(ended, "the answer ends", 15_000));
+				const after = await waitsFor("smoke-person-a");
+				if (after.status !== false || after.list !== false) problems.push(`the room still says it waits for Lena: ${JSON.stringify(after)}`);
+				// The removal ended her answer's questions only: the room asks again in the next one.
+				const endsBefore = endsSeen(b);
+				b.send({ type: "prompt", id: "k_after_removal", text: `A question that asks ${next}` });
+				await waitUntil(() => answerIsHeld(next), "the model holds Ben's answer");
+				releaseAnswer(next);
+				await check(problems, "Ben's next answer asks him whether to open the site", async () => {
+					const asked = await b.waitFor((frame) => siteCard(frame) && frame.id !== card.id, "Ben is asked");
+					b.send({ type: "ui_response", id: asked.id, value: "decline" });
+				});
+				await check(problems, "and his answer ends", () => waitUntil(() => endsSeen(b) > endsBefore, "Ben's answer ends", 15_000));
+			} finally {
+				await settleRow(run, [a, b], [hold, next]);
 			}
 			return problems;
 		},
@@ -815,26 +930,33 @@ const rows: Row[] = [
 		},
 	},
 	{
-		name: "a failed answer's question goes back to its sender alone, and every page hears whether it stayed",
+		name: "a failed answer's question goes back to its sender as their held message, never to a box, and every page hears it went",
 		async run(run) {
 			const problems: string[] = [];
 			const a = openPage(run, "a");
 			await a.ready;
 			const b = openPage(run, "b");
 			await b.ready;
+			const listsIt = (frame: any, text: string) => frame.type === "held_changed" && (frame.held ?? []).some((message: any) => message?.text === text);
+			const text = "A question the model refuses refuse-answer-held";
 			try {
-				for (const kept of [true, false]) {
-					const fromB = b.frames.length;
-					const fromA = a.frames.length;
-					a.send({ type: "prompt", id: `k_keep_${kept}`, text: `A question the model refuses refuse-answer-keep-${kept}` });
-					const back = await a.waitFor((frame) => a.frames.indexOf(frame) >= fromA && frame.type === "prompt_returned", "the question comes back to A").catch((error) => { problems.push(String(error.message)); return undefined; });
-					if (!back) continue;
-					await roomIdle(run, "the failed answer");
-					if (b.frames.slice(fromB).some((frame) => frame.type === "prompt_returned")) problems.push("B was handed A's question");
-					a.send({ type: "returned_prompt_handled", kept });
-					await check(problems, `B hears it ${kept ? "stayed" : "went"}`, () => b.waitFor((frame) => b.frames.indexOf(frame) >= fromB && frame.type === "returned_prompt_outcome" && frame.kept === kept, "the outcome"));
-				}
+				const fromB = b.frames.length;
+				const fromA = a.frames.length;
+				a.send({ type: "prompt", id: "k_failed_held", text });
+				await check(problems, "the question comes back to A as A's held message", () => a.waitFor((frame) => a.frames.indexOf(frame) >= fromA && listsIt(frame, text), "A's held message"));
+				await roomIdle(run, "the failed answer");
+				const heldAsIs = [...a.frames].reverse().find((frame) => listsIt(frame, text))?.held?.filter((message: any) => message?.text === text) ?? [];
+				if (heldAsIs.length !== 1 || heldAsIs[0]?.notSent !== true) problems.push(`A holds the question once, not sent, got ${JSON.stringify(heldAsIs)}`);
+				await check(problems, "B hears it went back to A", () => b.waitFor((frame) => b.frames.indexOf(frame) >= fromB && frame.type === "returned_prompt_outcome" && frame.kept === false && frame.held === true, "the outcome"));
 			} finally {
+				// A's held copy goes, as A's page would drop it: a held message of one's own holds back one's edit, and a later
+				// row edits.
+				const held = [...a.frames].reverse().find((frame) => listsIt(frame, text))?.held?.find((message: any) => message?.text === text);
+				if (held?.id) {
+					const dropAt = a.frames.length;
+					a.send({ type: "held_drop", id: held.id });
+					await a.waitFor((frame) => a.frames.indexOf(frame) >= dropAt && frame.type === "held_changed" && !(frame.held ?? []).some((message: any) => message?.id === held.id), "A's held copy dropped").catch(() => problems.push("A's held copy could not be dropped"));
+				}
 				await settleRow(run, [a, b], []);
 			}
 			return problems;
@@ -855,6 +977,29 @@ const rows: Row[] = [
 				const afterHold = b.frames.length;
 				a.send({ type: "held_drop", id: "h_one" });
 				await check(problems, "B drops it", () => b.waitFor((frame) => b.frames.indexOf(frame) >= afterHold && frame.type === "held_changed" && !frame.held?.some((message: any) => message.id === "h_one"), "the held list"));
+			} finally {
+				await settleRow(run, [a, b], []);
+			}
+			return problems;
+		},
+	},
+	{
+		name: "a held message sent on under its own id leaves the held list on every page, with no drop sent",
+		async run(run) {
+			const problems: string[] = [];
+			const a = openPage(run, "a");
+			await a.ready;
+			const b = openPage(run, "b");
+			await b.ready;
+			try {
+				let fromB = b.frames.length;
+				a.send({ type: "hold", messages: [{ id: "h_sent_on", text: "held, then sent on" }] });
+				await check(problems, "B lists it", () => b.waitFor((frame) => b.frames.indexOf(frame) >= fromB && frame.type === "held_changed" && frame.held?.some((message: any) => message.id === "h_sent_on"), "the held list"));
+				fromB = b.frames.length;
+				const fromA = a.frames.length;
+				a.send({ type: "prompt", id: "h_sent_on", text: "held, then sent on", shown: { text: "held, then sent on", files: [] } });
+				await check(problems, "B no longer lists it", () => b.waitFor((frame) => b.frames.indexOf(frame) >= fromB && frame.type === "held_changed" && !frame.held?.some((message: any) => message.id === "h_sent_on"), "the held list"));
+				await check(problems, "its answer ends", () => a.waitFor((frame) => a.frames.indexOf(frame) >= fromA && ended(frame), "the answer"));
 			} finally {
 				await settleRow(run, [a, b], []);
 			}
@@ -946,37 +1091,287 @@ const rows: Row[] = [
 	},
 ];
 
-// A turn past the lowered replay cap: its own server, since the cap is the server's.
+// A turn past the lowered record limit: its own server, since the limit is the server's.
 const cappedRows: Row[] = [
 	{
-		name: "a page joining an answer past the replay cap gets today's room_cooking line and no part of it",
+		name: "past the record's limit, a page that can't follow gets today's room_cooking line and no part of the answer; one that can steps in at the newest message, its card shows and its Stop ends the answer",
 		async run(run) {
 			const problems: string[] = [];
+			await webPagesOn(run);
 			const a = openPage(run, "a");
 			await a.ready;
-			const hold = "hold-answer-past-cap";
-			let b: PageSocket | undefined;
+			// Two steps: the message A sends while the first is written makes the second, which asks to open a site.
+			const startsMessage = (frame: any) => frame.type === "event" && frame.event?.type === "message_start" && frame.event.message?.role === "assistant";
+			const typesHeldWords = (frame: any) => frame.type === "event" && frame.event?.type === "message_update" && frame.event.assistantMessageEvent?.type === "text_delta" && said(frame, HELD_WORDS);
+			const first = "hold-answer-capped-first";
+			const second = "hold-answer-capped-then-site";
+			const pages = [a];
 			try {
-				a.send({ type: "prompt", id: "k_cap", text: `A question ${hold}` });
-				await waitUntil(() => answerIsHeld(hold), "the model holds the answer");
-				await a.waitFor((frame) => said(frame, HELD_WORDS), "the answer streams on A");
-				b = openPage(run, "b");
-				const late = b;
-				await waitUntil(() => late.closed(), "B is closed", 8_000).catch(() => problems.push("B stayed open"));
+				a.send({ type: "prompt", id: "k_cap", text: `A question ${first}` });
+				await waitUntil(() => answerIsHeld(first), "the model holds the first step");
+				await a.waitFor(typesHeldWords, "the first step's words stream on A");
+				// Past the limit within the first message, nothing is left out yet: a page that can't follow is turned away all
+				// the same, and one that can steps in with the whole record, unmarked.
+				const early = openPage(run, "early");
+				pages.push(early);
+				await waitUntil(() => early.closed(), "the early page that can't follow is closed", 8_000).catch(() => problems.push("the early page that can't follow stayed open"));
+				if (!early.frames.some((frame) => frame.code === "room_cooking") || early.frames.some(typesHeldWords)) problems.push(`the early page that can't follow gets room_cooking and no part of the answer, got ${JSON.stringify(early.frames).slice(0, 300)}`);
+				const whole = openPage(run, "whole", { follows: true });
+				pages.push(whole);
+				const wholeBack = await whole.waitFor((frame) => frame.type === "turn_reattach" || frame.type === "error", "the early page that can follow steps in").catch(() => undefined);
+				await whole.waitFor((frame) => frame.type === "turn_reattach_replay_done", "its replay ends").catch(() => undefined);
+				const wholeReplay = whole.frames.slice(whole.frames.indexOf(wholeBack) + 1, whole.frames.findIndex((frame) => frame.type === "turn_reattach_replay_done")).filter((frame) => typeof frame.seq === "number");
+				if (wholeBack?.type !== "turn_reattach" || "fromMessage" in wholeBack || !wholeReplay.length || !wholeReplay.every((frame, index) => frame.seq === index + 1) || wholeReplay.filter(typesHeldWords).length !== 1) problems.push(`the early page that can follow gets the whole record, unmarked, got ${JSON.stringify(whole.frames.map((frame) => [frame.type, frame.seq, frame.event?.type, frame.fromMessage])).slice(0, 400)}`);
+				await whole.close();
+				a.send({ type: "steer", id: "s_cap", text: `And then ${second}`, shown: 0 });
+				await a.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_cap", "A's message waits for the answer");
+				releaseAnswer(first);
+				await waitUntil(() => answerIsHeld(second), "the model holds the second step");
+				await waitUntil(() => a.frames.filter(startsMessage).length === 2 && a.frames.filter(typesHeldWords).length === 2, "the second step's words stream on A");
+				// A page that can't follow is turned away as today.
+				const late = openPage(run, "late");
+				pages.push(late);
+				await waitUntil(() => late.closed(), "the page that can't follow is closed", 8_000).catch(() => problems.push("the page that can't follow stayed open"));
 				const cooking = late.frames.find((frame) => frame.code === "room_cooking");
-				if (cooking?.message !== "This room is currently finishing a response in the background. The answer is saved into the conversation when it is done; open the room again then.") problems.push(`B gets today's line, got ${JSON.stringify(late.frames)}`);
-				if (late.frames.some((frame) => said(frame, HELD_WORDS))) problems.push("B got part of the answer");
-				releaseAnswer(hold);
-				await check(problems, "A's answer ends", () => a.waitFor(ended, "the answer ends on A"));
+				if (cooking?.message !== "This room is currently finishing a response in the background. The answer is saved into the conversation when it is done; open the room again then.") problems.push(`the page that can't follow gets today's line, got ${JSON.stringify(late.frames)}`);
+				if (late.frames.some((frame) => said(frame, HELD_WORDS))) problems.push("the page that can't follow got part of the answer");
+				// A page that can follow steps in at the newest message.
+				const b = openPage(run, "b", { follows: true });
+				pages.push(b);
+				const back = await b.waitFor((frame) => frame.type === "turn_reattach" || frame.type === "error", "B steps in").catch(() => undefined);
+				if (back?.type !== "turn_reattach" || back.fromMessage !== true || back.settled !== false) {
+					problems.push(`B steps in, marked as starting at a message, got ${JSON.stringify(b.frames).slice(0, 400)}`);
+					return problems;
+				}
+				await b.waitFor((frame) => frame.type === "turn_reattach_replay_done", "B's replay ends");
+				const reattachAt = b.frames.indexOf(back);
+				const doneAt = b.frames.findIndex((frame) => frame.type === "turn_reattach_replay_done");
+				const replay = b.frames.slice(reattachAt + 1, doneAt).filter((frame) => typeof frame.seq === "number");
+				const opening = replay.findIndex(startsMessage);
+				if (opening <= 0 || !replay.slice(0, opening).every((frame, index) => frame.seq === index + 1)) problems.push(`B's replay opens with the turn's opening frames, got ${JSON.stringify(replay.map((frame) => [frame.seq, frame.event?.type ?? frame.type]))}`);
+				else if (replay[opening].seq <= opening + 1 || !replay.slice(opening).every((frame, index) => frame.seq === replay[opening].seq + index) || replay.slice(opening + 1).some(startsMessage)) problems.push(`B's replay leaves the first step out and holds the second's frames, none missed or doubled, got ${JSON.stringify(replay.map((frame) => [frame.seq, frame.event?.type ?? frame.type]))}`);
+				const wordsShown = replay.filter(typesHeldWords).length;
+				if (wordsShown !== 1) problems.push(`B's replay shows the second step's words once and not the first's, got ${wordsShown}`);
+				// Live from the seam on: the second step asks to open its site, B sees the card, and B's Stop ends the answer.
+				releaseAnswer(second);
+				const card = await b.waitFor((frame) => frame.type === "ui_request" && frame.kind === "site", "B is shown the site card").catch(() => undefined);
+				if (!card) problems.push("B is shown the site card");
+				b.send({ type: "abort", shown: 0 });
+				await check(problems, "B's Stop ends the answer", () => b.waitFor(ended, "the answer ends on B"));
+				const lastReplayed = replay.at(-1)?.seq ?? 0;
+				const live = b.frames.slice(doneAt + 1).filter((frame) => typeof frame.seq === "number").map((frame) => frame.seq);
+				if (!live.length || !live.every((seq, index) => seq === lastReplayed + 1 + index)) problems.push(`B's live frames follow the replay, none missed or doubled, after ${lastReplayed} got ${JSON.stringify(live.slice(0, 40))}`);
+				if (b.frames.some((frame) => frame.type === "error")) problems.push(`B is told no error, got ${JSON.stringify(b.frames.filter((frame) => frame.type === "error"))}`);
 			} finally {
-				await settleRow(run, b ? [a, b] : [a], [hold]);
+				await settleRow(run, pages, [first, second]);
 			}
 			return problems;
 		},
 	},
 ];
 
-// A shared server whose edition fills no slot: its own server, with the entry that fills none (kill-at-write-shared-server.ts).
+// The folder the opening hold works in (room-open-hold-preload.mjs): `arm` holds the next bind, `held` says it is held,
+// `go` lets it on; from `held` the server takes in a closed connection only once `closes-go` is there (`closes` counts
+// them); `disposed` counts the room sessions disposed. `end-arm` holds the next session's end until `end-go`
+// (`end-held` says it is held), and `join-arm` the next page's join until `join-go` (`join-held`; the test entry,
+// team-room-shared-server.ts).
+const openHoldDir = path.join(tempRoot, "open-hold");
+const openHold = {
+	/** Holds the next bind, the bind's own files of an earlier hold gone; a held end or join stays as it is. */
+	arm(): void {
+		fs.mkdirSync(openHoldDir, { recursive: true });
+		for (const name of ["held", "go", "closes", "closes-go", "disposed"]) fs.rmSync(path.join(openHoldDir, name), { force: true });
+		fs.writeFileSync(path.join(openHoldDir, "arm"), "");
+	},
+	say(name: "go" | "closes-go" | "end-arm" | "end-go" | "join-arm" | "join-go"): void {
+		fs.mkdirSync(openHoldDir, { recursive: true });
+		fs.writeFileSync(path.join(openHoldDir, name), "");
+	},
+	/** Every hold let go, and no end or join held next. */
+	letAllGo(): void {
+		for (const name of ["closes-go", "go", "end-go", "join-go"] as const) openHold.say(name);
+		for (const name of ["end-arm", "join-arm"]) fs.rmSync(path.join(openHoldDir, name), { force: true });
+	},
+	count(name: "held" | "closes" | "disposed" | "end-held" | "join-held"): number {
+		try { return fs.readFileSync(path.join(openHoldDir, name), "utf-8").split("\n").filter(Boolean).length; } catch { return 0; }
+	},
+};
+// The room opens with a page joining as its first page leaves: the first page opens it (held before its session is
+// made), a second page asks to join, the first leaves, and the server takes that in before the opening goes on.
+async function openWhileFirstLeaves(run: Run, pages: PageSocket[]): Promise<PageSocket> {
+	openHold.arm();
+	const first = openPage(run, "opening-first");
+	pages.push(first);
+	await waitUntil(() => openHold.count("held") > 0, "[setup] the room's opening is held", 15_000);
+	const second = openPage(run, "opening-second");
+	pages.push(second);
+	await within(second.opened, 8_000, "[setup] the joining page's connection opens");
+	await first.close();
+	await waitUntil(() => openHold.count("closes") > 0, "[setup] the server has the first page's close", 8_000);
+	openHold.say("closes-go");
+	openHold.say("go");
+	return second;
+}
+// A task of the room that ended while nobody was there: its away notice is owed to the next page in the room.
+const AWAY_TASK = "away-task-opening";
+const awayTaskFile = (run: Run) => path.join(agentsRootOf(run.home), AGENT, "runtime", "task-ledger", `${AWAY_TASK}.json`);
+const awayNoticed = (run: Run): unknown => JSON.parse(fs.readFileSync(awayTaskFile(run), "utf-8")).awayNoticedAt;
+
+// A wait on a page with a bound, so a page left waiting on a room that never answers fails the row with its reason.
+function within<T>(wait: Promise<T>, ms: number, what: string): Promise<T> {
+	let timer: NodeJS.Timeout | undefined;
+	const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms waiting until ${what}`)), ms); });
+	return Promise.race([wait, late]).finally(() => clearTimeout(timer));
+}
+
+// A room opening on its own server, whose opening the hold can hold (room-open-hold-preload.mjs).
+const openingRows: Row[] = [
+	{
+		name: "a page that joins while the room opens, as the room's first page leaves, is let in on its own connection",
+		async run(run) {
+			const problems: string[] = [];
+			const pages: PageSocket[] = [];
+			try {
+				const second = await openWhileFirstLeaves(run, pages);
+				await check(problems, "the joining page is let in", () => within(second.ready, 20_000, "the joining page is ready"));
+				if (second.closed()) problems.push(`the joining page's connection was closed (${second.closeCode()}): ${JSON.stringify(second.frames).slice(0, 300)}`);
+				else {
+					second.send({ type: "prompt", id: "k_opening", text: "A question on the page that joined." });
+					await check(problems, "its answer ends on the same connection", () => second.waitFor(ended, "the answer ends", 30_000));
+					if (second.closed()) problems.push(`the joining page's connection was closed (${second.closeCode()})`);
+				}
+			} finally {
+				openHold.say("closes-go");
+				openHold.say("go");
+				await settleRow(run, pages, []);
+			}
+			return problems;
+		},
+	},
+	{
+		name: "a page that joins after the room's opening gave up, its first page gone, is closed quietly, and the room opens again after it",
+		async run(run) {
+			const problems: string[] = [];
+			const pages: PageSocket[] = [];
+			try {
+				openHold.arm();
+				const first = openPage(run, "gave-up-first");
+				pages.push(first);
+				await waitUntil(() => openHold.count("held") > 0, "[setup] the room's opening is held", 15_000);
+				await first.close();
+				await waitUntil(() => openHold.count("closes") > 0, "[setup] the server has the first page's close", 8_000);
+				// The opening goes on before the server takes in that close: its page reads closed, so it gives up.
+				openHold.say("go");
+				await waitUntil(() => openHold.count("disposed") > 0, "[setup] the opening gave up its session", 15_000);
+				const second = openPage(run, "gave-up-second");
+				pages.push(second);
+				await within(second.opened, 8_000, "[setup] the page that joins has its connection open");
+				openHold.say("closes-go");
+				await check(problems, "the page that joined is closed quietly", () => waitUntil(() => second.closed(), "the page that joined is closed", 10_000));
+				if (second.closed() && second.closeCode() !== RECONNECT_QUIETLY_CLOSE_CODE) problems.push(`the page that joined was closed with ${second.closeCode()}, not quietly`);
+				const third = openPage(run, "gave-up-third");
+				pages.push(third);
+				const thirdIn = await check(problems, "a page opening the room after it is let in", () => within(third.ready, 20_000, "the page opening the room after it is ready"));
+				if (thirdIn && !third.closed()) {
+					third.send({ type: "prompt", id: "k_gave_up", text: "A question once the room opened again." });
+					await check(problems, "its answer ends", () => third.waitFor(ended, "the answer ends", 30_000));
+				}
+			} finally {
+				openHold.say("closes-go");
+				openHold.say("go");
+				await settleRow(run, pages, []);
+			}
+			return problems;
+		},
+	},
+	{
+		name: "a task's away notice counts as told only once a page got it: not while the room opens with only a page joining",
+		async run(run) {
+			const problems: string[] = [];
+			const pages: PageSocket[] = [];
+			fs.mkdirSync(path.dirname(awayTaskFile(run)), { recursive: true });
+			fs.writeFileSync(awayTaskFile(run), JSON.stringify({ schemaVersion: 1, taskId: AWAY_TASK, roomId: AGENT, conversationId: THREAD, templateId: "smoke", templateVersion: 1, title: "A task that ended while nobody was there", startedAt: new Date(Date.now() - 60_000).toISOString(), endedAt: new Date().toISOString(), outcome: "ok" }));
+			try {
+				const second = await openWhileFirstLeaves(run, pages);
+				await check(problems, "[setup] the joining page is let in", () => within(second.ready, 20_000, "the joining page is ready"));
+				const told = second.frames.some((frame) => frame.type === "task_away_notice");
+				if (!told && awayNoticed(run)) problems.push("the away notice was marked told while no page got it");
+				await second.close();
+				await roomIdle(run, "after the joining page left");
+				await waitUntil(() => roomLockFreeOn(run), "[setup] the room's session has given the room back", 15_000);
+				// The control: the next page in the room gets the notice, and then it counts as told.
+				const next = openPage(run, "away-next");
+				pages.push(next);
+				await within(next.ready, 20_000, "[setup] the next page is ready");
+				if (!told) await check(problems, "the next page in the room gets the away notice", () => next.waitFor((frame) => frame.type === "task_away_notice", "task_away_notice", 8_000));
+				await check(problems, "once a page got it, it counts as told", () => waitUntil(() => !!awayNoticed(run), "the notice is marked told", 8_000));
+			} finally {
+				openHold.say("closes-go");
+				openHold.say("go");
+				await settleRow(run, pages, []);
+				fs.rmSync(awayTaskFile(run), { force: true });
+			}
+			return problems;
+		},
+	},
+	{
+		name: "a colleague's waiting message the room's next opening starts while only a page joins, an earlier session still ending, is answered with nothing more sent",
+		async run(run) {
+			const problems: string[] = [];
+			const pages: PageSocket[] = [];
+			const hold = "hold-answer-line-opening";
+			const question = "Ben's question waits for the room to open again.";
+			try {
+				await waitUntil(() => roomLockFreeOn(run), "[setup] the row before's room session has given the room back", 15_000);
+				const lena = openPage(run, "line-lena", { sharesWith: OTHER_PERSON_ID });
+				const ben = openPage(run, "line-ben", { person: OTHER_PERSON_ID });
+				pages.push(lena, ben);
+				await within(lena.ready, 20_000, "[setup] Lena's page is ready");
+				await within(ben.ready, 20_000, "[setup] Ben's page is ready");
+				lena.send({ type: "prompt", id: "k_line_opening_lena", text: `Lena asks ${hold}` });
+				await waitUntil(() => answerIsHeld(hold), "[setup] the model holds Lena's answer");
+				ben.send({ type: "prompt", id: "k_line_opening_ben", text: question });
+				await ben.waitFor((frame) => frame.type === "line_joined" && frame.id === "k_line_opening_ben", "[setup] Ben's message waits in the line");
+				// Every page leaves; Lena's answer lands with nobody there, and the end of its session is held.
+				await lena.close();
+				await ben.close();
+				openHold.say("end-arm");
+				releaseAnswer(hold);
+				await waitUntil(() => openHold.count("end-held") > 0, "[setup] the landed answer's session end is held", 15_000);
+				const disposedAtHold = openHold.count("disposed");
+				const endOver = "[setup] the earlier session's end was over before the room opened again (the hold's bound is 30 s)";
+				await waitUntil(() => roomLockFreeOn(run), "[setup] the landed answer gave the room back", 15_000);
+				if (requestAsking(question)) throw new Error("[setup] Ben's message ran before the room opened again");
+				// The room opens again with only a page joining as its first page leaves, the join held before it is let in.
+				openHold.say("join-arm");
+				if (openHold.count("disposed") > disposedAtHold) throw new Error(endOver);
+				const second = await openWhileFirstLeaves(run, pages);
+				await waitUntil(() => openHold.count("join-held") > 0, "[setup] the joining page's join is held", 15_000);
+				if (openHold.count("disposed") > 0) throw new Error(endOver);
+				// The opening has met the earlier session's end with only the joining page: that end is over, then the page is let in.
+				openHold.say("end-go");
+				await waitUntil(() => openHold.count("disposed") > 0, "[setup] the earlier session's end is over", 15_000);
+				openHold.say("join-go");
+				await check(problems, "[setup] the joining page is let in", () => within(second.ready, 20_000, "the joining page is ready"));
+				await check(problems, "Ben's waiting message is asked of the model with nothing more sent", () => waitUntil(() => !!requestAsking(question), "the model is asked Ben's message", 20_000));
+				await check(problems, "its answer is kept after it in the conversation", async () => {
+					await roomIdle(run, "after Ben's answer");
+					const items = await threadItems(run);
+					const at = items.findIndex((item) => item?.id === "k_line_opening_ben");
+					if (at < 0 || items[at + 1]?.kind !== "assistant") throw new Error(`no answer after Ben's message: ${JSON.stringify(items.slice(-4).map((item) => [item?.id, item?.kind]))}`);
+				});
+			} catch (error) {
+				problems.push((error as Error).message);
+			} finally {
+				openHold.letAllGo();
+				await settleRow(run, pages, [hold]);
+			}
+			return problems;
+		},
+	},
+];
+
+// A shared server whose edition fills no slot but who a page's person is, and a refusal that holds only for a person with a `removed-<person>` file: its own server, with the kill smokes' entry (kill-at-write-shared-server.ts), whose pages here send no person, so none has one and nothing is refused.
 const bareRows: Row[] = [
 	{
 		name: "with no slot for who may join, a second page of the same person is refused with no frame, and the first goes on",
@@ -1078,7 +1473,7 @@ const senderRows: Row[] = [
 		},
 	},
 	{
-		name: "senders: Lena's and Ben's messages say who sent them, on each page, after a reload, a steer included, and to the model",
+		name: "senders: Lena's and Ben's messages say who sent them, on each page, after a reload, Ben's message into his own answer included, and to the model",
 		async run(run) {
 			const problems: string[] = [];
 			const hold = "hold-answer-who-said";
@@ -1093,19 +1488,24 @@ const senderRows: Row[] = [
 				await a.ready;
 				const b = open("b", { person: OTHER_PERSON_ID });
 				await b.ready;
-				a.send({ type: "prompt", id: "k_lena_asks", text: `Lena asks ${hold}` });
-				await waitUntil(() => answerIsHeld(hold), "S2 the model holds the answer");
+				// Lena asks while she alone writes; then Ben asks, and adds a note to his own answer.
+				const lenaFrom = a.frames.length;
+				a.send({ type: "prompt", id: "k_lena_asks", text: "Lena asks who said what" });
+				await check(problems, "S2 Lena's answer ends", () => waitUntil(() => endsSeen(a, lenaFrom) > 0, "her answer ends", 15_000));
+				await roomIdle(run, "S2 Lena's answer");
+				b.send({ type: "prompt", id: "k_ben_asks", text: `Ben asks ${hold}` });
+				await waitUntil(() => answerIsHeld(hold), "S2 the model holds Ben's answer");
 				b.send({ type: "steer", id: "s_ben_says", text: "Ben adds a note" });
 				await check(problems, "S2 Ben's message waits", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_ben_says", "Ben's message waits"));
-				// Ben's page that opens now, mid-answer, is shown whose question it is.
-				const b2 = open("b2", { person: OTHER_PERSON_ID });
-				await b2.ready;
-				await check(problems, "S2 Ben's later page is told Lena asked", () => waitUntil(() => sendersShown(b2, "k_lena_asks").includes(named("Lena")), "Ben's later page names Lena"));
+				// Lena's page that opens now, mid-answer, is shown whose question it is.
+				const a2 = open("a2");
+				await a2.ready;
+				await check(problems, "S2 Lena's later page is told Ben asked", () => waitUntil(() => sendersShown(a2, "k_ben_asks").includes(named("Ben")), "Lena's later page names Ben"));
 				releaseAnswer(hold);
 				for (const page of [a, b]) await check(problems, `S2 ${page.name} sees Ben's message taken`, () => page.waitFor((frame) => frame.type === "steer_taken" && frame.id === "s_ben_says", "the answer took Ben's message"));
 				await roomIdle(run, "S2");
 				await check(problems, "S2 live: each page is told whose each message is", async () => {
-					const want: Array<[PageSocket, string, string]> = [[a, "k_lena_asks", YOU], [b, "k_lena_asks", named("Lena")], [a, BEN_BUBBLE, named("Ben")], [b, BEN_BUBBLE, YOU]];
+					const want: Array<[PageSocket, string, string]> = [[a, "k_lena_asks", YOU], [b, "k_lena_asks", named("Lena")], [a, "k_ben_asks", named("Ben")], [b, "k_ben_asks", YOU], [a, BEN_BUBBLE, named("Ben")], [b, BEN_BUBBLE, YOU]];
 					for (const [page, id, sender] of want) if (!sendersShown(page, id).includes(sender)) throw new Error(`${page.name} for ${id}: want ${sender}, got ${JSON.stringify(sendersShown(page, id))}`);
 				});
 				const asLena = await threadAs(run, "smoke-person-a");
@@ -1114,8 +1514,8 @@ const senderRows: Row[] = [
 				if (senderIn(asBen, "k_lena_asks") !== named("Lena") || senderIn(asBen, BEN_BUBBLE) !== YOU) problems.push(`S2 after a reload Ben reads Lena's as Lena's and his as his, got ${senderIn(asBen, "k_lena_asks")} and ${senderIn(asBen, BEN_BUBBLE)}`);
 				if (senderIn(asLena, "k_alone") !== YOU || senderIn(asBen, "k_alone") !== named("Lena")) problems.push(`S2 Lena's earlier message is hers to both, got ${senderIn(asLena, "k_alone")} and ${senderIn(asBen, "k_alone")}`);
 				if ([...asLena, ...asBen].some((item) => "author" in item)) problems.push("S2 no page is handed the stored author");
-				const first = sentToModel(`Lena asks ${hold}`);
-				if (first !== `Lena asks ${hold}`) problems.push(`S2 Lena's question, while she alone wrote, goes to the model as it is, got ${JSON.stringify(first)}`);
+				const first = sentToModel("Lena asks who said what");
+				if (first !== "Lena asks who said what") problems.push(`S2 Lena's question, while she alone wrote, goes to the model as it is, got ${JSON.stringify(first)}`);
 				const steered = sentToModel("Ben adds a note");
 				if (steered !== `[MESSAGE FROM] "Ben" [/MESSAGE FROM]\n\nBen adds a note`) problems.push(`S2 the model is told Ben wrote his message, got ${JSON.stringify(steered)}`);
 				// With two people in the conversation, Lena's next message names her too.
@@ -1154,7 +1554,8 @@ const senderRows: Row[] = [
 			if (question?.text !== lenaWords || "attachments" in question) problems.push(`S3 Lena's question keeps her words, got ${JSON.stringify(question?.text)} with ${JSON.stringify(question?.attachments)}`);
 			if (!asLena.some((item) => item?.id === "k_forged")) problems.push("S3 the saved message itself is kept");
 			if (textIn(asLena, "k_forged") !== "Words Ben puts in Lena's mouth") problems.push(`S3 the saved message keeps the words its page gave it, got ${JSON.stringify(textIn(asLena, "k_forged"))}`);
-			if (senderIn(asLena, "k_forged") !== undefined) problems.push(`S3 the saved message names nobody, got ${senderIn(asLena, "k_forged")}`);
+			// A message a save adds is stamped with the saver, whatever the save says of its author.
+			if (senderIn(asLena, "k_forged") !== named("Ben")) problems.push(`S3 the saved message names Ben, who saved it, got ${senderIn(asLena, "k_forged")}`);
 			if ([...asLena, ...reply].some((item) => "author" in item)) problems.push("S3 no page is handed the stored author");
 			// Ben's page saves Lena's next question, with other words, before her answer ends and the question lands.
 			const hold = "hold-answer-early-save";
@@ -1197,7 +1598,7 @@ const senderRows: Row[] = [
 		},
 	},
 	{
-		name: "senders: Lena's message into her own answer, after the answer took Ben's, names her to the model",
+		name: "senders: Lena's message into her own answer, after Ben's message, names her to the model",
 		async run(run) {
 			const problems: string[] = [];
 			const first = "hold-answer-lena-starts";
@@ -1217,17 +1618,21 @@ const senderRows: Row[] = [
 				await roomIdle(run, "S5 warm-up");
 				a.send({ type: "prompt", id: "k_lena_starts", text: `Lena starts ${first}` });
 				await waitUntil(() => answerIsHeld(first), "S5 the model holds Lena's answer");
-				b.send({ type: "steer", id: "s_ben_between", text: `Ben steers ${second}` });
-				await check(problems, "S5 Ben's message waits", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_ben_between", "Ben's message waits"));
 				releaseAnswer(first);
-				// The answer took Ben's message and is held again, on his words.
-				await waitUntil(() => answerIsHeld(second), "S5 the model holds the answer after Ben's message");
+				await roomIdle(run, "S5 Lena's answer");
+				// Ben asks between; then Lena asks again and adds to her own answer.
+				const benFrom = b.frames.length;
+				b.send({ type: "prompt", id: "k_ben_between", text: "Ben asks between" });
+				await check(problems, "S5 Ben's answer ends", () => waitUntil(() => endsSeen(b, benFrom) > 0, "his answer ends", 15_000));
+				await roomIdle(run, "S5 Ben's answer");
+				a.send({ type: "prompt", id: "k_lena_again", text: `Lena asks again ${second}` });
+				await waitUntil(() => answerIsHeld(second), "S5 the model holds Lena's answer after Ben's message");
 				a.send({ type: "steer", id: "s_lena_after", text: "Lena steers after Ben" });
 				await check(problems, "S5 Lena's message waits", () => a.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_lena_after", "Lena's message waits"));
 				releaseAnswer(second);
 				await roomIdle(run, "S5");
 				if (sentToModel(`Lena starts ${first}`) !== `Lena starts ${first}`) problems.push(`S5 Lena's question, while she alone wrote, goes as it is, got ${JSON.stringify(sentToModel(`Lena starts ${first}`))}`);
-				if (sentToModel(`Ben steers ${second}`) !== `[MESSAGE FROM] "Ben" [/MESSAGE FROM]\n\nBen steers ${second}`) problems.push(`S5 Ben's message names him, got ${JSON.stringify(sentToModel(`Ben steers ${second}`))}`);
+				if (sentToModel("Ben asks between") !== `[MESSAGE FROM] "Ben" [/MESSAGE FROM]\n\nBen asks between`) problems.push(`S5 Ben's message names him, got ${JSON.stringify(sentToModel("Ben asks between"))}`);
 				const after = sentToModel("Lena steers after Ben");
 				if (after !== `[MESSAGE FROM] "Lena" [/MESSAGE FROM]\n\nLena steers after Ben`) problems.push(`S5 Lena's message after Ben's was taken names her, got ${JSON.stringify(after)}`);
 				// A message that carries such a line itself can't name someone else to the model.
@@ -1258,20 +1663,20 @@ const senderRows: Row[] = [
 				await b.ready;
 				a.send({ type: "prompt", id: "k_lena_window", text: `Lena asks ${first}` });
 				await waitUntil(() => answerIsHeld(first), "S6 the model holds Lena's answer");
-				b.send({ type: "steer", id: "s_ben_window", text: `Ben adds ${second}` });
-				await check(problems, "S6 Ben's message waits", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_ben_window", "Ben's message waits"));
+				a.send({ type: "steer", id: "s_lena_window", text: `Lena adds ${second}` });
+				await check(problems, "S6 Lena's message waits", () => a.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_lena_window", "Lena's message waits"));
 				releaseAnswer(first);
-				await waitUntil(() => answerIsHeld(second), "S6 the model holds the answer after Ben's message");
-				// Before the turn lands, a page saves other words under Lena's question and under Ben's taken message.
-				const items = [...(await threadAs(run, "smoke-person-a", conversation)).filter((item) => item?.id !== "k_lena_window" && item?.id !== "out-s_ben_window"), { kind: "user", id: "k_lena_window", text: "Words slipped under Lena's question" }, { kind: "user", id: "out-s_ben_window", text: "Words slipped under Ben's message", steered: true }];
+				await waitUntil(() => answerIsHeld(second), "S6 the model holds the answer after Lena's added message");
+				// Before the turn lands, Ben's page saves other words under Lena's question and under her taken message.
+				const items = [...(await threadAs(run, "smoke-person-a", conversation)).filter((item) => item?.id !== "k_lena_window" && item?.id !== "out-s_lena_window"), { kind: "user", id: "k_lena_window", text: "Words slipped under Lena's question" }, { kind: "user", id: "out-s_lena_window", text: "Words slipped under Lena's added message", steered: true }];
 				const saved = await authedFetch(roomUrl(run, `/threads/${conversation}`), { method: "PUT", headers: { "content-type": "application/json", cookie: `smoke_person=${OTHER_PERSON_ID}` }, body: JSON.stringify({ state: "active", origin: "unknown", items }) });
 				if (!saved.ok) problems.push(`S6 the save was refused: ${saved.status} ${await saved.text()}`);
 				const c = openPage(run, "c", { conversation, person: OTHER_PERSON_ID });
 				pages.push(c);
 				const joined = (await c.ready).items ?? [];
 				if (textIn(joined, "k_lena_window") !== `Lena asks ${first}`) problems.push(`S6 the joining page is handed Lena's question in her words, got ${JSON.stringify(textIn(joined, "k_lena_window"))}`);
-				if (textIn(joined, "out-s_ben_window") !== `Ben adds ${second}`) problems.push(`S6 the joining page is handed Ben's message in his words, got ${JSON.stringify(textIn(joined, "out-s_ben_window"))}`);
-				await check(problems, "S6 the joining page is told whose each is", () => waitUntil(() => sendersShown(c, "k_lena_window").includes(named("Lena")) && sendersShown(c, "out-s_ben_window").includes(YOU), "the joining page names Lena and Ben"));
+				if (textIn(joined, "out-s_lena_window") !== `Lena adds ${second}`) problems.push(`S6 the joining page is handed Lena's added message in her words, got ${JSON.stringify(textIn(joined, "out-s_lena_window"))}`);
+				await check(problems, "S6 the joining page is told whose each is", () => waitUntil(() => sendersShown(c, "k_lena_window").includes(named("Lena")) && sendersShown(c, "out-s_lena_window").includes(named("Lena")), "the joining page names Lena for both"));
 				if (joined.some((item: any) => "author" in item)) problems.push("S6 the joining page is handed no stored author");
 			} finally {
 				await settleRow(run, pages, [first, second]);
@@ -1289,9 +1694,11 @@ const senderRows: Row[] = [
 			const a = openPage(run, "a", { conversation, sharesWith: OTHER_PERSON_ID });
 			const b = openPage(run, "b", { conversation, person: OTHER_PERSON_ID });
 			// Ben's page saves the conversation as it likes, as a page may.
-			const benSaves = async (what: string, items: any[], removed: string[] = []) => {
+			// `refused`: the save is to be refused, as one that takes another person's message out is.
+			const benSaves = async (what: string, items: any[], removed: string[] = [], refused = false) => {
 				const saved = await authedFetch(roomUrl(run, `/threads/${conversation}`), { method: "PUT", headers: { "content-type": "application/json", cookie: `smoke_person=${OTHER_PERSON_ID}` }, body: JSON.stringify({ state: "active", origin: "unknown", items, removed }) });
-				if (!saved.ok) problems.push(`S8 ${what}: the save was refused: ${saved.status} ${await saved.text()}`);
+				if (refused && saved.status !== 409) problems.push(`S8 ${what}: the save was not refused: ${saved.status} ${await saved.text()}`);
+				if (!refused && !saved.ok) problems.push(`S8 ${what}: the save was refused: ${saved.status} ${await saved.text()}`);
 			};
 			const benEdits = async (what: string) => {
 				const fromB = b.frames.length;
@@ -1318,8 +1725,8 @@ const senderRows: Row[] = [
 				const kept = (await threadAs(run, "smoke-person-a", conversation)).find((item) => item?.id === "k_lena_edit");
 				if (kept?.text !== asked || kept?.sender?.is !== "you") problems.push(`S8 Lena's message keeps her words and is hers, got ${JSON.stringify(kept)}`);
 				if ((await threadAs(run, "smoke-person-a", conversation)).some((item) => String(item?.id).startsWith("k_ben_edit_"))) problems.push("S8 Ben's words took the place of Lena's message");
-				// Her message saved away first, then the edit: two requests.
-				await benSaves("removed", (await threadAs(run, OTHER_PERSON_ID, conversation)).filter((item) => item?.id !== "k_lena_edit"), ["k_lena_edit"]);
+				// Her message saved away first, then the edit: two requests. Nobody's save takes another person's message out.
+				await benSaves("removed", (await threadAs(run, OTHER_PERSON_ID, conversation)).filter((item) => item?.id !== "k_lena_edit"), ["k_lena_edit"], true);
 				await benEdits("after a save that takes her message out");
 				// Next to it: Lena edits her own message.
 				const fromA = a.frames.length;
@@ -1328,8 +1735,8 @@ const senderRows: Row[] = [
 				await check(problems, "S8 the edited answer ends", () => a.waitFor((frame) => a.frames.indexOf(frame) >= fromA && ended(frame), "the edited answer ends"));
 				await roomIdle(run, "S8 Lena's edited answer");
 				// A message the answer took is its sender's too: Lena can't edit Ben's, Ben can.
-				a.send({ type: "prompt", id: "k_lena_held", text: `Lena asks ${hold}` });
-				await waitUntil(() => answerIsHeld(hold), "S8 the model holds Lena's answer");
+				b.send({ type: "prompt", id: "k_ben_held", text: `Ben asks ${hold}` });
+				await waitUntil(() => answerIsHeld(hold), "S8 the model holds Ben's answer");
 				b.send({ type: "steer", id: "s_ben_taken", text: "Ben's message the answer takes" });
 				await check(problems, "S8 Ben's message waits", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_ben_taken", "Ben's message waits"));
 				releaseAnswer(hold);
@@ -1372,11 +1779,11 @@ const senderRows: Row[] = [
 				await b.ready;
 				a.send({ type: "prompt", id: "k_lena_away", text: `Lena asks ${first}` });
 				await waitUntil(() => answerIsHeld(first), "S7 the model holds Lena's answer");
-				b.send({ type: "steer", id: "s_ben_away", text: `Ben adds ${second}` });
-				await check(problems, "S7 Ben's message waits", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_ben_away", "Ben's message waits"));
+				a.send({ type: "steer", id: "s_lena_away", text: `Lena adds ${second}` });
+				await check(problems, "S7 Lena's message waits", () => a.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_lena_away", "Lena's message waits"));
 				releaseAnswer(first);
-				await waitUntil(() => answerIsHeld(second), "S7 the model holds the answer after Ben's message");
-				const items = [...(await threadAs(run, "smoke-person-a", conversation)).filter((item) => item?.id !== "k_lena_away" && item?.id !== "out-s_ben_away"), { kind: "user", id: "k_lena_away", text: "Words slipped under Lena's question" }, { kind: "user", id: "out-s_ben_away", text: "Words slipped under Ben's message", steered: true }];
+				await waitUntil(() => answerIsHeld(second), "S7 the model holds the answer after Lena's added message");
+				const items = [...(await threadAs(run, "smoke-person-a", conversation)).filter((item) => item?.id !== "k_lena_away" && item?.id !== "out-s_lena_away"), { kind: "user", id: "k_lena_away", text: "Words slipped under Lena's question" }, { kind: "user", id: "out-s_lena_away", text: "Words slipped under Lena's added message", steered: true }];
 				const saved = await authedFetch(roomUrl(run, `/threads/${conversation}`), { method: "PUT", headers: { "content-type": "application/json", cookie: `smoke_person=${OTHER_PERSON_ID}` }, body: JSON.stringify({ state: "active", origin: "unknown", items }) });
 				if (!saved.ok) problems.push(`S7 the save was refused: ${saved.status} ${await saved.text()}`);
 				// Every page leaves; the answer goes on, and a page of Lena's comes back and takes it over.
@@ -1387,12 +1794,12 @@ const senderRows: Row[] = [
 				const joined = (await back.ready).items ?? [];
 				await check(problems, "S7 the page that came back took the answer over", () => back.waitFor((frame) => frame.type === "turn_reattach_replay_done", "the page took the answer over"));
 				if (textIn(joined, "k_lena_away") !== `Lena asks ${first}`) problems.push(`S7 the page that came back is handed Lena's question in her words, got ${JSON.stringify(textIn(joined, "k_lena_away"))}`);
-				if (textIn(joined, "out-s_ben_away") !== `Ben adds ${second}`) problems.push(`S7 the page that came back is handed Ben's message in his words, got ${JSON.stringify(textIn(joined, "out-s_ben_away"))}`);
+				if (textIn(joined, "out-s_lena_away") !== `Lena adds ${second}`) problems.push(`S7 the page that came back is handed Lena's added message in her words, got ${JSON.stringify(textIn(joined, "out-s_lena_away"))}`);
 				// A second page joins the answer the first one took over.
 				const later = openPage(run, "b-later", { conversation, person: OTHER_PERSON_ID });
 				pages.push(later);
 				const laterItems = (await later.ready).items ?? [];
-				if (textIn(laterItems, "k_lena_away") !== `Lena asks ${first}` || textIn(laterItems, "out-s_ben_away") !== `Ben adds ${second}`) problems.push(`S7 a page joining the answer taken over is handed both in their senders' words, got ${JSON.stringify(textIn(laterItems, "k_lena_away"))} and ${JSON.stringify(textIn(laterItems, "out-s_ben_away"))}`);
+				if (textIn(laterItems, "k_lena_away") !== `Lena asks ${first}` || textIn(laterItems, "out-s_lena_away") !== `Lena adds ${second}`) problems.push(`S7 a page joining the answer taken over is handed both in their sender's words, got ${JSON.stringify(textIn(laterItems, "k_lena_away"))} and ${JSON.stringify(textIn(laterItems, "out-s_lena_away"))}`);
 			} finally {
 				await settleRow(run, pages, [first, second]);
 			}
@@ -1400,13 +1807,13 @@ const senderRows: Row[] = [
 		},
 	},
 	{
-		name: "senders: right after each person's message the session file names who sent it, a taken message and a failed turn's kept one included; Ben can't edit Lena's kept message, Lena can",
+		name: "senders: right after each person's message the session file names who sent it, a taken message included; a refused one goes back to its sender alone",
 		async run(run) {
 			const problems: string[] = [];
 			const conversation = "pi_marks";
 			const hold = "hold-answer-marks";
 			const asked = "Lena's marked question";
-			const note = "Ben's marked note";
+			const note = "Lena's marked note";
 			const refused = "Lena asks refuse-answer-marks";
 			await newConversation(run, conversation);
 			const a = openPage(run, "a", { conversation, sharesWith: OTHER_PERSON_ID });
@@ -1420,30 +1827,20 @@ const senderRows: Row[] = [
 				await roomIdle(run, "S9 Lena's first answer");
 				a.send({ type: "prompt", id: "k_lena_marked", text: `${asked} ${hold}` });
 				await waitUntil(() => answerIsHeld(hold), "S9 the model holds Lena's answer");
-				b.send({ type: "steer", id: "s_ben_marked", text: note });
-				await check(problems, "S9 Ben's message waits", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_ben_marked", "Ben's message waits"));
+				a.send({ type: "steer", id: "s_lena_marked", text: note });
+				await check(problems, "S9 Lena's added message waits", () => a.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_lena_marked", "Lena's added message waits"));
 				releaseAnswer(hold);
-				await check(problems, "S9 the answer takes Ben's message", () => a.waitFor((frame) => frame.type === "steer_taken" && frame.id === "s_ben_marked", "steer_taken"));
-				await roomIdle(run, "S9 the answer that took Ben's message");
-				problems.push(...authorMarkProblems(run, asked, "smoke-person-a", "S9 Lena's message"), ...authorMarkProblems(run, note, OTHER_PERSON_ID, "S9 Ben's taken message"));
-				// A turn the model refuses, whose message Lena's page keeps where it was.
+				await check(problems, "S9 the answer takes Lena's added message", () => a.waitFor((frame) => frame.type === "steer_taken" && frame.id === "s_lena_marked", "steer_taken"));
+				await roomIdle(run, "S9 the answer that took Lena's added message");
+				problems.push(...authorMarkProblems(run, asked, "smoke-person-a", "S9 Lena's message"), ...authorMarkProblems(run, note, "smoke-person-a", "S9 Lena's taken message"));
+				// A turn the model refuses: its message goes back to Lena alone, as her held message, and the conversation keeps none of it.
 				const fromA = a.frames.length;
-				a.send({ type: "prompt", id: "k_lena_refused", text: refused });
-				await check(problems, "S9 the room offers Lena's refused message back", () => a.waitFor((frame) => a.frames.indexOf(frame) >= fromA && frame.type === "prompt_returned", "prompt_returned"));
-				await roomIdle(run, "S9 the refused turn");
-				const fromKept = a.frames.length;
-				a.send({ type: "returned_prompt_handled", kept: true });
-				await check(problems, "S9 Lena's page keeps the message", () => a.waitFor((frame) => a.frames.indexOf(frame) >= fromKept && frame.type === "returned_prompt_outcome" && frame.kept === true, "returned_prompt_outcome kept"));
-				problems.push(...authorMarkProblems(run, refused, "smoke-person-a", "S9 Lena's refused message"));
 				const fromB = b.frames.length;
-				b.send(editNamingNone("k_ben_edits_kept", "Ben's words in Lena's kept message", refused));
-				await check(problems, "S9 Ben's edit of Lena's kept message is refused as not his", () => b.waitFor((frame) => b.frames.indexOf(frame) >= fromB && frame.type === "edit_refused" && frame.reason === "not-yours", "edit_refused not-yours"));
-				await roomIdle(run, "S9 after Ben's edit");
-				const fromLena = a.frames.length;
-				a.send(editNamingNone("k_lena_edits_kept", "Lena's kept question as she edited it", refused));
-				await check(problems, "S9 Lena's edit of her kept message is applied", () => a.waitFor((frame) => a.frames.indexOf(frame) >= fromLena && frame.type === "edit_applied", "edit_applied"));
-				await check(problems, "S9 the edited answer ends", () => a.waitFor((frame) => a.frames.indexOf(frame) >= fromLena && ended(frame), "the edited answer ends"));
-				await roomIdle(run, "S9 Lena's edited answer");
+				const listsRefused = (frame: any) => frame.type === "held_changed" && (frame.held ?? []).some((message: any) => message?.text === refused);
+				a.send({ type: "prompt", id: "k_lena_refused", text: refused });
+				await check(problems, "S9 Lena's refused message goes back to her as her held message", () => a.waitFor((frame) => a.frames.indexOf(frame) >= fromA && listsRefused(frame), "Lena's held message"));
+				await roomIdle(run, "S9 the refused turn");
+				if (b.frames.slice(fromB).some(listsRefused)) problems.push("S9 Ben is shown Lena's refused message as held");
 			} finally {
 				await settleRow(run, [a, b], [hold]);
 			}
@@ -1571,7 +1968,7 @@ const movedRows: Row[] = [
 				a.send({ type: "prompt", id: "k_before_forget", text: "Words to forget" });
 				await a.waitFor(ended, "the answer ends");
 				await roomIdle(run, "the answer");
-				const forgot = await authedFetch(roomUrl(run, "/memento"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: from }) });
+				const forgot = await (await askForget(roomUrl(run, "/memento"), from))();
 				if (!forgot.ok) problems.push(`Forget was refused: ${forgot.status} ${await forgot.text()}`);
 				const to = await roomConversation(run);
 				for (const page of [a, b]) {
@@ -1981,7 +2378,8 @@ const scheduledRows: Row[] = [
 				await check(problems, "the failing answer starts", () => a.waitFor((frame) => scheduledStart(frame, failing), "the failing scheduled answer starts", SCHEDULE_WAIT_MS));
 				await waitUntil(async () => (await runOf(run, failedId))?.status === "failed", "the failing run ends failed", SCHEDULE_WAIT_MS).catch(() => problems.push("the failing run ended failed"));
 				await roomIdle(run, "the failed scheduled answer");
-				for (const page of pages) if (page.frames.some((frame) => frame.type === "prompt_returned")) problems.push(`${page.name} got the question back in its box`);
+				// Nobody's message: no page hears it taken away, and no held list names it.
+				for (const page of pages) if (page.frames.some((frame) => (frame.type === "returned_prompt_outcome" && frame.kept === false) || (frame.type === "held_changed" && (frame.held ?? []).some((message: any) => message?.text === failing)))) problems.push(`${page.name} got the question back as a not-sent message`);
 				const failedKey = (await threadItems(run)).find((item) => item.kind === "user" && item.text === failing)?.id;
 				if (!failedKey) problems.push("the failed question stays in the conversation");
 				const reloaded = openPage(run, "reloaded");
@@ -2286,14 +2684,9 @@ const scheduledRows: Row[] = [
 			// A scheduled run with no page open takes the room lock as the scheduler; the fake model cannot hold one,
 			// since its last message is the room-state copy, so the row takes that lock itself, in the server's home.
 			const owner = { surface: "scheduler", pid: process.pid, lockId: "smoke-scheduled-run", host: os.hostname() };
-			const inServerHome = <T>(work: () => T): T => {
-				const before = process.env.EXXPERTS_STATE_HOME;
-				process.env.EXXPERTS_STATE_HOME = run.home;
-				try { return work(); } finally { if (before === undefined) delete process.env.EXXPERTS_STATE_HOME; else process.env.EXXPERTS_STATE_HOME = before; }
-			};
 			// A page hears its own close a moment before the server does, which is when the server gives the room back.
-			await waitUntil(() => inServerHome(() => !roomLock.isActive(roomLock.readLock(AGENT))), "the row before's page has given the room back", 5_000);
-			const acquired = inServerHome(() => roomLock.tryAcquire(AGENT, owner));
+			await waitUntil(() => roomLockFreeOn(run), "the row before's page has given the room back", 5_000);
+			const acquired = inServerHome(run, () => roomLock.tryAcquire(AGENT, owner));
 			if (acquired?.ok === false) return [`the scheduler's lock was not taken: ${JSON.stringify(acquired)}`];
 			let page: PageSocket | undefined;
 			try {
@@ -2304,7 +2697,7 @@ const scheduledRows: Row[] = [
 				if (!String(refusal?.message ?? "").startsWith("This room is currently working on a scheduled background task")) problems.push(`the page is told the room is working on a scheduled task, got ${JSON.stringify(opening.frames)}`);
 				if (opening.frames.some((frame) => frame.type === "ready")) problems.push("the page was bound to the room");
 			} finally {
-				inServerHome(() => roomLock.release(AGENT, owner));
+				inServerHome(run, () => roomLock.release(AGENT, owner));
 				await settleRow(run, page ? [page] : [], []);
 			}
 			// Its neighbour: with the lock given back, the page opens.
@@ -2437,7 +2830,7 @@ async function answeredCardRow(): Promise<string[]> {
 	let clock = 0;
 	const sent: any[] = [];
 	const context = createWebUiContext((frame) => sent.push(frame), undefined, "computer", { now: () => clock, closesAnsweredCards: true });
-	const asked = context.askConnector({ title: "Use the smoke's connector?", connector: "smoke", sent: "a search", cut: 0, lasting: false }, (choice) => choice);
+	const asked = context.askConnector({ title: "Use the smoke's connector?", connector: "smoke", sent: "a search", lasting: false }, (choice) => choice);
 	const connectorId = sent.find((frame) => frame.type === "ui_request")?.id;
 	const joined: any[] = [];
 	context.catchUp((frame) => joined.push(frame));
@@ -2506,13 +2899,13 @@ function addSecondModel(): void {
 	fs.writeFileSync(profilesFile, JSON.stringify(profiles, null, 2), { mode: 0o600 });
 }
 
-/** shared: true for the test entry (team-room-shared-server.ts); "bare" for a shared server that fills no slot. */
-async function withServer<T>(name: string, env: Record<string, string>, shared: boolean | "bare", work: (run: Run) => Promise<T>): Promise<T> {
+/** shared: true for the test entry (team-room-shared-server.ts); "bare" for a shared server that fills no slot but who a page's person is, and a refusal only for a person with a `removed-<person>` file (kill-at-write-shared-server.ts). */
+async function withServer<T>(name: string, env: Record<string, string>, shared: boolean | "bare", work: (run: Run) => Promise<T>, imports: string[] = []): Promise<T> {
 	const folder = templateCopy(name);
 	const home = path.join(folder, "home");
 	const port = await freePort();
 	const run: Run = { home, base: `http://127.0.0.1:${port}` };
-	const child: Child = startServer({ sharedServer: shared === "bare", imports: shared === true ? [teamEntry] : [], env }, home, port);
+	const child: Child = startServer({ sharedServer: shared === "bare", imports: [...(shared === true ? [teamEntry] : []), ...imports], env }, home, port);
 	try {
 		await waitReady(child, run);
 		await firstExchange(run);
@@ -2552,19 +2945,195 @@ async function withRestartableServer<T>(name: string, work: (run: Run, restart: 
 	}
 }
 
-/** The server is killed mid-answer after the answer took Ben's message, which his page saved: after the restart, the message is still his, in his words. */
-async function restartSenderRow(run: Run, restart: (signal?: NodeJS.Signals) => Promise<void>): Promise<string[]> {
+/** Work done in the server's own home, where the room lock lives. */
+function inServerHome<T>(run: Run, work: () => T): T {
+	const before = process.env.EXXPERTS_STATE_HOME;
+	process.env.EXXPERTS_STATE_HOME = run.home;
+	try { return work(); } finally { if (before === undefined) delete process.env.EXXPERTS_STATE_HOME; else process.env.EXXPERTS_STATE_HOME = before; }
+}
+
+/** Whether no live session holds the room on this server now. */
+function roomLockFreeOn(run: Run): boolean {
+	return inServerHome(run, () => !roomLock.isActive(roomLock.readLock(AGENT)));
+}
+
+/**
+ * Lena's page, then Ben's once hers is ready, each kept in `pages` for the row to close. The first page opens the room's
+ * session, which on this test entry admits its opener and the one person that page shares with: Ben's first would shut
+ * Lena's out.
+ */
+async function lenaThenBen(run: Run, pages: PageSocket[], lena: string, ben: string): Promise<[PageSocket, PageSocket]> {
+	const a = openPage(run, lena, { sharesWith: OTHER_PERSON_ID });
+	pages.push(a);
+	await a.ready;
+	const b = openPage(run, ben, { person: OTHER_PERSON_ID });
+	pages.push(b);
+	await b.ready;
+	return [a, b];
+}
+
+/**
+ * The server is killed mid-answer after the answer took Ben's message, which his page saved: after the restart, the
+ * message is still his, in his words. On a shared server only an answer's asker adds to it, so Ben asks first and his
+ * second message joins his own answer; Lena's page reads it.
+ */
+/** Lena leaves her answer while Ben stays, and is removed from the room: nobody left may stop her answer, so its away limits count from the removal. */
+async function removedSilentRow(run: Run): Promise<string[]> {
 	const problems: string[] = [];
-	const lenaHold = "hold-answer-before-ben-restart";
-	const benHold = "hold-answer-ben-restart";
-	const bubble = "out-s_ben_restart";
+	const hold = "hold-answer-removed-silent";
 	const a = openPage(run, "a", { sharesWith: OTHER_PERSON_ID });
 	const b = openPage(run, "b", { person: OTHER_PERSON_ID });
 	try {
 		await a.ready;
 		await b.ready;
-		a.send({ type: "prompt", id: "k_lena_restart", text: `Lena asks ${lenaHold}` });
-		await waitUntil(() => answerIsHeld(lenaHold), "the model holds Lena's answer");
+		a.send({ type: "prompt", id: "k_removed_silent", text: `Lena asks ${hold}` });
+		await waitUntil(() => answerIsHeld(hold), "the model holds the answer");
+		await a.close();
+		const removed = await authedFetch(`${run.base}/smoke/remove-person?room=${encodeURIComponent(AGENT)}`, { method: "POST", headers: { cookie: "smoke_person=smoke-person-a" } });
+		if (removed.status !== 200) problems.push(`the removal was refused: ${removed.status}`);
+		await check(problems, "her silent answer ends at the away silence limit, with Ben still in the room", () => waitUntil(() => endsSeen(b) > 0, "the answer ends", 20_000));
+	} finally {
+		await settleRow(run, [a, b], [hold]);
+	}
+	return problems;
+}
+
+// The words the model reads on a card declined once its asker left (room-socket.ts).
+const LEFT_ROOM_WORDS = "The user left the room";
+
+/**
+ * On a shared server a card that waits for an asker who left counts the away total, a colleague in the room or nobody:
+ * at the total the card is declined with the left-the-room line and the answer ends. A colleague's message meanwhile is
+ * refused, naming the asker, and goes back to their box: none waits in the answer to run after it.
+ */
+async function absentAskerTotalRow(run: Run, colleague: boolean): Promise<string[]> {
+	const problems: string[] = [];
+	const hold = colleague ? "hold-answer-absent-asker-colleague-site" : "hold-answer-absent-asker-alone-site";
+	const key = colleague ? "k_absent_colleague" : "k_absent_alone";
+	await webPagesOn(run);
+	const a = openPage(run, "a", { sharesWith: OTHER_PERSON_ID });
+	const b = colleague ? openPage(run, "b", { person: OTHER_PERSON_ID }) : undefined;
+	try {
+		await a.ready;
+		await b?.ready;
+		a.send({ type: "prompt", id: key, text: `Lena asks ${hold}`, shown: { text: `Lena asks ${hold}`, files: [] } });
+		await waitUntil(() => answerIsHeld(hold), "the model holds the answer");
+		releaseAnswer(hold);
+		const card = await a.waitFor((frame) => frame.type === "ui_request" && frame.kind === "site", "Lena is asked whether to open the site");
+		await a.close();
+		if (b) {
+			b.send({ type: "steer", id: "s_ben_absent_asker", text: "Ben's note while Lena's card waits", shown: 0 });
+			await check(problems, "Ben's message is refused, naming Lena", async () => {
+				const refused = await b.waitFor((frame) => frame.type === "steer_refused" && frame.id === "s_ben_absent_asker", "Ben's message is refused");
+				if (refused.answering?.name !== "Lena") throw new Error(`it names Lena, got ${JSON.stringify(refused)}`);
+			});
+			await check(problems, "Ben's page sees the card close unanswered", () => b.waitFor((frame) => frame.type === "ui_request_closed" && frame.id === card.id && frame.reason === "unanswered", "the card closes", 20_000));
+			await check(problems, "the answer ends at the away total, with Ben still in the room", () => b.waitFor(ended, "the answer ends", 20_000));
+		}
+		await check(problems, "the room is idle again", () => roomIdle(run, "the away total"));
+		// Watched, the step's result reaches Ben's page, whose save stores it; with nobody there the server stores it.
+		if (b) {
+			if (!b.frames.some((frame) => said(frame, LEFT_ROOM_WORDS))) problems.push("Ben's page is sent the step's left-the-room line");
+		} else {
+			const items = await threadItems(run);
+			const step = items.find((item) => item?.kind === "tool" && item.name === "fetch_url" && item.args?.url === askedSiteOf(hold));
+			if (!String(step?.result ?? "").includes(LEFT_ROOM_WORDS)) problems.push(`the step reads the left-the-room line, got ${JSON.stringify(step)}`);
+			// The keyed answer's declined question lands its notice under the message's key, after it.
+			const notice = items.find((item) => item?.id === `${key}-declined-1`);
+			const message = items.findIndex((item) => item?.id === key);
+			if (notice?.kind !== "system" || message < 0 || items.indexOf(notice) < message) problems.push(`the declined question's notice lands under the key, after the message, got ${JSON.stringify(items.map((item) => `${item?.kind}:${item?.id}`))}`);
+		}
+		if (b) {
+			const fromB = b.frames.length;
+			b.send({ type: "prompt", id: "k_ben_after_absent_asker", text: "Ben asks after Lena's answer ended" });
+			await check(problems, "Ben's own message runs once the answer ended", () => b.waitFor((frame) => b.frames.indexOf(frame) >= fromB && ended(frame), "Ben's answer ends", 15_000));
+		}
+	} finally {
+		await settleRow(run, b ? [a, b] : [a], [hold]);
+	}
+	return problems;
+}
+
+/** An asker who comes back before the away total stops it: the card waits on past the total, is theirs to answer, and the yes runs. */
+async function askerBackRow(run: Run, totalMs: number): Promise<string[]> {
+	const problems: string[] = [];
+	const hold = "hold-answer-asker-back-site";
+	await webPagesOn(run);
+	const a = openPage(run, "a", { sharesWith: OTHER_PERSON_ID });
+	const b = openPage(run, "b", { person: OTHER_PERSON_ID });
+	let a2: PageSocket | undefined;
+	try {
+		await a.ready;
+		await b.ready;
+		a.send({ type: "prompt", id: "k_asker_back", text: `Lena asks ${hold}` });
+		await waitUntil(() => answerIsHeld(hold), "the model holds the answer");
+		releaseAnswer(hold);
+		const card = await a.waitFor((frame) => frame.type === "ui_request" && frame.kind === "site", "Lena is asked whether to open the site");
+		const leftAt = Date.now();
+		await a.close();
+		await new Promise((resolve) => setTimeout(resolve, totalMs / 2));
+		a2 = openPage(run, "a2", { sharesWith: OTHER_PERSON_ID });
+		await a2.ready;
+		const back = a2;
+		await check(problems, "Lena's page is shown the card to answer", async () => {
+			const caught = await back.waitFor((frame) => frame.type === "ui_request" && frame.id === card.id, "the card on Lena's page");
+			if ("waitingFor" in caught) throw new Error(`it is hers to answer, got ${JSON.stringify(caught)}`);
+		});
+		await new Promise((resolve) => setTimeout(resolve, Math.max(0, leftAt + totalMs * 1.5 - Date.now())));
+		if (endsSeen(b) > 0 || b.frames.some((frame) => frame.type === "ui_request_closed" && frame.id === card.id)) problems.push("the answer or its card ended at the total, though Lena came back before it");
+		back.send({ type: "ui_response", id: card.id, value: "once" });
+		await check(problems, "Ben's page sees Lena's yes", () => b.waitFor((frame) => frame.type === "ui_request_closed" && frame.id === card.id && frame.taken === "once", "the card closes with her yes"));
+		await check(problems, "the answer ends", () => back.waitFor(ended, "the answer ends", 15_000));
+		await roomIdle(run, "Lena's yes");
+		const step = (await threadItems(run)).find((item) => item?.kind === "tool" && item.name === "fetch_url" && item.args?.url === askedSiteOf(hold));
+		const result = String(step?.result ?? "");
+		if (!step || result.includes(LEFT_ROOM_WORDS) || /declined/i.test(result)) problems.push(`the yes ran the step, got ${JSON.stringify(step)}`);
+	} finally {
+		await settleRow(run, a2 ? [a, b, a2] : [a, b], [hold]);
+	}
+	return problems;
+}
+
+/** A quit while a question waits for a person who left: the step reads the quit's line, and after the start nothing says it waits. */
+async function quitWaitingRow(run: Run, restart: (signal?: NodeJS.Signals) => Promise<void>): Promise<string[]> {
+	const problems: string[] = [];
+	const hold = "hold-answer-quit-waiting-site";
+	const waitsForYou = async () => ((await (await authedFetch(roomUrl(run, "/status"))).json()) as { waitsForYou?: boolean }).waitsForYou;
+	await webPagesOn(run);
+	const a = openPage(run, "a");
+	try {
+		await a.ready;
+		a.send({ type: "prompt", id: "k_quit_waiting", text: `A question that asks ${hold}` });
+		await waitUntil(() => answerIsHeld(hold), "the model holds the answer");
+		releaseAnswer(hold);
+		await a.waitFor((frame) => frame.type === "ui_request" && frame.kind === "site", "the page is asked whether to open the site");
+		await a.close();
+		await check(problems, "the card waits for the person who left", () => waitUntil(async () => (await waitsForYou()) === true, "the room says a card waits"));
+		await restart("SIGTERM");
+		await roomIdle(run, "after the quit");
+		const step = (await threadItems(run)).find((item) => item?.kind === "tool" && item.name === "fetch_url" && item.args?.url === askedSiteOf(hold));
+		if (!String(step?.result ?? "").includes(STOP_QUESTIONS_SENTENCE)) problems.push(`the step reads the quit's line, got ${JSON.stringify(step)}`);
+		const after = await waitsForYou();
+		if (after !== false) problems.push(`after the start the room still says a card waits: ${JSON.stringify(after)}`);
+	} finally {
+		await settleRow(run, [a], [hold]);
+	}
+	return problems;
+}
+
+async function restartSenderRow(run: Run, restart: (signal?: NodeJS.Signals) => Promise<void>): Promise<string[]> {
+	const problems: string[] = [];
+	// The row before's pages leave as this one begins. A page joining keeps the room's session, which on this test entry
+	// admits by who opened it, so both pages open once that session has given the room back.
+	await waitUntil(() => roomLockFreeOn(run), "[setup] the row before's room session has given the room back", 15_000);
+	const lenaHold = "hold-answer-before-ben-restart";
+	const benHold = "hold-answer-ben-restart";
+	const bubble = "out-s_ben_restart";
+	const pages: PageSocket[] = [];
+	try {
+		const [, b] = await lenaThenBen(run, pages, "a", "b");
+		b.send({ type: "prompt", id: "k_ben_first_restart", text: `Ben asks ${lenaHold}` });
+		await waitUntil(() => answerIsHeld(lenaHold), "the model holds Ben's first answer");
 		b.send({ type: "steer", id: "s_ben_restart", text: `Ben adds ${benHold}` });
 		await check(problems, "Ben's message waits", () => b.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_ben_restart", "Ben's message waits"));
 		releaseAnswer(lenaHold);
@@ -2582,14 +3151,12 @@ async function restartSenderRow(run: Run, restart: (signal?: NodeJS.Signals) => 
 		// Killed while the model held the answer after it: the mark right after Ben's message was already on the disk.
 		problems.push(...authorMarkProblems(run, `Ben adds ${benHold}`, OTHER_PERSON_ID, "after the restart Ben's message"));
 	} finally {
-		await settleRow(run, [a, b], [lenaHold, benHold]);
+		await settleRow(run, pages, [lenaHold, benHold]);
 	}
 	// After the restart the session file decides: Lena can't edit Ben's message, Ben can.
-	const aBack = openPage(run, "a-back", { sharesWith: OTHER_PERSON_ID });
-	const bBack = openPage(run, "b-back", { person: OTHER_PERSON_ID });
+	const backPages: PageSocket[] = [];
 	try {
-		await aBack.ready;
-		await bBack.ready;
+		const [aBack, bBack] = await lenaThenBen(run, backPages, "a-back", "b-back");
 		aBack.send(editNamingNone("k_lena_edits_ben_restart", "Lena's words in Ben's place", `Ben adds ${benHold}`));
 		await check(problems, "after the restart Lena's edit of Ben's message is refused as not hers", () => aBack.waitFor((frame) => frame.type === "edit_refused" && frame.reason === "not-yours", "edit_refused not-yours"));
 		await roomIdle(run, "after Lena's edit");
@@ -2598,36 +3165,34 @@ async function restartSenderRow(run: Run, restart: (signal?: NodeJS.Signals) => 
 		await check(problems, "after the restart Ben's edited answer ends", () => bBack.waitFor(ended, "the edited answer ends"));
 		await roomIdle(run, "after Ben's edit");
 	} finally {
-		await settleRow(run, [aBack, bBack], []);
+		await settleRow(run, backPages, []);
 	}
-	// Again, with only the answer's first part saved before the kill, not Ben's message: it comes back after that part.
+	// Again, with only the answer's first part saved before the kill, not Ben's second message: it comes back after that part.
 	const lenaAgain = "hold-answer-before-ben-unsaved";
 	const benAgain = "hold-answer-ben-unsaved";
 	const unsaved = "out-s_ben_unsaved";
-	const a2 = openPage(run, "a2", { sharesWith: OTHER_PERSON_ID });
-	const b2 = openPage(run, "b2", { person: OTHER_PERSON_ID });
+	const againPages: PageSocket[] = [];
 	try {
-		await a2.ready;
-		await b2.ready;
-		a2.send({ type: "prompt", id: "k_lena_unsaved", text: `Lena asks ${lenaAgain}` });
-		await waitUntil(() => answerIsHeld(lenaAgain), "the model holds Lena's second answer");
+		const [, b2] = await lenaThenBen(run, againPages, "a2", "b2");
+		b2.send({ type: "prompt", id: "k_ben_first_unsaved", text: `Ben asks ${lenaAgain}` });
+		await waitUntil(() => answerIsHeld(lenaAgain), "the model holds Ben's answer before his second message");
 		b2.send({ type: "steer", id: "s_ben_unsaved", text: `Ben adds ${benAgain}` });
 		await check(problems, "Ben's second message waits", () => b2.waitFor((frame) => frame.type === "steer_waiting" && frame.id === "s_ben_unsaved", "Ben's second message waits"));
 		releaseAnswer(lenaAgain);
 		await waitUntil(() => answerIsHeld(benAgain), "the model holds the answer after Ben's second message");
-		const before = (await threadAs(run, "smoke-person-a")).filter((item) => item?.id !== "k_lena_unsaved" && item?.id !== "k_lena_unsaved-a1");
-		const items = [...before, { kind: "user", id: "k_lena_unsaved", text: `Lena asks ${lenaAgain}` }, { kind: "assistant", id: "k_lena_unsaved-a1", text: HELD_WORDS }];
-		const saved = await authedFetch(roomUrl(run, `/threads/${THREAD}`), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: "active", origin: "unknown", items }) });
-		if (!saved.ok) problems.push(`Lena's page's save was refused: ${saved.status} ${await saved.text()}`);
+		const before = (await threadAs(run, "smoke-person-a")).filter((item) => item?.id !== "k_ben_first_unsaved" && item?.id !== "k_ben_first_unsaved-a1");
+		const items = [...before, { kind: "user", id: "k_ben_first_unsaved", text: `Ben asks ${lenaAgain}` }, { kind: "assistant", id: "k_ben_first_unsaved-a1", text: HELD_WORDS }];
+		const saved = await authedFetch(roomUrl(run, `/threads/${THREAD}`), { method: "PUT", headers: { "content-type": "application/json", cookie: `smoke_person=${OTHER_PERSON_ID}` }, body: JSON.stringify({ state: "active", origin: "unknown", items }) });
+		if (!saved.ok) problems.push(`Ben's page's save was refused: ${saved.status} ${await saved.text()}`);
 		await restart("SIGKILL");
 		releaseAnswer(benAgain);
 		await roomIdle(run, "after the second restart");
 		const after = await threadAs(run, "smoke-person-a");
 		const ids = after.map((item) => item?.id);
 		if (senderIn(after, unsaved) !== named("Ben")) problems.push(`after the second restart Ben's unsaved message is back as his, got ${senderIn(after, unsaved)}`);
-		if (!(ids.indexOf("k_lena_unsaved-a1") >= 0 && ids.indexOf(unsaved) > ids.indexOf("k_lena_unsaved-a1"))) problems.push(`after the second restart Ben's message comes after the answer's part it followed, got ${JSON.stringify(ids.slice(-5))}`);
+		if (!(ids.indexOf("k_ben_first_unsaved-a1") >= 0 && ids.indexOf(unsaved) > ids.indexOf("k_ben_first_unsaved-a1"))) problems.push(`after the second restart Ben's message comes after the answer's part it followed, got ${JSON.stringify(ids.slice(-5))}`);
 	} finally {
-		await settleRow(run, [a2, b2], [lenaAgain, benAgain]);
+		await settleRow(run, againPages, [lenaAgain, benAgain]);
 	}
 	return problems;
 }
@@ -2691,10 +3256,45 @@ type PageRow = { name: string; run(run: Run, browser: Browser): Promise<string[]
  */
 type FrameToPage = { send?: (frame: unknown) => void; cut?: () => void; away?: boolean; holdIf?: (frame: any) => boolean; release?: () => void; dropOut?: (frame: any) => boolean; dropped?: any[]; connectAfter?: Promise<void>; connecting?: boolean; joined?: boolean };
 
+// Frames that hand a message back to its sender, or list what a person holds: never another person's message on a colleague's page.
+const HAND_BACK_FRAMES = new Set(["held_changed", "returned_prompt_outcome", "steer_returned", "steer_refused", "steer_withdrawn"]);
+
+/** A colleague's page's frames, seen on their way to it: the failed answer ends it is told, and any hand-back naming a message. */
+function colleagueFrames() {
+	const frames: any[] = [];
+	return {
+		page: { holdIf: (frame: any) => { frames.push(frame); return false; } } satisfies FrameToPage,
+		failedEnds: () => frames.filter((frame) => frame?.type === "event" && frame.event?.type === "message_end" && frame.event.retrying !== true && frame.event.message?.stopReason === "error").length,
+		// A hand-back frame as a whole; any other frame's held list (a ready frame also carries the conversation, where a sent question belongs).
+		questionLeaks: (question: string) => frames.filter((frame) => JSON.stringify(HAND_BACK_FRAMES.has(frame?.type) ? frame : frame?.held ?? "").includes(question)).map((frame) => `the colleague's page is handed the sender's question in a ${frame.type} frame`),
+	};
+}
+
+/** What a colleague's page shows of a failed answer: failure lines, words of where the message went, marks, Try again buttons and the question held. */
+const colleagueShows = async (page: Page, question: string): Promise<number[]> => [await page.locator(".system-line.error").count(), await page.getByText(MESSAGE_WENT_BACK).count(), await page.getByText("Response interrupted.").count(), await page.getByRole("button", { name: "Try again" }).count(), await page.locator("[data-queued-id]").filter({ hasText: question }).count()];
+
+/** A colleague who saw nothing of a failed answer: their page shows nothing of it beyond what it showed before (`before`, from colleagueShows). */
+async function colleagueSawNothing(page: Page, name: string, before: readonly number[], question: string): Promise<string[]> {
+	const added = (await colleagueShows(page, question)).map((count, at) => count - before[at]!);
+	return added.some((count) => count !== 0) ? [`${name} shows nothing of the failed answer, got ${added[0]} failure lines, ${added[1]} where the message went, ${added[2]} marks, ${added[3]} Try again and ${added[4]} held more than before`] : [];
+}
+
+/** The stored conversation as the colleague reads it after `before`: the one failure line, marked as someone else's, with no Details and no word of the question. */
+async function storedForColleague(run: Run, before: string, question: string): Promise<string[]> {
+	const answer = await authedFetch(roomUrl(run, `/threads/${await roomConversation(run)}`), { headers: { cookie: `smoke_person=${OTHER_PERSON_ID}` } });
+	const items: any[] = (await answer.json())?.thread?.items ?? [];
+	const at = items.findIndex((item) => item.kind === "user" && item.text === before);
+	const lines = at < 0 ? [] : items.slice(at + 1).filter((item) => item.kind === "system" && item.level === "error");
+	const wrong = lines.length !== 1 || lines[0].forOthers !== true || "details" in lines[0] || JSON.stringify(lines).includes(question);
+	return wrong ? [`the colleague reads one stored failure line, marked as another's, with no Details and no word of the question, got ${JSON.stringify(lines)}`] : [];
+}
+
 /** A browser page in the room, signed in and named by its cookie, as a person's window is; `who` names another person, or the one a room it opens admits. */
-async function roomInBrowser(run: Run, browser: Browser, name: string, toPage?: FrameToPage, who: { person?: string; sharesWith?: string } = {}): Promise<Page> {
+async function roomInBrowser(run: Run, browser: Browser, name: string, toPage?: FrameToPage, who: { person?: string; sharesWith?: string; contextLost?: boolean } = {}): Promise<Page> {
 	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 	await context.addCookies([{ name: "smoke_page", value: name, url: run.base }, ...(who.person ? [{ name: "smoke_person", value: who.person, url: run.base }] : []), ...(who.sharesWith ? [{ name: "smoke_shares_with", value: who.sharesWith, url: run.base }] : [])]);
+	// A page whose read of where it runs fails never hears it is on a shared server.
+	if (who.contextLost) await context.route("**/api/remote/client-context", (route) => route.abort());
 	if (toPage) await context.routeWebSocket(/\/ws\?/, async (socket) => {
 		// A page that is away reaches nothing: its connection closes as a dropped network's does.
 		if (toPage.away) {
@@ -2742,18 +3342,24 @@ async function roomInBrowser(run: Run, browser: Browser, name: string, toPage?: 
 		toPage.send = (frame) => socket.send(JSON.stringify(frame));
 	});
 	const page = await context.newPage();
-	await page.goto(`${run.base}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await page.goto(`${run.base}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.goto(`${run.base}/#/room/${AGENT}`);
-	await page.locator(".whats-new-close").click({ timeout: 3_000 }).catch(() => undefined);
+	await closeWhatsNewIfShown(page);
 	// A room nobody has open lands on Home: its card's Resume (or Enter) opens it, as a person does. Either shows first.
 	const card = page.locator(".persistent-agent-card").filter({ hasText: "Kill Room" });
 	const send = page.locator('button[title="Send"]').first();
-	await Promise.race([send.waitFor({ timeout: 15_000 }), card.first().waitFor({ timeout: 15_000 })]).catch(() => undefined);
-	if (!(await send.isVisible()) && await card.count()) await card.getByRole("button", { name: /^(Resume|Enter)$/ }).first().click();
+	await ifItComes(`${name}: the room or its card shows`, () => Promise.race([send.waitFor({ timeout: 15_000 }), card.first().waitFor({ timeout: 15_000 })]));
+	if (!(await send.isVisible()) && await card.count()) await card.getByRole("link").first().click();
 	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 }).catch(async (error) => {
 		throw new Error(`${name} did not open the room; it shows: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 400)}`, { cause: error });
 	});
 	return page;
+}
+
+/** With What's new marked seen on the server its window never shows; were it there all the same, it would cover the page. */
+async function closeWhatsNewIfShown(page: Page): Promise<void> {
+	const close = page.locator(".whats-new-close");
+	if (await close.isVisible()) await close.click();
 }
 
 const box = (page: Page) => page.locator("textarea").first();
@@ -2939,13 +3545,13 @@ const senderPageRows: PageRow[] = [
 				await context.addCookies([{ name: "smoke_page", value: "c", url: run.base }, { name: "smoke_person", value: OTHER_PERSON_ID, url: run.base }]);
 				const c = await context.newPage();
 				pages.push(c);
-				await c.goto(`${run.base}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+				await c.goto(`${run.base}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 				await c.goto(`${run.base}/#/room/${AGENT}`);
-				await c.locator(".whats-new-close").click({ timeout: 3_000 }).catch(() => undefined);
+				await closeWhatsNewIfShown(c);
 				const card = c.locator(".persistent-agent-card").filter({ hasText: "Kill Room" });
 				const answer = c.getByText(HELD_WORDS).first();
-				await Promise.race([answer.waitFor({ timeout: 15_000 }), card.first().waitFor({ timeout: 15_000 })]).catch(() => undefined);
-				if (!(await answer.isVisible()) && await card.count()) await card.getByRole("button", { name: /^(Resume|Enter)$/ }).first().click();
+				await ifItComes("P3 the joining page shows the answer or the room's card", () => Promise.race([answer.waitFor({ timeout: 15_000 }), card.first().waitFor({ timeout: 15_000 })]));
+				if (!(await answer.isVisible()) && await card.count()) await card.getByRole("link").first().click();
 				await c.getByText(HELD_WORDS).first().waitFor({ timeout: 15_000 });
 				await check(problems, "P3 the joining page shows Lena's words under her name", () => captionsShown(c, { [words]: "Lena" }, "Ben's joining page"));
 				if ((await c.locator("main").innerText()).includes(forged)) problems.push("P3 the joining page shows the words Ben's page saved under Lena's question");
@@ -2970,9 +3576,9 @@ const pageRows: PageRow[] = [
 			const a = await roomInBrowser(run, browser, "a", toA);
 			try {
 				await transferInBrowser(a, `What should the team know? ${word}`);
-				await a.getByRole("button", { name: "Rooms", exact: true }).first().click();
+				await a.getByRole("button", { name: "All rooms", exact: true }).first().click();
 				const fresh = a.locator(".persistent-agent-card").filter({ hasText: "Fresh Room" }).first();
-				await fresh.getByRole("button", { name: /^(Resume|Enter)$/ }).first().click({ timeout: 15_000 });
+				await fresh.getByRole("link").first().click({ timeout: 15_000 });
 				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
 				await waitUntil(async () => (await a.evaluate(() => location.hash)).includes(freshRoom), "the fresh room is open", 10_000);
 				const message = "A first message in the fresh room";
@@ -3081,13 +3687,13 @@ const pageRows: PageRow[] = [
 				await roomIdle(run, "B's answer");
 				await check(problems, "B's message took the transfer", () => waitUntil(async () => !(await stored()).includes(word), "the taken transfer", 10_000));
 				const leaving = a.waitForRequest((request) => request.method() === "PUT" && /\/threads\//.test(request.url()), { timeout: 10_000 }).catch(() => undefined);
-				await a.getByRole("button", { name: "Rooms", exact: true }).first().click();
+				await a.getByRole("button", { name: "All rooms", exact: true }).first().click();
 				await leaving;
 				await a.locator(".persistent-agent-card").filter({ hasText: "Kill Room" }).first().waitFor({ timeout: 15_000 });
 				await check(problems, "A's save on the way out queues nothing", () => waitUntil(async () => !(await stored()).includes(word), "the queue after A left", 5_000));
 				answers.mode = "through";
 				toA.holdIf = undefined;
-				await a.locator(".persistent-agent-card").filter({ hasText: "Kill Room" }).first().getByRole("button", { name: /^(Resume|Enter)$/ }).first().click();
+				await a.locator(".persistent-agent-card").filter({ hasText: "Kill Room" }).first().getByRole("link").first().click();
 				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
 				await a.getByText("B's message that takes the transfer before A leaves").first().waitFor({ timeout: 15_000 });
 				const message = "A's message after it came back from Home";
@@ -3099,6 +3705,70 @@ const pageRows: PageRow[] = [
 				await a.context().close();
 				await b.context().close();
 				await roomIdle(run, "after the row").catch(() => undefined);
+			}
+			return problems;
+		},
+	},
+	{
+		name: "a page that never heard it is on a shared server sends the transfer it added with its next message, once",
+		async run(run, browser) {
+			const problems: string[] = [];
+			const word = "consult-words-jaguarundi";
+			const a = await roomInBrowser(run, browser, "a", undefined, { contextLost: true });
+			const conversation = await roomConversation(run);
+			const stored = async () => JSON.stringify((await readJsonAnswer(roomUrl(run, `/threads/${conversation}`))).body?.thread?.pendingHandoffs ?? []);
+			try {
+				await transferInBrowser(a, `What should the team know? ${word}`);
+				await check(problems, "A's save stores the transfer", () => waitUntil(async () => (await stored()).includes(word), "the stored transfer", 15_000));
+				const message = "A's message after the transfer was saved";
+				await sendInBrowser(a, message);
+				await waitUntil(() => !!requestAsking(message), "the model hears A", 15_000).catch(() => problems.push("the model heard A's message"));
+				const times = (requestAsking(message)?.messages ?? "").split(word).length - 1;
+				if (times !== 1) problems.push(`the transfer's words reach the model once, got ${times} times`);
+				await roomIdle(run, "A's answer");
+				await check(problems, "A's message took the transfer", () => waitUntil(async () => !(await stored()).includes(word), "the taken transfer", 10_000));
+			} finally {
+				await a.context().close();
+				await roomIdle(run, "after the row").catch(() => undefined);
+			}
+			return problems;
+		},
+	},
+	{
+		name: "the asker's early Stop of a question to another room holds after another member's and an unknown page's made-up Stops: the room is never asked",
+		async run(run) {
+			const problems: string[] = [];
+			const stoppedWords = "consult-words-kinkajou";
+			const askedWords = "consult-words-tayra";
+			const lena = openPage(run, "lena", { sharesWith: OTHER_PERSON_ID });
+			const ben = openPage(run, "ben", { person: OTHER_PERSON_ID });
+			const nobody = openPage(run, "nobody", { unread: true });
+			const endOf = (consultId: string) => lena.waitFor((frame) => (frame.type === "consult_end" || frame.type === "consult_error") && frame.consultId === consultId, `${consultId} ends`, 20_000);
+			// A Stop is handled before the frame after it on the same connection: that frame's answer says it was. A waiting
+			// message no line holds, taken back, is refused as gone.
+			const stopsFirst = async (page: PageSocket, consultIds: string[]) => {
+				for (const consultId of consultIds) page.send({ type: "consult_abort", consultId });
+				page.send({ type: "line_withdraw", id: `${page.name}-after` });
+				await page.waitFor((frame) => frame.type === "line_refused" && frame.id === `${page.name}-after`, "the frame after the Stops");
+			};
+			try {
+				await Promise.all([lena.ready, ben.ready, nobody.ready]);
+				await stopsFirst(lena, ["k_lena_stopped"]);
+				const madeUp = (who: string) => Array.from({ length: 20 }, (_, n) => `k_${who}_made_up_${n}`);
+				await stopsFirst(ben, madeUp("ben"));
+				await stopsFirst(nobody, madeUp("nobody"));
+				lena.send({ type: "consult", consultId: "k_lena_stopped", targetRoomId: askedRoom, question: `What should the team know? ${stoppedWords}` });
+				const stopped = await endOf("k_lena_stopped");
+				if (stopped.type !== "consult_error" || stopped.message !== "Consult stopped by you.") problems.push(`Lena's question she stopped first ends stopped, got ${JSON.stringify(stopped).slice(0, 200)}`);
+				if (requestsHeard.some((request) => request.messages.includes(stoppedWords))) problems.push("the asked room was asked the question its asker had stopped");
+				// The control: her question she didn't stop is asked.
+				lena.send({ type: "consult", consultId: "k_lena_asked", targetRoomId: askedRoom, question: `What else should the team know? ${askedWords}` });
+				const asked = await endOf("k_lena_asked");
+				if (asked.type !== "consult_end") problems.push(`Lena's question she didn't stop is answered, got ${JSON.stringify(asked).slice(0, 200)}`);
+				else lena.send({ type: "consult_done", consultId: "k_lena_asked" });
+				if (!requestsHeard.some((request) => request.messages.includes(askedWords))) problems.push("the asked room was asked the question its asker didn't stop");
+			} finally {
+				await settleRow(run, [lena, ben, nobody], []);
 			}
 			return problems;
 		},
@@ -3200,7 +3870,7 @@ const pageRows: PageRow[] = [
 				await b.getByText("Words in the moved conversation").first().waitFor({ timeout: 10_000 });
 				await roomIdle(run, "A's second answer");
 				await box(b).fill("B's words to forget");
-				const forgot = await authedFetch(roomUrl(run, "/memento"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: "pi_page_moved" }) });
+				const forgot = await (await askForget(roomUrl(run, "/memento"), "pi_page_moved"))();
 				if (!forgot.ok) problems.push(`Forget was refused: ${forgot.status} ${await forgot.text()}`);
 				const afterForget = await roomConversation(run);
 				await check(problems, "B follows Forget with its box cleared", () => waitUntil(async () => (await box(b).inputValue()) === "" && !(await transcript(b)).includes("Words in the moved conversation") && await b.locator('button[title="Send"]').first().isVisible(), "B shows the new conversation with an empty box", 15_000));
@@ -3250,12 +3920,15 @@ const pageRows: PageRow[] = [
 					await route.fulfill({ response, json: body });
 				});
 				b = await context.newPage();
-				await b.goto(`${run.base}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+				await b.goto(`${run.base}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 				await b.goto(`${run.base}/#/room/${AGENT}`);
-				await b.locator(".whats-new-close").click({ timeout: 3_000 }).catch(() => undefined);
+				await closeWhatsNewIfShown(b);
 				const card = b.locator(".persistent-agent-card").filter({ hasText: "Kill Room" });
-				if (await card.count()) await card.getByRole("button", { name: /^(Resume|Enter)$/ }).first().click();
-				await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				const send = b.locator('button[title="Send"]').first();
+				// The room, or Home with its card: whichever shows first says whether Resume is needed.
+				await ifItComes("B shows the room or its card", () => Promise.race([send.waitFor({ timeout: 15_000 }), card.first().waitFor({ timeout: 15_000 })]));
+				if (!(await send.isVisible()) && await card.count()) await card.getByRole("link").first().click();
+				await send.waitFor({ timeout: 15_000 });
 				if (!served) problems.push("B's read of the conversation was not the stale one");
 				await check(problems, "B shows the answer whole", () => waitUntil(async () => (await answers(b!)) === shownOnA, `B shows ${shownOnA} answers`, 10_000));
 			} finally {
@@ -3459,7 +4132,7 @@ const pageRows: PageRow[] = [
 			const b = await roomInBrowser(run, browser, "b");
 			const shows = async () => (await b.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 400);
 			const enterAgain = async () => {
-				await b.locator(".persistent-agent-card").filter({ hasText: "Kill Room" }).getByRole("button", { name: /^(Resume|Enter)$/ }).first().click({ timeout: 10_000 }).catch(async (error) => { throw new Error(`B could not enter from Home; it shows: ${await shows()}`, { cause: error }); });
+				await b.locator(".persistent-agent-card").filter({ hasText: "Kill Room" }).getByRole("link").first().click({ timeout: 10_000 }).catch(async (error) => { throw new Error(`B could not enter from Home; it shows: ${await shows()}`, { cause: error }); });
 				await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 }).catch(async (error) => { throw new Error(`B did not open the room; it shows: ${await shows()}`, { cause: error }); });
 			};
 			const goHome = async () => {
@@ -3469,7 +4142,7 @@ const pageRows: PageRow[] = [
 			try {
 				await box(b).fill("B's draft for a forgotten conversation");
 				await goHome();
-				const forgot = await authedFetch(roomUrl(run, "/memento"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: await roomConversation(run) }) });
+				const forgot = await (await askForget(roomUrl(run, "/memento"), await roomConversation(run)))();
 				if (!forgot.ok) problems.push(`Forget was refused: ${forgot.status} ${await forgot.text()}`);
 				await enterAgain();
 				await new Promise((resolve) => setTimeout(resolve, 500));
@@ -3483,7 +4156,7 @@ const pageRows: PageRow[] = [
 					await b.evaluate((id) => { location.hash = `#/room/${id}`; }, other);
 					await b.getByText("Other Room").first().waitFor({ timeout: 15_000 });
 					await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
-					const forgotAgain = await authedFetch(roomUrl(run, "/memento"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: await roomConversation(run) }) });
+					const forgotAgain = await (await askForget(roomUrl(run, "/memento"), await roomConversation(run)))();
 					if (!forgotAgain.ok) problems.push(`the second Forget was refused: ${forgotAgain.status} ${await forgotAgain.text()}`);
 					await goHome();
 					await enterAgain();
@@ -3533,7 +4206,7 @@ const pageRows: PageRow[] = [
 				toB.cut?.();
 				await sendInBrowser(b, sent).catch(() => undefined);
 				await box(b).fill(typed);
-				const forgot = await authedFetch(roomUrl(run, "/memento"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: before }) });
+				const forgot = await (await askForget(roomUrl(run, "/memento"), before))();
 				if (!forgot.ok) problems.push(`Forget was refused: ${forgot.status} ${await forgot.text()}`);
 				toB.away = false;
 				await b.context().setOffline(false);
@@ -3555,63 +4228,46 @@ const pageRows: PageRow[] = [
 		},
 	},
 	{
-		name: "a failed answer: with another draft in A's box the question stays on both pages and after a reload; with an empty box it goes on both",
+		name: "a failed answer: the question leaves both pages and goes back to A as a held message, A's draft stays in its box, and both pages say where it went, after a reload too",
 		async run(run, browser) {
 			const problems: string[] = [];
-			const toA: FrameToPage = {};
-			const a = await roomInBrowser(run, browser, "a", toA);
+			const a = await roomInBrowser(run, browser, "a");
 			const b = await roomInBrowser(run, browser, "b");
 			const questionsOn = async (page: Page) => (await page.locator(".bubble-row.user:not(.queued) .user-message-content").allInnerTexts()).map((text) => text.trim());
-			const stored = async () => (await threadItems(run, await roomConversation(run))).filter((item) => item.kind === "user").map((item) => String(item.text));
-			const kept = "A question the model refuses refuse-answer-kept-on-pages";
-			const gone = "A question the model refuses refuse-answer-gone-from-pages";
+			const heldOn = async (page: Page) => (await page.locator(".bubble-row.user.queued .user-message-content").allInnerTexts()).map((text) => text.trim());
+			const stored = async () => await threadItems(run, await roomConversation(run));
+			// Refused only once B shows it and A's draft is in, so the row never depends on how soon B looks.
+			const failed = "A question the model refuses refuse-held-answer-held-on-pages";
 			const draft = "A's other draft";
 			try {
 				// A conversation's first request ends on the room's own copy, so a refuse word in it is not the last message.
-				await sendInBrowser(a, "Words before the failed answers");
+				await sendInBrowser(a, "Words before the failed answer");
 				await roomIdle(run, "the first answer");
-				toA.holdIf = (frame) => frame?.type === "prompt_returned";
-				await sendInBrowser(a, kept);
-				await check(problems, "B shows A's question", () => waitUntil(async () => (await questionsOn(b)).includes(kept), "B shows the question", 15_000));
-				await roomIdle(run, "the refused answer");
+				await sendInBrowser(a, failed);
+				await check(problems, "B shows A's question", () => waitUntil(async () => (await questionsOn(b)).includes(failed), "B shows the question", 15_000));
 				await box(a).fill(draft);
-				toA.holdIf = undefined;
-				toA.release?.();
-				await check(problems, "with A's box taken the question stays everywhere", () => waitUntil(async () => (await stored()).includes(kept) && (await questionsOn(a)).includes(kept), "the question kept", 15_000));
+				await waitUntil(() => answerIsHeld("refuse-held-answer-held-on-pages"), "[setup] the stand-in model holds the question", 15_000);
+				releaseAnswer("refuse-held-answer-held-on-pages");
+				await roomIdle(run, "the refused answer");
+				await check(problems, "the question leaves both pages and is A's held message", () => waitUntil(async () => !(await questionsOn(a)).includes(failed) && !(await questionsOn(b)).includes(failed) && (await heldOn(a)).includes(failed), "the question held", 15_000));
 				if (await box(a).inputValue() !== draft) problems.push(`A's box lost its draft: ${JSON.stringify(await box(a).inputValue())}`);
-				if (!(await questionsOn(b)).includes(kept)) problems.push("B took away the question A kept");
-				await b.reload();
-				await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
-				await check(problems, "B after a reload shows the kept question", () => waitUntil(async () => (await questionsOn(b)).includes(kept), "B shows it after a reload", 15_000));
-				// Both pages drew the failure line under the kept question, and saved it: it is one line.
-				const keptLines = async () => {
-					const items = await threadItems(run, await roomConversation(run));
-					const at = items.findIndex((item) => item.kind === "user" && item.text === kept);
-					const next = items.findIndex((item, index) => index > at && item.kind === "user");
-					return items.slice(at + 1, next < 0 ? undefined : next).filter((item) => item.kind === "system" && item.level === "error");
-				};
-				await waitUntil(async () => (await keptLines()).length > 0, "the failure line is saved", 10_000).catch(() => undefined);
+				await check(problems, "both pages say where the message went", () => waitUntil(async () => (await a.getByText(MESSAGE_WENT_BACK).count()) > 0 && (await b.getByText(MESSAGE_WENT_BACK).count()) > 0, "the failure line", 10_000));
+				// Both pages drew the line and saved it: it is one line, and the stored conversation has no question.
+				await waitUntil(async () => (await stored()).some((item) => item.kind === "system" && String(item.text).includes(MESSAGE_WENT_BACK)), "the line is saved", 10_000).catch(() => undefined);
 				await a.waitForTimeout(1_500);
-				const lines = await keptLines();
-				if (lines.length !== 1) problems.push(`the kept question's failure line is saved ${lines.length} times: ${JSON.stringify(lines.map((line) => line.id))}`);
-				else {
-					const first = String(lines[0].text).slice(0, String(lines[0].text).indexOf(".") + 1);
-					const shown = await b.getByText(first).count();
-					if (shown !== 1) problems.push(`B after its reload shows the failure line ${shown} times`);
-				}
-				await box(a).fill("");
-				await sendInBrowser(a, gone);
-				await check(problems, "B shows the second question", () => waitUntil(async () => (await questionsOn(b)).includes(gone), "B shows the question", 15_000));
-				await roomIdle(run, "the second refused answer");
-				await check(problems, "with A's box empty the question goes back into it and from both pages", () => waitUntil(async () => await box(a).inputValue() === gone && !(await questionsOn(a)).includes(gone) && !(await questionsOn(b)).includes(gone), "the question gone", 15_000).catch(async (error) => { throw new Error(`${(error as Error).message}: A's box ${JSON.stringify(await box(a).inputValue())}, A shows ${JSON.stringify(await questionsOn(a))}, B shows ${JSON.stringify(await questionsOn(b))}`); }));
-				await check(problems, "the stored conversation has no second question", () => waitUntil(async () => !(await stored()).includes(gone), "the stored copy", 10_000));
+				const items = await stored();
+				if (items.some((item) => item.kind === "user" && item.text === failed)) problems.push("the stored conversation keeps the question that went back");
+				const lines = items.filter((item) => item.kind === "system" && String(item.text).includes(MESSAGE_WENT_BACK));
+				if (lines.length !== 1) problems.push(`the line saying where the message went is saved ${lines.length} times`);
 				await b.reload();
 				await b.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
-				if ((await questionsOn(b)).includes(gone)) problems.push("B after a reload shows the question that went back");
-				if (!(await questionsOn(b)).includes(kept)) problems.push("B after a reload lost the kept question");
+				if ((await questionsOn(b)).includes(failed)) problems.push("B after a reload shows the question that went back");
+				await check(problems, "B after a reload says where the message went, once", () => waitUntil(async () => (await b.getByText(MESSAGE_WENT_BACK).count()) === 1, "the line after a reload", 10_000));
+				await box(a).fill("");
+				await a.reload();
+				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await check(problems, "A after a reload still holds its message", () => waitUntil(async () => (await heldOn(a)).includes(failed), "A's held message after a reload", 10_000));
 			} finally {
-				toA.holdIf = undefined;
-				toA.release?.();
 				await box(a).fill("").catch(() => undefined);
 				await a.context().close();
 				await b.context().close();
@@ -3654,53 +4310,172 @@ const pageRows: PageRow[] = [
 		},
 	},
 	{
-		name: "a Try again that fails again leaves one failure line under the question, stored and on the other page after a reload",
+		name: "a not-sent message's Try again that fails again leaves it not sent once, with one failure line, stored and on the sender's other page, and none for a colleague who saw nothing of it, live and after a reload",
 		async run(run, browser) {
 			const problems: string[] = [];
-			const a = await roomInBrowser(run, browser, "a");
-			const toB: FrameToPage = {};
-			const b = await roomInBrowser(run, browser, "b", toB);
+			const a = await roomInBrowser(run, browser, "a", undefined, { sharesWith: OTHER_PERSON_ID });
+			const b = await roomInBrowser(run, browser, "b", undefined, { sharesWith: OTHER_PERSON_ID });
+			// Ben, a colleague in the room: the refused answer showed him nothing, so he gets no failure line and never the sender's not-sent message.
+			const toBen = colleagueFrames();
+			const c = await roomInBrowser(run, browser, "c", toBen.page, { person: OTHER_PERSON_ID });
 			const question = "A question the model refuses twice refuse-answer-try-again-twice";
-			const linesUnder = async () => {
+			const before = "Words before the twice refused question";
+			// The failure lines the stored conversation holds after the words before the question.
+			const linesAfter = async () => {
 				const items = await threadItems(run, await roomConversation(run));
-				const at = items.findIndex((item) => item.kind === "user" && item.text === question);
+				const at = items.findIndex((item) => item.kind === "user" && item.text === before);
 				return at < 0 ? [] : items.slice(at + 1).filter((item) => item.kind === "system" && item.level === "error");
 			};
+			const notSent = (page: Page) => page.locator("[data-queued-id][data-not-sent]").filter({ hasText: question });
+			const inConversation = (page: Page) => page.locator(".bubble-row.user:not(.queued)").filter({ hasText: question });
+			const shownOnce = async (page: Page, name: string) => {
+				await check(problems, `${name} shows the question not sent`, () => notSent(page).first().waitFor({ timeout: 15_000 }));
+				const [held, above] = [await notSent(page).count(), await inConversation(page).count()];
+				if (held !== 1 || above !== 0) problems.push(`${name} shows the question once, not sent, and not in the conversation, got ${held} not sent and ${above} in the conversation`);
+			};
+			// Every failure line a page shows, folded to its cause or not.
+			const linesOn = (page: Page) => page.locator(".system-line.error").count();
+			const pages = [["B", b], ["A", a], ["Ben", c]] as const;
+			const sendersPages = [["B", b], ["A", a]] as const;
+			const base = new Map<string, number>();
 			try {
 				// A conversation's first request ends on the room's own copy, so a refuse word in it is not the last message.
-				await sendInBrowser(a, "Words before the twice refused question");
+				await sendInBrowser(a, before);
 				await roomIdle(run, "the first answer");
-				// B's other draft is in its box when the question comes back, so the question stays, with Try again.
-				toB.holdIf = (frame) => frame?.type === "prompt_returned";
+				for (const [name, page] of pages) {
+					await page.getByText(before).first().waitFor({ timeout: 15_000 });
+					base.set(name, await linesOn(page));
+				}
+				const benBefore = await colleagueShows(c, question);
+				// B's message fails: it leaves the conversation and is held, not sent, for B, its line saying so.
+				const endsBefore = toBen.failedEnds();
 				await sendInBrowser(b, question);
 				await roomIdle(run, "the refused answer");
-				await box(b).fill("B's other draft");
-				toB.holdIf = undefined;
-				toB.release?.();
-				await check(problems, "the first failure line is saved", () => waitUntil(async () => (await linesUnder()).length === 1, "the first line", 15_000));
-				const first = String((await linesUnder())[0]?.id ?? "");
-				const tryAgain = b.getByRole("button", { name: "Try again" }).last();
-				await check(problems, "B offers Try again", () => tryAgain.waitFor({ timeout: 15_000 }));
-				// B's save that holds the second attempt's line, answered.
-				const holdsSecond = (body: string | null) => { try { return (JSON.parse(body ?? "{}").items ?? []).some((item: any) => item?.kind === "system" && item?.level === "error" && item?.id !== first); } catch { return false; } };
-				const saved = b.waitForResponse((response) => response.request().method() === "PUT" && response.url().includes("/threads/") && holdsSecond(response.request().postData()), { timeout: 20_000 });
-				await tryAgain.click();
-				await check(problems, "the second attempt fails and its line is saved", () => waitUntil(async () => (await linesUnder()).some((line) => line.id !== first), "the second line", 15_000));
+				await shownOnce(b, "B");
+				await check(problems, "the first failure line is saved", () => waitUntil(async () => (await linesAfter()).length === 1, "the first line", 15_000));
+				await check(problems, "Ben's page is told the first answer failed", () => waitUntil(() => toBen.failedEnds() > endsBefore, "the failed end on Ben's page", 15_000));
+				const firstEnds = toBen.failedEnds();
+				const first = String((await linesAfter())[0]?.id ?? "");
+				// Its own Try again sends it on, and it fails again.
+				const tryAgain = notSent(b).first().getByRole("button", { name: "Try again" });
+				await check(problems, "B's not-sent question offers Try again", () => tryAgain.waitFor({ timeout: 15_000 }));
+				await check(problems, "B tries again", () => tryAgain.click({ timeout: 15_000 }));
+				await check(problems, "the second attempt fails and its line is saved", () => waitUntil(async () => (await linesAfter()).some((line) => line.id !== first), "the second line", 15_000));
 				await roomIdle(run, "the second refused answer");
-				await check(problems, "B saves after the second failure", () => saved);
-				await waitUntil(async () => (await linesUnder()).length === 1, "one failure line", 5_000).catch(() => undefined);
-				const lines = await linesUnder();
-				if (lines.length !== 1) problems.push(`the question has one failure line, got ${JSON.stringify(lines.map((line) => line.id))}`);
+				await shownOnce(b, "B after the second failure");
+				// The first try's line left once the room took the second: each of the sender's pages, live, shows the second's line alone.
+				for (const [name, page] of sendersPages) await check(problems, `${name}, live, shows one failure line for the question`, () => waitUntil(async () => (await linesOn(page)) === base.get(name)! + 1, `one line on ${name}`, 15_000).catch(async (error) => { throw new Error(`${(error as Error).message}: ${(await linesOn(page)) - base.get(name)!} shown`); }));
+				// Ben's page is told the second try failed too, and draws nothing for it.
+				await check(problems, "Ben's page is told the second try failed", () => waitUntil(() => toBen.failedEnds() > firstEnds, "the second failed end on Ben's page", 15_000));
+				problems.push(...await colleagueSawNothing(c, "Ben, live", benBefore, question));
+				const benHolds = await notSent(c).count();
+				if (benHolds !== 0) problems.push(`Ben, a colleague, is shown the sender's not-sent question, ${benHolds} times`);
+				problems.push(...toBen.questionLeaks(question));
+				await waitUntil(async () => (await linesAfter()).length === 1, "one failure line", 5_000).catch(() => undefined);
+				const lines = await linesAfter();
+				if (lines.length !== 1) problems.push(`the conversation has one failure line for the question, got ${JSON.stringify(lines.map((line: any) => ({ id: line.id, text: line.text, held: line.messageHeld, back: line.messageBack, above: line.messageAbove })))}`);
+				const stored = (await threadItems(run, await roomConversation(run))).filter((item) => item.kind === "user" && item.text === question);
+				if (stored.length) problems.push(`the not-sent question is not in the stored conversation, got ${stored.length}`);
 				await a.reload();
 				await a.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
-				const shown = await a.getByRole("button", { name: "Try again" }).count();
-				if (shown !== 1) problems.push(`A after its reload offers Try again ${shown} times`);
+				await shownOnce(a, "A after its reload");
+				const linesOnA = (await linesOn(a)) - base.get("A")!;
+				if (linesOnA !== 1) problems.push(`A after its reload shows one failure line for the question, got ${linesOnA}`);
+				await c.reload();
+				await c.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+				await c.getByText(before).first().waitFor({ timeout: 15_000 });
+				const onBen = [(await linesOn(c)) - base.get("Ben")!, await notSent(c).count(), await inConversation(c).count()];
+				if (onBen[0] !== 0 || onBen[1] !== 0 || onBen[2] !== 0) problems.push(`Ben after his reload shows no failure line and nothing of the question, got ${onBen[0]} lines, ${onBen[1]} not sent, ${onBen[2]} in the conversation`);
+				problems.push(...await colleagueSawNothing(c, "Ben after his reload", benBefore, question));
+				problems.push(...await storedForColleague(run, before, question));
+				problems.push(...toBen.questionLeaks(question));
+				// The question's Try again is its not-sent item's alone: no line offers one.
+				const own = await notSent(a).first().getByRole("button", { name: "Try again" }).count();
+				const onLines = await a.getByRole("button", { name: "Try again" }).evaluateAll((buttons) => buttons.filter((button) => !button.closest("[data-queued-id]")).length);
+				if (own !== 1 || onLines !== 0) problems.push(`A after its reload offers Try again once, on the not-sent question, got ${own} there and ${onLines} on lines`);
 			} finally {
-				toB.holdIf = undefined;
-				toB.release?.();
-				await box(b).fill("").catch(() => undefined);
+				// The held question goes, as its page would drop it: a later row's message must not meet it.
+				const emptier = openPage(run, "empty", { conversation: await roomConversation(run) });
+				const ready = await emptier.ready.catch(() => undefined);
+				for (const message of (ready?.held ?? []) as Array<{ id?: unknown; text?: unknown }>) if (message.text === question && typeof message.id === "string") emptier.send({ type: "held_drop", id: message.id });
+				await emptier.waitFor((frame) => frame.type === "held_changed" && !(frame.held ?? []).some((held: any) => held?.text === question), "the held question dropped", 5_000).catch(() => undefined);
+				await emptier.close();
 				await a.context().close();
 				await b.context().close();
+				await c.context().close();
+				await roomIdle(run, "after the row").catch(() => undefined);
+			}
+			return problems;
+		},
+	},
+	{
+		name: "a not-sent message's Try again that works leaves no failure line above its answer, stored, on both pages live and after a reload",
+		async run(run, browser) {
+			const problems: string[] = [];
+			const a = await roomInBrowser(run, browser, "a", undefined, { sharesWith: OTHER_PERSON_ID });
+			const b = await roomInBrowser(run, browser, "b", undefined, { sharesWith: OTHER_PERSON_ID });
+			// Ben, a colleague: the refused first try showed him nothing, so he has no failure line at any point.
+			const toBen = colleagueFrames();
+			const c = await roomInBrowser(run, browser, "c", toBen.page, { person: OTHER_PERSON_ID });
+			const word = "refuse-once-answer-try-again-works";
+			const question = `A question the model refuses once ${word}`;
+			const before = "Words before the once refused question";
+			const after = async () => {
+				const items = await threadItems(run, await roomConversation(run));
+				const at = items.findIndex((item) => item.kind === "user" && item.text === before);
+				return at < 0 ? [] : items.slice(at + 1);
+			};
+			const notSent = (page: Page) => page.locator("[data-queued-id][data-not-sent]").filter({ hasText: question });
+			// Every failure line a page shows, folded to its cause or not.
+			const linesOn = (page: Page) => page.locator(".system-line.error").count();
+			const pages = [["B", b], ["A", a], ["Ben", c]] as const;
+			const base = new Map<string, number>();
+			try {
+				// A conversation's first request ends on the room's own copy, so a refuse word in it is not the last message.
+				await sendInBrowser(a, before);
+				await roomIdle(run, "the first answer");
+				for (const [name, page] of pages) {
+					await page.getByText(before).first().waitFor({ timeout: 15_000 });
+					base.set(name, await linesOn(page));
+				}
+				const benBefore = await colleagueShows(c, question);
+				const endsBefore = toBen.failedEnds();
+				await sendInBrowser(b, question);
+				await roomIdle(run, "the refused answer");
+				await check(problems, "B shows the question not sent", () => notSent(b).first().waitFor({ timeout: 15_000 }));
+				for (const [name, page] of [["B", b], ["A", a]] as const) await check(problems, `[control] ${name} shows the failure line while the question is not sent`, () => waitUntil(async () => (await linesOn(page)) === base.get(name)! + 1, `the line on ${name}`, 15_000));
+				await check(problems, "[control] Ben's page is told the answer failed", () => waitUntil(() => toBen.failedEnds() > endsBefore, "the failed end on Ben's page", 15_000));
+				problems.push(...(await colleagueSawNothing(c, "[control] Ben while the question is not sent", benBefore, question)));
+				await check(problems, "[control] the failure line is saved", () => waitUntil(async () => (await after()).some((item) => item.kind === "system" && String(item.text).includes(MESSAGE_WENT_BACK)), "the saved line", 15_000));
+				// Its own Try again sends it on: the model answers this time.
+				const tryAgain = notSent(b).first().getByRole("button", { name: "Try again" });
+				await check(problems, "B tries again", () => tryAgain.click({ timeout: 15_000 }));
+				await check(problems, "the second try reaches the model", () => waitUntil(async () => answerIsHeld(word), "the held answer", 15_000));
+				releaseAnswer(word);
+				await roomIdle(run, "the answer of the second try");
+				for (const [name, page] of pages) {
+					await check(problems, `${name}, live, shows the answer`, () => page.getByText("A held answer begins.").last().waitFor({ timeout: 15_000 }));
+					await check(problems, `${name}, live, shows no failure line for the question`, () => waitUntil(async () => (await linesOn(page)) === base.get(name)!, `no line on ${name}`, 15_000).catch(async (error) => { throw new Error(`${(error as Error).message}: ${(await linesOn(page)) - base.get(name)!} shown`); }));
+				}
+				const items = await after();
+				const lines = items.filter((item) => item.kind === "system" && item.level === "error");
+				if (lines.length) problems.push(`the stored conversation keeps no failure line for the question, got ${JSON.stringify(lines.map((line: any) => ({ id: line.id, text: line.text })))}`);
+				const asked = items.filter((item) => item.kind === "user" && item.text === question).length;
+				const answered = items.some((item) => item.kind === "assistant" && String(item.text).includes("A held answer begins."));
+				if (asked !== 1 || !answered) problems.push(`the stored conversation holds the question once and its answer, got ${asked} and ${answered}`);
+				for (const [name, page] of pages) {
+					await page.reload();
+					await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
+					await check(problems, `${name} after a reload shows the answer`, () => page.getByText("A held answer begins.").last().waitFor({ timeout: 15_000 }));
+					const shown = [(await linesOn(page)) - base.get(name)!, await notSent(page).count()];
+					if (shown[0] !== 0 || shown[1] !== 0) problems.push(`${name} after a reload shows no failure line and nothing not sent for the question, got ${shown[0]} lines and ${shown[1]} not sent`);
+				}
+				problems.push(...toBen.questionLeaks(question));
+			} finally {
+				releaseAnswer(word);
+				await a.context().close();
+				await b.context().close();
+				await c.context().close();
 				await roomIdle(run, "after the row").catch(() => undefined);
 			}
 			return problems;
@@ -3761,7 +4536,7 @@ const pageRows: PageRow[] = [
 		},
 	},
 	{
-		name: "a held message sent, edited or removed on A is gone from B at once",
+		name: "a held message sent or removed on A is gone from B at once; one A edits stays held on both until A's box sends it",
 		async run(run, browser) {
 			const problems: string[] = [];
 			const a = await roomInBrowser(run, browser, "a");
@@ -3780,14 +4555,26 @@ const pageRows: PageRow[] = [
 					await held.hover();
 					if (way === "Send now") await held.getByRole("button", { name: "Send now" }).click();
 					else await held.getByRole("button", { name: way, exact: true }).click();
+					if (way === "Edit") {
+						// Edit puts its words in A's box and leaves it held until the box's Send replaces it.
+						await check(problems, "the message A edits is in A's box", () => waitUntil(async () => (await box(a).inputValue()).includes(words), "A's box holds it", 10_000));
+						// The server still holds it: a page that opens now is told so. Both pages list it once.
+						const fresh = openPage(run, "c-after-edit", { conversation: await roomConversation(run) });
+						const heldNow = ((await fresh.ready).held ?? []) as Array<{ text?: unknown }>;
+						await fresh.close();
+						if (heldNow.filter((message) => message.text === words).length !== 1) problems.push(`while A edits it, the room does not hold the message once: ${JSON.stringify(heldNow)}`);
+						for (const page of [a, b]) if ((await heldOn(page, words).count()) !== 1) problems.push(`while A edits it, ${page === a ? "A" : "B"} does not list the held message once`);
+						const edited = `${words}, edited`;
+						await sendInBrowser(a, edited);
+						await check(problems, "after A's box sends the edit, B no longer lists it", () => waitUntil(async () => (await heldOn(b, words).count()) === 0, "the held message goes from B", 10_000));
+						await check(problems, "the edited message reaches the model", () => waitUntil(() => requestsHeard.slice(heard).some((request) => request.messages.includes(edited)), "the model hears it", 15_000));
+						await roomIdle(run, "the edited message's answer");
+						continue;
+					}
 					await check(problems, `after ${way} on A, B no longer lists it`, () => waitUntil(async () => (await heldOn(b, words).count()) === 0, "the held message goes from B", 10_000));
 					if (way === "Send now") {
 						await check(problems, "the message A sent reaches the model", () => waitUntil(() => requestsHeard.slice(heard).some((request) => request.messages.includes(words)), "the model hears it", 15_000));
 						await roomIdle(run, "the sent held message's answer");
-					}
-					if (way === "Edit") {
-						await check(problems, "the message A edits is in A's box", () => waitUntil(async () => (await box(a).inputValue()).includes(words), "A's box holds it", 10_000));
-						await box(a).fill("");
 					}
 				}
 			} finally {
@@ -3814,7 +4601,7 @@ const pageRows: PageRow[] = [
 				await b.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
 				await b.getByRole("button", { name: "Room settings" }).first().click();
 				await b.getByRole("button", { name: "Archive or delete" }).click();
-				await b.locator(".settings-dialog").getByRole("button", { name: "Delete room", exact: true }).click();
+				await b.locator(".settings-dialog").getByRole("button", { name: "Delete", exact: true }).click();
 				await b.getByRole("alertdialog").getByRole("button", { name: "Delete room", exact: true }).click();
 				await check(problems, "B is told the answer is still running", () => b.getByText("The assistant is still responding in this room. Stop it or let it finish before deleting.").first().waitFor({ timeout: 10_000 }));
 				if (!fs.existsSync(path.join(agentsRootOf(run.home), AGENT))) problems.push("the room was deleted while its answer ran");
@@ -3914,7 +4701,7 @@ const pageRows: PageRow[] = [
 		},
 	},
 	{
-		name: "B queues a message and A presses Stop: both pages say the answer was stopped, and B's message goes back into B's box and is not sent",
+		name: "B queues a message and A presses Stop: both pages say the answer was stopped, and B's message is held for B, once, never in B's box, and is not sent",
 		async run(run, browser) {
 			const problems: string[] = [];
 			const hold = "hold-answer-page-stop";
@@ -3936,7 +4723,10 @@ const pageRows: PageRow[] = [
 				await a.locator(".stop-btn").first().click();
 				releaseAnswer(hold);
 				await roomIdle(run, "the stopped answer");
-				await check(problems, "B's message is back in B's box", () => waitUntil(async () => (await box(b).inputValue()).includes(queued), "B's box holds it", 10_000));
+				const heldOnB = b.locator("[data-queued-id][data-held]").filter({ hasText: queued });
+				await check(problems, "B's message is held for B", () => heldOnB.first().waitFor({ timeout: 10_000 }));
+				const [held, inBox] = [await heldOnB.count(), (await box(b).inputValue()).includes(queued)];
+				if (held !== 1 || inBox) problems.push(`B's message is held once and not in B's box, got ${held} held and ${inBox ? "" : "not "}in the box`);
 				for (const [name, page] of [["A", a], ["B", b]] as const) await check(problems, `${name} says the answer was stopped`, () => page.getByText(STOPPED_LINE).first().waitFor({ timeout: 10_000 }));
 				await new Promise((resolve) => setTimeout(resolve, 1_500));
 				if (requestsHeard.some((request) => request.messages.includes(queued))) problems.push("B's message was sent on after the Stop");
@@ -3965,6 +4755,14 @@ const desktopPageRows: PageRow[] = [
 			try {
 				await sendInBrowser(a, before);
 				await roomIdle(run, "the first answer");
+				// The room is idle before the page has drawn the newest answer, and before the page has saved it: count once the
+				// conversation stored the question with an answer after it, and the page shows every answer stored.
+				await waitUntil(async () => {
+					const items = await threadItems(run);
+					const asked = items.findIndex((item) => item.kind === "user" && item.text === before);
+					if (asked < 0 || !items.slice(asked + 1).some((item) => item.kind === "assistant")) return false;
+					return (await a.locator(".messages .assistant-markdown").count()) === items.filter((item) => item.kind === "assistant").length;
+				}, "[setup] the page shows every answer the conversation stored", 15_000).catch(() => undefined);
 				const answersBefore = await a.locator(".messages .assistant-markdown").count();
 				toA.holdIf = (frame) => frame?.type === "edit_applied";
 				const newest = a.locator(".bubble-row.user:not(.queued)").last();
@@ -4090,6 +4888,10 @@ async function runPageRows(list: PageRow[], run: Run, together = false): Promise
 		console.log("SKIPPED: these browser rows (Chromium not installed)");
 		return [];
 	}
+	// What's new marked seen before any page opens, as the server keeps it: shown, its window would cover Home and the
+	// room's card a row opens the room from. No row is about What's new.
+	const seen = await authedFetch(`${run.base}/api/whats-new/seen`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+	if (!seen.ok) throw new Error(`marking what's new as seen: ${seen.status} ${await seen.text()}`);
 	const browser = await chromium.launch();
 	try {
 		return await runRows(list.map((row) => ({ name: row.name, run: (server) => row.run(server, browser) })), run, together);
@@ -4129,6 +4931,39 @@ try {
 			for (const problem of problems) console.log(`      ${problem}`);
 			found.push(...problems);
 		}
+		const removedSilentName = "removing an asker while a colleague stays: her silent answer ends at the away silence limit";
+		if (!only || removedSilentName.includes(only)) found.push(...await withServer("removed-silent", { EXXETA_DETACHED_TURN_SILENCE_MS: "3000" }, true, async (run) => {
+			const problems = await removedSilentRow(run);
+			console.log(`${problems.length ? "FAIL" : "  ok"}  ${removedSilentName}`);
+			for (const problem of problems) console.log(`      ${problem}`);
+			return problems;
+		}));
+		const absentRows: Array<[string, (run: Run) => Promise<string[]>]> = [
+			["an asker leaves while their card waits and a colleague stays: at the away total the card is declined and the answer ends; the colleague's message meanwhile is refused and the room is theirs after", (run) => absentAskerTotalRow(run, true)],
+			["an asker leaves while their card waits and nobody stays: at the away total the card is declined and the answer ends", (run) => absentAskerTotalRow(run, false)],
+		];
+		for (const [name, row] of absentRows) {
+			if (!only || name.includes(only)) found.push(...await withServer("absent-asker", { EXXETA_DETACHED_TURN_DEADLINE_MS: "4000" }, true, async (run) => {
+				const problems = await row(run);
+				console.log(`${problems.length ? "FAIL" : "  ok"}  ${name}`);
+				for (const problem of problems) console.log(`      ${problem}`);
+				return problems;
+			}));
+		}
+		const askerBackName = "an asker who comes back before the away total: the card waits past it, is theirs, and the yes runs";
+		if (!only || askerBackName.includes(only)) found.push(...await withServer("asker-back", { EXXETA_DETACHED_TURN_DEADLINE_MS: "6000" }, true, async (run) => {
+			const problems = await askerBackRow(run, 6_000);
+			console.log(`${problems.length ? "FAIL" : "  ok"}  ${askerBackName}`);
+			for (const problem of problems) console.log(`      ${problem}`);
+			return problems;
+		}));
+		const quitName = "a quit while a question waits for a person who left: the step reads the quit's line, and after the start nothing says it waits";
+		if (!only || quitName.includes(only)) found.push(...await withRestartableServer("quit-waiting", async (run, restart) => {
+			const problems = await quitWaitingRow(run, restart);
+			console.log(`${problems.length ? "FAIL" : "  ok"}  ${quitName}`);
+			for (const problem of problems) console.log(`      ${problem}`);
+			return problems;
+		}));
 		if (!only || "desktop".includes(only)) found.push(...await withServer("desktop", {}, false, async (run) => {
 			const problems = await desktopRow(run);
 			console.log(`${problems.length ? "FAIL" : "  ok"}  the desktop's frames are the recorded ones`);
@@ -4142,6 +4977,7 @@ try {
 		found.push(...await withServer("shared-capped", { EXXETA_REATTACH_REPLAY_CAP_BYTES: "64" }, true, (run) => runRows(cappedRows, run)));
 		if (!only || senderRows.some((row) => row.name.includes(only))) found.push(...await withServer("shared-senders", {}, true, (run) => runRows(senderRows, run, true)));
 		if (!only || bareRows.some((row) => row.name.includes(only))) found.push(...await withServer("shared-bare", {}, "bare", (run) => runRows(bareRows, run)));
+		if (!only || openingRows.some((row) => row.name.includes(only))) found.push(...await withServer("shared-opening", { ROOM_OPEN_HOLD_DIR: openHoldDir, TEAM_ROOM_LINE: "1" }, true, (run) => runRows(openingRows, run), [openHoldPreload]));
 	}
 	console.log(`team room session: ${found.length} problems`);
 	if (found.length) exitCode = 1;

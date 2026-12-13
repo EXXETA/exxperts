@@ -112,7 +112,7 @@ async function lateStarts(): Promise<void> {
 		await wait;
 		return { get alive() { return !record.stopped; }, request: async (op: string, payload: any) => (op === "wrap" ? { wrapped: wrapped(payload.command) } : {}), stop: async () => { record.stopped = true; } };
 	}) as unknown as typeof BoxProcess.start;
-	const roomBox = (roomId: string) => new RoomBox({ roomId, conversationId: () => "late", questions: { watcher: () => "none", closeSiteCards: () => {} } as any, rights: () => ({ canChangeFiles: true, skillFolders: [] }), warn: () => {} });
+	const roomBox = (roomId: string) => new RoomBox({ roomId, conversationId: () => "late", questions: { canAsk: () => false, closeSiteCards: () => {} } as any, rights: () => ({ canChangeFiles: true, skillFolders: [] }), warn: () => {} });
 	const temps = (roomId: string) => fs.readdirSync(path.join(persistentAgentRootPath(roomId), "runtime", "box")).filter((name) => name.startsWith("temp-"));
 	const startOf = async (box: ReturnType<typeof roomBox>): Promise<{ run: Promise<string>; let: () => void; stopped: () => boolean }> => {
 		const at = started.length;

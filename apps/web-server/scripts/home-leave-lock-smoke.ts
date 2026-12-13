@@ -1,13 +1,13 @@
 // Leaving a room frees its lock when the server sees the socket close, and
-// Home reads the rooms at once on arrival. When that read is served first
+// the rooms are read at once on arrival. When that read is served first
 // (a busy machine, a phone over the tunnel), the room just left came back
-// as "open in another window" with Resume disabled until a refocus. Here the
-// socket's close reaches the server half a second late: Home reads again,
-// and the room's Resume is offered without a refocus or a reload.
-// Then the room is open in a second window: Home shows it greyed, and when
-// that window closes, Home offers the room again by itself while it keeps
-// focus. With no card greyed, Home does not keep reading the room list.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+// as open in another window until a refocus. Here the socket's close
+// reaches the server half a second late: the rooms are read again, and the
+// room's door stops saying "Open elsewhere" without a refocus or a reload.
+// Then the room is open in a second window: its door says "Open elsewhere",
+// and when that window closes, the door stops saying so by itself while the
+// page keeps focus. With no door saying so, the room list is not read again.
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -15,7 +15,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, authedFetch, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, authedFetch, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -105,10 +107,7 @@ try {
 	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Leave Lock Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	roomModels.writeRoomModels(agentId, { conversation: CLAUDE });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -137,12 +136,10 @@ try {
 			ws.onClose(() => { setTimeout(() => upstream.close(), 500); });
 			upstream.onClose(() => ws.close());
 		});
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 		const card = page.locator(".persistent-agent-card").filter({ hasText: "Leave Lock Room" });
-		const door = card.getByRole("button", { name: /^(Enter|Resume)$/ });
+		const door = card.getByRole("link");
+		const openElsewhere = /Open elsewhere/;
 		for (let round = 1; round <= 3; round += 1) {
 			const readyBefore = readyFrames;
 			await door.click();
@@ -151,10 +148,10 @@ try {
 			await page.goBack();
 			await card.waitFor({ timeout: 10000 });
 			// Once the server has freed the lock, Home's next read (every 5 s
-			// while a card is greyed) offers the room.
+			// while a door says Open elsewhere) says so no more.
 			await waitUntil(lockFree, `round ${round}: the server frees the room's lock`);
 			await page.clock.runFor(5000);
-			await waitUntil(() => door.isEnabled(), `round ${round}: the room just left is offered again without a refocus`, 6000);
+			await waitUntil(async () => !openElsewhere.test(await door.getAttribute("title") ?? ""), `round ${round}: the room just left is offered again without a refocus`, 6000);
 		}
 
 		let listReads = 0;
@@ -173,17 +170,11 @@ try {
 		};
 		const otherCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const otherPage = await otherCtx.newPage();
-		await otherPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await otherPage.waitForLoadState("networkidle");
-		const otherDismiss = otherPage.locator(".whats-new-close");
-		if (await otherDismiss.count()) await otherDismiss.click();
-		await otherPage.locator(".persistent-agent-card").filter({ hasText: "Leave Lock Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await openAppHome(otherPage, baseUrl);
+		await otherPage.locator(".persistent-agent-card").filter({ hasText: "Leave Lock Room" }).getByRole("link").click();
 		await otherPage.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		await page.reload();
-		await page.waitForLoadState("networkidle");
-		if (await dismiss.count()) await dismiss.click();
-		const openElsewhere = /open in another window/;
-		await waitUntil(async () => !(await door.isEnabled()) && openElsewhere.test(await door.getAttribute("title") ?? ""), "Home shows the room open in another window", 10000);
+		await waitUntil(async () => openElsewhere.test(await door.getAttribute("title") ?? ""), "Home shows the room open in another window", 10000);
 		await page.evaluate(() => {
 			(window as unknown as { __focusEvents: number }).__focusEvents = 0;
 			window.addEventListener("focus", () => { (window as unknown as { __focusEvents: number }).__focusEvents += 1; });
@@ -192,9 +183,8 @@ try {
 		const closedAt = Date.now();
 		await waitUntil(lockFree, "the server frees the lock the other window held");
 		await page.clock.runFor(5000);
-		await waitUntil(() => door.isEnabled(), "the room closed in the other window is offered again while Home keeps focus", 7500);
+		await waitUntil(async () => !openElsewhere.test(await door.getAttribute("title") ?? ""), "the room closed in the other window is offered again while Home keeps focus", 7500);
 		console.log(`home-leave-lock smoke: offered again ${Date.now() - closedAt} ms after the other window closed`);
-		if (openElsewhere.test(await door.getAttribute("title") ?? "")) throw new Error("the card still says the room is open in another window");
 		const focusEvents = await page.evaluate(() => (window as unknown as { __focusEvents: number }).__focusEvents);
 		if (focusEvents !== 0) throw new Error(`expected no focus event while Home waited, got ${focusEvents}`);
 
@@ -203,7 +193,7 @@ try {
 		const readsBefore = listReads;
 		await page.clock.runFor(12000);
 		await requestsDelivered();
-		if (listReads !== readsBefore) throw new Error(`with no card greyed, Home read the room list ${listReads - readsBefore} more times in 12 s`);
+		if (listReads !== readsBefore) throw new Error(`with no room open elsewhere, Home read the room list ${listReads - readsBefore} more times in 12 s`);
 		await ctx.close();
 	} finally {
 		await browser.close();

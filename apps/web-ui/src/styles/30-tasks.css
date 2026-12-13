@@ -63,9 +63,9 @@
 	width: 10px;
 	height: 10px;
 	border-radius: 999px;
-	border: 2px solid var(--exx-plan);
-	border-top-color: transparent;
-	animation: task-spin 1s linear infinite;
+	border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+	border-top-color: currentColor;
+	animation: spin .7s linear infinite;
 	flex: 0 0 auto;
 }
 /* The small Stop that lives outside a footer (strip + running-card header). */
@@ -106,9 +106,9 @@
 	width: 10px;
 	height: 10px;
 	border-radius: 999px;
-	border: 2px solid var(--exx-plan);
-	border-top-color: transparent;
-	animation: task-spin 1s linear infinite;
+	border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+	border-top-color: currentColor;
+	animation: spin .7s linear infinite;
 	align-self: center;
 	flex: 0 0 auto;
 	margin-right: 4px;
@@ -182,9 +182,9 @@
 	width: 10px;
 	height: 10px;
 	border-radius: 999px;
-	border: 2px solid var(--exx-plan);
-	border-top-color: transparent;
-	animation: task-spin 1s linear infinite;
+	border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+	border-top-color: currentColor;
+	animation: spin .7s linear infinite;
 	flex: 0 0 auto;
 }
 .task-meta { font-size: 11.5px; color: var(--exx-text-muted); font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; }
@@ -236,7 +236,7 @@
 	padding: 1px 7px;
 }
 
-/* typed-chip fallback (no thumbnail, non-SVG) */
+/* A file that rides with a message: its icon and its name. */
 .task-file-chip {
 	display: inline-flex;
 	align-items: center;
@@ -250,11 +250,7 @@
 	cursor: pointer;
 	background: transparent;
 }
-.task-file-chip:hover { border-color: var(--exx-plan); }
-/* The staged composer card wears the same badge, so a file looks the same
-   before and after it rides with a message. */
-.task-file-chip .task-kind,
-.composer-staged-card .task-kind {
+.att-row .task-kind {
 	font-size: 10px;
 	font-weight: 700;
 	letter-spacing: .06em;
@@ -269,12 +265,8 @@
 .task-error-msg { font-size: 13px; color: var(--exx-text-soft); margin-top: 8px; }
 
 /* -- motion (namespaced so they never collide with global/consult keyframes) - */
-@keyframes task-spin { to { transform: rotate(360deg); } }
 @keyframes task-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {
-	.task-strip-main .spin,
-	.task-run-spin,
-	.task-status .spin { animation: none; opacity: .6; }
 	.task-strip .ready-dot { animation: none; }
 }
 

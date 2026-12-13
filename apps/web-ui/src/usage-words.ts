@@ -17,8 +17,28 @@ export function cacheWords(usage: { cacheRead: number; cacheWrite?: number }, co
 	return null;
 }
 
-/** The Wallet's one line, in place of the page, when the server could not give the usage. */
-export const WALLET_UNREADABLE = "The Wallet can't show your usage right now.";
+// Money on this computer's Usage page: only accounts paid per use cost anything.
+
+/** One account's part of the Cost card: how it is paid, and what it cost. */
+export interface CostOf { paid: "subscription" | "use" | "unknown"; cost: number; about: boolean; unpriced: boolean }
+
+export const money = (cost: number): string => (cost > 0 && cost < 0.01 ? "Under $0.01" : `$${cost.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+
+/** What an account paid per use cost. */
+export function priceWords({ cost, about, unpriced }: Omit<CostOf, "paid">): string {
+	return cost === 0 && unpriced ? "No price" : `${about ? "About " : ""}${money(cost)}`;
+}
+
+/** The Cost card's figure and the line under it, for the accounts used in the time shown, those of unknown billing included. */
+export function costWords(accounts: readonly CostOf[]): { figure: string; line: string } {
+	const paid = accounts.filter((account) => account.paid === "use");
+	const cost = paid.reduce((sum, account) => sum + account.cost, 0);
+	const about = paid.some((account) => account.about), unpriced = paid.some((account) => account.unpriced);
+	const figure = priceWords({ cost, about, unpriced });
+	if (paid.length > 0) return { figure, line: unpriced && cost > 0 ? "paid per use at list prices, on top of your subscriptions; some of it has no price" : "paid per use at list prices, on top of your subscriptions" };
+	// Older answers whose billing wasn't kept may have been paid per use.
+	return { figure, line: accounts.some((account) => account.paid === "unknown") ? "No pay-per-use cost found" : "Everything was included in your subscriptions" };
+}
 
 // Usage on a shared server: turns and tokens, never money. A person sees their
 // own; the organisation's admin also sees everyone's together, by day and model.

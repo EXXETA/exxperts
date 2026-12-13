@@ -1,11 +1,12 @@
 // A standby save for an older conversation, sent through the thread route,
 // must leave the room on the newer one; an active save still switches.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-standby-route-home-"));
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -67,10 +68,7 @@ try {
 	env.PORT = String(port);
 	env.EXXETA_HOME = repoRoot;
 	env.EXXPERTS_CODING_AGENT_DIR = agentDir;
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

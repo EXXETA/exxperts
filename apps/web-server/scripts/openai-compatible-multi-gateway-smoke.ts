@@ -1,10 +1,11 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 /**
  * Several saved gateways, side by side.
@@ -258,10 +259,7 @@ try {
 
 	stub = await startStubGateway();
 	foreign = await startForeignServer();
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeEnv(),
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -538,6 +536,27 @@ try {
 	// carries no cache marker however loudly the gateway declared.
 	assert(pricedRead.body.roomModels.find((model: any) => model.modelId === "vision-model")?.detected?.promptCaching === true, `the saved caching declaration must come back from the API, got ${JSON.stringify(pricedRead.body.roomModels)}`);
 	assert(pricedCatalog.models.find((model: any) => model.id === "vision-model")?.compat?.cacheControlFormat === undefined, `a declared non-claude model must carry no marker, got ${JSON.stringify(pricedCatalog.models.find((model: any) => model.id === "vision-model"))}`);
+
+	// A save that names no models, as the Edit gateway window sends it, keeps
+	// the stored ones: a rename never puts back models or a web search another
+	// window changed since. A save that names models still replaces them.
+	const projectUrl = `/api/persistent-agent-ai-profiles/gateways/${projectProviderId}`;
+	const beforeRename = await requestJson(projectUrl);
+	const catalogBeforeRename = JSON.stringify(readJsonFile(modelsPath).providers[projectProviderId].models);
+	const renamed = await requestJson(projectUrl, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "Project gateway renamed" }) });
+	assertStatusOk(renamed, "rename without models");
+	const afterRename = await requestJson(projectUrl);
+	assert(afterRename.body.label === "Project gateway renamed", `the rename must be saved, got ${JSON.stringify(afterRename.body.label)}`);
+	assert(JSON.stringify(afterRename.body.roomModels) === JSON.stringify(beforeRename.body.roomModels) && afterRename.body.maintenanceModel === beforeRename.body.maintenanceModel, `a save with no models must keep the stored ones, got ${JSON.stringify(afterRename.body)} after ${JSON.stringify(beforeRename.body)}`);
+	assert(JSON.stringify(readJsonFile(modelsPath).providers[projectProviderId].models) === catalogBeforeRename, "a save with no models must leave the gateway's models in models.json as they were");
+	const replacedModels = await requestJson(projectUrl, {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ label: "Project gateway", roomModels: [{ modelId: "vision-model", overrides: {}, detected: detected.get("vision-model") }], maintenanceModel: "vision-model" }),
+	});
+	assertStatusOk(replacedModels, "save that names its models");
+	const afterReplace = await requestJson(projectUrl);
+	assert(JSON.stringify(afterReplace.body.roomModels.map((model: any) => model.modelId)) === JSON.stringify(["vision-model"]) && afterReplace.body.label === "Project gateway", `a save that names its models must replace them, got ${JSON.stringify(afterReplace.body)}`);
 
 	// (d) Removing the second gateway takes only the second gateway.
 	const removed = await requestJson(`/api/persistent-agent-ai-profiles/gateways/${projectProviderId}`, { method: "DELETE" });

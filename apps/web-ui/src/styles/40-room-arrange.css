@@ -1,8 +1,7 @@
 /* Arrange mode (home screen, room sorting slice 3) ----------------- */
-/* The arrange line replaces the sort control: what to do, then Done in
-   Arrange's place, on the hint's baseline. The row reaches past the head's
-   end as Sort and Arrange's does (24-home-sort-help.css), so "Done" keeps
-   the text edge "Arrange" had. */
+/* The arrange line replaces the sort control: what to do, then Done. The row
+   reaches past the head's end by Done's padding (24-home-sort-help.css), so
+   the word "Done" ends on the cards' edge. */
 .room-arrange-line { align-items: flex-end; }
 .room-arrange-line-row {
 	display: flex;
@@ -10,7 +9,7 @@
 	justify-content: flex-end;
 	flex-wrap: wrap;
 	gap: 8px;
-	margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 12px));
+	margin-right: -12px;
 }
 .room-arrange-hint {
 	font-size: 12.5px;
@@ -40,54 +39,23 @@
 	outline: 2px solid var(--exx-focus);
 	outline-offset: 3px;
 }
-/* Opaque while arranging (the same colour, mixed over the page's): cards
-   pass over one another as they slide and while one is carried. */
-.room-arrange-slot > .landing-card {
-	flex: 1 1 auto;
-	min-width: 0; /* shrinks as on Home, so a long model label is cut short, never wider than the screen */
-	background: color-mix(in srgb, var(--panel) 72%, var(--bg));
-	transition: box-shadow 200ms ease-out;
-}
+.room-arrange-slot > .room-door { flex: 1 1 auto; transition: box-shadow 200ms ease-out; }
 /* Lifted: above the others with one clear shadow, until it has settled. */
 .room-arrange-slot.is-dragging,
 .room-arrange-slot[data-settling] { z-index: 3; }
 .room-arrange-slot.is-dragging { cursor: grabbing; }
-.room-arrange-slot.is-dragging > .landing-card { box-shadow: var(--exx-shadow-popover); }
-/* The card's own controls stay drawn, so the card keeps its Home look, but
-   dimmed and out of reach (they are inert too). */
-.persistent-agent-card.arranging { cursor: inherit; }
-.persistent-agent-card.arranging .persistent-agent-actions,
-.persistent-agent-card.arranging .card-gear-btn {
-	opacity: 0.45;
-	pointer-events: none;
-}
-/* The arrows take the model label's place at the end of the actions' row;
-   the foot becomes that row (why Maintain is greyed keeps a line of its
-   own above it). Beside each other they point left and right; in one
-   column, up and down: the grid is marked so as laid out (landing.tsx,
-   useOneColumn). A finger's size comes from the button family. */
-.persistent-agent-card.arranging .persistent-agent-model { display: none; }
-.persistent-agent-card.arranging .persistent-agent-foot {
-	flex-direction: row;
-	flex-wrap: wrap;
-	align-items: center;
-	column-gap: 9px;
-}
-.persistent-agent-card.arranging .persistent-agent-maintain-why { flex-basis: 100%; }
-.persistent-agent-card.arranging .persistent-agent-actions { flex: 1 1 0; }
-.room-arrange-arrows {
-	display: flex;
-	gap: 4px;
-	margin-left: auto;
+.room-arrange-slot.is-dragging > .room-door { box-shadow: var(--exx-shadow-popover); }
+/* The door's own controls stay drawn, dimmed and out of reach (they are inert too). The arrows stand at its foot, a finger's size. */
+.room-door.arranging .door-link { cursor: inherit; pointer-events: none; }
+.room-door.arranging :is(.card-gear-btn, .door-broken, .door-memory) { visibility: hidden; }
+.room-arrange-arrows { position: absolute; inset: auto 10px 8px; display: flex; justify-content: space-between; }
+.room-arrange-arrow { --btn-h: 40px; --btn-radius: 10px; }
+@media (max-width: 640px) {
+	.landing-hero-head.is-arranging .landing-hero-actions, .room-arrange-line, .room-arrange-line-row { width: 100%; }
+	.room-arrange-hint { flex: 1; min-width: 0; }
 }
 .room-arrange-arrow.is-earlier > svg { transform: rotate(90deg); }
 .room-arrange-arrow.is-later > svg { transform: rotate(-90deg); }
-.landing-grid.is-one-column .room-arrange-arrow.is-earlier > svg { transform: rotate(180deg); }
-.landing-grid.is-one-column .room-arrange-arrow.is-later > svg { transform: none; }
-.add-room-card:disabled {
-	cursor: default;
-	opacity: 0.5;
-}
 /* The live region: read by assistive technology, never seen. */
 .room-arrange-live {
 	position: absolute;
@@ -103,14 +71,11 @@
    actions right-aligned. Scoped to the room shell so the other topbars keep
    theirs. */
 @media (max-width: 760px) {
-	.app .topbar { flex-wrap: nowrap; }
 	.app .topbar .left { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; gap: 8px; }
 	.app .topbar .title-stack { min-width: 0; }
-	.app .topbar .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	/* The model's line under the name makes the bar two lines tall: the
-	   actions and the working spinner keep to the name's line, level with the
-	   floating home and drawer buttons (fixed at the bar's top in 38-phone.css). */
-	.app .topbar-actions { margin-left: auto; gap: 2px; align-self: flex-start; }
-	.app .topbar .left > .spinner { align-self: flex-start; margin-top: 1px; }
+	/* One line, cut with "…", and the working spinner right after it (.title-row, 03-room-shell.css). */
+	.app .topbar .title-row { gap: 8px; }
+	.app .topbar .title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.app .topbar-actions { gap: 0; }
 }
 

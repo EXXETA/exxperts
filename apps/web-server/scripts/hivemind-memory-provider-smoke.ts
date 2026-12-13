@@ -1,20 +1,23 @@
-// HiveMind asked across several rooms answers on the Memory default, and
+// On a shared server (on the desktop the model picked reads every room asked:
+// ask-model-hard-line-smoke.ts), HiveMind asked across several rooms answers on the Memory default, and
 // sends it only the memory of rooms whose own Memory model is on that same
 // provider. Room A remembers with Claude (the default), rooms B and C with
 // GPT. Asked across all rooms, or across A and B, Claude's request holds A's
 // memory and never B's or C's, and the answer says how many rooms were left
-// out. Asked across B and C only, nothing is sent and the reply is "no
+// out, also when the question names a model of its own (the desktop's pick). Asked across B and C only, nothing is sent and the reply is "no
 // memory" with the same line. Asked about B alone, the room's own Memory
 // model (GPT) reads B's memory, as before. A follow-up carries earlier answers
-// only from the provider that answers now.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+// only from the provider that answers now. A room whose models file can't be
+// read sends its memory to no provider, alone or with others.
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -57,7 +60,7 @@ const providers = http.createServer((req, res) => {
 		const body = JSON.parse(raw || "{}");
 		requests.push({ model: String(body.model), raw });
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-		const text = answerWith ?? `Answer from ${body.model}.`;
+		const text = answerWith ?? `Answer from ${body.model} [[1]].`;
 		if (String(req.url ?? "").includes("/messages")) {
 			sse(res, "message_start", { type: "message_start", message: { id: `msg_${requests.length}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } });
 			sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
@@ -116,20 +119,17 @@ try {
 	plantMarker(roomB, "MARKER-ROOM-B the budget is private.");
 	plantMarker(roomC, "MARKER-ROOM-C the client is private.");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
 
 	type Turn = { role: "user" | "assistant"; content: string; provider?: string };
-	const ask = async (rooms?: string[], history?: Turn[]) => {
+	const ask = async (rooms?: string[], history?: Turn[], model?: { provider: string; model: string }) => {
 		requests.length = 0;
-		const res = await authedFetch(`${baseUrl}/api/memory/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "What is planned?", ...(rooms ? { rooms } : {}), ...(history ? { history } : {}) }) });
+		const res = await authedFetch(`${baseUrl}/api/memory/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "What is planned?", ...(rooms ? { rooms } : {}), ...(history ? { history } : {}), ...(model ? { model } : {}) }) });
 		assert(res.ok, `the ask answers, got ${res.status}`);
 		return await res.json() as { ok: boolean; answer?: string; sources?: string[]; note?: string; reason?: string; message?: string; provider?: string };
 	};
@@ -143,9 +143,15 @@ try {
 	assert(sentCount() === 1 && requests[0]!.model === CLAUDE.model, `one request to Claude, got ${JSON.stringify(requests.map((r) => r.model))}`);
 	assert(sent().includes("MARKER-ROOM-A"), "A's memory is sent");
 	assert(!sent().includes("MARKER-ROOM-B") && !sent().includes("MARKER-ROOM-C"), "no memory of a room on another provider is sent");
-	assert(JSON.stringify(reply.sources) === JSON.stringify(["Claude Memory Room"]), `the sources name A only, got ${JSON.stringify(reply.sources)}`);
+	assert(JSON.stringify(reply.sources) === JSON.stringify([roomA]), `the sources name A only, got ${JSON.stringify(reply.sources)}`);
 	assert(reply.note === "Left out: GPT Memory Room and Second GPT Room, they use a different AI provider.", `the answer names the rooms left out, got ${JSON.stringify(reply.note)}`);
 	assert(sent().includes("could not be read for this answer: GPT Memory Room, Second GPT Room"), "the model is told which rooms it could not read, so it never says a thing is recorded nowhere");
+
+	// 1b. A model sent with the question, as the desktop's Ask your rooms sends its pick, chooses nothing here: Claude, the
+	// Memory default, still answers, and no room on another provider is read [control: 1, the same ask without it].
+	reply = await ask(undefined, undefined, GPT);
+	assert(reply.ok && sentCount() === 1 && requests[0]!.model === CLAUDE.model, `a model sent with the question is ignored on a shared server, got ${JSON.stringify(requests.map((r) => r.model))}`);
+	assert(sent().includes("MARKER-ROOM-A") && !sent().includes("MARKER-ROOM-B") && !sent().includes("MARKER-ROOM-C"), "with a model sent, still only A's memory is sent");
 
 	// 2. Across A and B: the same, one room left out.
 	reply = await ask([roomA, roomB]);
@@ -187,6 +193,33 @@ try {
 	answerWith = null;
 	assert(reply.ok && reply.answer === "The launch is in March \u2014 Claude Memory Room\nThe budget holds \u2014 Claude Memory Room\nThe date is set.\nTake the m-150 exit.", `no internal id reaches the answer, and a real "m-150" stays, got ${JSON.stringify(reply.answer)}`);
 	assert(sent().includes("Never write an id such as RC-0001 or m-0012"), "the model is asked to cite plainly");
+
+	// 7. A room whose models file can't be read: its memory goes to no provider,
+	// the default's included. Asked alone it refuses with its own sentence and
+	// sends nothing; asked with other rooms it is left out.
+	const roomD = create("Damaged Models Room");
+	plantMarker(roomD, "MARKER-ROOM-D the merger is private.");
+	roomModels.writeRoomModels(roomD, { memory: CLAUDE });
+	fs.writeFileSync(roomModels.roomModelsPath(roomD), "{\"schemaVersion\": 1, \"memory\": ");
+	reply = await ask([roomD]);
+	assert(sentCount() === 0, `nothing is sent for a room whose model choices can't be read, got ${JSON.stringify(requests.map((r) => r.model))}`);
+	assert(!reply.ok && reply.reason === "no-model" && reply.message === "The model choices of Damaged Models Room can't be read.", `asked alone, it says why, got ${JSON.stringify(reply)}`);
+	const DAMAGED_D = "The model choices of Damaged Models Room can't be read.";
+	reply = await ask([roomA, roomD]);
+	assert(reply.ok && sent().includes("MARKER-ROOM-A") && !sent().includes("MARKER-ROOM-D"), `asked with A, only A's memory is sent, got ${JSON.stringify(reply)}`);
+	assert(reply.note === DAMAGED_D, `the note says why it is left out, never another provider, got ${JSON.stringify(reply.note)}`);
+	reply = await ask();
+	assert(reply.ok && !sent().includes("MARKER-ROOM-D"), `asked across every room, its memory is not sent, got ${JSON.stringify(reply)}`);
+	assert(reply.note === `Left out: GPT Memory Room and Second GPT Room, they use a different AI provider. ${DAMAGED_D}`, `each room left out is named with its own reason, got ${JSON.stringify(reply.note)}`);
+	// Every room asked can't be read: refused as one room is, with both named.
+	const roomE = create("Second Damaged Room");
+	plantMarker(roomE, "MARKER-ROOM-E the move is private.");
+	fs.mkdirSync(path.dirname(roomModels.roomModelsPath(roomE)), { recursive: true });
+	fs.writeFileSync(roomModels.roomModelsPath(roomE), "not json");
+	reply = await ask([roomD, roomE]);
+	assert(sentCount() === 0, `nothing is sent when every room asked can't be read, got ${sentCount()}`);
+	assert(!reply.ok && reply.reason === "no-model" && reply.message === "The model choices of Damaged Models Room and Second Damaged Room can't be read.", `every room asked can't be read: it says why, got ${JSON.stringify(reply)}`);
+
 
 	console.log("hivemind-memory-provider smoke: ok");
 } catch (error) {

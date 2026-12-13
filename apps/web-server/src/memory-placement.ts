@@ -80,9 +80,24 @@ export function codeSorter(): (doc: MemoryDocument, text: string) => string {
 	return (doc, text) => sortByCode(doc, text) ?? (unmatched ??= sharedTopicTitle(doc, text));
 }
 
+/** The topic name a note's own words make, when no topic shares a word with it: a note's erase takes a topic so named. */
+export function titleFromNoteWords(text: string): string {
+	return ownTitle(topicTitleFromWords(text.split("\n")[0]));
+}
+
 function sharedTopicTitle(doc: MemoryDocument, text: string): string {
-	const title = topicTitleFromWords(text.split("\n")[0]);
+	const title = titleFromNoteWords(text);
 	return /[\p{L}\p{N}]{2}/u.test(title) && !isUnsorted(title) ? title : placeByCode(doc, text, "");
+}
+
+/** Words cut at a word to a topic title's length. */
+function cutTitle(words: string): string {
+	return words.length > FOLD_TOPIC_TITLE_MAX_CHARS ? words.slice(0, FOLD_TOPIC_TITLE_MAX_CHARS + 1).replace(/\s+\S*$/, "").trim() : words;
+}
+
+/** A title made from a page's or a note's own words: on one line, with no heading mark (a topic name can't start with #), cut to length. */
+function ownTitle(words: string): string {
+	return cutTitle(words.replace(/^#+\s*/, "").replace(/\s+/g, " ").trim());
 }
 
 /**
@@ -95,10 +110,9 @@ export function placeByCode(doc: MemoryDocument, text: string, title: string): s
 	const best = matchingTopics(doc, text, 1)[0];
 	if (best) return best;
 	const usable = (candidate: string) => /[\p{L}\p{N}]{2}/u.test(candidate) && !isUnsorted(candidate) && !/^Conversation of \d{4}-\d{2}-\d{2}$/.test(candidate);
-	const cut = (words: string) => (words.length > FOLD_TOPIC_TITLE_MAX_CHARS ? words.slice(0, FOLD_TOPIC_TITLE_MAX_CHARS + 1).replace(/\s+\S*$/, "").trim() : words);
-	const own = cut(title.replace(/^#+\s*/, "").replace(/\s+/g, " ").trim());
+	const own = ownTitle(title);
 	if (usable(own)) return own;
-	const words = cut(rememberTitleFromWords(text));
+	const words = cutTitle(rememberTitleFromWords(text));
 	if (usable(words)) return words;
 	return doc.topics.find((topic) => topic.section === "Deep Memory" && !isUnsorted(topic.title))?.title ?? (own || words || "Notes");
 }

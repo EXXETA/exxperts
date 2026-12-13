@@ -1,15 +1,16 @@
-// Room-files routes smoke (files UI + files-management slices): upload with
-// type gates and the collision rule, list with origins, inline-preview vs
+// Room-files routes smoke (files UI + files-management slices): upload of any
+// kind with the collision rule, list with origins, inline-preview vs
 // download serving, the unified delete (stage → undo → commit), inline rename
 // with the collision rule, and the 💾 Save… export with its local-action
 // guard, saveAs filename, and collision flow.
 // Boots the real server against an isolated HOME.
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -87,10 +88,7 @@ function upload(filename: string, content: Buffer): Promise<Response> {
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,
@@ -116,11 +114,20 @@ try {
 	const secondBody = (await second.json()) as { name: string };
 	assert(secondBody.name === "notes (2).md", `collision rule: expected notes (2).md, got ${secondBody.name}`);
 
-	// 2. Tier-3 refusals never land.
+	// 2. A kind the room can't read lands too, with its reason.
 	const ole = await upload("legacy.doc", Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0, 0, 0, 0]));
-	assert(ole.status === 415, `OLE upload: expected 415, got ${ole.status}`);
+	const oleBody = (await ole.json()) as { name: string; kind: string; unreadable?: string };
+	assert(ole.status === 200 && oleBody.kind === "unreadable" && oleBody.unreadable === "old_doc", `OLE upload: expected kept as an old .doc, got ${ole.status} ${JSON.stringify(oleBody)}`);
 	const binary = await upload("blob.bin", Buffer.from([0, 1, 2, 3, 0, 5]));
-	assert(binary.status === 415, `binary upload: expected 415, got ${binary.status}`);
+	const binaryBody = (await binary.json()) as { name: string; unreadable?: string };
+	assert(binary.status === 200 && binaryBody.unreadable === "kind", `binary upload: expected kept as a kind the room can't read, got ${binary.status} ${JSON.stringify(binaryBody)}`);
+	// A file named as a deck that isn't one is kept, and says the room can't read it.
+	const { default: JSZip } = await import("jszip");
+	const notADeck = new JSZip();
+	notADeck.file("readme.txt", "not a deck");
+	const damaged = await upload("not-a-deck.pptx", await notADeck.generateAsync({ type: "nodebuffer" }));
+	const damagedBody = (await damaged.json()) as { unreadable?: string };
+	assert(damaged.status === 200 && damagedBody.unreadable === "damaged", `a zip named .pptx with no deck in it: expected kept as damaged, got ${damaged.status} ${JSON.stringify(damagedBody)}`);
 	const empty = await upload("empty.txt", Buffer.alloc(0));
 	assert(empty.status === 400, `empty upload: expected 400, got ${empty.status}`);
 
@@ -133,9 +140,11 @@ try {
 	// 4. List: user origin, sizes, extensions.
 	const list = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files`);
 	assert(list.status === 200, `list: expected 200, got ${list.status}`);
-	const listBody = (await list.json()) as { files: Array<{ name: string; origin: string; extension: string }> };
+	const listBody = (await list.json()) as { files: Array<{ name: string; origin: string; extension: string; unreadable?: string }> };
 	const names = listBody.files.map((file) => file.name).sort();
-	assert(names.join(",") === "notes (2).md,notes.md,shot.png", `list names: ${names.join(",")}`);
+	assert(names.join(",") === "blob.bin,legacy.doc,not-a-deck.pptx,notes (2).md,notes.md,shot.png", `list names: ${names.join(",")}`);
+	const reasons = Object.fromEntries(listBody.files.map((file) => [file.name, file.unreadable ?? null]));
+	assert(reasons["legacy.doc"] === "old_doc" && reasons["blob.bin"] === "kind" && reasons["not-a-deck.pptx"] === "damaged" && reasons["notes.md"] === null && reasons["shot.png"] === null, `list reasons: ${JSON.stringify(reasons)}`);
 	assert(listBody.files.every((file) => file.origin === "user"), "uploads must list as user origin");
 
 	// 5. Serving: markdown inline as text/plain; png inline as image; a type
@@ -203,8 +212,8 @@ try {
 		const { PLAIN_TEXT_PREVIEW_EXTENSIONS } = await import("../src/plain-text-preview.js");
 		for (const never of [".html", ".htm", ".xhtml", ".svg", ".md"]) assert(!PLAIN_TEXT_PREVIEW_EXTENSIONS.has(never), `${never} keeps its own handling, never the plain-text list`);
 	}
-	// The viewer shows the same files in its sandboxed text frame, with the full
-	// name in its title; a binary keeps "cannot be previewed".
+	// The viewer names each file whole, and offers no "cannot be previewed"; what
+	// it draws of them is file-previews-ui-smoke.ts's.
 	{
 		const pageRequire = (await import("node:module")).createRequire(new URL("../../web-ui/package.json", import.meta.url));
 		const { createElement } = pageRequire("react");
@@ -218,17 +227,120 @@ try {
 		}));
 		for (const name of ["report.py", "app.ts", "config.yaml"]) {
 			const html = view(name);
-			assert(html.includes('class="artifact-viewer-frame artifact-viewer-frame-text"') && html.includes('sandbox=""') && !html.includes("cannot be previewed"), `the viewer shows ${name} as text in its sandboxed frame: ${html.slice(0, 600)}`);
+			assert(!html.includes("<iframe") && !html.includes("cannot be previewed"), `the viewer draws ${name} itself: ${html.slice(0, 600)}`);
 			assert(html.includes(`<div class="artifact-viewer-template" title="${name}">${name}</div>`), `the viewer's title names ${name} with its extension`);
 		}
+		// A workbook is drawn from its view (file-previews-ui-smoke.ts), never in a frame.
 		const binary = view("sheet.xlsx");
-		assert(binary.includes("This file type cannot be previewed.") && !binary.includes("<iframe"), "a binary keeps \"cannot be previewed\" in the viewer");
+		assert(!binary.includes("<iframe"), "a workbook is never put in a frame");
 		assert(binary.includes('title="sheet.xlsx">sheet.xlsx</div>'), "the viewer's title names the binary with its extension");
 	}
 	const csvDownload = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent("data.csv")}?download=1`);
 	assert(csvDownload.status === 200 && (csvDownload.headers.get("content-disposition") ?? "").includes('filename="data.csv"'), `csv download: ${csvDownload.status}`);
 	const missing = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent("nope.md")}`);
 	assert(missing.status === 404, `missing file: expected 404, got ${missing.status}`);
+
+	// 5b. One check behind a file's download and its view: a workbook's view
+	// answers with its own bytes, once the server's checks pass them; a room
+	// that isn't there, a name outside the room's files and a dot name get the
+	// same refusal from both; a paired device may reach the view exactly as it
+	// may reach the download.
+	{
+		const { default: JSZip } = await import("jszip");
+		const zip = new JSZip();
+		zip.file("[Content_Types].xml", `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>`);
+		zip.file("_rels/.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+		zip.file("xl/workbook.xml", `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="Costs" sheetId="1"/></sheets></workbook>`);
+		const costs = await zip.generateAsync({ type: "nodebuffer" });
+		assert((await upload("costs.xlsx", costs)).status === 200, "a workbook upload must succeed");
+		const shownView = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent("costs.xlsx")}/view`);
+		const shownBytes = Buffer.from(await shownView.arrayBuffer());
+		assert(shownView.status === 200 && shownView.headers.get("content-type") === "application/octet-stream" && shownBytes.equals(costs), `a workbook's view: ${shownView.status} ${shownView.headers.get("content-type")} ${shownBytes.length} bytes`);
+		const textView = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent("notes.md")}/view`);
+		assert(textView.status === 415, `a kind with no view: expected 415, got ${textView.status}`);
+		const refusal = async (url: string) => {
+			const answer = await authedFetch(url);
+			return { status: answer.status, csp: answer.headers.get("content-security-policy"), body: await answer.text() };
+		};
+		const asked = [["no-such-room", "costs.xlsx"], [ROOM_ID, "nope.xlsx"], [ROOM_ID, ".costs.xlsx"], [ROOM_ID, ".shelf"]];
+		for (const [room, name] of asked) {
+			const file = `${baseUrl}/api/persistent-agents/${room}/files/${encodeURIComponent(name!)}`;
+			const download = await refusal(`${file}?download=1`);
+			const viewed = await refusal(`${file}/view`);
+			assert(download.status === 404 && download.csp?.startsWith("sandbox;"), `${room}/${name} download: ${JSON.stringify(download)}`);
+			assert(JSON.stringify(viewed) === JSON.stringify(download), `${room}/${name}: the view is refused as the download is: ${JSON.stringify(viewed)} against ${JSON.stringify(download)}`);
+		}
+		const { classifyRemoteRoute } = await import("../src/remote-route-policy.js");
+		const downloadClass = classifyRemoteRoute("GET", "/api/persistent-agents/:id/files/:name");
+		assert(downloadClass === "read" && classifyRemoteRoute("GET", "/api/persistent-agents/:id/files/:name/view") === downloadClass, "a paired device reaches a file's view as it reaches its download");
+
+		// A deck past 500 slides never reaches the page, however its XML is written: markup an XML reader
+		// skips or reads otherwise can't hide slides from the count, beside the same deck at 500 slides.
+		// A deck as PowerPoint writes it: `slides` entries in its slide list, and `drawn` slide parts, each with its
+		// relationship from the deck, as many as the list names unless a row says otherwise.
+		const deck = async (slides: number, before: string, prolog = "", slide = (index: number) => `<p:sldId id="${256 + index}" r:id="rId${index + 2}"/>`, drawn = slides) => {
+			const pptx = new JSZip();
+			const parts = Array.from({ length: drawn }, (_, index) => `ppt/slides/slide${index + 1}.xml`);
+			pptx.file("[Content_Types].xml", `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>${parts.map((part) => `<Override PartName="/${part}" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`).join("")}</Types>`);
+			pptx.file("_rels/.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`);
+			pptx.file("ppt/_rels/presentation.xml.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${parts.map((part, index) => `<Relationship Id="rId${index + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="${part.slice(4)}"/>`).join("")}</Relationships>`);
+			for (const part of parts) pptx.file(part, `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>`);
+			pptx.file("ppt/presentation.xml", `<?xml version="1.0" encoding="UTF-8"?>${prolog}<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${before}<p:sldIdLst>${Array.from({ length: slides }, (_, index) => slide(index)).join("")}</p:sldIdLst></p:presentation>`);
+			return pptx.generateAsync({ type: "nodebuffer" });
+		};
+		const viewOf = async (name: string, bytes: Buffer) => {
+			assert((await upload(name, bytes)).status === 200, `the upload of ${name}`);
+			return (await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent(name)}/view`)).status;
+		};
+		const hiding = {
+			plain: "",
+			// An instruction ends at "?>": the first ">" in it is no tag's end.
+			instruction: `<?probe > <x xmlns:p="urn:not-slides"> ?>`,
+			// A ">" in a quoted value ends no tag, so this element closes itself and its binding ends with it.
+			value: `<x xmlns:p="urn:not-slides" y=">"/>`,
+		};
+		const wrong: string[] = [];
+		for (const [how, before] of Object.entries(hiding)) {
+			// 500 slide parts: only the 501 entries in the list put this deck past the cap.
+			const over = await viewOf(`over-${how}.pptx`, await deck(501, before, "", undefined, 500));
+			const within = await viewOf(`within-${how}.pptx`, await deck(500, before));
+			if (over !== 413 || within !== 200) wrong.push(`slides hidden by ${how}: 501 slides answered ${over}, 500 answered ${within}`);
+		}
+		// PowerPoint names each slide again in a section list, which counts no slide twice.
+		const sections = (slides: number) => `<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"><p14:section name="All" id="{00000000-0000-0000-0000-000000000001}"><p14:sldIdLst>${Array.from({ length: slides }, (_, index) => `<p14:sldId id="${256 + index}"/>`).join("")}</p14:sldIdLst></p14:section></p14:sectionLst></p:ext></p:extLst>`;
+		const sectioned = async (slides: number) => {
+			const bytes = await deck(slides, "", "", undefined, Math.min(slides, 500));
+			const pptx = await JSZip.loadAsync(bytes);
+			const xml = (await pptx.file("ppt/presentation.xml")!.async("string")).replace("</p:presentation>", `${sections(slides)}</p:presentation>`);
+			return pptx.file("ppt/presentation.xml", xml).generateAsync({ type: "nodebuffer" });
+		};
+		const withSections = await viewOf("within-sections.pptx", await sectioned(300));
+		const overWithSections = await viewOf("over-sections.pptx", await sectioned(501));
+		if (withSections !== 200 || overWithSections !== 413) wrong.push(`a deck with sections: 300 slides answered ${withSections}, 501 answered ${overWithSections}`);
+		// A name an XML reader takes whole, though JavaScript reads a space in it (U+1680), and a tab between attributes,
+		// which every reader reads as a space: the first deck is refused however many slides it holds, the second shown.
+		const odd = (slides: number) => deck(slides, "", "", (index) => `<q\u1680:sldId xmlns:q\u1680="http://schemas.openxmlformats.org/presentationml/2006/main" id="${256 + index}" r:id="rId${index + 2}"/>`);
+		const oddName = [await viewOf("over-odd-name.pptx", await odd(501)), await viewOf("within-odd-name.pptx", await odd(500))];
+		const tabbed = await viewOf("within-tabbed.pptx", await deck(500, "", "", (index) => `<p:sldId\tid="${256 + index}"\tr:id="rId${index + 2}"/>`));
+		if (oddName.some((status) => status === 200) || tabbed !== 200) wrong.push(`slide entries named with U+1680 answered ${oddName.join(" and ")} for 501 and 500 slides, tabbed ones ${tabbed}`);
+		// A slide list wherever a reader may take it from: under markup a reader picks one branch of, or twice beside each other.
+		const wrapped = (slides: number) => {
+			const list = `<p:sldIdLst>${Array.from({ length: slides }, (_, index) => `<p:sldId id="${256 + index}" r:id="rId${index + 2}"/>`).join("")}</p:sldIdLst>`;
+			return `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14">${list}</mc:Choice><mc:Fallback>${list}</mc:Fallback></mc:AlternateContent>`;
+		};
+		// Its root list is empty: the wrapped list is the deck's.
+		const wrappedOver = await viewOf("over-wrapped.pptx", await deck(0, wrapped(501), "", undefined, 500));
+		const twiceOver = await viewOf("over-twice.pptx", await deck(260, `<p:sldIdLst>${Array.from({ length: 260 }, (_, index) => `<p:sldId id="${600 + index}" r:id="rId${index + 2}"/>`).join("")}</p:sldIdLst>`));
+		if (wrappedOver === 200 || twiceOver === 200) wrong.push(`501 slides in a list under markup-compatibility answered ${wrappedOver}, two lists of 260 beside each other ${twiceOver}`);
+		// However the list is written: 501 slides the list never names, and one slide the list names 501 times.
+		const unnamed = await viewOf("over-unnamed.pptx", await deck(0, "", "", undefined, 501));
+		const repeated = await viewOf("over-repeated.pptx", await deck(501, "", "", (index) => `<p:sldId id="${256 + index}" r:id="rId2"/>`, 1));
+		if (unnamed === 200 || repeated === 200) wrong.push(`501 slides the list never names answered ${unnamed}, one slide named 501 times ${repeated}`);
+		// An entity a document type declares writes slides an XML reader counts; such a deck is refused outright.
+		const declared = await viewOf("over-declared.pptx", await deck(501, "", `<!DOCTYPE p:presentation [<!ENTITY s '<p:sldId id="256" r:id="rId2"/>'>]>`, () => "&s;"));
+		if (declared !== 413 && declared !== 422) wrong.push(`501 slides written by a declared entity answered ${declared}`);
+		assert(wrong.length === 0, wrong.join("; "));
+	}
 
 	// 6. 💾 Save…: guarded by the local-action header; collision → 409 → rename.
 	const noHeader = await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files/${encodeURIComponent("notes.md")}/save`, {
@@ -622,6 +734,21 @@ try {
 	} finally {
 		fs.rmSync(noHardLinksFlag);
 	}
+
+	// 13. The panel shows a file as it stands: it asks with the version it has, and hears when the file is saved again.
+	const shownUrl = `${baseUrl}/api/persistent-agents/${ROOM_ID}/files/no-links.md`;
+	const shown = await authedFetch(shownUrl);
+	const version = shown.headers.get("etag");
+	assert(shown.ok && version, `a file's answer names its version, got ${shown.status} ${version}`);
+	assert((await authedFetch(shownUrl, { headers: { "If-None-Match": version } })).status === 304, "the same file is not sent again");
+	let answered = false;
+	const changed = authedFetch(shownUrl, { headers: { "If-None-Match": version, Prefer: "wait" } }).finally(() => { answered = true; });
+	await authedFetch(`${baseUrl}/api/persistent-agents/${ROOM_ID}/files`);
+	assert(!answered, "nothing is answered while the file stays the same");
+	fs.writeFileSync(path.join(shelf, "no-links.md"), "# saved again\n");
+	const next = await changed;
+	assert(next.status === 200 && (await next.text()) === "# saved again\n", `the new save is sent, got ${next.status}`);
+	assert(next.headers.get("etag") && next.headers.get("etag") !== version, "with a version of its own");
 
 	console.log("room-files-routes smoke: PASS");
 } catch (error) {

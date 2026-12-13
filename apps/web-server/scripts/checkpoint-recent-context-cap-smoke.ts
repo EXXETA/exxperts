@@ -143,13 +143,18 @@ try {
 	assertPersistentAgentAcceptsSession(getPersistentAgentStatus(dueRoom));
 	const edgeEntryStatus = getPersistentAgentStatus(edgeRoom);
 	assert(edgeEntryStatus.recentContext.fullEntries === RECENT_CONTEXT_BLOCK_CAP, `the edge room should now hold the block cap's worth of entries, got ${edgeEntryStatus.recentContext.fullEntries}`);
+	// On the desktop the room is one continuous chat whose saved conversations are its earlier parts,
+	// so a full room opens; only a shared server still refuses it, and from here on this process is one.
+	assertPersistentAgentAcceptsSession(getPersistentAgentStatus(fullRoom));
+	const { registerServerHooks } = await import("../src/server-hooks.js");
+	registerServerHooks({});
 	let entryRefusal: Error | null = null;
 	try {
 		assertPersistentAgentAcceptsSession(getPersistentAgentStatus(fullRoom));
 	} catch (error) {
 		entryRefusal = error as Error;
 	}
-	assert(entryRefusal, "a room holding the block cap's worth of sessions must refuse to open");
+	assert(entryRefusal, "on a shared server a room holding the block cap's worth of sessions must refuse to open");
 	assert(/not ready: needs_absorb/.test(entryRefusal.message), `the entry refusal should keep the phrase the surfaces match on, got: ${entryRefusal.message}`);
 	assert(/Memorize/.test(entryRefusal.message), `the entry refusal should name Memorize as the way out, got: ${entryRefusal.message}`);
 	assert(/2[01]/.test(entryRefusal.message), `the entry refusal should say how many sessions the room is holding, got: ${entryRefusal.message}`);

@@ -4,8 +4,8 @@
  * pyenv or Docker install programs in, so `npx` or `uvx` that run in the
  * person's terminal wouldn't be found. The server's own PATH comes first, then
  * each of those folders that exists. The connector's start, the adapter's npx
- * lookup and the start check (connector-start-check.ts) all read this one
- * function, so the check judges the program that really runs. On Windows
+ * lookup and Test's reading of a failed start (mcp-admin.ts) all read this one
+ * function, so a missing program is looked for where the start looked. On Windows
  * programs install onto the system's PATH, which the server has from its start;
  * a check that found no program adds what was installed since
  * (room-box/windows/windows-search-path.ts).

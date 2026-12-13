@@ -1,18 +1,19 @@
 import { useState, useEffect, type ReactNode, useRef } from "react";
 import { useEscapeKey } from "./use-escape-key";
-import { nothingToMaintain, NOTHING_TO_MAINTAIN_SENTENCE, fmtMemoryDay } from "../memory-surface-copy";
+import { nothingToMaintain, NOTHING_TO_MAINTAIN_SENTENCE, fmtMemoryDay, undoneSavedSentence } from "../memory-surface-copy";
 import { fmtTokensK } from "./RoomMaintenanceSection";
 import { MarkdownRenderer } from "./Markdown";
 import { type ModelWait, modelWaitLine, ModelNoticePanel } from "./model-notice";
 import { fetchAbsorbStatus } from "../absorb-run-api";
-import { memorizeNotesText, memorizeChooserText, DISCUSS_FIRST_TITLE, DISCUSS_FIRST_LABEL, maintainChooserFootnote, reviewChangeCounts, reviewRunFullPercent, reviewRunNothingToSave, reviewRunTopicsLeft, FIRST_READ_MISSING_SENTENCE, REVIEW_RUN_ACTIVE_SENTENCE, REVIEW_RUN_ACTIVE_ACTION, ABSORB_CHOOSE_MODEL_LABEL, AUTOMATIC_APPLY_ON_SENTENCE, absorbRunNothingToSave, absorbRunSavedHeadline, absorbRunSortedRows, absorbRunSavedSentence, absorbRunNewTopics, absorbRunFullPercent, LIMIT_LOWERED_ON_UNDO_SENTENCE, LIMIT_RAISED_ON_SAVE_SENTENCE, OPEN_CONVERSATION_KEEPS_MEMORY_SENTENCE, absorbRunAllSummarized, absorbRunAllSummarizedSentence, absorbRunOutageModelName, absorbRunNotesChanged, ABSORB_RUN_ACTIVE_SENTENCE, ABSORB_RUN_ACTIVE_ACTION, overLimitFirstRead, plainFirstReadLine } from "../memory-v2-copy";
-import { type NoteEdit, type SortedMove, placeholderAbsorbRun, AbsorbRunCard, AbsorbRunFailedScreen } from "./absorb-run-screen";
-import { type ReviewUndoState, reviewPercent, ReviewRunProgressScreen, ReviewRunFailedScreen, ReviewCard, ReviewSavedScreen, ReviewFirstReadSections, ReviewDepthPicker } from "./review-screen";
+import { memorizeNotesText, memorizeChooserText, DISCUSS_FIRST_TITLE, DISCUSS_FIRST_LABEL, maintainChooserFootnote, reviewChangeCounts, reviewRunFullPercent, reviewRunNothingToSave, reviewRunTopicsLeft, FIRST_READ_MISSING_SENTENCE, REVIEW_RUN_ACTIVE_SENTENCE, REVIEW_RUN_ACTIVE_ACTION, ABSORB_CHOOSE_MODEL_LABEL, AUTOMATIC_APPLY_ON_SENTENCE, absorbRunNothingToSave, absorbRunSavedHeadline, absorbRunSortedRows, absorbRunSavedSentence, absorbRunNewTopics, absorbRunFullPercent, LIMIT_LOWERED_ON_UNDO_SENTENCE, LIMIT_RAISED_ON_SAVE_SENTENCE, OPEN_CONVERSATION_KEEPS_MEMORY_SENTENCE, absorbRunAllSummarized, absorbRunAllSummarizedSentence, absorbRunOutageModelName, absorbRunNotesChanged, absorbRunNotesSaved, heldWaitingSentence, ABSORB_RUN_ACTIVE_SENTENCE, ABSORB_RUN_ACTIVE_ACTION, overLimitFirstRead, plainFirstReadLine } from "../memory-v2-copy";
+import { type NoteEdit, type SortedMove, placeholderAbsorbRun, AbsorbRunCard, AbsorbRunFailedScreen, SavedAddedNotes } from "./absorb-run-screen";
+import { type ReviewUndoState, UndoLeftList, reviewPercent, ReviewRunProgressScreen, ReviewRunFailedScreen, ReviewCard, ReviewSavedScreen, ReviewFirstReadSections, ReviewDepthPicker, HeldChangeList, heldOnlyHeading, heldStillOpen, useHeldPicks } from "./review-screen";
 import { fetchReviewStatus } from "../review-api";
 import type { PersistentAgentStatus, PersistentAgentId, ReviewDepth, AbsorbAssessmentResponse } from "../types";
 import type { MaintainTarget } from "../room-thread-items";
 import type { AbsorbWorkflowState, ReviewWorkflowState } from "../maintain-workflow-state";
 import { absorbUnavailableCopy, ROOM_TURN_WAIT_LINE } from "../maintenance-errors";
+import { MEMORY_RUN_FORGOTTEN_SENTENCE } from "../../../web-server/src/forget-note-words";
 
 // In-flow replacement for the browser confirm at the Maintain flow's sensitive
 // moments: same visual language as the rest of the product, Escape cancels.
@@ -83,7 +84,7 @@ function MaintainChooserShell({ target, roomStatus, onAbsorb, onDiscussFirst, on
 			<header className="absorb-workspace-header">
 				<div>
 					<p className="card-kicker">{target.displayName}</p>
-					<h1>Memory.</h1>
+					<h1>Memory</h1>
 					{(waitingWords || fullWords)
 						? <p className="maintain-status" title={statusTitle}>{waitingWords}{waitingWords && fullWords ? " · " : ""}{fullWords}</p>
 						: <p>What {target.displayName} remembers, and how to keep it in shape.</p>}
@@ -143,6 +144,7 @@ function useMemoryCallWait(fetchStatus: ((agentId: PersistentAgentId) => Promise
 
 function ReviewWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, turnWait = false, onStopAbandonedRun, onAbort, onDiscuss, onSendDiscussionMessage, onContinueFromDiscussion, onContinueWithoutDiscussion, onContinue, onBackToAssessment, onReassess, onRestart, onSetDepth, onCancelRun, onToggleRunKeep, onToggleRunKeepTopic, onRaiseRunBudget, onEditRunEntry, onSaveRun, onTryTopicsLeft, onCloseEmptyRun, onRunBackToAssessment, onResumeRun, onUndo, onChooseModel, onSignIn, returnLabel }: { state: ReviewWorkflowState; loadingMessage: string; waitingMessage: string; keepIds: string[]; turnWait?: boolean; onStopAbandonedRun: () => void; onAbort: () => void; onDiscuss: () => void; onSendDiscussionMessage: (message: string) => void; onContinueFromDiscussion: () => void; onContinueWithoutDiscussion: () => void; onContinue: () => void; onBackToAssessment: () => void; onReassess: () => void; onRestart: () => void; onSetDepth: (depth: ReviewDepth) => void; onCancelRun: () => void; onToggleRunKeep: (entryIds: string[], next: boolean) => void; onToggleRunKeepTopic: (section: "Deep Memory" | "Active Items", topic: string, next: boolean) => void; onRaiseRunBudget: (budgetTokens: number) => void; onEditRunEntry: NoteEdit; onSaveRun: () => void; onTryTopicsLeft: () => void; onCloseEmptyRun: () => void; onRunBackToAssessment: () => void; onResumeRun: () => void; onUndo: () => void; onChooseModel: () => void; onSignIn: (provider: string) => void; returnLabel: string }) {
 	// A first read, a discussion turn or the sign-off waiting out a busy Memory model says so.
+	const heldPicks = useHeldPicks();
 	const callWait = useMemoryCallWait(fetchReviewStatus, state.target && (state.step === "assessing" || state.step === "signing_off" || (state.step === "discussing" && state.discussionSending)) ? state.target.agentId : null);
 	if (state.step === "closed") return null;
 	const loading = state.step === "checking" || state.step === "assessing";
@@ -161,11 +163,13 @@ function ReviewWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 	const disagreeing = assessment?.fields.disagree?.length ?? 0;
 	// The Memory model could not be reached for the first read: its notice, with Try again, is the way on.
 	const unreachableRead = Boolean(state.notice && assessment?.firstReadMissing);
-	const savedCounts = reviewChangeCounts(run?.changes ?? []);
+	// The saved screen counts what landed: a change that waits for her is not saved yet.
+	const heldNotes = new Set((state.approvalResult?.held ?? []).map((change) => change.noteId));
+	const savedCounts = reviewChangeCounts((run?.changes ?? []).filter((change) => !heldNotes.has(change.id)));
 	const savedBudget = state.approvalResult?.memoryBudget;
 	const savedPercent = savedBudget ? reviewPercent(savedBudget.reviewTargetEstimatedTokens, savedBudget.budgetTokens) : run ? reviewRunFullPercent(run) : 0;
 	const savedOver = savedBudget ? savedBudget.overBudget : run?.budget.overBudgetAfter === true;
-	const bodyReturns = state.step === "unavailable" || (state.step === "saved" && Boolean(state.approvalResult)) || state.step === "error";
+	const bodyReturns = state.step === "unavailable" || (state.step === "saved" && Boolean(state.approvalResult)) || state.step === "error" || state.step === "forgotten";
 	const stepLine = loading
 		? "Reading the notes…"
 		: state.step === "assessment" || state.step === "discussing"
@@ -176,14 +180,14 @@ function ReviewWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 				: state.step === "approving"
 					? (turnWait ? ROOM_TURN_WAIT_LINE : "Saving…")
 					: state.step === "saved"
-						? (undo.done ? "Undone" : "Saved")
+						? (undo.done ? "Undone" : heldOnlyHeading(state.approvalResult?.heldOnly, "Review", state.approvalResult?.held ?? [], heldPicks.picks)?.kicker ?? "Saved")
 						: `Tidying what ${targetLabel} knows.`;
 	return (
 		<div className="absorb-workspace maintain-workspace review-workspace" aria-label="Review workflow">
 			<header className={`absorb-workspace-header${state.step === "discussing" ? " compact" : ""}`}>
 				<div>
 					<p className="card-kicker">{targetLabel}</p>
-					<h1>Review.</h1>
+					<h1>Review</h1>
 					{stepLine && <p>{stepLine}</p>}
 				</div>
 				{state.step === "approving" ? (
@@ -264,6 +268,10 @@ function ReviewWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 					) : state.step === "saved" && state.approvalResult ? (
 						<ReviewSavedScreen
 							roomName={targetLabel}
+							agentId={state.approvalResult.agentId}
+							held={state.approvalResult.held}
+							heldOnly={state.approvalResult.heldOnly === true}
+							heldPicks={heldPicks}
 							counts={savedCounts}
 							topicsLeft={run ? reviewRunTopicsLeft(run) : []}
 							percent={savedPercent}
@@ -283,6 +291,8 @@ function ReviewWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 							onReturn={onAbort}
 							returnLabel={returnLabel}
 						/>
+					) : state.step === "forgotten" ? (
+						<RunForgottenPage line={state.error || MEMORY_RUN_FORGOTTEN_SENTENCE} returnLabel={returnLabel} onAbort={onAbort} onRestart={onRestart} />
 					) : state.step === "error" ? (
 						<div className="checkpoint-proposal-page absorb-error-state">
 							<div className="checkpoint-input-heading">
@@ -364,7 +374,11 @@ function ReviewWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 
 function AbsorbWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, turnWait = false, onStopAbandonedRun, onAbort, onDiscuss, onSendDiscussionMessage, onGenerateFromDiscussion, onGenerate, onBackToAssessment, onReassess, onDraftWithoutDiscussion, onRestart, onCancelRun, onToggleRunKeep, onToggleRunKeepTopic, onRaiseRunBudget, onRaiseLimitBeforeRun, onReviewFirst, onEditRunEntry, onChooseRunBeside, onMoveRunSorted, onApproveRun, onRunBackToAssessment, onResumeRun, onUndo, onChooseModel, onSignIn, returnLabel }: { state: AbsorbWorkflowState; loadingMessage: string; waitingMessage: string; keepIds: string[]; turnWait?: boolean; onStopAbandonedRun: () => void; onAbort: () => void; onDiscuss: () => void; onSendDiscussionMessage: (message: string) => void; onGenerateFromDiscussion: () => void; onGenerate: () => void; onBackToAssessment: () => void; onReassess: () => void; onDraftWithoutDiscussion: () => void; onRestart: () => void; onCancelRun: () => void; onToggleRunKeep: (entryIds: string[], next: boolean) => void; onToggleRunKeepTopic: (section: "Deep Memory" | "Active Items", topic: string, next: boolean) => void; onRaiseRunBudget: (budgetTokens: number) => void; onRaiseLimitBeforeRun: (budgetTokens: number) => void; onReviewFirst: () => void; onEditRunEntry: NoteEdit; onChooseRunBeside: (entryId: string, choice: "replace" | "keep-both") => Promise<void>; onMoveRunSorted: SortedMove; onApproveRun: () => void; onRunBackToAssessment: () => void; onResumeRun: () => void; onUndo: () => void; onChooseModel: () => void; onSignIn: (provider: string) => void; returnLabel: string }) {
 	// A first read, a discussion turn or the sign-off waiting out a busy Memory model says so.
+	const heldPicks = useHeldPicks();
+	const onlyHeld = state.approvalResult ? heldOnlyHeading(state.approvalResult.heldOnly, "Memorize", state.approvalResult.held ?? [], heldPicks.picks) : null;
 	const callWait = useMemoryCallWait(fetchAbsorbStatus, state.target && (state.step === "assessing" || state.step === "signing_off" || (state.step === "discussing" && state.discussionSending)) ? state.target.agentId : null);
+	// A Pin on the saved screen is a change after the save: Undo would leave the pinned note and take back only the rest, so it is no longer offered. The run it landed after.
+	const [pinnedAfterRun, setPinnedAfterRun] = useState<string | null>(null);
 	if (state.step === "closed") return null;
 	const loading = state.step === "checking" || state.step === "assessing";
 	const availability = state.availability;
@@ -378,7 +392,7 @@ function AbsorbWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 	// conversations, all waiting, so no loading screen sits between the two.
 	const shellSessions = state.conversations ?? state.availability?.sessions ?? state.assessment?.availability.sessions ?? null;
 	const shellRun = state.target && shellSessions ? placeholderAbsorbRun(state.target.agentId, shellSessions) : null;
-	const bodyReturns = (state.step === "unavailable" && Boolean(availability)) || (state.step === "saved" && Boolean(state.approvalResult && state.run)) || state.step === "error";
+	const bodyReturns = (state.step === "unavailable" && Boolean(availability)) || (state.step === "saved" && Boolean(state.approvalResult && state.run)) || state.step === "error" || state.step === "forgotten";
 	const stepLine = loading
 		? "Reading the waiting conversations…"
 		: state.step === "assessment" || state.step === "discussing"
@@ -389,14 +403,14 @@ function AbsorbWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 				: state.step === "approving"
 					? (turnWait ? ROOM_TURN_WAIT_LINE : "Saving…")
 					: state.step === "saved"
-						? (state.undo?.done ? "Undone" : "Saved")
+						? (state.undo?.done ? "Undone" : onlyHeld?.kicker ?? "Saved")
 						: `What ${targetLabel} keeps from its conversations.`;
 	return (
 		<div className="absorb-workspace maintain-workspace" aria-label="Memory absorption workflow">
 			<header className={`absorb-workspace-header${state.step === "discussing" ? " compact" : ""}`}>
 				<div>
 					<p className="card-kicker">{targetLabel}</p>
-					<h1>Memorize.</h1>
+					<h1>Memorize</h1>
 					{stepLine && <p>{stepLine}</p>}
 				</div>
 				{state.step === "approving" ? (
@@ -496,9 +510,11 @@ function AbsorbWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 				) : state.step === "saved" && state.approvalResult && state.run ? (
 					<div className="checkpoint-proposal-page checkpoint-saved-page absorb-saved-state">
 						<div className="checkpoint-input-heading checkpoint-proposal-heading">
-							<h2>{state.undo?.done ? "Undone." : absorbRunSavedHeadline({ ...state.approvalResult, sortedNotes: absorbRunSortedRows(state.run).length }, targetLabel)}</h2>
-							<p>{state.undo?.done ? `${targetLabel}'s memory is as it was before this update.` : <>{absorbRunSavedSentence({ ...state.approvalResult, sortedNotes: absorbRunSortedRows(state.run).length, newTopics: state.approvalResult.newTopics ?? absorbRunNewTopics(state.run) })} Memory is {absorbRunFullPercent(state.run)}% full.</>}</p>
+							<h2>{state.undo?.done ? "Undone." : onlyHeld?.headline ?? absorbRunSavedHeadline({ ...state.approvalResult, sortedNotes: absorbRunSortedRows(state.run).length }, targetLabel)}</h2>
+							{(state.undo?.done || onlyHeld?.sentence !== null) && <p>{state.undo?.done ? undoneSavedSentence(targetLabel, "update", state.undo.left?.length ?? 0) : onlyHeld?.sentence ?? <>{absorbRunSavedSentence({ ...state.approvalResult, sortedNotes: absorbRunSortedRows(state.run).length, newTopics: state.approvalResult.newTopics ?? absorbRunNewTopics(state.run) })} Memory is {absorbRunFullPercent(state.run)}% full.</>}</p>}
+							<UndoLeftList undo={state.undo} />
 							{state.undo?.done && state.undo.limitLoweredTo !== undefined && <p>{LIMIT_LOWERED_ON_UNDO_SENTENCE(state.undo.limitLoweredTo)}</p>}
+							{!state.undo?.done && !state.approvalResult.heldOnly && heldStillOpen(state.approvalResult.held ?? [], heldPicks.picks) > 0 && <p>{heldWaitingSentence(heldStillOpen(state.approvalResult.held ?? [], heldPicks.picks))}</p>}
 							{!state.undo?.done && state.approvalResult.budgetRaisedTo !== undefined && <p>{LIMIT_RAISED_ON_SAVE_SENTENCE}</p>}
 							{!state.undo?.done && state.approvalResult.openConversationKeepsMemory && <p className="saved-open-conversation-line">{OPEN_CONVERSATION_KEEPS_MEMORY_SENTENCE}</p>}
 							{!state.undo?.done && state.fastPathApplied && <p className="absorb-fast-path-note">This room applies memory updates automatically, so this update was saved without a second look.</p>}
@@ -510,19 +526,23 @@ function AbsorbWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 								<div className="absorb-run-note-actions"><button className="rs-btn" onClick={onChooseModel}>{ABSORB_CHOOSE_MODEL_LABEL}</button></div>
 							</div>
 						)}
-						{!state.undo?.done && <div className="absorb-review-strip">
+						{!state.undo?.done && <HeldChangeList agentId={state.approvalResult.agentId} held={state.approvalResult.held ?? []} run="Memorize" heldPicks={heldPicks} />}
+						{!state.undo?.done && !state.approvalResult.heldOnly && <div className="absorb-review-strip">
 							<div className="absorb-review-status"><span>Conversations</span><strong>{(state.approvalResult.foldedSessions?.length ?? 0)} of {state.run.progress.total}</strong></div>
-							<div className="absorb-review-status"><span>Notes</span><strong>{absorbRunNotesChanged(state.run)} added or updated</strong></div>
+							<div className="absorb-review-status"><span>Notes</span><strong>{absorbRunNotesSaved(state.run, new Set((state.approvalResult.held ?? []).map((change) => change.noteId)))} added or updated</strong></div>
 							{(state.approvalResult.archivedEntries ?? 0) > 0 && <div className="absorb-review-status"><span>Archive</span><strong>{state.approvalResult.archivedEntries} {state.approvalResult.archivedEntries === 1 ? "note" : "notes"}</strong></div>}
 							<div className="absorb-review-status"><span>Memory</span><strong>{absorbRunFullPercent(state.run)}% full</strong></div>
 						</div>}
+						{!state.undo?.done && <SavedAddedNotes run={state.run} onPinned={() => setPinnedAfterRun(state.run!.runId)} />}
 						{state.undo?.error && <div className="checkpoint-proposal-error" role="alert">{state.undo.error}</div>}
 						{state.approvalResult.warnings.length > 0 && <div className="checkpoint-proposal-warnings">{state.approvalResult.warnings.map((warning) => <div key={warning}>{warning}</div>)}</div>}
 						<div className="checkpoint-preview-actions">
-							{!state.undo?.done && (absorbRunNotesChanged(state.run) > 0 || (state.approvalResult.archivedEntries ?? 0) > 0 || absorbRunSortedRows(state.run).length > 0) && <button className="rs-btn" disabled={state.undo?.busy} title={`Put ${targetLabel}'s memory back as it was before this update`} onClick={onUndo}>{state.undo?.busy ? "Undoing…" : "Undo"}</button>}
+							{!state.undo?.done && !state.approvalResult.heldOnly && pinnedAfterRun !== state.run.runId && (absorbRunNotesChanged(state.run) > 0 || (state.approvalResult.archivedEntries ?? 0) > 0 || absorbRunSortedRows(state.run).length > 0) && <button className="rs-btn" disabled={state.undo?.busy} title={`Undo what this update changed in ${targetLabel}'s memory`} onClick={onUndo}>{state.undo?.busy ? "Undoing…" : "Undo"}</button>}
 							<button className="rs-btn rs-btn-primary" onClick={onAbort}>{returnLabel}</button>
 						</div>
 					</div>
+				) : state.step === "forgotten" ? (
+					<RunForgottenPage line={state.error || MEMORY_RUN_FORGOTTEN_SENTENCE} returnLabel={returnLabel} onAbort={onAbort} onRestart={onRestart} />
 				) : state.step === "error" ? (
 					<div className="checkpoint-proposal-page absorb-error-state">
 						<div className="checkpoint-input-heading">
@@ -634,6 +654,19 @@ function AbsorbWorkflowShell({ state, loadingMessage, waitingMessage, keepIds, t
 const DISCUSSION_MAX_MESSAGES = 40;
 const DISCUSSION_MAX_TRANSCRIPT_CHARS = 80000;
 const DISCUSSION_MAX_MESSAGE_CHARS = 12000;
+
+/** A run a Forget or a delete dropped: why (`line`), and a fresh start. Its first read went with it, so none is shown. */
+function RunForgottenPage({ line, returnLabel, onAbort, onRestart }: { line: string; returnLabel: string; onAbort: () => void; onRestart: () => void }) {
+	return (
+		<div className="checkpoint-proposal-page absorb-error-state">
+			<div className="checkpoint-proposal-error" role="alert">{line}</div>
+			<div className="checkpoint-preview-actions">
+				<button className="rs-btn" onClick={onAbort}>{returnLabel}</button>
+				<button className="rs-btn rs-btn-primary" onClick={onRestart}>Start Maintain again</button>
+			</div>
+		</div>
+	);
+}
 
 function compactCount(value: number): string {
 	return value >= 1000 ? `${(value / 1000).toFixed(value >= 10000 ? 0 : 1)}k` : String(value);

@@ -11,10 +11,12 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { StringDecoder } from "node:string_decoder";
 import os from "node:os";
 import path from "node:path";
 import { getAgentDir } from "@exxeta/exxperts-runtime";
 import { stateHome } from "../../../pi-package/product-state-paths.js";
+import { SKILL_NAME_MAX_LENGTH } from "../../web-ui/src/skill-source-copy.js";
 
 /** The canonical user skills store — the Pi loader's user dir. */
 export function agentSkillsDir(): string {
@@ -36,8 +38,10 @@ export function sharedAgentsSkillsDir(): string {
 
 /**
  * The pre-unification web store (`~/.exxperts/app/skills`). It had no UI, so
- * real-world content is unlikely, but any skills there are migrated on boot into
- * the canonical store (see `migrateLegacyUserSkills`).
+ * real-world content is unlikely, but on the desktop any skills there are
+ * migrated on boot into the canonical store (see `migrateLegacyUserSkills`). A
+ * shared server leaves them there (`legacyUserSkillsLeft`): its canonical store
+ * is the organisation's library, which only its admin adds to.
  */
 export function legacyUserSkillsDir(): string {
 	return path.join(stateHome(), ".exxperts", "app", "skills");
@@ -75,6 +79,41 @@ export function isNotPlainOrAbsent(error: unknown): boolean {
  * of entry throws an error that is not ENOENT: unreadable, never absent.
  */
 export function readSkillFileText(skillDir: string, name: string): string {
+	return withPlainSkillFile(skillDir, name, (fd) => fs.readFileSync(fd, "utf-8"));
+}
+
+/** At most `maxBytes` of a skill's file, by `readSkillFileText`'s rule. */
+export interface SkillFileHead {
+	/** The text read: the whole file, or, when it goes on, up to its last line end within the bytes read (a whole character when there is none). */
+	text: string;
+	whole: boolean;
+	/** The file's size and last change, for telling one version of it from another without reading the rest. */
+	bytes: number;
+	changedMs: number;
+}
+
+/** The head of a skill's file, read as `readSkillFileText` reads a file, never more than `maxBytes` of it. */
+export function readSkillFileHead(skillDir: string, name: string, maxBytes: number): SkillFileHead {
+	return withPlainSkillFile(skillDir, name, (fd, opened) => {
+		const buffer = Buffer.alloc(Math.min(opened.size, maxBytes));
+		let filled = 0;
+		while (filled < buffer.length) {
+			const read = fs.readSync(fd, buffer, filled, buffer.length - filled, filled);
+			if (read === 0) break;
+			filled += read;
+		}
+		const whole = filled === opened.size;
+		const bytes = buffer.subarray(0, filled);
+		if (whole) return { text: bytes.toString("utf-8"), whole, bytes: opened.size, changedMs: opened.mtimeMs };
+		const lineEnd = bytes.lastIndexOf(0x0a);
+		// No line end: as many whole characters as were read.
+		const text = lineEnd >= 0 ? bytes.subarray(0, lineEnd + 1).toString("utf-8") : new StringDecoder("utf-8").write(bytes);
+		return { text, whole, bytes: opened.size, changedMs: opened.mtimeMs };
+	});
+}
+
+/** Runs `read` on a skill's file opened only when it is a plain file of its own: never through a link, a hard link's or a pipe. */
+function withPlainSkillFile<T>(skillDir: string, name: string, read: (fd: number, opened: fs.Stats) => T): T {
 	const file = path.join(skillDir, name);
 	const refused = (): Error => new NotPlainSkillFileError(`${file} is not a plain file of its own`);
 	const seen = fs.lstatSync(file);
@@ -85,7 +124,7 @@ export function readSkillFileText(skillDir: string, name: string): string {
 		// The entry seen above, not one put there since.
 		const opened = fs.fstatSync(fd);
 		if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== seen.ino || opened.dev !== seen.dev) throw refused();
-		return fs.readFileSync(fd, "utf-8");
+		return read(fd, opened);
 	} finally {
 		fs.closeSync(fd);
 	}
@@ -286,12 +325,9 @@ function writeRecordWhole(skillDir: string, text: string): void {
 	}
 }
 
-/** The longest skill id; `fitSkillName` in skills-repo-fetch.ts cuts a name to it. */
-export const SKILL_ID_MAX_LENGTH = 48;
-
-/** A name the library takes as a skill's id as it is: lowercase letters and numbers, in parts joined by single hyphens, at most `SKILL_ID_MAX_LENGTH` long. */
+/** A name the library takes as a skill's id as it is: lowercase letters and numbers, in parts joined by single hyphens, at most `SKILL_NAME_MAX_LENGTH` long. */
 export function isSkillId(name: string): boolean {
-	return name.length <= SKILL_ID_MAX_LENGTH && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name);
+	return name.length <= SKILL_NAME_MAX_LENGTH && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name);
 }
 
 /** A well-formed skill identity, as `reserveSkillIdentity` makes it. */
@@ -455,6 +491,28 @@ export function removeManagedSkillDir(skillDir: string): boolean {
 	return true;
 }
 
+/**
+ * The skills in the pre-unification store, as the move takes them: each folder,
+ * or link, that holds a SKILL.md (a bare SKILL.md marks the store's own unit).
+ * None when the store is missing; throws when it is there but cannot be read.
+ */
+export function legacyUserSkillNames(): string[] {
+	const from = legacyUserSkillsDir();
+	let entries: fs.Dirent[];
+	try {
+		entries = fs.readdirSync(from, { withFileTypes: true });
+	} catch (error) {
+		if (isAbsent(error)) return [];
+		throw error;
+	}
+	return entries.filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && fs.existsSync(path.join(from, entry.name, "SKILL.md"))).map((entry) => entry.name);
+}
+
+/** What a shared server leaves in the pre-unification store: its folder under the state home, and how many skills it holds. */
+export function legacyUserSkillsLeft(): { readonly folder: string; readonly count: number } {
+	return { folder: path.relative(stateHome(), legacyUserSkillsDir()), count: legacyUserSkillNames().length };
+}
+
 export interface SkillsMigrationResult {
 	/** Names moved into the canonical store. */
 	moved: string[];
@@ -476,22 +534,19 @@ export function migrateLegacyUserSkills(log?: (message: string) => void): Skills
 	const to = agentSkillsDir();
 	if (path.resolve(from) === path.resolve(to)) return result;
 
-	let entries: fs.Dirent[];
+	let names: string[];
 	try {
-		entries = fs.readdirSync(from, { withFileTypes: true });
+		names = legacyUserSkillNames();
 	} catch {
-		return result; // no legacy store → nothing to migrate
+		return result; // an unreadable legacy store → nothing to migrate
 	}
 
-	for (const entry of entries) {
-		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-		const src = path.join(from, entry.name);
-		// Only migrate real skill dirs — a bare SKILL.md marks the store's own unit.
-		if (!fs.existsSync(path.join(src, "SKILL.md"))) continue;
-		const dst = path.join(to, entry.name);
+	for (const name of names) {
+		const src = path.join(from, name);
+		const dst = path.join(to, name);
 		if (fs.existsSync(dst)) {
-			result.skipped.push(entry.name);
-			log?.(`skills migration: canonical skill "${entry.name}" already exists — keeping canonical, leaving the legacy copy at ${src}`);
+			result.skipped.push(name);
+			log?.(`skills migration: canonical skill "${name}" already exists: keeping canonical, leaving the legacy copy at ${src}`);
 			continue;
 		}
 		fs.mkdirSync(to, { recursive: true, mode: 0o700 });
@@ -506,8 +561,8 @@ export function migrateLegacyUserSkills(log?: (message: string) => void): Skills
 				throw err;
 			}
 		}
-		result.moved.push(entry.name);
-		log?.(`skills migration: moved "${entry.name}" from ${from} into the canonical store ${to}`);
+		result.moved.push(name);
+		log?.(`skills migration: moved "${name}" from ${from} into the canonical store ${to}`);
 	}
 	return result;
 }

@@ -1,4 +1,5 @@
-import { applyCuts, cutAnswerPart, isShared, keyOfId, landTurnItems, legacyInsertIndex, mergeSaveById, pickAnswerPart, readRemovedIds, readShownPrompt, readTurnKey, REMOVED_IDS_CAP, type ThreadItem, type TurnPlace } from "../src/thread-items-by-id.js";
+import { applyCuts, cutAnswerPart, isShared, itemsAsShown, keyOfId, landTurnItems, legacyInsertIndex, mergeSaveById, pickAnswerPart, readRemovedIds, readShownPrompt, readTurnKey, REMOVED_IDS_CAP, SERVER_ID_FORMS, storedFailureOwner, type ThreadItem, type TurnPlace, withFailureLinesOf } from "../src/thread-items-by-id.js";
+import { STOP_CUT_ANSWER_FIRST, STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
 import { createTurnStepLog, withFrameIds } from "../src/persistent-room-turn-steps.js";
 import { createTurnFrameCoalescer } from "../src/turn-frame-coalescer.js";
 import { createWebClientEventProjector } from "../src/web-client-event-projection.js";
@@ -97,6 +98,155 @@ row("on a shared server a stale save keeps what another page saved and the serve
 	assert(ids(kept) === "k1,k1-a1,i_other", `the other page's item and the landing stay, the removed one goes, got ${ids(kept)}`);
 	const desktop = mergeSaveById(file, stale, new Set(["i_gone"]), always);
 	assert(ids(desktop) === "k1,k1-a1", `on the desktop only landed items come back, got ${ids(desktop)}`);
+});
+
+// What the server makes under each of its own forms of id (SERVER_ID_FORMS), written by hand: the kind, null where
+// nothing has one yet, and whether a page draws it while its answer runs, before the server's own is stored.
+const SERVER_MADE: ReadonlyArray<readonly [id: string, kind: string | null, drawn: boolean]> = [
+	["k1-a1", "assistant", true], ["k1-t1", "tool", true], ["k1-p1", "tool", true], ["k1-partial", "system", true], ["k1-failure", "system", true], ["k1-declined-1", "system", true], ["connector-0-k1", "system", false],
+	["out-m1", "user", false],
+	["detached-user-turn_1", "user", false], ["detached-assistant-turn_1", "assistant", false], ["detached-step-turn_1-1", "tool", false], ["detached-partial-turn_1", "system", false], ["detached-failure-turn_1", "system", false], ["detached-declined-turn_1-1", "system", false], ["detached-new-turn_1", null, false],
+	["scheduled-user-run_1", "user", false], ["scheduled-assistant-run_1", "assistant", false], ["scheduled-step-run_1-1", "tool", false], ["scheduled-failure-run_1", "system", false], ["scheduled-declined-run_1-1", "system", false], ["connector-0-scheduled-user-run_1", "system", false], ["scheduled-new-run_1", null, false],
+	["sched_run_1", "user", false], ["sched_run_1-a1", "assistant", true], ["sched_run_1-t1", "tool", true], ["sched_run_1-failure", "system", true],
+	["edit-ran-k1", "system", true], ["edit-ran-edit-m1", "system", true], ["edit-new-k1", null, false],
+	["room_change_x1", "system", false], ["model_switch_x1", "system", false], ["continue_on_x1", "system", false], ["thread-earlier-items-omitted", "system", false],
+];
+const SAVED_KINDS = ["user", "assistant", "thinking", "tool", "approval", "system", "consult", "task"] as const;
+const anna = { person: "p_anna", space: "s_1" };
+const sharedSave = (addOnly = false) => ({ saver: anna, addOnly, running: new Map<string, ThreadItem>(), othersHeld: none, held: none });
+row("every form of the server's own ids has an id above, with the kind a page draws there", () => {
+	const formOf = (id: string) => SERVER_ID_FORMS.find(([form]) => form.test(id));
+	for (const form of SERVER_ID_FORMS) assert(SERVER_MADE.some(([id]) => formOf(id) === form), `the form ${form[0]} has no id in SERVER_MADE`);
+	for (const [id, made, drawn] of SERVER_MADE) assert(formOf(id)?.[1] === (drawn ? made : "waits"), `${id}: the table says ${formOf(id)?.[1]}, the server makes ${made}${drawn ? ", drawn by the page" : ""}`);
+});
+row("on a shared server an item saved under an id of the server's form has the kind the server makes there", () => {
+	for (const [id, made, drawn] of SERVER_MADE) {
+		for (const kind of SAVED_KINDS) {
+			const item: ThreadItem = { kind, id, text: "Saved." };
+			const added = mergeSaveById([q("k1", "One")], [q("k1", "One"), item], none, always, true, sharedSave());
+			// What no page draws, such as a connector line or a scheduled run's answer, waits for the server's own.
+			const goesIn = drawn && kind === made;
+			assert((ids(added) === `k1,${id}`) === goesIn, `${kind} under ${id}: ${goesIn ? "added" : "left out"}, got ${ids(added)}`);
+			const onDesktop = mergeSaveById([q("k1", "One")], [q("k1", "One"), item], none, always);
+			assert(ids(onDesktop) === `k1,${id}`, `the desktop's save adds ${kind} under ${id}, got ${ids(onDesktop)}`);
+			const byMember = mergeSaveById([q("k1", "One")], [q("k1", "One"), item], none, always, true, sharedSave(true));
+			assert(ids(byMember) === "k1", `someone who can only chat adds no ${kind} under ${id}, got ${ids(byMember)}`);
+		}
+	}
+});
+// What a hand-built save can put where an item's kind or id belongs.
+const NOT_A_KIND: ReadonlyArray<readonly [string, Record<string, unknown>]> = [["no kind", {}], ["null", { kind: null }], ["a number", { kind: 7 }], ["an unknown word", { kind: "waits" }], ["a word every object has", { kind: "constructor" }], ["an array", { kind: ["user"] }]];
+const NOT_AN_ID: ReadonlyArray<readonly [string, Record<string, unknown>]> = [["no id", {}], ["an empty id", { id: "" }], ["null", { id: null }], ["a number", { id: 7 }], ["an array", { id: ["x1"] }], ["an object", { id: { x: 1 } }]];
+const bothSavers = [[false, "the owner or an editor"], [true, "someone who can only chat"]] as const;
+row("on a shared server a save adds nothing under an id held for someone else [control] under the saver's own it does", () => {
+	for (const id of ["x1", "out-m1"]) {
+		for (const [addOnly, who] of bothSavers) {
+			const held = { ...sharedSave(addOnly), held: new Set([id]) };
+			const saved = [q("k1", "One"), { kind: "user", id, text: "Saved." }, q("k2", "Two")];
+			assert(ids(mergeSaveById([q("k1", "One")], saved, none, always, true, { ...held, othersHeld: new Set([id]) })) === "k1,k2", `${id}, held for someone else, saved by ${who}`);
+			assert(ids(mergeSaveById([q("k1", "One")], saved, none, always, true, held)) === `k1,${id},k2`, `${id}, held for the saver, saved by ${who}`);
+		}
+	}
+});
+row("on a shared server a save's item with no kind of an item's is left out, and the rest of the save goes in", () => {
+	for (const id of ["x1", ...SERVER_MADE.map(([made]) => made)]) {
+		for (const [what, kind] of NOT_A_KIND) {
+			for (const [addOnly, who] of bothSavers) {
+				const merged = mergeSaveById([q("k1", "One")], [{ id, text: "Saved.", ...kind }, q("k1", "One"), q("k2", "Two")], none, always, true, sharedSave(addOnly));
+				assert(ids(merged) === "k1,k2", `${what} as the kind under ${id}, saved by ${who}: got ${JSON.stringify(merged)}`);
+			}
+			const onDesktop = mergeSaveById([q("k1", "One")], [{ id, text: "Saved.", ...kind }, q("k1", "One"), q("k2", "Two")], none, always);
+			assert(ids(onDesktop) === `${id},k1,k2`, `the desktop's save keeps ${what} as the kind under ${id}: got ${ids(onDesktop)}`);
+		}
+	}
+});
+row("on a shared server a save's item whose id is no words is left out, and the rest of the save goes in", () => {
+	for (const [what, id] of NOT_AN_ID) {
+		for (const [addOnly, who] of bothSavers) {
+			const merged = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind: "user", text: "Saved.", ...id }, q("k2", "Two")], none, always, true, sharedSave(addOnly));
+			assert(ids(merged) === "k1,k2", `${what} as the id, saved by ${who}: got ${JSON.stringify(merged)}`);
+			const stored = mergeSaveById([q("k1", "One"), { kind: "user", id: "x1", text: "Stored." }, q("k2", "Two")], [q("k1", "One"), { kind: "user", text: "Saved.", ...id }, q("k2", "Two")], none, always, true, sharedSave(addOnly));
+			assert(ids(stored) === "k1,x1,k2" && stored[1]!.text === "Stored." && stored[1]!.id === "x1", `${what} as the id, over a stored message, saved by ${who}: got ${JSON.stringify(stored)}`);
+		}
+		const onDesktop = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind: "user", text: "Saved.", ...id }], none, always);
+		assert(onDesktop.length === 2, `the desktop's save keeps an item with ${what} as its id: got ${JSON.stringify(onDesktop)}`);
+	}
+});
+row("on a shared server an id stands once in what a save adds, of the kind the server makes there or the first one saved", () => {
+	for (const [first, second] of [["assistant", "system"], ["system", "assistant"]] as const) {
+		const part = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind: first, id: "k1-a1", text: first }, { kind: second, id: "k1-a1", text: second }], none, always, true, sharedSave());
+		assert(ids(part) === "k1,k1-a1" && part[1]!.kind === "assistant", `a part's id as ${first} and as ${second}: got ${JSON.stringify(part)}`);
+		const own = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind: first, id: "x1", text: first }, { kind: second, id: "x1", text: second }], none, always, true, sharedSave());
+		assert(ids(own) === "k1,x1" && own[1]!.kind === first, `a page's own id as ${first} and as ${second}: got ${JSON.stringify(own)}`);
+	}
+	const member = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind: "user", id: "x1", text: "First." }, { kind: "consult", id: "x1", text: "Second." }], none, always, true, sharedSave(true));
+	assert(ids(member) === "k1,x1" && member[1]!.kind === "user", `a member's own id as two kinds: got ${JSON.stringify(member)}`);
+	const stored: ThreadItem = { kind: "user", id: "m1", text: "Ben's.", author: { person: "p_ben", space: "s_1" } };
+	const twice = mergeSaveById([q("k1", "One"), stored], [q("k1", "One"), { kind: "user", id: "m1", text: "Ben's." }, { kind: "system", id: "m1", text: "Invented." }], none, always, true, sharedSave());
+	assert(ids(twice) === "k1,m1" && JSON.stringify(twice[1]) === JSON.stringify(stored), `Ben's stored message saved as two kinds: got ${JSON.stringify(twice)}`);
+});
+row("on a shared server an id that differs from the server's in its case or the spaces around it is another id, and leaves the server's alone", () => {
+	const part: ThreadItem = { kind: "assistant", id: "k1-a1", text: "The server's.", landed: true };
+	for (const near of ["K1-a1", "k1-A1", " k1-a1", "k1-a1 ", "k1-a1\n", "\tk1-a1"]) {
+		const before = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind: "system", id: near, text: "Invented." }], none, always, true, sharedSave());
+		assert(!before.some((item) => item.id === "k1-a1"), `${JSON.stringify(near)} before the part is stored: got ${JSON.stringify(before)}`);
+		const landed = landTurnItems(before, [part], { key: "k1", continued: false, startAnchorId: null, recentKeys: ["k1"] } as TurnPlace, none);
+		assert(landed.filter((item) => item.id === "k1-a1").length === 1 && landed.find((item) => item.id === "k1-a1")!.text === "The server's.", `the part lands beside ${JSON.stringify(near)}: got ${JSON.stringify(landed)}`);
+		const after = mergeSaveById([q("k1", "One"), part], [q("k1", "One"), { kind: "system", id: near, text: "Invented." }], none, always, true, sharedSave());
+		assert(after.find((item) => item.id === "k1-a1")?.text === "The server's.", `${JSON.stringify(near)} after the part is stored: got ${JSON.stringify(after)}`);
+	}
+});
+row("on a shared server an item the file holds with no kind, or with an id that is no words, is untouched by a save", () => {
+	for (const old of [{ id: "x1", text: "Old." }, { kind: "error", id: "x1", text: "Old." }, { kind: "system", id: 7, text: "Old." }, { id: "scheduled-user-run_1", text: "Old." }] as ThreadItem[]) {
+		for (const [addOnly, who] of bothSavers) {
+			for (const saved of [old, { ...old, text: "Changed." }, { ...old, kind: "assistant", text: "Changed." }]) {
+				const file = [q("k1", "One"), old, q("k2", "Two")];
+				const merged = mergeSaveById(file, [q("k1", "One"), saved, q("k2", "Two")], none, always, true, sharedSave(addOnly));
+				assert(JSON.stringify(merged) === JSON.stringify(file), `${JSON.stringify(old)} saved as ${JSON.stringify(saved)} by ${who}: got ${JSON.stringify(merged)}`);
+			}
+		}
+	}
+});
+row("a save keeps every item the file holds when two share an id or have none, whoever saves", () => {
+	for (const shape of [{}, { id: "x1" }]) {
+		const file = [q("k1", "One"), { kind: "user", text: "Old A", ...shape }, { kind: "assistant", text: "Old B", ...shape }, q("k2", "Two")] as ThreadItem[];
+		for (const [addOnly, who] of bothSavers) {
+			const merged = mergeSaveById(file, file, none, always, true, sharedSave(addOnly));
+			assert(JSON.stringify(merged) === JSON.stringify(file), `${JSON.stringify(shape)} saved as the file by ${who}: got ${JSON.stringify(merged)}`);
+		}
+		const onDesktop = mergeSaveById(file, file, none, always);
+		assert(JSON.stringify(onDesktop) === JSON.stringify(file), `${JSON.stringify(shape)} saved as the file on the desktop: got ${JSON.stringify(onDesktop)}`);
+	}
+	// An id still counts once in what a save adds.
+	const added = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind: "user", id: "x1", text: "First." }, { kind: "user", id: "x1", text: "Second." }], none, always, true, sharedSave());
+	assert(ids(added) === "k1,x1" && added[1]!.text === "First.", `two new items under one id: got ${JSON.stringify(added)}`);
+});
+row("on a shared server an id of a held message takes its sender's copy of the message and no other kind", () => {
+	for (const kind of SAVED_KINDS) {
+		for (const addOnly of [false, true]) {
+			const merged = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind, id: "out-m1", text: "Saved." }], none, always, true, { ...sharedSave(addOnly), held: new Set(["out-m1"]) });
+			assert(ids(merged) === (kind === "user" ? "k1,out-m1" : "k1"), `${kind} under a held message's id: got ${ids(merged)}`);
+		}
+	}
+	const question: ThreadItem = { kind: "user", id: "out-m1", text: "The turn's.", author: anna };
+	const running = mergeSaveById([q("k1", "One")], [q("k1", "One"), { kind: "assistant", id: "out-m1", text: "Invented." }], none, always, true, { ...sharedSave(), held: new Set(["out-m1"]), running: new Map([["out-m1", question]]) });
+	assert(running.at(-1) === question, `the running answer's own question stays the turn's copy, got ${JSON.stringify(running)}`);
+});
+row("on a shared server a save changes the kind of no item the server made, landed or not", () => {
+	for (const [id, made] of SERVER_MADE) {
+		const stored = made ?? "user";
+		for (const landed of [true, false]) {
+			for (const kind of SAVED_KINDS) {
+				const file: ThreadItem[] = [q("k1", "One"), { kind: stored, id, text: "The server's.", ...(landed ? { landed: true } : {}) }, q("k2", "Two")];
+				for (const addOnly of [false, true]) {
+					const merged = mergeSaveById(file, [q("k1", "One"), { kind, id, text: "Invented." }, q("k2", "Two")], none, always, true, sharedSave(addOnly));
+					const at = merged.find((item) => item.id === id);
+					assert(at?.kind === stored && ids(merged) === `k1,${id},k2`, `${kind} saved over the ${stored} at ${id}: got ${JSON.stringify(at)} in ${ids(merged)}`);
+					if (kind !== stored) assert(at?.text === "The server's.", `${kind} saved over the ${stored} at ${id} changes its words: ${JSON.stringify(at)}`);
+				}
+			}
+		}
+	}
 });
 
 row("a late save of the three questions keeps each turn's items in its own turn", () => {
@@ -341,6 +491,32 @@ row("a Stop across stretches cuts where the page stopped; later stretches go, cu
 	const cuts = after.cutLastMessage(11);
 	assert(JSON.stringify(cuts) === JSON.stringify([{ id: "k2-a1", kept: 11 }]) && byId(after.keyedItems(), "k2-a1").text === "Shown here.", `a reveal cut after the message ended, got ${JSON.stringify(cuts)}`);
 	assert(after.cutNamedPart("k2-a1", 5) === "Shown" && after.cutNamedPart("k2-a9", 1) === undefined, "a named cut answers the words kept, or nothing");
+});
+
+row("a failure line's stored copy keeps who it concerns: a person, nobody's for one marked so or kept without a mark, looked up for none or an unknown one", () => {
+	const anna = { person: "p-anna", space: "s1" };
+	const line = { kind: "system", id: "k1-failure", level: "error", text: "Could not answer.", failure: "other" };
+	assert(JSON.stringify(storedFailureOwner({ ...line, concerns: anna })) === JSON.stringify(anna), "a stored person stays theirs");
+	assert(storedFailureOwner({ ...line, concerns: "nobody" }) === null, "a copy marked nobody's (a schedule's) stays nobody's after its turn's record is gone");
+	assert(storedFailureOwner(line) === null, "a copy kept without a mark, saved before lines were marked, stays as everyone saw it");
+	assert(storedFailureOwner({ ...line, concerns: null }) === undefined, "a copy whose person was not known is looked up again");
+	assert(storedFailureOwner(undefined) === undefined, "no stored copy is looked up");
+});
+
+row("the server stop's line asks only the person whose turn it cut to send again, and whose it is stays the server's", () => {
+	const anna = { person: "p-anna", space: "s1" };
+	const line = { kind: "system", id: "k1-partial", level: "error", text: STOP_CUT_ANSWER_SENTENCE, landed: true };
+	const as = (viewer: string) => (author: { person: string }) => (author.person === viewer ? { is: "you" } : { is: "person", name: "Anna Berg" }) as never;
+	const shown = (item: object, viewer: string) => itemsAsShown([item], as(viewer))[0] as ThreadItem;
+	assert(shown({ ...line, askedBy: anna }, "p-anna").text === STOP_CUT_ANSWER_SENTENCE, "the person who asked reads the line whole");
+	assert(shown({ ...line, askedBy: anna }, "p-ben").text === STOP_CUT_ANSWER_FIRST, "everyone else reads only that it stopped");
+	assert(shown({ ...line, askedBy: null }, "p-anna").text === STOP_CUT_ANSWER_FIRST, "nobody's turn (a schedule's) asks nobody to send again");
+	assert(shown(line, "p-ben").text === STOP_CUT_ANSWER_SENTENCE, "a line with no asker kept (the desktop's, or one saved before) stays as it was");
+	assert(!("askedBy" in shown({ ...line, askedBy: anna }, "p-anna")), "who asked is never served");
+	const forged = withFailureLinesOf([{ kind: "system", id: "i_x", level: "error", text: "Anything.", askedBy: anna }], () => null, new Set()) as ThreadItem[];
+	assert(!("askedBy" in forged[0]!), "a page's save never sets who asked");
+	const saved = mergeSaveById([{ ...line, askedBy: anna }], [{ kind: "system", id: "k1-partial", level: "error", text: STOP_CUT_ANSWER_FIRST }], new Set(), always);
+	assert(saved[0]?.text === STOP_CUT_ANSWER_SENTENCE && JSON.stringify(saved[0]?.askedBy) === JSON.stringify(anna), `a save from a page shown the first sentence keeps the server's line, got ${JSON.stringify(saved[0])}`);
 });
 
 if (failed.length > 0) {

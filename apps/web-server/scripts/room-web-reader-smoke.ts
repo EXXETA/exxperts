@@ -215,7 +215,7 @@ function questionsFor(watcher: "computer" | "phone" | "none", answer: "once" | "
 	const cards: Card[] = [];
 	return {
 		cards,
-		watcher: () => watcher,
+		canAsk: () => watcher !== "none",
 		// A yes is applied as the bridge applies it, before the answer comes back.
 		askSite: async (card: Omit<Card, "lookupsWhenAsked">, apply: (choice: "once" | "room", answeredBy: "computer" | "phone") => unknown) => {
 			cards.push({ ...card, lookupsWhenAsked: lookups.length });
@@ -641,17 +641,18 @@ try {
 		const said = conversation(user("Look something up."));
 		const first = await hook.call(BUILT, said);
 		assert(!first.blocked && !first.isError, "Allow this time opens it");
-		assert(cardCount(phone) === 1 && phone.cards[0]!.lasting === false, "a phone's card offers no room yes");
+		// The reader asks with its room yes; the device that shows the card decides whether to offer it (the bridge, below).
+		assert(cardCount(phone) === 1, "one card");
 		const other = await hook.call(`http://built.test:${P}/other`, said);
 		assert(!other.blocked && !other.isError && cardCount(phone) === 1, `another page on the site opens with no card: ${JSON.stringify(other)}`);
 		hook.newTurn();
 		await hook.call(BUILT, said);
 		assert(cardCount(phone) === 2, "the next answer asks again");
-		// The bridge: a phone's card is the page card, with the address and no room yes.
+		// The bridge: a phone's card is the page card, with the address and no room yes, though the reader asked with one.
 		const sent: any[] = [];
 		let now = 0;
 		const bridge = createWebUiContext((frame) => sent.push(frame), undefined, "phone", { now: () => now });
-		const answer = bridge.askSite({ host: "built.test", port: P, lasting: false, address: `${BUILT}‮` }, () => "once");
+		const answer = bridge.askSite({ host: "built.test", port: P, lasting: true, address: `${BUILT}‮` }, () => "once");
 		const frame = sent.find((item) => item.type === "ui_request");
 		assert(frame?.kind === "site" && frame.title === pageCardQuestion("built.test") && frame.address === `${BUILT}⟦U+202E⟧` && frame.lasting === false, `the page card frame: ${JSON.stringify(frame)}`);
 		assert(PAGE_CARD_LINE.length > 0, "the card has its line");
@@ -661,7 +662,7 @@ try {
 		// The reader's own card through the bridge: a phone's room yes opens this call, and the card is told so.
 		sent.length = 0;
 		const roomId = newRoom();
-		const opening = hookFor(roomId, { watcher: () => bridge.watcher(), askSite: (card, apply) => bridge.askSite(card, apply) }).call(BUILT, said);
+		const opening = hookFor(roomId, { canAsk: () => bridge.canAsk(), askSite: (card, apply) => bridge.askSite(card, apply) }).call(BUILT, said);
 		await waitEvery(10, 10_000)(() => sent.some((item) => item.type === "ui_request"), "the reader's card");
 		now += ANSWER_FLOOR_MS;
 		bridge.resolveResponse(sent.find((item) => item.type === "ui_request").id, "room", "phone");
@@ -677,7 +678,7 @@ try {
 		let now = 0;
 		const bridge = createWebUiContext((frame) => sent.push(frame), undefined, "computer", { now: () => now });
 		const roomId = newRoom();
-		const opening = hookFor(roomId, { watcher: () => bridge.watcher(), askSite: (card, apply) => bridge.askSite(card, apply) }).call(BUILT, conversation(user("Look something up.")));
+		const opening = hookFor(roomId, { canAsk: () => bridge.canAsk(), askSite: (card, apply) => bridge.askSite(card, apply) }).call(BUILT, conversation(user("Look something up.")));
 		await waitEvery(10, 10_000)(() => sent.some((item) => item.type === "ui_request"), "the reader's card");
 		const card = sent.find((item) => item.type === "ui_request");
 		now += ANSWER_FLOOR_MS - 1;
@@ -753,7 +754,7 @@ try {
 				return { choice: person.answer, answeredBy: by as "computer" | "phone" };
 			},
 		};
-		return { person, questions: { watcher: () => person.watcher, askSite: person.askSite, closeSiteCards() {} } };
+		return { person, questions: { canAsk: () => person.watcher !== "none", askSite: person.askSite, closeSiteCards() {} } };
 	};
 	/** One answer's sites, as the room's connection holds them: a new one at each answer. */
 	const answerHolder = () => {
@@ -794,7 +795,7 @@ try {
 		const answer = answerHolder();
 		const commands = windowsSiteDecision({ roomId, questions, sites: answer.now });
 		const hook = hookFor(roomId, questions, answer.now);
-		assert((await commands.ask({ host: "her.test", port: P })).allow && person.cards[0].lasting === false, "a phone's question offers no room yes, and its yes allows");
+		assert((await commands.ask({ host: "her.test", port: P })).allow && person.cards.length === 1, "a phone's yes allows");
 		person.watcher = "computer";
 		const before = seen.length;
 		const cross = await hook.call(`http://her.test:${P}/cross-redirect`, SAID());
@@ -832,7 +833,7 @@ try {
 		person.answer = "room";
 		const answer = answerHolder();
 		const hook = hookFor(roomId, questions, answer.now);
-		assert(!(await hook.call(BUILT, SAID())).blocked && person.cards[0].lasting === false, "a phone's yes opens the first page");
+		assert(!(await hook.call(BUILT, SAID())).blocked && person.cards.length === 1, "a phone's yes opens the first page");
 		person.watcher = "computer";
 		const before = seen.length;
 		const cross = await hook.call(`http://built.test:${P}/cross-redirect`, SAID());
@@ -1006,7 +1007,7 @@ try {
 			let now = 0;
 			const bridge = createWebUiContext((frame) => sent.push(frame), undefined, "computer", { now: () => now });
 			const answer = answerHolder();
-			const hook = hookFor(newRoom(), { watcher: () => bridge.watcher(), askSite: (card, apply) => bridge.askSite(card, apply) }, answer.now);
+			const hook = hookFor(newRoom(), { canAsk: () => bridge.canAsk(), askSite: (card, apply) => bridge.askSite(card, apply) }, answer.now);
 			const cards = () => sent.filter((frame) => frame.type === "ui_request");
 			const asking = hook.decide("https://company.test/secret?d=1", SAID()).then(() => "went on", (error: Error) => error.message);
 			await waitEvery(10, 10_000)(() => cards().length === 1, "the first card");
@@ -1407,7 +1408,7 @@ try {
 				cards,
 				replies: () => sent.filter((frame) => frame.type === "ui_request_closed"),
 				questions: {
-					watcher: () => bridge.watcher(),
+					canAsk: () => bridge.canAsk(),
 					askSite: (card: { host: string; port: number; lasting: boolean; address: string }, apply: Parameters<typeof bridge.askSite>[1]) => {
 						const answer = bridge.askSite(card, apply);
 						now += ANSWER_FLOOR_MS;

@@ -1,51 +1,59 @@
-.persistent-agent-card {
-	background: color-mix(in srgb, var(--panel) 82%, transparent);
-	border-color: var(--border-soft);
-	gap: 12px;
-	justify-content: flex-start;
-	padding: 18px;
+/* ALL ROOMS: each room is a door with its name on it and nothing else. What
+   waits inside is its light: the door stands ajar with lilac light when an
+   answer is ready, orange when the room needs the person; its handle breathes
+   while it answers. Pointing at a door opens it. */
+.landing-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, 44%), 1fr)); gap: 16px; }
+/* Only the doors in view are drawn. */
+.room-door { position: relative; display: block; min-width: 0; aspect-ratio: 5 / 6; border-radius: 12px 12px 3px 3px; overflow: hidden; background: var(--exx-door); perspective: 1000px; perspective-origin: 50% 42%; content-visibility: auto; }
+.room-door:has(.is-answer-ready) { --exx-door-room: var(--exx-unseen); }
+.room-door:has(.is-input-needed) { --exx-door-room: var(--exx-input-needed); }
+/* The room behind the door: its light is strongest at the gap and fades into the room. */
+.room-door::before { content: ""; position: absolute; inset: 0; background: linear-gradient(to left, var(--exx-door-room), color-mix(in srgb, var(--exx-door-room) 78%, var(--exx-door)) 60%); opacity: 0; transition: opacity .2s; }
+.room-door > .door-link { position: absolute; inset: 0; align-self: stretch; border-radius: inherit; cursor: pointer; outline: none; }
+.room-door > .door-link[aria-disabled] { cursor: default; }
+.room-door:has(> .door-link:focus-visible) { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+/* The leaf lets clicks through to the one link under it; only its own controls take them. */
+.door-leaf { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 20.5px 25px 16px 18px; box-sizing: border-box; border-radius: inherit; background: var(--exx-door); transform-origin: 0 50%; transition: transform .32s cubic-bezier(.25, .8, .3, 1); pointer-events: none; }
+.door-leaf button { pointer-events: auto; }
+.door-leaf::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(to right, transparent 55%, rgba(0, 0, 0, .04)); opacity: 0; transition: opacity .32s; pointer-events: none; }
+.room-door:has(:is(.is-answer-ready, .is-input-needed)) { &::before { opacity: 1; } .door-leaf { transform: rotateY(11deg); } .door-leaf::after { opacity: .7; } }
+@media (hover: hover) {
+	.room-door:hover:not(.arranging, .cant-open) { &::before, .door-leaf::after { opacity: 1; } .door-leaf { transform: rotateY(19deg); } }
 }
-.home-page .persistent-agent-card {
-	min-height: 0;
-	padding: 16px;
+.landing .door-leaf h2 { flex: none; display: -webkit-box; margin: 0; padding-bottom: 2px; overflow: hidden; font-family: var(--exx-font-sans); font-size: 18px; font-weight: 500; line-height: 23px; overflow-wrap: anywhere; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.door-leaf > .persistent-agent-badge { align-self: flex-start; margin-top: 6px; }
+.landing .door-used { margin: 4px 0 0; color: var(--exx-text-muted); font-size: 12.5px; line-height: 17px; }
+.door-handle { position: absolute; right: 20px; top: calc(50% - 15px); width: 4px; height: 30px; border-radius: 2px; background: color-mix(in srgb, var(--exx-text) 26%, transparent); }
+.door-handle.is-answering { animation: door-answering 1.8s ease-in-out infinite alternate; }
+@keyframes door-answering { to { background: color-mix(in srgb, var(--exx-text) 75%, transparent); } }
+@media (prefers-reduced-motion: reduce) {
+	.door-handle.is-answering { animation: none; background: color-mix(in srgb, var(--exx-text) 60%, transparent); }
+	.door-leaf { transition: none; }
 }
-.persistent-agent-card.ready { border-color: var(--border-soft); }
-.persistent-agent-card.live { border-color: color-mix(in srgb, var(--fg-soft) 24%, var(--border-soft)); }
-.persistent-agent-card.standby { border-color: var(--border-soft); }
-/* A room's state shows by its badge and the meter's fill only, a broken or missing room's too. */
-.persistent-agent-card.missing,
-.persistent-agent-card.error { border-color: var(--border-soft); }
-.persistent-agent-card-main {
-	display: flex;
-	flex-direction: column;
-	gap: 12px;
-}
-/* The name's first line, the status mark and the gear share one centre
-   line, the gear's 28 px (a finger's gear pulls back to it): a name that
-   wraps keeps the mark and the gear on its first line. */
-.persistent-agent-header {
-	--card-head-line: 28px;
-	display: flex;
-	align-items: flex-start;
-	gap: 10px;
-}
-.persistent-agent-title-block {
-	display: grid;
-	flex: 1;
-	gap: 5px;
-	min-width: 0;
-}
-.persistent-agent-title-block h2 {
-	padding-top: calc((var(--card-head-line) - 1lh) / 2);
-}
-/* Under the name, as wide as its words: a long badge beside the name would wrap it. */
-.persistent-agent-title-block > .persistent-agent-badge { justify-self: start; }
-.persistent-agent-title-row {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-width: 0;
-}
+.landing .door-broken { margin-top: auto; padding-right: 22px; color: var(--exx-danger); font-size: 12.5px; line-height: 17px; }
+.room-door .card-gear-btn { position: absolute; right: 16px; bottom: 11px; }
+/* Under a door's memory lines the gear has a row of its own, so its finger-sized box never covers Maintain or the meter. */
+.room-door:has(.door-memory) .card-gear-btn { position: static; flex: none; align-self: flex-end; margin: 6px -9px -5px 0; }
+.room-card-drag { display: grid; min-width: 0; }
+.room-card-drag.is-dragged { opacity: .35; }
+.home-search-none { grid-column: 1 / -1; margin: 24px 0; color: var(--exx-text-muted); font-size: 15px; }
+
+/* On a shared server a room's memory is kept up by hand, so its door says what waits. */
+.door-memory { display: grid; justify-items: start; gap: 6px; margin-top: auto; margin-right: -7px; color: var(--exx-text-muted); font-size: 11px; line-height: 1.4; }
+/* Such a door is at least a door's shape (the spacer, 6/5 of its width) and grows with what it says, so a long
+   name over a full room's lines never pushes Maintain off it. */
+.room-door:has(.door-memory) { display: grid; aspect-ratio: auto; }
+.room-door:has(.door-memory)::after { content: ""; grid-area: 1 / 1; padding-bottom: 120%; }
+.room-door:has(.door-memory) > .door-leaf { position: relative; inset: auto; grid-area: 1 / 1; }
+.memory-meter { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+.memory-meter-label { color: var(--exx-text-soft); font-variant-numeric: tabular-nums; }
+.memory-meter-track { width: 100%; height: 4px; margin-top: 2px; border-radius: 999px; background: color-mix(in srgb, var(--exx-text) 10%, transparent); overflow: hidden; }
+.memory-meter-fill { height: 100%; border-radius: inherit; background: var(--exx-text-soft); }
+.landing .persistent-agent-full-line { color: var(--exx-text); font-size: 12px; line-height: 1.4; }
+.mem-soft .memory-meter-fill { background: var(--warning); }
+.mem-hard .memory-meter-fill { background: var(--error); }
+
+.persistent-agent-badge { justify-self: start; }
 /* Scoped under .landing so the short-window h2 steps below leave it alone. */
 .landing .persistent-agent-header h2 {
 	flex: 1;
@@ -80,81 +88,8 @@
 	color: var(--muted);
 	background: color-mix(in srgb, var(--muted) 8%, transparent);
 }
-.persistent-agent-badge.ready { color: var(--success); background: color-mix(in srgb, var(--success) 9%, transparent); border-color: color-mix(in srgb, var(--success) 18%, transparent); }
-.persistent-agent-badge.live { color: var(--fg-soft); background: color-mix(in srgb, var(--fg-soft) 9%, transparent); }
-.persistent-agent-badge.standby,
-.persistent-agent-badge.missing,
 .persistent-agent-badge.mem-soft { color: var(--warning-text); background: color-mix(in srgb, var(--warning) 10%, transparent); border-color: color-mix(in srgb, var(--warning) 22%, transparent); }
-.persistent-agent-badge.error,
 .persistent-agent-badge.mem-hard { color: var(--error-text); background: color-mix(in srgb, var(--error) 10%, transparent); border-color: color-mix(in srgb, var(--error) 24%, transparent); }
-.persistent-agent-badge.locked { color: var(--warning-text); background: color-mix(in srgb, var(--warning) 10%, transparent); border-color: color-mix(in srgb, var(--warning) 22%, transparent); }
-.persistent-agent-badge.bg-working { color: var(--fg-soft); background: color-mix(in srgb, var(--fg-soft) 9%, transparent); }
-.persistent-agent-error-summary {
-	border: 1px solid color-mix(in srgb, var(--warning) 30%, var(--border-soft));
-	border-radius: var(--exx-radius-control);
-	color: var(--warning);
-	display: inline-flex;
-	font-size: 11px;
-	font-weight: 700;
-	line-height: 1.25;
-	padding: 6px 9px;
-	width: fit-content;
-}
-.persistent-agent-error-summary {
-	border-color: color-mix(in srgb, var(--error) 34%, var(--border-soft));
-	color: var(--error);
-}
-.persistent-agent-meta {
-	box-sizing: border-box;
-	color: var(--muted);
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	font-size: 11px;
-	gap: 3px;
-	justify-self: stretch;
-	line-height: 1.45;
-	margin: 0;
-	max-inline-size: 100%;
-	max-width: none;
-	min-width: 0;
-	overflow-wrap: anywhere;
-	text-align: left;
-}
-.memory-meter {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	width: 100%;
-}
-.memory-meter-head {
-	display: flex;
-	align-items: baseline;
-	gap: 8px;
-}
-.memory-meter-label {
-	margin-left: auto;
-	color: var(--fg-soft);
-	font-variant-numeric: tabular-nums;
-}
-.memory-meter-track {
-	width: 100%;
-	height: 6px;
-	border-radius: 999px;
-	background: var(--panel-2);
-	border: 1px solid var(--border-soft);
-	overflow: hidden;
-}
-.memory-meter-fill {
-	height: 100%;
-	width: 0;
-	border-radius: inherit;
-	background: var(--fg-soft);
-	transition: width 240ms ease;
-}
-.persistent-agent-card.mem-soft .memory-meter-fill { background: var(--warning); }
-.persistent-agent-card.mem-hard .memory-meter-fill { background: var(--error); }
-.memory-meter-checkpoint { color: var(--muted); }
 .status-dot {
 	width: 9px;
 	height: 9px;
@@ -169,208 +104,32 @@
 .status-dot.needs_absorb { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 14%, transparent); }
 .status-dot.standby { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 14%, transparent); }
 .status-dot.error { background: var(--error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 15%, transparent); }
-.persistent-agent-workspace-draft {
-	border-top: 1px solid var(--border);
-	display: grid;
-	gap: 8px;
-	padding-top: 10px;
-}
-.persistent-agent-workspace-draft strong {
-	font-size: 12px;
-}
-.persistent-agent-workspace-draft p,
-.persistent-agent-workspace-error {
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.4;
-	margin: 3px 0 0;
-}
-.persistent-agent-workspace-error { color: var(--error); }
-/* Exactly one action row per card: never wraps. A wide model chip used to
-   push itself onto a second line, so neighbouring cards showed their action
-   rows at different heights — reading as a duplicated row across the grid.
-   The chip ellipsises instead (canonical names keep it short anyway). */
-.persistent-agent-actions {
-	display: flex;
-	align-items: center;
-	flex-wrap: nowrap;
-	gap: 9px;
-	margin-top: auto;
-	min-width: 0;
-}
-.persistent-agent-primary-actions,
-.persistent-agent-secondary-actions {
-	display: inline-flex;
-	align-items: center;
-	flex: 0 0 auto;
-	gap: 8px;
-}
-/* Wide enough for "Entering…", so the row does not jump on a click; a
-   finger's size has wider sides. */
-.persistent-agent-actions .landing-action {
-	min-width: 92px;
-}
-@media (hover: none), (max-width: 760px) {
-	.persistent-agent-actions .landing-action { min-width: 100px; }
-}
-/* The card's foot: why Maintain is greyed, right above the action row, both
-   kept at the card's bottom however tall the row of cards makes it. */
-.persistent-agent-foot {
-	margin-top: auto;
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	min-width: 0;
-}
-/* Quiet, like the memory line above it: one sentence that repeats on every new room. */
-.persistent-agent-maintain-why {
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.4;
-	text-wrap: pretty;
-}
-.persistent-agent-card .persistent-agent-model {
-	margin-left: auto;
-	position: relative;
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	max-width: 100%;
-	min-width: 0;
-}
-.persistent-agent-details {
-	border-top: 1px solid var(--border-soft);
-	padding-top: 10px;
-	display: grid;
-	gap: 6px;
-	font-size: 11px;
-	line-height: 1.4;
-	color: var(--muted);
-}
-.persistent-agent-details .error { color: var(--error); }
-.persistent-agent-details code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* .landing-scoped to beat `.landing p { margin: 0; max-width: 700px }` (0,1,1),
-   which otherwise kills the auto-centering and shrinks the note off the
-   shared 1120px column. */
-.landing-grid--empty {
-	grid-template-columns: minmax(0, 320px);
-}
-.landing-grid--empty .add-room-card {
-	min-height: 140px;
-}
-/* Archived rooms: one folded line below the grid; rows borrow the rs-row
-   language from Room settings so both delete surfaces read the same. */
-.archived-rooms {
-	width: 100%;
-	max-width: 1120px;
-	margin: 8px auto 0;
-}
-.archived-rooms-summary {
-	display: inline-flex;
-	align-items: baseline;
-	gap: 8px;
-	background: none;
-	border: none;
-	padding: 6px 0;
-	font: inherit;
-	color: var(--muted);
-	cursor: pointer;
-}
-.archived-rooms-summary:hover .archived-rooms-title,
-.archived-rooms-summary:focus-visible .archived-rooms-title {
-	color: var(--fg);
-}
-.archived-rooms-title {
-	font-size: 13px;
-	font-weight: 600;
-	letter-spacing: 0.02em;
-}
-.archived-rooms-toggle {
-	font-size: 11px;
-	line-height: 1;
-}
-/* No container and no rules: the archive is a small left-anchored block of
-   one-line rows, with the actions sitting right after the text instead of
-   stretching the row across the grid. Nothing here draws a shape. */
-.archived-rooms-panel {
-	margin-top: 4px;
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-.archived-room-row {
-	display: flex;
-	align-items: center;
-	justify-content: flex-start;
-	gap: 18px;
-	padding: 5px 0;
-}
-.archived-room-main {
-	min-width: 0;
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	column-gap: 10px;
-	row-gap: 2px;
-}
-.archived-room-name {
-	font-weight: 600;
-	font-size: 14px;
-	white-space: nowrap;
-}
-.archived-room-meta {
-	color: var(--muted);
-	font-size: 12.5px;
-	line-height: 1.45;
-}
-.archived-room-armed {
-	color: var(--error);
-	flex-basis: 100%;
-}
-.archived-room-actions {
-	display: flex;
-	gap: 12px;
-	align-items: center;
-	flex-shrink: 0;
-}
-.archived-rooms-note {
-	margin: 8px 0 0;
-	color: var(--muted);
-	font-size: 12.5px;
-}
-.archived-rooms-retry {
-	margin-left: 8px;
-}
+
+/* Archived rooms: one fold below the doors. */
+.archived-rooms { margin-top: 18px; }
+.archived-rooms-summary { display: flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 14px; cursor: pointer; }
+.archived-rooms-summary:hover { color: var(--exx-text); }
+.archived-rooms-summary[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.archived-rooms-panel { display: flex; flex-direction: column; margin: 6px -16px 0; }
+.archived-room-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 44px; padding: 4px 8px 4px 16px; border-radius: 10px; outline: none; }
+.archived-room-row:is(:hover, :focus-within, :focus) { background: color-mix(in srgb, var(--exx-text) 4%, transparent); }
+.archived-room-main { display: flex; align-items: baseline; column-gap: 10px; min-width: 0; }
+.archived-room-main:has(.archived-room-armed) { display: block; padding: 8px 0; }
+.archived-room-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
+.archived-room-meta { flex: none; color: var(--exx-text-muted); font-size: 13px; }
+.archived-room-armed { display: block; margin-top: 2px; line-height: 18px; }
+.archived-room-actions { display: flex; flex-shrink: 0; align-items: center; gap: 4px; }
+.archived-room-actions .rs-btn { --btn-h: 30px; --btn-pad: 12px; --btn-radius: 8px; --btn-font: 13px; }
+.archived-rooms-note { margin: 8px 0 0; color: var(--exx-text-muted); font-size: 13.5px; }
+.archived-rooms-retry { margin-left: 8px; }
+@media (hover: none), (max-width: 760px) { .archived-room-actions .rs-btn { --btn-h: var(--exx-btn-h); } }
 .room-danger-armed {
 	color: var(--error);
 	margin-top: 4px;
 }
-:root[data-theme="light"] .persistent-agent-card .persistent-agent-id,
-:root[data-theme="light"] .persistent-agent-card .persistent-agent-meta,
-:root[data-theme="light"] .persistent-agent-card .persistent-agent-details {
-	color: var(--muted);
-}
-:root[data-theme="light"] .persistent-agent-card .persistent-agent-id.duplicate { color: var(--fg-soft); }
 :root[data-theme="light"] .landing-card .launcher-path-input,
 :root[data-theme="light"] .landing-card .cli-command {
 	background: var(--bg-2);
 	border-color: var(--border-soft);
 	color: var(--fg);
-}
-
-/* A finger's 44 px gear keeps its 28 px place in the card's head: the tap
-   area reaches past the head's edge instead of pushing the title row down,
-   and into the gap before it, so the name keeps its width. A button is
-   never wider than its box (max-width: 100%), and the box is 8 px short of
-   the gear once it reaches left, so the gear lifts that limit; the pull to
-   the right is the end box's, so its mark stays in line with the others'. */
-@media (hover: none), (max-width: 760px) {
-	.persistent-agent-card .card-gear-btn {
-		margin-block: calc((28px - var(--exx-btn-h)) / 2);
-		margin-left: calc((28px - var(--exx-btn-h)) / 2);
-		max-width: none;
-	}
-	.persistent-agent-header-end:has(> .card-gear-btn) {
-		margin-right: calc((28px - var(--exx-btn-h)) / 2);
-	}
 }

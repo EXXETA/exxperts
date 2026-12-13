@@ -1,18 +1,18 @@
-// Taking back the latest memory save, on real rooms in a temp HOME (memory v2).
+// Undoing a whole Memorize save, on real rooms in a temp HOME (memory v2, with
+// the change log).
 //
-// Undo makes one promise: the memory a person had before their last Memorize or
-// Review is the memory they get back — the same bytes, the same conversations in
-// Recent Context, the same archive, minus exactly the rows that save added. And
-// it makes one refusal: the moment anything else has touched the memory, the
-// offer is gone, because an undo over a later change would take that change back
-// too without ever saying so.
+// Undo makes one promise: each note the save changed and nobody changed since is
+// back as it was, the conversations it folded wait again in Recent Context, and
+// the archive rows it added for those notes are gone; a note it added leaves for
+// the archive, so nothing is deleted. And one refusal: a note changed again since
+// is left as it is and named, never guessed over.
 //
-// Neither of those can be read off the code, so this smoke drives the real
-// writers — a scripted Memorize run and an approved Review — and then reads the
-// files: current.md byte for byte, the archive rows one by one, the room's own
-// event records, and the memory history the Memory tab renders. It also walks
-// every refusal: the same save twice, a hand edit in between, a Remember's id, an
-// id the room has never heard of, and a Memorize run in flight.
+// This smoke drives the real writer, a scripted Memorize run, and reads the
+// files: the notes one by one, the archive rows, the room's own event records,
+// and the memory history. It also walks every refusal: the same save twice, a
+// hand edit in between, a delete for good in between, a Remember's id, an id the
+// room has never heard of, a Memorize run in flight, and an old Review's save,
+// which has no rows: it goes back whole only while it is the newest change.
 //
 // Offline: no server, no provider, no network, no port.
 
@@ -21,12 +21,15 @@ import os from "node:os";
 import path from "node:path";
 
 import type { AbsorbRunGenerate, AbsorbRunProbe } from "../src/absorb-run.js";
+import { changedAgainSentence } from "../src/memory-undo-refusal.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "memory-undo-smoke-home-"));
 const root = path.join(tempHome, ".exxperts", "app", "personalized-agents");
 process.env.HOME = tempHome;
 process.env.USERPROFILE = tempHome;
+// The refusal names a later change on this computer's clock: on UTC, the fixtures' moments are the ones it names.
+process.env.TZ = "UTC";
 const smokeAppDir = path.join(tempHome, ".exxperts", "app");
 fs.mkdirSync(smokeAppDir, { recursive: true });
 fs.writeFileSync(
@@ -40,7 +43,7 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = root;
 const { approveAbsorbRun, cancelAbsorbRun, getAbsorbRun, setAbsorbFoldRateLimitPauseForTests, setAbsorbRunBudget, startAbsorbRun } = await import("../src/absorb-run.js");
 const { createPersistentAgentFromScaffoldInput, createPersistentAgentInstance, fingerprintL1bSource, l1bStateMetrics } = await import("../src/persistent-agents.js");
 const { MEMORY_BUDGET_DEFAULT_TOKENS, readPersistentRoomMaintenanceSettings, writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
-const { renderMemoryContext } = await import("../src/memory-entries.js");
+const { parseMemoryDocument, renderMemoryContext } = await import("../src/memory-entries.js");
 const { appendArchive, deleteArchivedEntry, loadMemoryDocument, readArchive, writeMemoryDocument } = await import("../src/memory-entries-store.js");
 const { applyUserEdit } = await import("../src/memory-entries.js");
 const { buildRoomMemoryHistory } = await import("../src/memory-api.js");
@@ -69,6 +72,12 @@ const OLD_VERSION_ID = "m-0002-v1";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
+}
+
+/** The refusal for a note changed since at 10:06 on the run's day: the sentence itself is the page's and the server's one. */
+function changedAgainOnRunDay(deletedForGood: boolean): RegExp {
+	const sentence = changedAgainSentence("13 Sep, 10:06", deletedForGood).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return new RegExp(`^${sentence}$`);
 }
 
 /** A refusal is a product sentence AND a stable code; both are the contract. */
@@ -340,6 +349,16 @@ function archiveIds(agentId: string): string[] {
 	return readArchive(agentId).map((entry) => entry.id);
 }
 
+/** Every note in the core as a person reads it: its id, topic, words, pin and whether it is finished. */
+function notesRead(l1b: string): string[] {
+	return parseMemoryDocument(l1b).topics.flatMap((topic) => topic.entries.map((entry) => JSON.stringify([entry.id, topic.title, entry.text.trim(), entry.pinned, entry.status === "done"]))).sort();
+}
+
+/** The waiting conversations, by their heading. */
+function waiting(l1b: string): string[] {
+	return (l1b.match(/^### RC-.*$/gm) ?? []).sort();
+}
+
 try {
 	// =====================================================================
 	// A Memorize save, taken back.
@@ -406,8 +425,15 @@ try {
 	assert(fs.readFileSync(roomA.l1bPath, "utf-8") === afterSave, "a refused undo writes nothing");
 
 	// --- The undo itself -------------------------------------------------------
+	const addedIds = notesRead(afterSave).map((row) => JSON.parse(row)[0] as string).filter((id) => !notesRead(beforeSave).some((row) => JSON.parse(row)[0] === id));
+	assert(addedIds.length === 1, `the run added one note, got ${JSON.stringify(addedIds)}`);
 	const undone = undoMemorySave(roomA.agentId, save.saveId, UNDONE_AT);
-	assert(fs.readFileSync(roomA.l1bPath, "utf-8") === beforeSave, "an undo puts the memory from before the save back byte for byte");
+	const afterUndo = fs.readFileSync(roomA.l1bPath, "utf-8");
+	const counter = (l1b: string) => /(?<=entries: next=)\d+/.exec(l1b)?.[0];
+	assert(afterUndo === beforeSave.replace(/(?<=entries: next=)\d+/, counter(afterSave)!), "the save was the newest change, so the undo puts the file from before it back byte for byte, the id counter as the save left it");
+	assert(JSON.stringify(notesRead(afterUndo)) === JSON.stringify(notesRead(beforeSave)), `an undo puts every note of the save back as it was, got ${JSON.stringify(notesRead(afterUndo))}`);
+	assert(JSON.stringify(waiting(afterUndo)) === JSON.stringify(waiting(beforeSave)), `the folded conversation waits again under its own label, got ${JSON.stringify(waiting(afterUndo))}`);
+	assert(undone.left.length === 0, `nothing changed since, so nothing is left, got ${JSON.stringify(undone.left)}`);
 	assert(undone.undone.kind === "memorize" && undone.undone.saveId === save.saveId, `the undo names the save it took back, got ${JSON.stringify(undone.undone)}`);
 	assert(undone.undoId.startsWith("undo_"), `the undo carries its own id in the room's history, got "${undone.undoId}"`);
 	assert(undone.recentContextCount === recentContextBefore, `the conversations come back to Recent Context, got ${undone.recentContextCount} against ${recentContextBefore}`);
@@ -428,6 +454,8 @@ try {
 	// The record, and the history the Memory tab renders.
 	const undoRecord = JSON.parse(fs.readFileSync(path.join(root, roomA.agentId, "events", "memory-edit", `${undone.undoId}.json`), "utf-8"));
 	assert(undoRecord.kind === "undo" && undoRecord.undoneSaveId === save.saveId && undoRecord.undoneKind === "memorize", `the undo's record names the save it took back, got ${JSON.stringify({ kind: undoRecord.kind, undoneSaveId: undoRecord.undoneSaveId, undoneKind: undoRecord.undoneKind })}`);
+	const undoRows = typeof undoRecord.changesRelPath === "string" ? JSON.parse(fs.readFileSync(path.join(root, roomA.agentId, undoRecord.changesRelPath), "utf-8")).changes : undefined;
+	assert(Array.isArray(undoRows) && undoRows.length >= 3 && undoRecord.changes === undefined, `the undo is a change with its own rows, in the file its record names, got ${JSON.stringify(undoRows)}`);
 	assert(typeof undoRecord.paths?.archivedL1bRelPath === "string" && typeof undoRecord.budget?.budgetTokens === "number", "the undo's record carries the usual paths and budget blocks");
 	assert(undoRecord.limitLoweredTo === MEMORY_BUDGET_DEFAULT_TOKENS && undoRecord.budget.budgetTokens === MEMORY_BUDGET_DEFAULT_TOKENS, `the undo's record says the limit went back down, got ${JSON.stringify({ limitLoweredTo: undoRecord.limitLoweredTo, budget: undoRecord.budget })}`);
 	assert(fs.existsSync(path.join(root, roomA.agentId, undoRecord.paths.archivedL1bRelPath)), "the undo archives the file it replaced, like every other memory write");
@@ -440,16 +468,64 @@ try {
 	// --- The same save twice ---------------------------------------------------
 	const undoneAgain = undoMemorySave(roomA.agentId, save.saveId, UNDONE_AT);
 	assert(undoneAgain.alreadyUndone === true && undoneAgain.undone.saveId === save.saveId, `undoing the same save twice answers that it is undone, got ${JSON.stringify(undoneAgain)}`);
+	// Sent again while a Memorize runs: the answer is read from the record and nothing is written, so the run does not refuse it.
+	let releaseSecond = () => {};
+	const blockedSecond = new Promise<void>((resolve) => { releaseSecond = resolve; });
+	let secondCalls = 0;
+	const secondRun = startAbsorbRun({ agentId: roomA.agentId, assessmentMarkdown: ASSESSMENT, model: MODEL, generate: async () => { secondCalls++; await blockedSecond; return foldReply([]); }, now: RUN_CLOCK });
+	await waitUntil(() => secondCalls > 0, "the second blocking run should reach its first fold call");
+	const duringRun = undoMemorySave(roomA.agentId, save.saveId, UNDONE_AT);
+	assert(duringRun.alreadyUndone === true && duringRun.undoId === undone.undoId, `an Undo sent again while a run holds the room gets its first answer, got ${JSON.stringify(duringRun)}`);
+	cancelAbsorbRun(roomA.agentId, secondRun.runId, UNDONE_AT);
+	releaseSecond();
+	await settle(roomA.agentId, secondRun.runId, "the second cancelled run");
+	assert(fs.readFileSync(roomA.l1bPath, "utf-8") === afterUndo, "neither the answer nor the cancelled run wrote anything");
 
 	// =====================================================================
-	// A hand edit after the save: the memory has moved on, so the offer is gone.
+	// A hand edit after the save: a note nobody else touched goes back; the one
+	// edited since is left as it is, named, and its own row refuses by its day.
 	// =====================================================================
 	const roomC = createRoom("Memory Undo Edited Smoke Room", (agentId) => memoryFixture(agentId, [FOLDED_SESSION]));
 	const editedSave = await memorize(roomC.agentId);
 	const load = loadMemoryDocument(roomC.agentId);
-	const edited = applyUserEdit(load.doc, { op: "edit", id: "m-0003", text: "- Commercial summaries go out as one page, numbers first and no preamble.", today: RUN_DAY }).doc;
-	writeMemoryDocument(roomC.agentId, edited, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: "m-0003", now: new Date(`${RUN_DAY}T10:06:00.000Z`) });
-	expectRefusal(() => undoMemorySave(roomC.agentId, editedSave.saveId, new Date(`${RUN_DAY}T10:07:00.000Z`)), "memory_undo_stale", /has changed since this save/, "an undo after a hand edit");
+	const HAND_WORDS = "- The delivery window is five weeks, as agreed on the phone.";
+	const edited = applyUserEdit(load.doc, { op: "edit", id: "m-0002", text: HAND_WORDS, today: RUN_DAY }).doc;
+	writeMemoryDocument(roomC.agentId, edited, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: "m-0002", now: new Date(`${RUN_DAY}T10:06:00.000Z`) });
+	const beforeRefusal = fs.readFileSync(roomC.l1bPath, "utf-8");
+	expectRefusal(() => undoMemorySave(roomC.agentId, editedSave.saveId, new Date(`${RUN_DAY}T10:07:00.000Z`), { note: "m-0002" }), "memory_undo_changed_since", changedAgainOnRunDay(false), "an undo of a note edited since");
+	assert(fs.readFileSync(roomC.l1bPath, "utf-8") === beforeRefusal, "the refused undo wrote nothing");
+	const partly = undoMemorySave(roomC.agentId, editedSave.saveId, new Date(`${RUN_DAY}T10:08:00.000Z`));
+	assert(partly.left.length === 1 && partly.left[0].note === "m-0002" && partly.left[0].laterAt === `${RUN_DAY}T10:06:00.000Z`, `the whole undo names the note edited since, got ${JSON.stringify(partly.left)}`);
+	const afterPartly = loadMemoryDocument(roomC.agentId).doc;
+	const handNote = afterPartly.topics.flatMap((topic) => topic.entries).find((entry) => entry.id === "m-0002");
+	assert(handNote?.text.trim() === HAND_WORDS && handNote.origin === "you", `the note edited since keeps the person's words, and is hers, got ${JSON.stringify(handNote)}`);
+	const chased = afterPartly.topics.flatMap((topic) => topic.entries).find((entry) => entry.id === "m-0201");
+	assert(chased && chased.status === "open", "the item the save finished is open again");
+	const editedRoomL1b = fs.readFileSync(roomC.l1bPath, "utf-8");
+	assert(/^### RC-0001 \| OPEN \| 2026-09-11 \| Addendum signed$/m.test(editedRoomL1b), "the conversation the save folded waits again");
+	assert(!/signed addendum of 2026-09-11/.test(editedRoomL1b), "the note the save added left with it");
+	const partlyRecord = JSON.parse(fs.readFileSync(path.join(root, roomC.agentId, "events", "memory-edit", `${partly.undoId}.json`), "utf-8"));
+	assert(partlyRecord.left?.[0]?.note === "m-0002" && !partlyRecord.undid.some((row: any) => row.note === "m-0002"), `the record lists the note left, and does not mark its row undone, got ${JSON.stringify({ left: partlyRecord.left, undid: partlyRecord.undid })}`);
+	const partlyAgain = undoMemorySave(roomC.agentId, editedSave.saveId, new Date(`${RUN_DAY}T10:09:00.000Z`));
+	assert(partlyAgain.alreadyUndone === true && partlyAgain.left[0]?.note === "m-0002", `the same undo sent again writes nothing and names the same note, got ${JSON.stringify(partlyAgain)}`);
+
+	// =====================================================================
+	// An edit that leaves a note's words as they were is no edit: the note
+	// stays where its words came from, so an Undo that takes it out with the
+	// save never takes out a note of hers without naming it.
+	// =====================================================================
+	const roomSame = createRoom("Memory Undo Same Words Smoke Room", (agentId) => memoryFixture(agentId, [FOLDED_SESSION]));
+	const sameSave = await memorize(roomSame.agentId);
+	const sameLoad = loadMemoryDocument(roomSame.agentId);
+	const notesOfRoom = (agentId: string) => loadMemoryDocument(agentId).doc.topics.flatMap((topic) => topic.entries);
+	const addedBySave = sameLoad.doc.topics.flatMap((topic) => topic.entries).find((entry) => /signed addendum of 2026-09-11/.test(entry.text))!;
+	const sameWords = applyUserEdit(sameLoad.doc, { op: "edit", id: addedBySave.id, text: addedBySave.text, today: RUN_DAY }).doc;
+	writeMemoryDocument(roomSame.agentId, sameWords, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: addedBySave.id, now: new Date(`${RUN_DAY}T10:06:00.000Z`) });
+	const sameNoteNow = notesOfRoom(roomSame.agentId).find((entry) => entry.id === addedBySave.id);
+	const sameUndo = undoMemorySave(roomSame.agentId, sameSave.saveId, new Date(`${RUN_DAY}T10:08:00.000Z`));
+	const sameStays = notesOfRoom(roomSame.agentId).some((entry) => entry.id === addedBySave.id);
+	assert(sameNoteNow?.origin !== "you" || sameStays || sameUndo.left.some((left) => left.note === addedBySave.id), `an Undo takes out no note of hers without naming it, got ${JSON.stringify({ note: sameNoteNow, stays: sameStays, left: sameUndo.left })}`);
+	assert(sameNoteNow?.origin === addedBySave.origin && !sameStays, `the words kept as they were stay where they came from, and the note leaves with the save, got ${JSON.stringify({ note: sameNoteNow, was: addedBySave.origin, stays: sameStays })}`);
 
 	// =====================================================================
 	// An archived note deleted for good after the save: the notes file is as
@@ -463,10 +539,102 @@ try {
 	const gone = deleteArchivedEntry(roomGone.agentId, goneSave.archived[0], new Date(`${RUN_DAY}T10:06:00.000Z`));
 	assert(gone.deleted.id === goneSave.archived[0] && !archiveIds(roomGone.agentId).includes(gone.deleted.id), "the row is out of the archive");
 	assert(fs.readFileSync(roomGone.l1bPath, "utf-8") === goneL1b, "a delete for good leaves the notes file as the save left it");
-	expectRefusal(() => undoMemorySave(roomGone.agentId, goneSave.saveId, new Date(`${RUN_DAY}T10:07:00.000Z`)), "memory_undo_stale", /has changed since this save/, "an undo after an archived note was deleted for good");
+	const goneNote = gone.deleted.id.replace(/-v\d+$/, "");
+	expectRefusal(() => undoMemorySave(roomGone.agentId, goneSave.saveId, new Date(`${RUN_DAY}T10:07:00.000Z`), { note: goneNote }), "memory_undo_changed_since", changedAgainOnRunDay(true), "an undo of a note whose archived text was deleted for good");
 	assert(!archiveIds(roomGone.agentId).includes(gone.deleted.id) && fs.readFileSync(roomGone.l1bPath, "utf-8") === goneL1b, "the refused undo wrote nothing");
 	const goneHistory = historyFor(roomGone.agentId);
 	assert(goneHistory[0]?.kind === "user_edit" && goneHistory[0].operation === "archive_delete" && goneHistory[0].topic === gone.deleted.topic, `the history's newest row is the delete for good, naming the topic, got ${JSON.stringify(goneHistory[0])}`);
+
+	// =====================================================================
+	// A note archived by hand and deleted for good in the same moment, as the Archived notes' delete saves it: the
+	// two saves carry one time, so which came first is not known from it. Undo of the archive never brings the
+	// note back, its own row or the whole save. Beside it, a save in that same moment that touched another note
+	// leaves the archive's Undo as it is.
+	// =====================================================================
+	const SAME_MOMENT = new Date(`${RUN_DAY}T10:06:00.000Z`);
+	const archiveByHand = (agentId: string, id: string) => {
+		const doc = loadMemoryDocument(agentId).doc;
+		const found = doc.topics.find((topic) => topic.entries.some((entry) => entry.id === id))!;
+		const applied = applyUserEdit(doc, { op: "delete", id });
+		return writeMemoryDocument(agentId, applied.doc, { why: "user_edit", snapshotLabel: "edit", operation: "delete", entryId: id, archiveAppend: [{ entry: applied.archived!, why: "user", topic: found.title, section: found.section }], now: SAME_MOMENT }).memoryEditId;
+	};
+	const roomTie = createRoom("Memory Undo Same Moment Smoke Room", (agentId) => memoryFixture(agentId, [FOLDED_SESSION]));
+	const archivedAt = archiveByHand(roomTie.agentId, "m-0002");
+	assert(archiveIds(roomTie.agentId).includes("m-0002"), "the note archived by hand is in the archive");
+	writeMemoryDocument(roomTie.agentId, loadMemoryDocument(roomTie.agentId).doc, { why: "user_edit", snapshotLabel: "edit", operation: "archive_delete", archiveDeleteIds: ["m-0002"], notesDeletedForGood: [], now: SAME_MOMENT });
+	assert(!archiveIds(roomTie.agentId).includes("m-0002"), "the delete for good takes it out of the archive");
+	const tieL1b = fs.readFileSync(roomTie.l1bPath, "utf-8");
+	const stillGone = () => !notesRead(fs.readFileSync(roomTie.l1bPath, "utf-8")).some((line) => line.includes("delivery window is six weeks")) && !archiveIds(roomTie.agentId).includes("m-0002");
+	expectRefusal(() => undoMemorySave(roomTie.agentId, archivedAt, new Date(`${RUN_DAY}T10:07:00.000Z`), { note: "m-0002" }), "memory_undo_changed_since", changedAgainOnRunDay(true), "an undo of a note archived and deleted for good in the same moment");
+	assert(stillGone() && fs.readFileSync(roomTie.l1bPath, "utf-8") === tieL1b, "the refused undo of its row wrote nothing");
+	// Saves from before their records kept the order they were written in: one moment, so the delete still counts as later.
+	const tieRecords = createPersistentAgentInstance(roomTie.agentId).memoryEditEventDir();
+	for (const file of fs.readdirSync(tieRecords)) {
+		const record = JSON.parse(fs.readFileSync(path.join(tieRecords, file), "utf-8"));
+		delete record.writeOrder;
+		fs.writeFileSync(path.join(tieRecords, file), JSON.stringify(record));
+	}
+	expectRefusal(() => undoMemorySave(roomTie.agentId, archivedAt, new Date(`${RUN_DAY}T10:07:00.000Z`), { note: "m-0002" }), "memory_undo_changed_since", changedAgainOnRunDay(true), "an undo of a note archived and deleted for good in one moment, in records with no order");
+	assert(stillGone(), "the refused undo of an older record's row brings nothing back");
+	// A Memorize's whole save goes back as a file while it is the newest change: a delete for good in its moment counts as newer.
+	const roomTieWhole = createRoom("Memory Undo Same Moment Whole Smoke Room", (agentId) => memoryFixture(agentId, [FOLDED_SESSION]));
+	const tieSave = await memorize(roomTieWhole.agentId);
+	const tieRow = tieSave.archived[0];
+	assert(tieRow, "this run archives a note the save could put back");
+	writeMemoryDocument(roomTieWhole.agentId, loadMemoryDocument(roomTieWhole.agentId).doc, { why: "user_edit", snapshotLabel: "edit", operation: "archive_delete", archiveDeleteIds: [tieRow], notesDeletedForGood: [], now: SAVED_AT });
+	const tieGoneWords = (l1b: string) => notesRead(l1b).filter((line) => JSON.parse(line)[0] === tieRow.replace(/-v\d+$/, ""));
+	const tieWordsBefore = tieGoneWords(fs.readFileSync(roomTieWhole.l1bPath, "utf-8"));
+	const whole = undoMemorySave(roomTieWhole.agentId, tieSave.saveId, UNDONE_AT);
+	assert(!archiveIds(roomTieWhole.agentId).includes(tieRow), `the whole undo doesn't bring back the archive row deleted for good in its moment, got ${JSON.stringify(archiveIds(roomTieWhole.agentId))}`);
+	assert(JSON.stringify(tieGoneWords(fs.readFileSync(roomTieWhole.l1bPath, "utf-8"))) === JSON.stringify(tieWordsBefore) && whole.left.some((left) => left.note === tieRow.replace(/-v\d+$/, "")), `the whole undo leaves that note as it is and names it, got ${JSON.stringify({ left: whole.left, now: tieGoneWords(fs.readFileSync(roomTieWhole.l1bPath, "utf-8")), was: tieWordsBefore })}`);
+	// The same through the Archived notes' own delete, which leaves the notes file as it is: the file the save replaced
+	// would go back whole, the deleted words with it, were the delete not counted as newer.
+	const roomTieFile = createRoom("Memory Undo Same Moment Whole File Smoke Room", (agentId) => memoryFixture(agentId, [FOLDED_SESSION]));
+	const tieFileSave = await memorize(roomTieFile.agentId);
+	const tieFileRow = tieFileSave.archived[0];
+	assert(tieFileRow, "this run archives a note the save could put back");
+	deleteArchivedEntry(roomTieFile.agentId, tieFileRow, SAVED_AT);
+	const tieFileWordsBefore = tieGoneWords(fs.readFileSync(roomTieFile.l1bPath, "utf-8"));
+	const wholeFile = undoMemorySave(roomTieFile.agentId, tieFileSave.saveId, UNDONE_AT);
+	assert(!archiveIds(roomTieFile.agentId).includes(tieFileRow) && JSON.stringify(tieGoneWords(fs.readFileSync(roomTieFile.l1bPath, "utf-8"))) === JSON.stringify(tieFileWordsBefore), `the whole undo doesn't bring back words deleted for good in its moment by the Archived notes' delete, got ${JSON.stringify({ now: tieGoneWords(fs.readFileSync(roomTieFile.l1bPath, "utf-8")), was: tieFileWordsBefore, archive: archiveIds(roomTieFile.agentId) })}`);
+	assert(wholeFile.left.some((left) => left.note === tieFileRow.replace(/-v\d+$/, "")), `the whole undo names the note it left, got ${JSON.stringify(wholeFile.left)}`);
+	const roomTieOther = createRoom("Memory Undo Same Moment Other Note Smoke Room", (agentId) => memoryFixture(agentId, [FOLDED_SESSION]));
+	const otherArchivedAt = archiveByHand(roomTieOther.agentId, "m-0002");
+	const otherDoc = applyUserEdit(loadMemoryDocument(roomTieOther.agentId).doc, { op: "edit", id: "m-0003", text: "- Commercial summaries go out as two pages, numbers first.", today: RUN_DAY }).doc;
+	writeMemoryDocument(roomTieOther.agentId, otherDoc, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: "m-0003", now: SAME_MOMENT });
+	const otherUndo = undoMemorySave(roomTieOther.agentId, otherArchivedAt, new Date(`${RUN_DAY}T10:07:00.000Z`), { note: "m-0002" });
+	assert(otherUndo.left.length === 0 && notesRead(fs.readFileSync(roomTieOther.l1bPath, "utf-8")).some((line) => line.includes("delivery window is six weeks")) && notesRead(fs.readFileSync(roomTieOther.l1bPath, "utf-8")).some((line) => line.includes("two pages")), `[control] a save in the same moment on another note leaves the archive's Undo as it is, got ${JSON.stringify(otherUndo.left)}`);
+	console.log("  ok  a note archived and deleted for good in the same moment stays gone through Undo, its row or the whole save; another note's save in that moment blocks nothing");
+
+	// =====================================================================
+	// One request, two saves in one millisecond, as the server writes them: an archive that carries changed words saves
+	// the words, then the archive; a tick with changed words saves the words, then the tick. Each Undo works, newest
+	// first, as it does when the two saves are a millisecond apart: neither blocks the other.
+	// =====================================================================
+	const NEW_WORDS = "- The delivery window is five weeks from the day the order is signed.";
+	const wordsThen = (agentId: string, id: string) => loadMemoryDocument(agentId).doc.topics.flatMap((topic) => topic.entries).find((entry) => entry.id === id);
+	const roomPair = createRoom("Memory Undo One Request Archive Smoke Room", (agentId) => memoryFixture(agentId, [FOLDED_SESSION]));
+	const pairEdited = applyUserEdit(loadMemoryDocument(roomPair.agentId).doc, { op: "edit", id: "m-0002", text: NEW_WORDS, today: RUN_DAY }).doc;
+	const pairEditAt = writeMemoryDocument(roomPair.agentId, pairEdited, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: "m-0002", now: SAME_MOMENT }).memoryEditId;
+	const pairTopic = pairEdited.topics.find((topic) => topic.entries.some((entry) => entry.id === "m-0002"))!;
+	const pairArchived = applyUserEdit(pairEdited, { op: "delete", id: "m-0002" });
+	const pairArchiveAt = writeMemoryDocument(roomPair.agentId, pairArchived.doc, { why: "user_edit", snapshotLabel: "edit", operation: "delete", entryId: "m-0002", archiveAppend: [{ entry: pairArchived.archived!, why: "user", topic: pairTopic.title, section: pairTopic.section }], now: SAME_MOMENT }).memoryEditId;
+	assert(archiveIds(roomPair.agentId).includes("m-0002") && !wordsThen(roomPair.agentId, "m-0002"), "the note with its new words is in the archive");
+	const pairArchiveUndo = undoMemorySave(roomPair.agentId, pairArchiveAt, new Date(`${RUN_DAY}T10:07:00.000Z`), { note: "m-0002" });
+	assert(pairArchiveUndo.left.length === 0 && wordsThen(roomPair.agentId, "m-0002")?.text.trim() === NEW_WORDS && !archiveIds(roomPair.agentId).includes("m-0002"), `Undo of the archive brings the note back with its new words, got ${JSON.stringify({ left: pairArchiveUndo.left, note: wordsThen(roomPair.agentId, "m-0002")?.text })}`);
+	const pairEditUndo = undoMemorySave(roomPair.agentId, pairEditAt, new Date(`${RUN_DAY}T10:08:00.000Z`), { note: "m-0002" });
+	assert(pairEditUndo.left.length === 0 && wordsThen(roomPair.agentId, "m-0002")?.text.includes("six weeks"), `then Undo of the words puts the old words back, got ${JSON.stringify({ left: pairEditUndo.left, note: wordsThen(roomPair.agentId, "m-0002")?.text })}`);
+	const roomPairTick = createRoom("Memory Undo One Request Tick Smoke Room", (agentId) => memoryFixture(agentId, [FOLDED_SESSION]));
+	const TICK_WORDS = "- Chase the vendor for the countersigned addendum.";
+	const tickEdited = applyUserEdit(loadMemoryDocument(roomPairTick.agentId).doc, { op: "edit", id: "m-0201", text: TICK_WORDS, today: RUN_DAY }).doc;
+	const tickEditAt = writeMemoryDocument(roomPairTick.agentId, tickEdited, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: "m-0201", now: SAME_MOMENT }).memoryEditId;
+	const tickAt = writeMemoryDocument(roomPairTick.agentId, applyUserEdit(tickEdited, { op: "status", id: "m-0201", status: "done", today: RUN_DAY }).doc, { why: "user_edit", snapshotLabel: "edit", operation: "status", entryId: "m-0201", now: SAME_MOMENT }).memoryEditId;
+	assert(wordsThen(roomPairTick.agentId, "m-0201")?.status === "done", "the item is ticked with its new words");
+	const tickUndo = undoMemorySave(roomPairTick.agentId, tickAt, new Date(`${RUN_DAY}T10:07:00.000Z`), { note: "m-0201" });
+	assert(tickUndo.left.length === 0 && wordsThen(roomPairTick.agentId, "m-0201")?.status !== "done" && wordsThen(roomPairTick.agentId, "m-0201")?.text.trim() === TICK_WORDS, `Undo of the tick opens the item again with its new words, got ${JSON.stringify({ left: tickUndo.left, item: wordsThen(roomPairTick.agentId, "m-0201") })}`);
+	const tickWordsUndo = undoMemorySave(roomPairTick.agentId, tickEditAt, new Date(`${RUN_DAY}T10:08:00.000Z`), { note: "m-0201" });
+	assert(tickWordsUndo.left.length === 0 && wordsThen(roomPairTick.agentId, "m-0201")?.text.includes("signed addendum") && !wordsThen(roomPairTick.agentId, "m-0201")?.text.includes("countersigned"), `then Undo of the words puts the old words back, got ${JSON.stringify({ left: tickWordsUndo.left, item: wordsThen(roomPairTick.agentId, "m-0201")?.text })}`);
+	console.log("  ok  one request's two saves in one millisecond, words then archive or words then tick: each Undo works, newest first");
 
 	// =====================================================================
 	// The limit was changed by hand after the save: it is the person's now, and
@@ -513,7 +681,9 @@ try {
 	assert(undoneBogus.limitLoweredTo === undefined && readPersistentRoomMaintenanceSettings(roomG.agentId).memoryBudgetTokens === MEMORY_BUDGET_DEFAULT_TOKENS, `and its undo leaves the limit alone, got ${JSON.stringify({ limitLoweredTo: undoneBogus.limitLoweredTo, setting: readPersistentRoomMaintenanceSettings(roomG.agentId).memoryBudgetTokens })}`);
 
 	// =====================================================================
-	// A save written by the Review that came before the run, taken back.
+	// A save written by the Review that came before the run: it has no rows,
+	// so while it is the newest change it goes back whole, as it always could,
+	// and once another save follows it, it cannot be undone.
 	// =====================================================================
 	const roomB = createRoom("Memory Undo Review Smoke Room", reviewSourceL1b);
 	const beforeReview = fs.readFileSync(roomB.l1bPath, "utf-8");
@@ -522,15 +692,100 @@ try {
 	assert(afterReview !== beforeReview, "the fixture should leave a memory the old Review rewrote");
 	assert(historyFor(roomB.agentId).some((event) => event.id === reviewSaveId), "a room that saved with the old Review still shows that save in its history");
 
-	const undoneReview = undoMemorySave(roomB.agentId, reviewSaveId, UNDONE_AT);
-	assert(fs.readFileSync(roomB.l1bPath, "utf-8") === beforeReview, "an undo puts the memory from before a Review back byte for byte");
-	assert(undoneReview.undone.kind === "review" && undoneReview.undone.saveId === reviewSaveId, `the undo names the Review it took back, got ${JSON.stringify(undoneReview.undone)}`);
-	assert(undoneReview.undone.approvedAt === SAVED_AT.toISOString(), `the undo reports when the save it took back was approved, got "${undoneReview.undone.approvedAt}"`);
+	const reviewEvent = historyFor(roomB.agentId).find((event) => event.id === reviewSaveId);
+	assert(reviewEvent && reviewEvent.changes === undefined && reviewEvent.diffable === true, `the old Review's row keeps "What changed" and has no rows, got ${JSON.stringify(reviewEvent)}`);
+	const undoneReview = undoMemorySave(roomB.agentId, reviewSaveId, UNDONE_AT, { requestId: "old-review-click" });
+	assert(fs.readFileSync(roomB.l1bPath, "utf-8") === beforeReview, "an undo puts the memory from before an old Review back byte for byte");
+	assert(undoneReview.undone.kind === "review" && undoneReview.undone.saveId === reviewSaveId && undoneReview.undone.approvedAt === SAVED_AT.toISOString(), `the undo names the Review it took back and when it was saved, got ${JSON.stringify(undoneReview.undone)}`);
+	assert(undoneReview.limitLoweredTo === undefined && undoneReview.left.length === 0, `an old Review raised no limit and left nothing, got ${JSON.stringify(undoneReview)}`);
 	const reviewHistory = historyFor(roomB.agentId);
-	assert(reviewHistory.find((event) => event.id === reviewSaveId)?.undone === true, "the history marks the undone Review");
+	assert(reviewHistory.find((event) => event.id === reviewSaveId)?.undone === true, "the history marks the undone old Review");
 	assert(reviewHistory.find((event) => event.kind === "undo")?.undoneKind === "review", "the undo row says which kind of save it took back");
-	assert(undoneReview.limitLoweredTo === undefined, "a save of the old Review had no card to raise the limit from, so there is nothing to lower");
-	assert(undoMemorySave(roomB.agentId, reviewSaveId, UNDONE_AT).alreadyUndone === true, "undoing the same Review twice answers that it is undone");
+	const afterReviewUndo = fs.readFileSync(roomB.l1bPath, "utf-8");
+	assert(undoMemorySave(roomB.agentId, reviewSaveId, UNDONE_AT, { requestId: "old-review-click" }).alreadyUndone === true, "the same Undo sent again answers that it is undone");
+	assert(undoMemorySave(roomB.agentId, reviewSaveId, UNDONE_AT, { requestId: "old-review-other-window" }).alreadyUndone === true, "an Undo of it from another window, with that window's own id, answers that it is undone too");
+	assert(fs.readFileSync(roomB.l1bPath, "utf-8") === afterReviewUndo, "neither wrote anything");
+
+	const roomOlder = createRoom("Memory Undo Older Review Smoke Room", reviewSourceL1b);
+	const olderReviewId = legacyReviewSave(roomOlder.agentId, roomOlder.l1bPath, SAVED_AT);
+	legacyReviewSave(roomOlder.agentId, roomOlder.l1bPath, new Date(SAVED_AT.getTime() + 60_000));
+	const afterLater = fs.readFileSync(roomOlder.l1bPath, "utf-8");
+	expectRefusal(() => undoMemorySave(roomOlder.agentId, olderReviewId, UNDONE_AT), "memory_undo_row", /^This change can't be undone\.$/, "an old Review's save with a later save after it");
+	assert(fs.readFileSync(roomOlder.l1bPath, "utf-8") === afterLater, "the refused undo wrote nothing");
+
+	// =====================================================================
+	// A learn's save (memory-learn.ts): Undo on its line takes the whole learn
+	// back, the changes it left held for her included, and that stretch of the
+	// chat is not learned again. While an answer runs it is refused, as every
+	// memory write is, and it works once the answer ends. A learn calls the
+	// real provider path, so these rows run on the local stand-in model.
+	// =====================================================================
+	{
+		const { learnRooms, startLearnModel, writeLearnModelSettings, chatLinesOf, factsReply } = await import("./smoke-learn-model.js");
+		await import("../src/room-settings-routes.js");
+		const { app, AUTH_HEADER_NAME, AUTH_TOKEN } = await import("../src/server-app.js");
+		app.log.level = "silent";
+		const { readHeldChanges } = await import("../src/memory-apply.js");
+		const { MEMORY_ROOM_BUSY_SENTENCE } = await import("../src/memory-entries-store.js");
+		const { beginPersistentAgentTurn, finishPersistentAgentTurn, getPersistentAgentThread } = await import("../src/persistent-agents.js");
+		const { learnedLineText, readRoomChange } = await import("../src/thread-items-by-id.js");
+		const learn = await import("../src/memory-learn.js");
+		const chat = { provider: "openai-compatible", model: "gpt-5.5" };
+		const stand = await startLearnModel();
+		writeLearnModelSettings({ agentDir: process.env.EXXPERTS_CODING_AGENT_DIR!, appDir: smokeAppDir, url: stand.url, models: [{ id: chat.model, contextWindow: 128_000 }] });
+		const threadCwd = path.join(tempHome, "learn-cwd");
+		fs.mkdirSync(threadCwd, { recursive: true });
+		const kit = await learnRooms({ root, cwd: threadCwd, chat, model: stand });
+		try {
+			const room = kit.makeRoom("undo a learn");
+			kit.said(room, "FACT the pricing follows the volume schedule.");
+			await kit.learnNow(room);
+			const pricing = kit.notesOf(room.agentId).find((entry) => entry.text.includes("volume schedule"))!;
+			kit.said(room, "FACT the depot moves to Kassel.");
+			kit.said(room, "The pricing now follows the signed addendum.");
+			stand.holdIf = () => true;
+			stand.replyFor = (call) => {
+				const ref = (words: string) => chatLinesOf(call.prompt).find((line) => line.text.includes(words))?.ref ?? "M1";
+				return `\`\`\`json\n${JSON.stringify({ ops: [
+					{ op: "add", topic: "Facts", text: "The depot moves to Kassel.", sources: [ref("Kassel")] },
+					{ op: "change", id: pricing.id, text: "The pricing follows the signed addendum.", sources: [ref("addendum")] },
+				] })}\n\`\`\``;
+			};
+			let saveId: string | null = null;
+			const stop = learn.onLearnSaved((saved) => { if (saved.agentId === room.agentId) saveId = saved.saveId; });
+			learn.requestLearn(room.agentId, room.threadId, "now");
+			await waitUntil(() => stand.held.length === 1, "the second learn has read memory");
+			// She changes the pricing note while the learn works: its change to that note stands as a note of its own beside it.
+			const edit = await app.inject({ method: "PUT", url: `/api/persistent-agents/${room.agentId}/memory/entries/${pricing.id}`, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN }, payload: { text: "- The pricing follows her own words." } });
+			assert(edit.statusCode === 200, `her edit saves while the learn works, got ${edit.statusCode} ${edit.body}`);
+			await kit.letHeldGo();
+			stop();
+			stand.replyFor = (call) => factsReply(call.prompt);
+			assert(saveId && kit.noteTexts(room.agentId).includes("depot moves to Kassel") && kit.noteTexts(room.agentId).includes("signed addendum") && kit.noteTexts(room.agentId).includes("her own words") && readHeldChanges(room.agentId).length === 0, "the learn added a note, set its change to her note beside it, and left nothing waiting for her pick");
+			const memoryBefore = kit.notesOf(room.agentId).filter((entry) => !entry.text.includes("Kassel") && !entry.text.includes("signed addendum")).map((entry) => `${entry.id} ${entry.text}`).join("\n");
+
+			// While an answer runs, Undo is refused as every memory write is.
+			const turn = beginPersistentAgentTurn(room.agentId, room.threadId);
+			expectRefusal(() => undoMemorySave(room.agentId, saveId, UNDONE_AT), "memory_room_busy", new RegExp(`^${MEMORY_ROOM_BUSY_SENTENCE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), "an Undo of a learn while an answer runs");
+			assert(kit.noteTexts(room.agentId).includes("depot moves to Kassel"), "the refused Undo wrote nothing");
+			finishPersistentAgentTurn(room.agentId, room.threadId, { turnId: turn.turnId, terminalReason: "completed" } as any);
+
+			const undone = undoMemorySave(room.agentId, saveId, UNDONE_AT);
+			assert(undone.undone.kind === "chat-learn" && undone.undone.saveId === saveId, `the Undo names the learn it took back, got ${JSON.stringify(undone.undone)}`);
+			const memoryAfter = kit.notesOf(room.agentId).map((entry) => `${entry.id} ${entry.text}`).join("\n");
+			const sorted = (text: string) => text.split("\n").sort().join("\n");
+			assert(sorted(memoryAfter) === sorted(memoryBefore), `every note is as it was before the learn, got ${memoryAfter}`);
+			// A note a whole save added leaves with it; its words stay in the save's rows.
+			assert(JSON.stringify(buildRoomMemoryHistory(room.agentId)).includes("The depot moves to Kassel."), "the note the learn added leaves memory, its words kept in the learn's rows in History");
+			assert(!kit.noteTexts(room.agentId).includes("signed addendum") && kit.noteTexts(room.agentId).includes("her own words"), "the note it set beside hers leaves too, and her words stay");
+			const line = getPersistentAgentThread(room.agentId, room.threadId)!.items.map((item: any) => readRoomChange(item.roomChange)).find((change) => change?.kind === "learned" && change.saveId === saveId);
+			assert(line?.kind === "learned" && learnedLineText(line) === "Learned up to here · Undone", `the line says the learn is undone, got ${line?.kind === "learned" ? learnedLineText(line) : "no line"}`);
+			assert((await kit.learnNow(room)).length === 0, "that stretch is not learned again");
+			console.log("  ok  Undo on a learn's line takes the whole learn back, the note it set beside hers included; refused while an answer runs, it works once the answer ends");
+		} finally {
+			stand.close();
+		}
+	}
 
 	console.log("memory-undo smoke: PASS");
 } finally {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { rememberGone } from "../memory-surface-copy";
 import { modelDisplayName } from "../model-names";
 import { fetchConversationModelOptions, fetchRoomModelProviders, type ConversationModelOption, type EffortRung } from "../room-models-api";
 import { sharedServerRole, useRemoteClientContext } from "../remote-client-context";
@@ -15,19 +16,32 @@ import { contextWindowShort, lockKey, ModelCheckIcon, ModelsRunInLabel, modelsRu
  * conversation: none when this conversation switches onto it in place (even
  * when a new conversation would not fit, since an open conversation keeps its
  * own memory snapshot); "new-conversation" when this conversation is too long
- * for it but a new one fits; "too-small" when neither fits. A model the read
- * does not name carries none: the switch route checks it again and refuses
- * with its own sentence.
+ * for it but a new one fits; "too-small" when neither fits. Where Remember is
+ * gone the chat is one continuous chat that the switch shortens first, so that
+ * row carries none and is picked like any other.
+ * A model the read does not name carries none: the switch route checks it
+ * again and refuses with its own sentence.
  */
 export type ModelMark = "none" | "new-conversation" | "too-small";
 
-export function modelMarkOf(option: Pick<ConversationModelOption, "fits" | "freshFits"> | undefined): ModelMark {
+export function modelMarkOf(option: Pick<ConversationModelOption, "fits" | "freshFits"> | undefined, oneChat: boolean): ModelMark {
 	if (!option || option.fits) return "none";
-	return option.freshFits ? "new-conversation" : "too-small";
+	if (!option.freshFits) return "too-small";
+	return oneChat ? "none" : "new-conversation";
 }
 
 /** A too-small model's reason: the row's hover text only, never a line in the list. */
 export const TOO_SMALL_REASON = "Too small for this room: even a new conversation here does not fit in its context window.";
+
+/** While a pick the chat doesn't fit is on its way: the room shortens the chat for the picked model before it switches. */
+export function gettingReadyLine(modelName: string): string {
+	return `Getting the chat ready for ${modelName}…`;
+}
+
+/** A row whose click does nothing: greyed, with its reason on hover and its word on the row. */
+function heldBack(mark: ModelMark): boolean {
+	return mark === "too-small";
+}
 
 type EffortState = { level: string; ladder: EffortRung[] };
 
@@ -58,10 +72,17 @@ export type ModelPickControlProps = {
 	effort: EffortState | null;
 	/** The effort travels on the room's socket; the model pick does not. */
 	effortDisabled: boolean;
-	onPick: (lock: RoomModelLock) => void;
+	/** Shown, never changed: the model and effort read as text, for someone whose role in a shared room changes neither. */
+	readOnly?: boolean;
+	/** `readyingFor`: the picked model's name, when the chat doesn't fit it yet and the room readies it before the switch. */
+	onPick: (lock: RoomModelLock, readyingFor?: string) => void;
 	onEffort: (level: string) => void;
 	/** A model this conversation is too long for: the window that remembers and switches. */
 	onTooLong: (lock: RoomModelLock, name: string) => void;
+	/** Drawn at the foot of the phone's sheet, under either view: the Memory switch, which has no row under the box there. */
+	sheetFoot?: ReactNode;
+	/** The chat is being shortened: once that ends, what fits has changed, so an open panel reads its models again. */
+	shortening?: boolean;
 };
 
 /** The panel's two views: the effort with the model's name, and the models behind that name. */
@@ -91,7 +112,7 @@ function withRungs(effort: EffortState | null | undefined): EffortState | null {
  * on the one in use, each one's context window and the mark the server's read
  * gives it. A model with one rung has no effort view.
  */
-export function ModelPickControl({ placement, agentId, conversationId, open, onOpenChange, current, currentName, held, effort, effortDisabled, onPick, onEffort, onTooLong }: ModelPickControlProps) {
+export function ModelPickControl({ placement, agentId, conversationId, open, onOpenChange, current, currentName, held, effort, effortDisabled, onPick, onEffort, onTooLong, readOnly = false, sheetFoot, shortening = false }: ModelPickControlProps) {
 	const [read, setRead] = useState<PanelRead>({ state: "loading" });
 	const [readAsk, setReadAsk] = useState(0);
 	// The effort the slider's thumb is being dragged over, so the title follows it.
@@ -106,11 +127,13 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 	const backdropRef = useRef<HTMLDivElement | null>(null);
 	const modelNameRef = useRef<HTMLButtonElement | null>(null);
 	const backRef = useRef<HTMLButtonElement | null>(null);
-	const aiSetupRole = sharedServerRole(useRemoteClientContext());
+	const remoteContext = useRemoteClientContext();
+	const aiSetupRole = sharedServerRole(remoteContext);
 
 	// Read on mount for the control's names, and again on every open, so a
 	// provider signed in meanwhile and the conversation's new length show
-	// without a reload. Closing reads nothing: what it would bring shows nowhere.
+	// without a reload, and while open once a shortening ends, which changes
+	// what fits. Closing reads nothing: what it would bring shows nowhere.
 	// A read belongs to its conversation: another conversation (the new one
 	// after Remember) never shows the last one's fits, not even when its own
 	// read fails.
@@ -130,7 +153,7 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 			},
 		);
 		return () => { cancelled = true; };
-	}, [agentId, conversationId, open, readAsk]);
+	}, [agentId, conversationId, open, readAsk, shortening]);
 
 
 	const groups = read.state === "ready" ? offeredModelGroups(read.providers, "conversation") : [];
@@ -286,7 +309,7 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 					const tabStop = selected || (index === 0 && groups[0]?.provider.id === provider.id && !chosenOffered);
 					// The model the conversation runs on needs no fit check: picking it
 					// while another pick waits only takes that pick back.
-					const mark: ModelMark = selected || lockKey(current) === key ? "none" : modelMarkOf(optionOf(option));
+					const mark: ModelMark = selected || lockKey(current) === key ? "none" : modelMarkOf(optionOf(option), rememberGone(remoteContext));
 					// After a pick the effort view shows the model picked: its own rungs
 					// from the read, or the socket's when the pick takes a held one back.
 					const pickedEffort = withRungs(lockKey(current) === key ? effort ?? optionOf(option)?.effort : optionOf(option)?.effort);
@@ -296,7 +319,7 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 							type="button"
 							role="option"
 							aria-selected={selected}
-							aria-disabled={mark === "too-small" || undefined}
+							aria-disabled={heldBack(mark) || undefined}
 							tabIndex={tabStop ? 0 : -1}
 							className={`model-pick-row${selected ? " is-current" : ""}${mark === "none" ? "" : " is-greyed"}`}
 							title={mark === "too-small" ? TOO_SMALL_REASON : undefined}
@@ -304,10 +327,10 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 								// On a shared server the list can open over the button that opened it, such as a notice's "Choose another model":
 								// the second click of a double click lands on a row the person never chose, so only a first click picks.
 								if (aiSetupRole !== null && e.detail > 1) return;
-								if (mark === "too-small") return;
+								if (heldBack(mark)) return;
 								if (mark === "new-conversation") { close(true); onTooLong({ provider: option.provider, model: option.model }, name); return; }
 								// The model in use is picked again too: an empty conversation keeps it then. A held pick picked again needs nothing.
-								if (!selected || lockKey(current) === key) onPick({ provider: option.provider, model: option.model });
+								if (!selected || lockKey(current) === key) onPick({ provider: option.provider, model: option.model }, optionOf(option)?.fits === false ? name : undefined);
 								// Back to the effort view of the model picked; one with a single rung has none, so the panel closes.
 								if (pickedEffort) showEffort();
 								else close(true);
@@ -331,11 +354,9 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 			</div>
 		)))];
 
-	const chosenContext = contextWindowShort(rowOf(chosen)?.option.contextWindow);
 	const panelBody = shownView === "effort" && shownEffort && titleWord ? (
 		<div className="model-pick-effort">
 			{/* The slider's own name says it to a screen reader. */}
-			<p className="model-pick-effort-kicker" aria-hidden="true">Effort</p>
 			<div className="model-pick-effort-dial">
 				{/* Drawn under the dial's hub; it follows a drag before the slider's value does.
 				    It takes a press itself, so a press on the word never reaches the dial, and
@@ -345,7 +366,6 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 			</div>
 			<button ref={modelNameRef} type="button" className="model-pick-effort-model" aria-label={`Models: ${chosenName}`} onClick={showModels}>
 				<span className="model-pick-effort-model-name">{chosenName}</span>
-				{chosenContext && <span className="model-pick-row-context" aria-hidden="true">{chosenContext}</span>}
 				<ChevronIcon towards="right" />
 			</button>
 		</div>
@@ -367,6 +387,23 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 	// Tab stays inside the panel on both placements: it moves between the
 	// slider and the model's name, and between the list and Back.
 	const keepTab = (event: ReactKeyboardEvent) => containTab(event, panelRef.current);
+	const modelAndEffort = (
+		<>
+			{/* The phone's line has room for the needle alone; the label says the word there. */}
+			{placement === "header" && shownEffort && <SpeedometerIcon index={rungIndex} count={shownEffort.ladder.length} />}
+			<span className="model-pick-trigger-name">{chosenName}</span>
+			{placement === "row" && effortWord && <span className="model-pick-trigger-level">{effortWord}</span>}
+		</>
+	);
+	if (readOnly) {
+		return (
+			<div className={`model-pick-control model-pick-in-${placement}`}>
+				<span className="model-pick-trigger model-pick-trigger-static" title={triggerLabel}>
+					{modelAndEffort}
+				</span>
+			</div>
+		);
+	}
 	return (
 		<div className={`model-pick-control model-pick-in-${placement}`} ref={rootRef}>
 			<button
@@ -379,9 +416,7 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 				aria-expanded={open}
 				onClick={() => (open ? close(false) : onOpenChange(true))}
 			>
-				<span className="model-pick-trigger-name">{chosenName}</span>
-				{/* The needle is the effort on screen; the word stays in the label for a screen reader. */}
-				{shownEffort && <SpeedometerIcon index={rungIndex} count={shownEffort.ladder.length} />}
+				{modelAndEffort}
 				{placement === "header" && <ChevronDownIcon size={12} />}
 			</button>
 			{open && placement === "row" && (
@@ -391,7 +426,10 @@ export function ModelPickControl({ placement, agentId, conversationId, open, onO
 				<>
 					<div className="model-pick-sheet-backdrop" aria-hidden="true" ref={backdropRef} />
 					{/* The phone's sheet covers the room, so it is modal: closing gives focus back to the header control. */}
-					<div className="model-pick-panel model-pick-sheet" role="dialog" aria-modal="true" aria-label="Model and effort" ref={panelRef} tabIndex={-1} onKeyDown={keepTab}>{panelBody}</div>
+					<div className="model-pick-panel model-pick-sheet" role="dialog" aria-modal="true" aria-label="Model and effort" ref={panelRef} tabIndex={-1} onKeyDown={keepTab}>
+						{panelBody}
+						{sheetFoot && <div className="model-pick-sheet-foot">{sheetFoot}</div>}
+					</div>
 				</>,
 				document.body,
 			)}

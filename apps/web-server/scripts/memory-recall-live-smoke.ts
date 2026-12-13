@@ -13,14 +13,15 @@
 // synthetic gateway scripted in two legs — leg one calls memory_recall with a
 // query and a since, leg two reads the tool's result back — so the only thing
 // under test is the server between them.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import type { AbsorbRun, AbsorbRunGenerate } from "../src/absorb-run.js";
 import type { AbsorbGenerateResult } from "../src/persistent-agents.js";
 
@@ -326,10 +327,7 @@ try {
 	}], APPROVED_AT);
 
 	// --- The server, the room, one turn --------------------------------------
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,

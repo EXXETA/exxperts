@@ -1,4 +1,4 @@
-// The cost of a turn's cache writes, from the provider's report to the Wallet.
+// The cost of a turn's cache writes, from the provider's report to Usage.
 //
 // Against a real spawned server and one synthetic Anthropic Messages endpoint
 // (the Claude sign-in points there through models.json, so nothing leaves the
@@ -8,20 +8,21 @@
 //
 // - the usage row carries the one-hour count and the cost Anthropic bills
 //   (a one-hour write at twice the input price, not the five-minute rate);
-// - the Wallet shows that total;
+// - Usage shows that total;
 // - the same row stored at zero, as a turn priced later is, reprices to the
 //   same total;
 // - an older row without the one-hour count still prices every write at the
 //   five-minute rate, as before.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -94,14 +95,14 @@ async function api(pathname: string, init: { method?: string; body?: string } = 
 const usageFile = path.join(appDir, "usage.jsonl");
 const usageRows = (): any[] => (fs.existsSync(usageFile) ? fs.readFileSync(usageFile, "utf-8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
 
-/** Each row's cost and how it was priced, as the Wallet's export gives them, in ledger order. */
-async function walletRows(): Promise<Array<{ cost: number; pricedAt: string }>> {
+/** Each row's cost and how it was priced, as the spreadsheet gives them, in ledger order. */
+async function exportRows(): Promise<Array<{ cost: string; pricedAt: string }>> {
 	const csv = await api("/api/usage/export.csv");
-	assert(csv.status === 200, `the Wallet export answers, got ${csv.status}`);
+	assert(csv.status === 200, `the spreadsheet answers, got ${csv.status}`);
 	// The last three columns are cost, how it was priced and the tools (space-separated, no commas).
 	return csv.text.trim().split("\n").slice(1).map((line) => {
 		const cells = line.split(",");
-		return { cost: Number(cells[cells.length - 3]), pricedAt: cells[cells.length - 2] };
+		return { cost: cells[cells.length - 3], pricedAt: cells[cells.length - 2] };
 	});
 }
 
@@ -121,10 +122,7 @@ try {
 	const room = agents.createPersistentAgentFromScaffoldInput({ displayName: "Cache Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	roomModels.writeRoomModels(room, { conversation: ON_OPUS });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -152,16 +150,18 @@ try {
 
 	const wallet = await api("/api/usage");
 	const shown = wallet.body.totals.cost.billed + wallet.body.totals.cost.plan + wallet.body.totals.cost.unattributed;
-	assert(Math.abs(shown - BILLED) < 1e-9 && wallet.body.totals.estimatedTurns === 0, `the Wallet shows the turn's own cost, got ${JSON.stringify(wallet.body.totals)}`);
-	pass("the Wallet shows the same total");
+	assert(Math.abs(shown - BILLED) < 1e-9 && wallet.body.totals.estimatedTurns === 0, `the usage totals carry the turn's own cost, got ${JSON.stringify(wallet.body.totals)}`);
+	pass("the usage totals carry the same cost");
 
-	// The same row stored at zero, and an older row that predates the one-hour count.
-	const { cacheWrite1h: _oneHour, ...olderRow } = row;
-	fs.appendFileSync(usageFile, JSON.stringify({ ...row, ts: row.ts + 1, cost: 0 }) + "\n" + JSON.stringify({ ...olderRow, ts: row.ts + 2, cost: 0 }) + "\n");
-	const [live, repriced, older] = await walletRows();
-	assert(live.pricedAt === "turn" && Math.abs(live.cost - BILLED) < 1e-9, `the live row keeps its own cost, got ${JSON.stringify(live)}`);
-	assert(repriced.pricedAt === "today" && Math.abs(repriced.cost - BILLED) < 1e-9, `a row stored at zero reprices to the turn's total, got ${JSON.stringify(repriced)}`);
-	assert(older.pricedAt === "today" && Math.abs(older.cost - AT_FIVE_MINUTE_RATE) < 1e-9, `a row without the one-hour count prices as before, got ${JSON.stringify(older)}`);
+	// The turn as a key that pays per use makes it, the same row stored at zero, and an older row that predates the one-hour count.
+	const byKey = { ...row, authType: "api_key" };
+	const { cacheWrite1h: _oneHour, ...olderRow } = byKey;
+	fs.appendFileSync(usageFile, [{ ...byKey, ts: row.ts + 1 }, { ...byKey, ts: row.ts + 2, cost: 0 }, { ...olderRow, ts: row.ts + 3, cost: 0 }].map((one) => JSON.stringify(one) + "\n").join(""));
+	const [onPlan, live, repriced, older] = await exportRows();
+	assert(onPlan.pricedAt === "subscription" && onPlan.cost === "", `a subscription's turn has no price in the spreadsheet, got ${JSON.stringify(onPlan)}`);
+	assert(live.pricedAt === "turn" && Math.abs(Number(live.cost) - BILLED) < 1e-9, `the live row keeps its own cost, got ${JSON.stringify(live)}`);
+	assert(repriced.pricedAt === "today" && Math.abs(Number(repriced.cost) - BILLED) < 1e-9, `a row stored at zero reprices to the turn's total, got ${JSON.stringify(repriced)}`);
+	assert(older.pricedAt === "today" && Math.abs(Number(older.cost) - AT_FIVE_MINUTE_RATE) < 1e-9, `a row without the one-hour count prices as before, got ${JSON.stringify(older)}`);
 	pass("a row stored at zero reprices to the same total, and an older row without the count prices as before");
 
 	console.log("cache write cost smoke passed");

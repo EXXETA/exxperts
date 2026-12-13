@@ -465,10 +465,12 @@ const RANKING_DOC = `<!-- exxeta:l1b schema_version=1 -->
 	assert(renderMemoryDocument(doc, "storage") === RANKING_DOC, "and the storage render is still the file it parsed");
 	assert(!renderMemoryDocument(doc, "storage", { entryIds: true }).includes("[m-0001]"), "storage keeps its metadata comments and takes no inline address");
 
-	// The addresses are the ONLY difference: strip them and the fold render is
-	// the two sections as the room reads them.
+	// The addresses are the only difference: strip them and the fold render is
+	// the two sections as the context render writes them, a ticked item's words
+	// as they are.
 	const stripped = fold.replace(/\[m-\d+(?: · pinned)?\] /g, "");
 	const sectionsOnly = renderMemoryDocument(doc, "context", { sections: MEMORY_SECTIONS });
+	assert(sectionsOnly.includes("- A done item, ranked like a fact.") && !sectionsOnly.includes("Done: "), "the context render writes a ticked item's words with no mark");
 	assert(stripped === sectionsOnly, `an address costs its own characters and nothing else (${firstDifference(stripped, sectionsOnly)})`);
 
 	// A paragraph entry takes the same marker, without a bullet to hang it on.
@@ -848,7 +850,7 @@ const COUNTERLESS_DOC = `<!-- exxeta:l1b schema_version=1 -->
 	assert(!room.includes("One side of a pair. (") && !room.includes("no longer names it. (") && !room.includes("Its pair is gone. ("), "a pair that no longer names each other, or whose other note is gone, shows nothing");
 	assert(room.includes("- Its pair, dated. (learned 2026-09-11)") && !room.includes("A kept note with no day. ("), "a note with no day shows none, and its pair shows its own");
 	assert(!renderMemoryDocument(doc, "context").includes("(learned") && !renderMemoryDocument(doc, "context", { entryIds: true, sections: ["Deep Memory"] }).includes("(learned") && !stored.includes("(learned"), "only the room's own read shows it: not the plain context render, not the fold's, not the file");
-	assert(renderMemoryContext(file).includes("(learned") === false && renderMemoryContext(file, undefined, { pairDays: true }).includes("5000 euros. (learned 2026-08-02)"), "renderMemoryContext shows it only when asked");
+	assert(renderMemoryContext(file).includes("(learned") === false && renderMemoryContext(file, undefined, { asRead: true }).includes("5000 euros. (learned 2026-08-02)"), "renderMemoryContext shows it only when asked");
 	assert(findEntry(applyUserEdit(doc, { op: "edit", id: "m-0001", text: "- The deposit is 6000 euros.", today: "2026-09-30" }).doc, "m-0001")?.disagrees === undefined, "a hand edit clears the mark: the note is no longer the text kept beside the other");
 	// A fold's rewrite keeps the mark while the pair still disagrees, and drops it once it does not.
 	const { applyFoldOps } = await import("../src/absorb-ops.js");
@@ -870,6 +872,23 @@ const COUNTERLESS_DOC = `<!-- exxeta:l1b schema_version=1 -->
 	console.log("  pairs: disagrees round-trips, the room's read alone shows a kept pair's days while both name each other, and a fold keeps the mark while the two still disagree");
 }
 
+// --- 14b. A ticked item is not part of the room's own read ----------------------
+
+{
+	const file = [
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=4 -->", "", "### Terms", "",
+		"<!-- e: id=m-0001 kind=fact saved=2026-09-29 -->", "- The deposit is 5000 euros.", "",
+		"## Active Items", "",
+		"<!-- e: id=m-0002 kind=item saved=2026-09-29 status=done -->", "- Book the hall.", "",
+		"<!-- e: id=m-0003 kind=item saved=2026-09-29 status=open -->", "- Pay the deposit.", "",
+	].join("\n");
+	const read = renderMemoryContext(file, undefined, { asRead: true });
+	assert(read.includes("Pay the deposit.") && read.includes("5000 euros") && !read.includes("Book the hall."), `the room reads the open item and not the ticked one: ${read}`);
+	// Every save's fingerprint measures the plain render, so a ticked item stays in it and an earlier save can still be undone.
+	assert(renderMemoryContext(file).includes("Book the hall."), "the plain context render keeps the ticked item");
+	console.log("  ticked items: out of the room's own read, still in the file");
+}
+
 // --- 15. A typed topic name the file cannot take -----------------------------
 // A heading would split the file, and "Active Items" would file a fact among the open items; every surface says why in the same words.
 
@@ -885,6 +904,66 @@ const COUNTERLESS_DOC = `<!-- exxeta:l1b schema_version=1 -->
 	assert(memoryTopicNameProblem("") === "empty" && memoryTopicNameProblem("## Booking") === "heading" && memoryTopicNameProblem("Active Items") === "reserved" && memoryTopicNameProblem("C# tips") === null && memoryTopicNameProblem("x".repeat(81), { maxChars: 80 }) === "too-long", "each problem is found");
 	for (const sentence of Object.values(sentences)) assert(!/[<>]|\u2014/.test(sentence) && !/topic_|\bL1b\b|Deep Memory/.test(sentence), `no engine words: ${sentence}`);
 	console.log("  topic names: an empty name, a heading, the open items' own list and an overlong name are refused, each with its sentence");
+}
+
+// --- 16. Where a note came from, and the day she pinned it ---------------------
+// origin, source, pinnedOn and parts are the note's own fields. Today's release does not know them: it reads each as an
+// unknown key, carries it through every rewrite and writes it back, so a note this version marked reads the same after it.
+
+{
+	const file = [
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=9 -->", "", "### Terms", "",
+		"<!-- e: id=m-0001 kind=fact saved=2026-12-03 pinned=true learned=2026-12-03 origin=you pinnedOn=2026-12-03 parts=pi_1:a1b2c3d4..e5f6a7b8 -->", "- The contract renews on 1 June 2027.", "",
+		"<!-- e: id=m-0002 kind=fact saved=2026-12-03 learned=2026-12-03 origin=email source=\"Nordwind Supplies\" parts=pi_2:0a0b0c0d..1a1b1c1d,pi_3:2a2b2c2d..3a3b3c3d -->", "- The supplier's bank account is DE89 3704 0044 0532 0130 03.", "",
+		"<!-- e: id=m-0003 kind=fact saved=2026-11-01 pinned=true -->", "- A pin from before: nobody can tell who made it.", "",
+		"<!-- e: id=m-0004 kind=fact saved=2026-11-01 origin=hers pinnedOn=soon parts=\"not parts\" -->", "- Keys nobody can read.", "",
+	].join("\n");
+	const doc = parseMemoryDocument(file);
+	const entry = (id: string) => findEntry(doc, id)!;
+	assert(entry("m-0001").origin === "you" && entry("m-0001").pinnedOn === "2026-12-03" && entry("m-0001").parts === "pi_1:a1b2c3d4..e5f6a7b8" && entry("m-0001").extra === undefined, `origin, pinnedOn and parts are the note's own fields, got ${JSON.stringify(entry("m-0001"))}`);
+	assert(entry("m-0002").origin === "email" && entry("m-0002").source === "Nordwind Supplies", `a read note keeps its source, got ${JSON.stringify(entry("m-0002"))}`);
+	assert(entry("m-0004").origin === undefined && entry("m-0004").pinnedOn === undefined && entry("m-0004").parts === undefined && entry("m-0004").extra?.origin === "hers" && entry("m-0004").extra?.pinnedOn === "soon" && entry("m-0004").extra?.parts === "not parts", `values not in their shape are kept as written and trusted by nothing, got ${JSON.stringify(entry("m-0004"))}`);
+	const stored = renderMemoryDocument(doc, "storage");
+	assert(stored.startsWith(file) && renderMemoryDocument(parseMemoryDocument(stored), "storage") === stored, `the storage render writes each note's line back byte for byte: ${stored}`);
+	// Today's release: the four keys are unknown to it, so it holds them in extra and writes them back after its own keys.
+	const asTodaysRelease = (note: ReturnType<typeof entry>) => {
+		const { origin, source, pinnedOn, parts, ...rest } = note;
+		const extra = Object.fromEntries(Object.entries({ origin, source, pinnedOn, parts }).filter(([, value]) => value !== undefined)) as Record<string, string>;
+		return { ...rest, extra };
+	};
+	for (const id of ["m-0001", "m-0002"]) {
+		const rewritten = { ...asTodaysRelease(entry(id)), updated: "2026-12-05", refs: 3 };
+		const line = entryMetadataLine(rewritten)!;
+		const back = findEntry(parseMemoryDocument(file.replace(entryMetadataLine(entry(id))!, line)), id)!;
+		assert(back.origin === entry(id).origin && back.source === entry(id).source && back.pinnedOn === entry(id).pinnedOn && back.parts === entry(id).parts && back.extra === undefined, `a note today's release rewrote reads back with where it came from: ${line} gives ${JSON.stringify(back)}`);
+	}
+	// A note from before carries no mark: nothing is guessed when the file is read, migrated or listed.
+	const before = parseMemoryDocument("<!-- exxeta:l1b schema_version=1 -->\n\n## Deep Memory\n\n### Terms\n\n- **must-keep** A note from before, never given an id.\n- Another one.\n");
+	const migrated = migrateMemoryDocument(before, { fallbackSaved: "2026-11-01" }).doc;
+	const migratedNotes = migrated.topics.flatMap((topic) => topic.entries);
+	assert(migratedNotes.length === 2 && migratedNotes.every((note) => note.origin === undefined && note.pinnedOn === undefined && note.parts === undefined) && migratedNotes[0].pinned, `a note from before is given its id and nothing else: no origin, no pinned day, its pin kept, got ${JSON.stringify(migratedNotes)}`);
+	assert(entry("m-0003").origin === undefined && entry("m-0003").pinnedOn === undefined && listAreas(doc).find((row) => row.id === "m-0003")?.origin === undefined, "a pin from before stays a pin with no author");
+	assert(listAreas(doc).find((row) => row.id === "m-0001")?.origin === "you", "the fold's rows carry whose words a note holds");
+
+	// Her Add a note and her edit make a note hers; her Pin keeps the day; Unpin takes it away.
+	const added = applyUserEdit(doc, { op: "add", topic: "Terms", kind: "fact", text: "- The order ships on 4 March.", saved: "2026-12-05" });
+	const addedNote = added.doc.topics.flatMap((topic) => topic.entries).find((note) => note.text.includes("4 March"))!;
+	assert(addedNote.origin === "you" && !addedNote.pinned && addedNote.pinnedOn === undefined, `her Add a note makes the note hers, unpinned, got ${JSON.stringify(addedNote)}`);
+	const addedKept = applyUserEdit(doc, { op: "add", topic: "Terms", kind: "fact", text: "- **must-keep** The order ships on 5 March.", saved: "2026-12-05" }).doc.topics.flatMap((topic) => topic.entries).find((note) => note.text.includes("5 March"))!;
+	assert(addedKept.origin === "you" && addedKept.pinned && addedKept.pinnedOn === "2026-12-05", `her Add a note marked must-keep is hers and kept by her that day, got ${JSON.stringify(addedKept)}`);
+	const edited = findEntry(applyUserEdit(doc, { op: "edit", id: "m-0002", text: "- The supplier's bank account is DE89 3704 0044 0532 0130 09.", today: "2026-12-05" }).doc, "m-0002")!;
+	assert(edited.origin === "you" && edited.source === undefined && edited.parts === entry("m-0002").parts, `her edit makes a read note hers and drops its source, keeping its parts, got ${JSON.stringify(edited)}`);
+	const sameWords = findEntry(applyUserEdit(doc, { op: "edit", id: "m-0002", text: entry("m-0002").text, today: "2026-12-05" }).doc, "m-0002")!;
+	assert(sameWords.origin === "email" && sameWords.source === entry("m-0002").source && sameWords.learned === entry("m-0002").learned, `an edit that leaves the words as they were leaves where they came from, and their day, got ${JSON.stringify(sameWords)}`);
+	const crlf = parseMemoryDocument(["<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "### Terms", "", "<!-- e: id=m-0001 kind=fact saved=2026-11-24 learned=2026-11-24 origin=chat -->", "- The deposit is paid in June.", "  The rest is paid on delivery.", "", "## Active Items", "", "## Recent Context", ""].join("\r\n"));
+	const crlfSame = findEntry(applyUserEdit(crlf, { op: "edit", id: "m-0001", text: "- The deposit is paid in June.\n  The rest is paid on delivery.", today: "2026-12-05" }).doc, "m-0001")!;
+	assert(crlfSame.origin === "chat" && crlfSame.learned === "2026-11-24", `in a file with Windows line ends, the same words typed back leave where they came from, got ${JSON.stringify(crlfSame)}`);
+	const pinned = findEntry(applyUserEdit(doc, { op: "pin", id: "m-0002", today: "2026-12-06" }).doc, "m-0002")!;
+	assert(pinned.pinned && pinned.pinnedOn === "2026-12-06" && pinned.origin === "email", `her Pin keeps the note on that day and leaves where its words came from, got ${JSON.stringify(pinned)}`);
+	const unpinned = findEntry(applyUserEdit(doc, { op: "unpin", id: "m-0001" }).doc, "m-0001")!;
+	assert(!unpinned.pinned && unpinned.pinnedOn === undefined && unpinned.origin === "you", `Unpin takes the pinned day away and leaves the note hers, got ${JSON.stringify(unpinned)}`);
+	assert(findEntry(applyUserEdit(doc, { op: "pin", id: "m-0003", today: "2026-12-06" }).doc, "m-0003")?.pinnedOn === undefined, "a Pin on a note already pinned gives it no day: who pinned it first is still unknown");
+	console.log("  provenance: origin, source, pinnedOn and parts round-trip, today's release carries them, a note from before has none, and Add, edit and Pin set them");
 }
 
 console.log("memory-entries smoke passed");

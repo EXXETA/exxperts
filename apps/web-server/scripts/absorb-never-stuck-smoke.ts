@@ -108,15 +108,20 @@ async function section(name: string, body: () => Promise<void>): Promise<void> {
 // A readable reply of which nothing lands is filed as its summary at once, in
 // this run; a change naming a note memory does not hold is kept in Unsorted.
 await section("nothing-lands", async () => {
-	const room = createRoom("Nothing Lands Room", [page("RC-0001", "Nothing lands", "NOTHING-POINT"), page("RC-0002", "Unknown id", "UNKNOWN-POINT"), page("RC-0003", "Healthy", "HEALTHY-POINT")]);
+	const room = createRoom("Nothing Lands Room", [page("RC-0001", "Nothing lands", "NOTHING-POINT"), page("RC-0002", "Unknown id", "UNKNOWN-POINT"), page("RC-0003", "Healthy", "HEALTHY-POINT"), page("RC-0004", "Pin only", "PIN-POINT", " Keep the renewal month pinned."), page("RC-0005", "Pin of nothing said", "UNSAID-POINT")]);
 	const calls: Array<{ id: string; prompt: string }> = [];
 	const nothing = (): AbsorbGenerateResult => ({ text: fence([{ op: "close", id: "m-9999" }]) });
 	const unknown = (): AbsorbGenerateResult => ({ text: fence([{ op: "update", id: "m-9999", text: "- UNKNOWN-POINT is kept although its note is gone." }]) });
-	const started = startAbsorbRun({ agentId: room.agentId, assessmentMarkdown: ASSESSMENT, model: MODEL, generate: scripted({ "RC-0001": nothing, "RC-0002": unknown, "RC-0003": () => answer("HEALTHY-POINT") }, calls), probe: probeAnswers, now: RUN_CLOCK });
+	const started = startAbsorbRun({ agentId: room.agentId, assessmentMarkdown: ASSESSMENT, model: MODEL, generate: scripted({ "RC-0001": nothing, "RC-0002": unknown, "RC-0003": () => answer("HEALTHY-POINT"), "RC-0004": () => ({ text: fence([{ op: "pin", id: "m-0001", because: "Keep the renewal month pinned." }]) }), "RC-0005": () => ({ text: fence([{ op: "pin", id: "m-0001", because: "A line this page never says." }]) }) }, calls), probe: probeAnswers, now: RUN_CLOCK });
 	const done = await settle(room.agentId, started.runId);
 	const rc1 = calls.filter((call) => call.id === "RC-0001");
 	assert(view(done, "RC-0001").outcome === "summarized" && rc1.length >= 2 && rc1[1].prompt.includes("answer with one drop"), `a reply of which nothing lands is asked once more, then placed, got "${view(done, "RC-0001").outcome}" after ${rc1.length}`);
 	assert(view(done, "RC-0002").outcome === "folded" && calls.filter((call) => call.id === "RC-0002").length === 1, `an update of an unknown id is folded in one call, got "${view(done, "RC-0002").outcome}"`);
+	// Only she pins: a reply that only asks to pin a note memory holds, quoting the page, is refused, and the note already
+	// says what the page asked to keep, so the page is not asked again. One whose quote the page never says is asked again,
+	// and then filed whole, so nothing of the page is lost.
+	assert(view(done, "RC-0004").outcome !== "summarized" && calls.filter((call) => call.id === "RC-0004").length === 1, `a reply that only pins a note, quoting the page, is asked once and not filed whole, got "${view(done, "RC-0004").outcome}" after ${calls.filter((call) => call.id === "RC-0004").length}`);
+	assert(view(done, "RC-0005").outcome === "summarized" && calls.filter((call) => call.id === "RC-0005").length >= 2, `a reply that only pins a note, quoting nothing of the page, is asked again and then filed whole, got "${view(done, "RC-0005").outcome}" after ${calls.filter((call) => call.id === "RC-0005").length}`);
 	assert(!calls.some((call) => call.prompt.includes("## Retry Notice")), "no call is ever asked again with the old notice");
 	// The fold records say how each op ended, in codes, and never a word of the reply.
 	const diagnosticsDir = path.join(root, room.agentId, "events", "maintenance-diagnostics");
@@ -692,8 +697,9 @@ await section("pause-cancel", async () => {
 });
 
 // Try again folds from the card as the person left it: an edited note reaches
-// the resumed fold in the person's words and an update shows them as its
-// before; a kept note reads as pinned, so a resumed fold cannot rewrite it.
+// the resumed fold in the person's words, and is hers now, so the fold's
+// update waits beside it for her Replace; a kept note reads as pinned, so a
+// resumed fold cannot rewrite it.
 await section("resume-card", async () => {
 	const room = createRoom("Resume Card Room", [page("RC-0001", "Alpha", "ALPHA-POINT"), page("RC-0002", "Beta", "BETA-POINT"), page("RC-0003", "Gamma", "GAMMA-POINT")]);
 	const { writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
@@ -733,8 +739,9 @@ await section("resume-card", async () => {
 	const after = await settle(room.agentId, started.runId);
 	const betaPrompt = calls.filter((call) => call.id === "RC-0002").pop()?.prompt ?? "";
 	assert(betaPrompt.includes("ALPHA was EDITED by the person."), "the resumed fold reads the person's edit");
-	const update = (view(after, "RC-0002").changes ?? []).find((change) => change.id === alphaId);
-	assert(update?.kind === "updated" && update.before === "- ALPHA was EDITED by the person.", `the update shows the person's words as its before, got ${JSON.stringify(update)}`);
+	const betaRows = view(after, "RC-0002").changes ?? [];
+	const besideEdit = betaRows.find((change) => change.kind === "added" && change.besideOf === alphaId);
+	assert(besideEdit?.after === "- ALPHA was EDITED by the person, and BETA-POINT adds to it." && !betaRows.some((change) => change.id === alphaId), `the update of the note she edited waits beside it, and her note stays as she wrote it, got ${JSON.stringify(betaRows)}`);
 	// A kept note is not the person's pin: the change is added beside it, untagged, and the page folds (it was filed whole under the S1 rules).
 	const beside = view(after, "RC-0003").changes ?? [];
 	assert(view(after, "RC-0003").outcome === "folded" && beside.length === 1 && beside[0].kind === "added" && beside[0].after === gamma && !("beside" in beside[0]) && !beside.some((change) => change.id === keptId), `a resumed fold's update of a kept note is added beside it, untagged, got "${view(after, "RC-0003").outcome}" ${JSON.stringify(beside)}`);
@@ -750,8 +757,9 @@ await section("resume-card", async () => {
 	assert(saved.includes(keptText) && saved.includes(gamma.slice(2)), "the kept note is saved as the person kept it, and the resumed fold's text beside it");
 });
 
-// A resumed fold that pins a kept note itself, because the conversation asks
-// for it, makes a change the card shows, and that pin stays after the folds.
+// A resumed fold that tries to pin a kept note, because the conversation asks
+// for it, pins nothing: only she pins. The page has landed all the same, and
+// the keep stays the folds' own, so taking it back leaves the note to the budget.
 await section("resume-pin", async () => {
 	const asked = "The user asked to pin the old filler detail for good.";
 	const room = createRoom("Resume Pin Room", [page("RC-0001", "Alpha", "ALPHA-POINT"), page("RC-0002", "Beta", "BETA-POINT", ` ${asked}`)]);
@@ -779,12 +787,12 @@ await section("resume-pin", async () => {
 	down = false;
 	run.resumeAbsorbRun(room.agentId, started.runId, MODEL);
 	const after = await settle(room.agentId, started.runId);
-	assert(view(after, "RC-0002").outcome === "folded" && (view(after, "RC-0002").changes ?? []).some((change) => change.kind === "pinned" && change.id === keptId), `the resumed fold's pin is a change on the card, got ${JSON.stringify(view(after, "RC-0002"))}`);
+	assert(view(after, "RC-0002").outcome !== "summarized" && !(view(after, "RC-0002").changes ?? []).some((change) => change.kind === "pinned"), `the resumed fold's pin is refused, and the page is not filed whole, got ${JSON.stringify(view(after, "RC-0002"))}`);
 	const unkept = run.keepAbsorbRunEntries(room.agentId, started.runId, { keepIds: [] });
-	assert(unkept.demotion.entries.find((row) => row.id === keptId)?.leaving !== true, "a keep taken back leaves the note the fold pinned in memory, pinned");
+	assert(unkept.demotion.entries.find((row) => row.id === keptId)?.leaving === true, "a keep taken back leaves the note to the budget: the fold pinned nothing");
 	approveAbsorbRun(room.agentId, started.runId);
 	const saved = fs.readFileSync(room.l1bPath, "utf-8");
-	assert(new RegExp(`id=${keptId}\\b[^\\n]*pinned=true`).test(saved), "the note the resumed fold pinned is saved pinned");
+	assert(!new RegExp(`id=${keptId}\\b[^\\n]*pinned=true`).test(saved), "no note the resumed fold asked to pin is saved pinned");
 });
 
 

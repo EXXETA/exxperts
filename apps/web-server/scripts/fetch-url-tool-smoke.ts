@@ -120,9 +120,12 @@ delete process.env.EXXETA_FETCH_URL_DISABLED;
 		setTimeout(() => stop.abort(), 500);
 		const stopped = await endsWithin(local.execute("smoke", { url: `http://127.0.0.1:${port}/trickle` }, stop.signal), 5_000);
 		assert(stopped !== "still reading" && (stopped as any)?.isError === true, `the turn's stop ends a trickling read, got ${stopped === "still reading" ? stopped : toolText(stopped)}`);
+		// The tool's own timeout is 15 s; here its timer runs after 1.5 s.
+		const realSetTimeout = globalThis.setTimeout;
+		globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => realSetTimeout(run, ms === 15_000 ? 1_500 : ms, ...rest)) as typeof setTimeout;
 		const startedAt = Date.now();
-		const timedOut = await endsWithin(local.execute("smoke", { url: `http://127.0.0.1:${port}/trickle` }), 20_000);
-		assert(timedOut !== "still reading" && (timedOut as any)?.isError === true && Date.now() - startedAt >= 14_000, `the request timeout ends a trickling read, got ${timedOut === "still reading" ? timedOut : toolText(timedOut)} after ${Date.now() - startedAt} ms`);
+		const timedOut = await endsWithin(local.execute("smoke", { url: `http://127.0.0.1:${port}/trickle` }), 10_000).finally(() => { globalThis.setTimeout = realSetTimeout; });
+		assert(timedOut !== "still reading" && (timedOut as any)?.isError === true && Date.now() - startedAt >= 1_400, `the request timeout ends a trickling read, got ${timedOut === "still reading" ? timedOut : toolText(timedOut)} after ${Date.now() - startedAt} ms`);
 	} finally {
 		delete process.env.EXXETA_FETCH_URL_ALLOW_PRIVATE;
 		delete process.env.EXXETA_FETCH_URL_BROWSER;

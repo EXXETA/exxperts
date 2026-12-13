@@ -4,7 +4,7 @@
 //
 // Run: npx tsx scripts/composer-hint-smoke.ts
 
-import { composerHint, type ComposerHintState } from "../../web-ui/src/composer-hint.js";
+import { answeringSomeoneElseHint, composerHint, type ComposerHintState } from "../../web-ui/src/composer-hint.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -25,6 +25,7 @@ const ROWS: Array<{ name: string; on: Partial<ComposerHintState>; words: Record<
 	{ name: "a room's card waits", on: { roomAsk: "here" }, words: { mac: "Sending a message counts as Not now.", windows: "Sending a message counts as Not now.", touch: "Sending a message counts as Not now." } },
 	{ name: "a room's card waits at the computer", on: { roomAsk: "at-computer" }, words: { mac: "Sending ends this question.", windows: "Sending ends this question.", touch: "Sending ends this question." } },
 	{ name: "a step waits for an OK", on: { stepAsks: true }, words: { mac: "Sending a message denies the step above", windows: "Sending a message denies the step above", touch: "Sending denies the step above" } },
+	{ name: "another person's answer runs (a shared server)", on: { answering: true, answeringFor: { name: "Anna Berg" } }, words: { mac: answeringSomeoneElseHint("Anna Berg"), windows: answeringSomeoneElseHint("Anna Berg"), touch: answeringSomeoneElseHint("Anna Berg") } },
 	{ name: "it writes, thinks or runs a step", on: { answering: true }, words: { mac: "Queue a message, ⌘↵ sends now", windows: "Queue a message, Ctrl+Enter sends now", touch: "Queue a message" } },
 	{ name: "nothing running", on: {}, words: { mac: "Ask Atlas…", windows: "Ask Atlas…", touch: "Ask Atlas…" } },
 ];

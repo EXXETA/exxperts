@@ -1,9 +1,11 @@
 import { ROOM_STATE_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
-import { buildConsultHandoffBlockFromStack, type ConsultHandoffExchange, buildConsultHandoffBlock } from "./consult-handoff.js";
+import { buildConsultHandoffBlockFromItem } from "./consult-handoff.js";
 import { buildSpecialistHandoffBlock } from "./specialist-handoff.js";
-import { readSessionPathMessages } from "./session-path-reader.js";
+import { readSessionPathEntries } from "./session-path-reader.js";
+import { readLearnedEntries, readTypedEntries } from "./room-learned-mark.js";
+import { withoutItemsKeptOut } from "./old-conversation-marks.js";
 import { skillNotesAsLines } from "./skill-pick.js";
-import { withoutMessageFromLine } from "./cut-answer-note.js";
+import { withoutMemoryChanged, withoutMessageFromLine } from "./cut-answer-note.js";
 import { messagesWithSenderLine } from "./edit-last-message.js";
 import { type CheckpointTranscriptItem, type CheckpointTranscriptSourceResult, fingerprintL1bSource } from "./persistent-agent-types.js";
 import type { L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
@@ -29,7 +31,8 @@ function boundedCheckpointToolOutput(raw: unknown): string {
 	return `${text.slice(0, CHECKPOINT_CANONICAL_TOOL_OUTPUT_CAP)}\n\n[checkpoint transcript item truncated to ${CHECKPOINT_CANONICAL_TOOL_OUTPUT_CAP} characters]`;
 }
 
-function checkpointContentText(raw: unknown): string {
+/** The text parts of a message's content, joined by line breaks. */
+export function checkpointContentText(raw: unknown): string {
 	if (typeof raw === "string") return raw;
 	if (!Array.isArray(raw)) return "";
 	const parts: string[] = [];
@@ -69,38 +72,7 @@ function normalizeLegacyCheckpointTranscriptItems(rawItems: unknown[]): Checkpoi
 				// canonical handoff block from the display item and fold it in as a
 				// system line. (Modern pi-session-jsonl threads carry the block
 				// through the prompt and never hit this path.)
-				const targetRoomId = String(item?.targetRoomId ?? "").trim();
-				const targetDisplayName = String(item?.targetDisplayName ?? "").trim() || targetRoomId || "the room";
-				const parseFingerprint = (raw: unknown) => {
-					const value = String(raw ?? "").trim();
-					const sep = value.indexOf(":");
-					return sep >= 0 ? { algorithm: value.slice(0, sep), value: value.slice(sep + 1) } : { algorithm: "sha256", value };
-				};
-				const toIso = (ms: unknown) => (Number.isFinite(ms) && (ms as number) > 0 ? new Date(Math.floor(ms as number)).toISOString() : new Date().toISOString());
-				// §8.4: a stacked item carries the whole conversation in `exchanges[]`;
-				// render the numbered §8.8 form. A legacy single-exchange item (no
-				// `exchanges`) renders the byte-identical §2.1 block from the flat fields.
-				const stackedExchanges: unknown[] = Array.isArray(item?.exchanges) ? item.exchanges : [];
-				const block = stackedExchanges.length > 0
-					? buildConsultHandoffBlockFromStack({
-						slug: targetRoomId || targetDisplayName,
-						displayName: targetDisplayName,
-						agentId: targetRoomId,
-						exchanges: stackedExchanges.map((exchange: any): ConsultHandoffExchange => {
-							const asOf = toIso(exchange?.consultedAt);
-							return { question: String(exchange?.question ?? ""), answerMarkdown: String(exchange?.answer ?? ""), fingerprint: parseFingerprint(exchange?.l1bFingerprint), asOf, requestedAt: asOf };
-						}),
-					})
-					: buildConsultHandoffBlock({
-						slug: targetRoomId || targetDisplayName,
-						displayName: targetDisplayName,
-						agentId: targetRoomId,
-						requestedAt: toIso(item?.consultedAt),
-						question: String(item?.question ?? ""),
-						fingerprint: parseFingerprint(item?.l1bFingerprint),
-						answerMarkdown: String(item?.answer ?? ""),
-					});
-				const text = normalizedCheckpointTranscriptText(block);
+				const text = normalizedCheckpointTranscriptText(buildConsultHandoffBlockFromItem(item));
 				return text ? { kind: "system", ...(id ? { id } : {}), text } : null;
 			}
 			if (kind === "task") {
@@ -137,8 +109,9 @@ function normalizeLegacyCheckpointTranscriptItems(rawItems: unknown[]): Checkpoi
 function checkpointTranscriptItemFromAgentMessage(message: any, index: number, withSenderLine: boolean): CheckpointTranscriptItem | null {
 	const id = `ctx_${String(index + 1).padStart(4, "0")}`;
 	if (message?.role === "user") {
-		// A skill the person picked is one line here: its text is never remembered as theirs. The line naming who sent it is not theirs either.
-		const said = checkpointTextFromContent(message.content);
+		// A skill the person picked is one line here: its text is never remembered as theirs. The line naming who sent it is not theirs either,
+		// nor the line saying what changed in memory, which can hold the words of a note deleted again since.
+		const said = withoutMemoryChanged(checkpointTextFromContent(message.content));
 		const text = skillNotesAsLines(withSenderLine ? withoutMessageFromLine(said) : said);
 		return text ? { kind: "user", id, text } : null;
 	}
@@ -175,6 +148,18 @@ function checkpointTranscriptItemFromAgentMessage(message: any, index: number, w
 	return null;
 }
 
+/**
+ * The conversation's path as Remember reads it, each item with its session entry and message. No check on the room's
+ * turn: a learn reads the open conversation while an answer may run. Marked entries are left out (session-path-reader.ts),
+ * but for her messages in `read.typed`, which a learn reads as she typed them.
+ */
+export function transcriptItemsOfSession(sessionManager: Parameters<typeof messagesWithSenderLine>[0] & Parameters<typeof readSessionPathEntries>[0], read: { typed?: ReadonlySet<string> } = {}): Array<{ entryId: string; message: unknown; item: CheckpointTranscriptItem }> {
+	const withSenderLine = messagesWithSenderLine(sessionManager);
+	return readSessionPathEntries(sessionManager, read)
+		.map(({ entryId, message }, index) => ({ entryId, message, item: checkpointTranscriptItemFromAgentMessage(message, index, withSenderLine.has(message)) }))
+		.filter((row): row is { entryId: string; message: unknown; item: CheckpointTranscriptItem } => Boolean(row.item));
+}
+
 function fingerprintCheckpointTranscriptItems(items: CheckpointTranscriptItem[]): L1bSourceFingerprint {
 	return fingerprintL1bSource(JSON.stringify(items));
 }
@@ -203,13 +188,17 @@ export function buildPersistentAgentCheckpointTranscriptSource(input: {
 		const sessionManager = openPersistentAgentPiSessionManager(instance.agentId, thread.runtime, input.runtimeCwd || process.cwd());
 		// The whole session path, pre-compaction messages included and the
 		// compaction summaries left out: the same reader the search index uses.
-		const withSenderLine = messagesWithSenderLine(sessionManager);
-		const items = readSessionPathMessages(sessionManager)
-			.map((message, index) => checkpointTranscriptItemFromAgentMessage(message, index, withSenderLine.has(message)))
-			.filter((item): item is CheckpointTranscriptItem => Boolean(item));
+		// What a learn took is in memory already: Remember reads only the rest (memory-learn.ts). Her messages from before
+		// she removed a note are left to the learn, which reads them under its rules.
+		const sessionFile = sessionManager.getSessionFile();
+		const learned = sessionFile ? readLearnedEntries(sessionFile) : new Set<string>();
+		const typed = sessionFile ? readTypedEntries(sessionFile) : new Set<string>();
+		const read = transcriptItemsOfSession(sessionManager).filter((row) => !learned.has(row.entryId) && !typed.has(row.entryId));
+		const items = read.map((row) => row.item);
 		if (items.length === 0) throw new Error("persistent-agent Pi session has no checkpointable transcript content");
 		return {
 			items,
+			entryIds: read.map((row) => row.entryId),
 			source: {
 				activeThreadId: thread.threadId,
 				runtimeKind: "pi-session-jsonl",
@@ -225,7 +214,8 @@ export function buildPersistentAgentCheckpointTranscriptSource(input: {
 			},
 		};
 	}
-	const items = normalizeLegacyCheckpointTranscriptItems(Array.isArray(input.legacyItems) ? input.legacyItems : thread.items ?? []);
+	// What was sent with Memory off is left out, as the marks name its items (old-conversation-marks.ts).
+	const items = normalizeLegacyCheckpointTranscriptItems(withoutItemsKeptOut(instance.agentId, conversationId, Array.isArray(input.legacyItems) ? input.legacyItems : thread.items ?? []));
 	if (items.length === 0) throw new Error("transcript items are required");
 	return {
 		items,

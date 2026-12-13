@@ -7,7 +7,7 @@ import { MODELS_RUN_IN_REFUSAL, savedModelsRunIn, startGatewayProviderId } from 
 import { type PersistentAgentAiProfileStateSource, readPersistentAgentAiProfileState, writePersistentAgentAiProfileState } from "./persistent-agent-ai-profile-state.js";
 import { app } from "./server-app.js";
 import { getLoginProviderCatalog } from "./provider-auth-routes.js";
-import { aiDefaultsPayload, memoryBudgetsOnDefault, getWebChatModelRegistry, modelContextWindow, modelStatusPayload, parseRoomModelPatch, persistentAgentRoomCuratedModels, webChatModelLabel, type PersistentAgentAiProfileSelectionStatus, type WebChatModelOption } from "./ai-models.js";
+import { aiDefaultsPayload, memoryBudgetsOnDefault, getWebChatModelRegistry, modelContextWindow, modelOffered, modelStatusPayload, parseRoomModelPatch, persistentAgentRoomCuratedModels, webChatModelLabel, type PersistentAgentAiProfileSelectionStatus, type WebChatModelOption } from "./ai-models.js";
 import { buildPersistentAgentAiProfileDiagnostic, buildPersistentAgentAiProfileSelectionStatus, curatedModelOptions, refuseMemoryModelTooSmall } from "./ai-profile-models.js";
 import { isSharedServer } from "./server-hooks.js";
 import { normalizeDomain } from "@exxeta/exxperts-ai/oauth";
@@ -53,12 +53,12 @@ function getWebChatModelStatus() {
 /**
  * Every provider AI setup knows, in its order, with the models its rooms may
  * talk with and the models their memory work may use: the lists the Model
- * pickers show. A model the registry does not know is left out.
+ * pickers show. A model the registry does not know, or the provider refuses, is left out.
  */
 function roomModelProvidersPayload(registry: ModelRegistry, catalog = createRoomModelCatalog()) {
 	const options = (locks: PersistentAgentModelLock[], recommended: PersistentAgentModelLock | undefined): WebChatModelOption[] => locks.flatMap((lock) => {
 		const model = registry.find(lock.provider, lock.model);
-		if (!model) return [];
+		if (!model || !modelOffered(lock.provider, lock.model)) return [];
 		const contextWindow = modelContextWindow(model);
 		return [{ provider: lock.provider, model: lock.model, label: webChatModelLabel(lock.provider, model), recommended: Boolean(recommended && recommended.provider === lock.provider && recommended.model === lock.model), ...(contextWindow ? { contextWindow } : {}) }];
 	});
@@ -137,14 +137,19 @@ app.put("/api/persistent-agent-ai-profile", async (req, reply) => {
 	return reply.send(buildPersistentAgentAiProfileSelectionStatus(registry));
 });
 
-// Copilot's one suggestion, which pre-ticks a room model and picks the Memory model: the first of these the list holds, else the list's first.
-const COPILOT_SUGGESTION_ORDER = ["claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.1-sol"];
+// A provider's one suggestion, which pre-ticks a room model and picks the Memory model: the first of these the list holds, else the list's first.
+// A provider not named here suggests the runtime's default for it.
+const SUGGESTION_ORDER: Record<string, string[]> = {
+	[COPILOT_PROVIDER_ID]: ["claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.2-sol", "gpt-6.1-sol"],
+	openai: ["gpt-6.2-sol"],
+	google: ["gemini-4-hydrogen"],
+};
 
 app.get("/api/persistent-agent-ai-profiles/model-catalog", async (req, reply) => {
 	const providerId = String((req.query as any)?.provider ?? "").trim();
 	if (!providerId) return reply.code(400).send({ error: "provider query param is required" });
 	const registry = getWebChatModelRegistry();
-	let models = registry.getAll().filter((model) => model.provider === providerId);
+	let models = registry.getAll().filter((model) => model.provider === providerId && modelOffered(providerId, model.id));
 	if (models.length === 0) return reply.code(404).send({ error: `no models known for provider: ${providerId}` });
 	// GitHub Copilot gates models by plan and org policy, so the static catalog
 	// overpromises; when signed in, keep only what the account can actually use.
@@ -171,7 +176,7 @@ app.get("/api/persistent-agent-ai-profiles/model-catalog", async (req, reply) =>
 	}
 	// The key provider serves the Anthropic list, so it suggests the sign-in's default.
 	const defaultModelId = (defaultModelPerProvider as Record<string, string>)[providerId === ANTHROPIC_API_KEY_PROVIDER ? "anthropic" : providerId];
-	const preferred = providerId === COPILOT_PROVIDER_ID ? COPILOT_SUGGESTION_ORDER : [defaultModelId];
+	const preferred = SUGGESTION_ORDER[providerId] ?? [defaultModelId];
 	const suggested = preferred.find((id) => models.some((model) => model.id === id)) ?? models[0].id;
 	return {
 		provider: providerId,

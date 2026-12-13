@@ -27,7 +27,7 @@ const run = await import("../src/absorb-run.js");
 const { approveAbsorbRun, editAbsorbRunEntry, getAbsorbRun, keepAbsorbRunEntries, resetAbsorbRunsForTests, resumeAbsorbRun, setAbsorbFoldRetryPauseForTests, startAbsorbRun } = run;
 setAbsorbFoldRetryPauseForTests(0);
 run.setAbsorbFoldRateLimitPauseForTests(0);
-const { createPersistentAgentFromScaffoldInput } = await import("../src/persistent-agents.js");
+const { createPersistentAgentFromScaffoldInput, createPersistentAgentPiSessionJsonlThreadRuntime, getPersistentAgentThread, openPersistentAgentPiSessionManager, writePersistentAgentThread } = await import("../src/persistent-agents.js");
 const { contextRender, readArchive } = await import("../src/memory-entries-store.js");
 const { parseMemoryDocument, reviewTargetTokens } = await import("../src/memory-entries.js");
 const { undoMemorySave } = await import("../src/memory-undo.js");
@@ -48,8 +48,8 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function page(id: string, title: string, day = "2026-09-11"): string {
-	return [`### ${id} | OPEN | ${day} | ${title}`, "", `**Session arc:** ${title} was settled.`, "", "**Body:**", `- ${title} is the durable point.`, "", "**Parked:**", "None", ""].join("\n");
+function page(id: string, title: string, day = "2026-09-11", conversationId?: string): string {
+	return [`### ${id} | OPEN | ${day} | ${title}`, ...(conversationId ? [`<!-- rc_metadata: conversation_id=${conversationId}; -->`] : []), "", `**Session arc:** ${title} was settled.`, "", "**Body:**", `- ${title} is the durable point.`, "", "**Parked:**", "None", ""].join("\n");
 }
 
 /** A room whose memory holds a pinned note (m-0001), a fact (m-0003) and an open item (m-0002). */
@@ -67,6 +67,18 @@ function createRoom(name: string, pages: string[], extraDeep: string[] = [], jun
 		"## Recent Context", "", pages.join("\n"),
 	].join("\n"), { mode: 0o600 });
 	return { agentId, l1bPath };
+}
+
+const threadCwd = path.join(tempHome, "thread-cwd");
+fs.mkdirSync(threadCwd, { recursive: true });
+/** A conversation of the room in which she typed `request`: a page naming it still pins nothing she asked for (note-provenance.ts). */
+function herConversation(agentId: string, threadId: string, request: string): string {
+	writePersistentAgentThread(agentId, threadId, { state: "active", origin: "home", model: MODEL, items: [] }, {
+		createRuntime: ({ model }) => createPersistentAgentPiSessionJsonlThreadRuntime({ agentId, threadId, model, cwd: threadCwd }),
+	});
+	const session = openPersistentAgentPiSessionManager(agentId, getPersistentAgentThread(agentId, threadId)!.runtime as any, threadCwd);
+	session.appendMessage({ role: "user", content: request, timestamp: Date.parse("2026-09-11T09:00:00.000Z") });
+	return threadId;
 }
 
 const sessionOf = (prompt: string) => /Session being folded: (RC-\d+)/.exec(prompt)?.[1] ?? "?";
@@ -143,6 +155,7 @@ await section("replace", async () => {
 	const doc = parseMemoryDocument(written);
 	const entry = (id: string) => doc.topics.flatMap((topic) => topic.entries.map((e) => ({ ...e, topic: topic.title }))).find((e) => e.id === id);
 	assert(entry("m-0001")?.text === "- The Nordwind contract renews in July, signed by legal." && entry("m-0001")?.pinned === true && entry("m-0001")?.topic === "Renewals", `the pinned note takes the person's words and stays pinned, got ${JSON.stringify(entry("m-0001"))}`);
+	assert(entry("m-0001")?.origin === "you" && entry("m-0001")?.source === undefined, `her edit in the card makes the note hers, as an edit in Room settings does, got ${JSON.stringify(entry("m-0001"))}`);
 	assert(!entry(a2.id) && entry(a1.id)?.text === "- The Nordwind contract renews in May.", "the replacing note goes; the row left at Keep both stays beside");
 	assert(entry("m-0003")?.text === "- The Nordwind maintenance contract renews automatically on 1 July." && !entry(b.id) && entry("m-0003")?.pinned === false, `the older note takes the new text and keeps its id, got ${JSON.stringify(entry("m-0003"))}`);
 	assert(entry("m-0003")?.refs === 1 && entry("m-0003")?.updated === "2026-09-13", `a replaced note is touched like a fold's rewrite, so the ranker reads it as used, got ${JSON.stringify(entry("m-0003"))}`);
@@ -155,8 +168,9 @@ await section("replace", async () => {
 	const choices = record.run?.besideChoices ?? [];
 	assert(choices.length === 3 && choices.every((choice: { applied: boolean }) => choice.applied) && choices.some((choice: { id: string; other: string }) => choice.id === a2.id && choice.other === "m-0001"), `the save record names each Replace, got ${JSON.stringify(choices)}`);
 	assert(["m-0001-v1", "m-0003-v1", "m-0002-v1"].every((id) => record.run.archived.some((row: { id: string }) => row.id === id)), "the archived versions are in the save record, so an undo takes them back");
+	const counter = /(?<=entries: next=)\d+/.exec(fs.readFileSync(room.l1bPath, "utf-8"))![0];
 	undoMemorySave(room.agentId, saved.saveId, new Date("2026-09-13T09:10:00.000Z"));
-	assert(fs.readFileSync(room.l1bPath, "utf-8") === before, "an undo brings every replaced note back byte for byte");
+	assert(fs.readFileSync(room.l1bPath, "utf-8") === before.replace(/(?<=entries: next=)\d+/, counter), "an undo brings every replaced note back byte for byte, the id counter as the save left it");
 	assert(!readArchive(room.agentId).some((row) => /^m-000[123]-v1$/.test(row.id)), "and takes the archived versions back out");
 });
 
@@ -208,34 +222,36 @@ await section("replace-guards", async () => {
 
 // The other note changed earlier in the run, the must-keep marker, and a topic left empty.
 await section("replace-marker-topic", async () => {
-	const room = createRoom("Marker Room", [page("RC-0001", "July"), page("RC-0002", "August")]);
+	const room = createRoom("Marker Room", [page("RC-0001", "July"), page("RC-0002", "August", "2026-09-11", "pi_marker_0001")]);
+	herConversation(room.agentId, "pi_marker_0001", "Remember that the Nordwind maintenance contract renews automatically on 1 August.");
 	const { runId, run: ready } = await started(room, {
 		"RC-0001": () => fence([{ op: "update", id: "m-0003", text: "- The Nordwind maintenance contract renews automatically on 1 July." }]),
 		"RC-0002": () => fence([{ op: "add", topic: "Maintenance windows", kind: "fact", text: "- **must-keep** The Nordwind maintenance contract renews automatically on 1 August." }]),
 	});
 	const row = added(ready, "RC-0002");
 	const pinnedRow = ready.sessions.find((session) => session.id === "RC-0002")!.changes!.find((change) => change.kind === "pinned");
-	assert(row.besideOf === "m-0003" && row.besideLine === "- The Nordwind maintenance contract renews automatically on 1 July." && row.newTopic && pinnedRow?.id === row.id, `the add opened a topic, was pinned by its marker, and names the note as it stands now, got ${JSON.stringify(ready.sessions.map((s) => s.changes))}`);
+	assert(row.besideOf === "m-0003" && row.besideLine === "- The Nordwind maintenance contract renews automatically on 1 July." && row.newTopic && !pinnedRow, `the add opened a topic, was not pinned by its marker, though she typed the request, and names the note as it stands now, got ${JSON.stringify(ready.sessions.map((s) => s.changes))}`);
 	choose(room, runId, row.id, "replace");
 	approveAbsorbRun(room.agentId, runId, SAVE_AT);
 	const written = fs.readFileSync(room.l1bPath, "utf-8");
 	const doc = parseMemoryDocument(written);
 	const target = doc.topics.flatMap((topic) => topic.entries).find((e) => e.id === "m-0003");
-	assert(target?.text === "- The Nordwind maintenance contract renews automatically on 1 August." && target.pinned === true, `the must-keep marker pins the note it replaced, without the marker, got ${JSON.stringify(target)}`);
+	assert(target?.text === "- The Nordwind maintenance contract renews automatically on 1 August." && target.pinned === false && target.pinnedOn === undefined, `the note it replaced takes the words without the marker, and the marker pins nothing, got ${JSON.stringify(target)}`);
 	assert(!/^### Maintenance windows$/m.test(written), "a topic the replacing note opened and left empty is gone");
 	const archive = readArchive(room.agentId).filter((entry) => entry.id.startsWith("m-0003-v"));
 	assert(archive.length === 2 && archive.some((entry) => entry.text === JUNE) && archive.some((entry) => entry.text.includes("1 July")) && new Set(archive.map((entry) => entry.id)).size === 2, `the fold's before and the person's before are both archived, under their own ids, got ${JSON.stringify(archive.map((entry) => [entry.id, entry.text]))}`);
 	const after = getAbsorbRun(room.agentId, runId);
 	const rows = after.sessions.find((session) => session.id === "RC-0002")!.changes!;
-	assert(rows.find((change) => change.kind === "pinned")?.id === "m-0003" && !rows.find((change) => change.kind === "added")?.newTopic, `the rows tell where the words went, got ${JSON.stringify(rows)}`);
+	assert(!rows.some((change) => change.kind === "pinned") && !rows.find((change) => change.kind === "added")?.newTopic, `the rows tell where the words went, and no row says a note was pinned, got ${JSON.stringify(rows)}`);
 });
 
-// A must-keep note that replaces a note pinned already says nothing new about pins.
+// A must-keep note that replaces a note pinned already says nothing about pins: the note stays pinned, by her.
 await section("replace-pinned-marker", async () => {
-	const room = createRoom("Pinned Marker Room", [page("RC-0001", "May")]);
+	const room = createRoom("Pinned Marker Room", [page("RC-0001", "May", "2026-09-11", "pi_marker_0002")]);
+	herConversation(room.agentId, "pi_marker_0002", "Please remember: the Nordwind contract renews in May.");
 	const { runId, run: ready } = await started(room, { "RC-0001": () => fence([{ op: "update", id: "m-0001", text: "- **must-keep** The Nordwind contract renews in May." }]) });
 	const row = added(ready, "RC-0001");
-	assert(row.beside === "pinned" && ready.sessions[0].changes!.some((change) => change.kind === "pinned" && change.id === row.id), `the add beside the pinned note was pinned by its marker, got ${JSON.stringify(ready.sessions[0].changes)}`);
+	assert(row.beside === "pinned" && !ready.sessions[0].changes!.some((change) => change.kind === "pinned"), `the add beside the pinned note was not pinned by its marker, got ${JSON.stringify(ready.sessions[0].changes)}`);
 	choose(room, runId, row.id, "replace");
 	approveAbsorbRun(room.agentId, runId, SAVE_AT);
 	const target = parseMemoryDocument(fs.readFileSync(room.l1bPath, "utf-8")).topics.flatMap((topic) => topic.entries).find((e) => e.id === "m-0001");
@@ -464,6 +480,32 @@ await section("kept-add-replace", async () => {
 	flushMemoryUse(room.agentId);
 	const use = readMemoryUse(room.agentId).notes;
 	assert(use["m-0003"]?.hits === 1 && !use[a.id], `the keep's use goes to the note that holds the kept words, got ${JSON.stringify(use)}`);
+});
+
+// Her card edit decides whose a note is by its words: the words memory holds, typed back over a fold's rewrite, bring
+// the note back as memory holds it, with where those words came from; new words make it hers.
+await section("card-words-back", async () => {
+	const HELD = "- Support tickets are answered within one working day.";
+	const room = createRoom("Card Words Back Room", [page("RC-0001", "Support")], [
+		"### Support", "",
+		"<!-- e: id=m-0004 kind=fact saved=2026-08-01 learned=2026-08-01 origin=web source=docs.example -->", HELD, "",
+		"<!-- e: id=m-0005 kind=fact saved=2026-08-01 learned=2026-08-01 origin=chat -->", "- Escalations go to the duty lead.", "",
+	]);
+	const { runId, run: ready } = await started(room, {
+		"RC-0001": () => fence([{ op: "update", id: "m-0004", text: "- Support tickets are answered within two working days." }, { op: "update", id: "m-0005", text: "- Escalations go to the support lead." }]),
+	});
+	const rewritten = ready.sessions.flatMap((session) => session.changes ?? []).filter((change) => change.kind === "updated").map((change) => change.id);
+	assert(rewritten.includes("m-0004") && rewritten.includes("m-0005"), `the fold rewrites both notes, got ${JSON.stringify(ready.sessions.flatMap((session) => session.changes ?? []))}`);
+	editAbsorbRunEntry(room.agentId, runId, "m-0004", "Support tickets are answered within three working days.");
+	editAbsorbRunEntry(room.agentId, runId, "m-0004", HELD.slice(2));
+	editAbsorbRunEntry(room.agentId, runId, "m-0005", "Escalations go to the duty manager.");
+	approveAbsorbRun(room.agentId, runId, SAVE_AT);
+	const doc = parseMemoryDocument(fs.readFileSync(room.l1bPath, "utf-8"));
+	const entry = (id: string) => doc.topics.flatMap((topic) => topic.entries).find((e) => e.id === id);
+	const back = entry("m-0004");
+	assert(back?.text === HELD && back.origin === "web" && back.source === "docs.example" && back.learned === "2026-08-01" && back.parts === undefined, `the words memory holds, typed back, keep where they came from, got ${JSON.stringify(back)}`);
+	const hers = entry("m-0005");
+	assert(hers?.text === "- Escalations go to the duty manager." && hers.origin === "you" && hers.source === undefined, `her new words make the note hers, got ${JSON.stringify(hers)}`);
 });
 
 fs.rmSync(tempHome, { recursive: true, force: true });

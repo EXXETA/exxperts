@@ -1,7 +1,7 @@
 # Data profiles
 
 A profile is everything this computer's exxperts holds: rooms, agents,
-conversation history, wallet, memory, provider setup. Only one profile is
+conversation history, usage, memory, provider setup. Only one profile is
 loaded at a time. Profiles exist so one machine can carry more than one such
 world: your private setup, and next to it a curated demo for a customer
 meeting or a conference talk, each with its own rooms and its own history,
@@ -36,7 +36,7 @@ token it reads or writes lands inside the profile.
 row, and, once other profiles exist, the list of profiles on this computer.
 
 - **Create** makes an empty profile. Loading it for the first time is a fresh
-  start: no rooms, new wallet, new memory, provider setup from scratch.
+  start: no rooms, no usage, new memory, provider setup from scratch.
 - **Switch** asks twice (the first click arms it and says what happens), then
   restarts the server and signs the open page back in by itself. In the
   browser the tab reloads into the new profile within a few seconds, and the

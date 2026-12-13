@@ -1,9 +1,13 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ClipboardEvent, CSSProperties, KeyboardEvent, MutableRefObject, ReactNode, Ref } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ClipboardEvent, CSSProperties, HTMLAttributes, KeyboardEvent, MutableRefObject, ReactNode, Ref } from "react";
 import { answersHere, keyboardAnswers } from "./Approval";
-import { BubbleEditor, ConsultThreadItem, Message, QueuedBubbles, TaskThreadItem, type FailureLineActions, type MessageAttachmentAccess, type QueuedBubbleActions } from "./Message";
-import type { QueuedBubble } from "../outgoing-messages";
+import { BubbleEditor, ConsultThreadItem, Message, QueuedBubbles, TaskThreadItem, WaitingLine, type FailureLineActions, type MessageAttachmentAccess, type QueuedBubbleActions, type WaitingLineActions } from "./Message";
+import { deletableMessages } from "../../../web-server/src/deletable-message";
+import { DeleteHolder } from "./delete-messages";
+import { boxIsNote, jumpWords, NO_NOTE, type BoxNote, type LineMessage, type QueuedBubble } from "../outgoing-messages";
 import { MentionConsultPopover, MentionConsultPopoverBusy, type MentionSupport } from "./mention-consult-popover";
+import type { NoteBoxWords, NoteSend } from "../room-additions";
+import { newRequestId } from "./room-memory-entries";
 import { SkillPickList } from "./skill-pick-list";
 import { BACK_TO_ROOMS_LABEL } from "../back-to-rooms-label";
 import { draftAfterSkillPick, filterSkillPicks, skillPickEntries, skillPickQuery, type SkillPickEntry } from "../skill-pick-list";
@@ -18,12 +22,23 @@ import { isWorkItem, workPieces } from "../work-look";
 import { enterReachesQuestion, isTextField, setComposerEmpty } from "../question-keys";
 import { SidebarDrawerBackdrop, usePhoneWidth } from "../sidebar-collapse";
 import type { ApprovalPreviewData } from "../approval-preview";
-import type { ChatItem, ContextHealthStatus } from "../types";
-import { ANOTHER_ROOM, askHint, askingWords, detectMentionQuery, draftAfterPick, filterMentionCandidates, labelAtFirstSpace, laterMentionRoom, listedRoom, ROOM_GONE, TYPE_QUESTION, type MentionCandidateRoom } from "../mention-popover";
+import type { ChatItem, ContextHealthStatus, EarlierPart } from "../types";
+import { AppErrorBoundary } from "./app-error-boundary";
+import { ANOTHER_ROOM, askHint, askingWords, detectMentionQuery, detectPersonQuery, draftAfterPersonPick, draftAfterPick, draftStart, EVERYONE, filterMentionCandidates, filterMentionPeople, labelAtFirstSpace, laterMentionRoom, listedRoom, picksAfterEdit, picksAfterSent, picksInText, ROOM_GONE, TYPE_QUESTION, type MentionCandidateRoom, type MentionPerson } from "../mention-popover";
 import { replyCopyTargets } from "../reply-copy";
+import { EARLIER_STEPS_LATER_SENTENCE } from "../turn-running-words";
+import { answerStopNote, isStopLine } from "../turn-failure-line";
+import { keyOfId } from "../../../web-server/src/thread-items-by-id";
 import { chordHeld } from "../platform";
+import { fitBox, type FittedBox, keepDraftOutOfPage } from "../draft-textarea";
 import { formatModelWithProvider } from "../model-names";
-import { knownRemoteClientContext, mayBeOnSharedServer, useRemoteClientContext } from "../remote-client-context";
+import { knownOnThisComputer, knownRemoteClientContext, mayBeOnSharedServer, useRemoteClientContext } from "../remote-client-context";
+import { isRoomFromRoomLine, RoomFromRoomLine } from "./new-room-from-room";
+import { rememberGone } from "../memory-surface-copy";
+import { LearnedLine, type LearnedLines } from "./learned-line";
+import { filesUnderAnswers } from "./made-files";
+import { ForgottenNotesRow, type ForgottenRows } from "./forgotten-notes-row";
+import { PERSISTENT_ROOM_FORGET_TOOL_NAME } from "../../../web-server/src/persistent-room-tool-policy";
 
 export interface InRoomChatUsage {
 	turns: number;
@@ -73,6 +88,10 @@ export interface InRoomChatShellViewProps {
 	/** The room stopped because its model cannot run (a signed-out provider, a model no longer offered), not a lost connection: one notice with the ways on, and no Reconnect. */
 	connectionStopped?: ConnectionStopped;
 	items: ChatItem[];
+	/** The chat's earlier messages, held apart from `items` and never saved: drawn above them, the next part asked for as the reader nears the top. */
+	earlier?: { parts: EarlierPart[]; more: boolean; onLoad: () => void };
+	/** The screen was cleared: shows the messages from before again, in place. */
+	onEarlierMessages?: () => void;
 	empty: boolean;
 	messagesRef?: Ref<HTMLDivElement>;
 	onSend: (text: string) => boolean;
@@ -91,7 +110,22 @@ export interface InRoomChatShellViewProps {
 	onEscapeStop?: () => boolean;
 	/** Messages the room has not taken, drawn as "Queued" bubbles under the answer. */
 	queued?: ReadonlyArray<QueuedBubble>;
+	/** A question to another room while it is asked, or ended without its answer, drawn last in the chat (AskedRoom). */
+	askedSlot?: ReactNode;
+	/** What changes as that question's answer grows or ends (its phase and length): the view follows it, not each draw. */
+	askedSize?: string;
 	queuedActions?: QueuedBubbleActions;
+	/** The room can't take a message now (a model change settling, no connection): a held message's Send and Try again are grey, as Send is. */
+	heldWaits?: boolean;
+	/** No connection, or one the room has not caught up yet (its ready, and a running answer's replay): a held message's Remove is grey, as only the room lets it go. */
+	heldStays?: boolean;
+	/** The room's waiting line on a shared server, drawn under the answer and above the queued messages. */
+	waitingLine?: ReadonlyArray<LineMessage>;
+	waitingLineActions?: WaitingLineActions;
+	/** Other people write in this room (a shared server): their new messages leave the reader where they are, and the jump button counts them. */
+	othersWrite?: boolean;
+	/** The newest message this page sent, or one of this person's that the line started: it brings the view down as a send does. */
+	sentHere?: string | null;
 	textareaRef?: Ref<HTMLTextAreaElement>;
 	composerPlaceholder: string;
 	sendUnavailable?: boolean;
@@ -102,7 +136,7 @@ export interface InRoomChatShellViewProps {
 	/** Told the room on the box's label, by its id, or null, on each change. */
 	onAskingChange?: (roomId: string | null) => void;
 	/** A line above the box about what the person just tried (ComposerInput's `notice`). */
-	composerNotice?: { key: number; words: string } | null;
+	composerNotice?: { key: number; words: string; mark?: string } | null;
 	mention?: MentionSupport;
 	onResolveApproval: (requestId: string, value: any, label: string) => void;
 	onApprovalPreview?: (preview: ApprovalPreviewData) => void;
@@ -121,6 +155,10 @@ export interface InRoomChatShellViewProps {
 	workbenchRef?: Ref<HTMLDivElement>;
 	workbenchClassName?: string;
 	workbenchStyle?: CSSProperties;
+	/** What stands in the workbench's place while the person is on the way to another room (that room's frame). The
+	 *  room stays drawn behind it, undisplayed, inert and taking no keys, so its leave reads its box as ever and a
+	 *  refused leave shows it again. */
+	covering?: ReactNode;
 	beforeMessagesSlot?: ReactNode;
 	emptySlot?: ReactNode;
 	renderItem?: (item: ChatItem, index: number, items: ChatItem[]) => ReactNode;
@@ -130,12 +168,28 @@ export interface InRoomChatShellViewProps {
 	onOpenTaskArtifact?: (taskId: string, relativePath: string) => void;
 	/** Taste pass: a message's attachment chip opens that file in the viewer, like its Files row. */
 	attachmentAccess?: MessageAttachmentAccess;
+	/** The first answer that came while the person was away (new-since.ts): "New" stands above it. */
+	newFrom?: string | null;
+	/** A note in the conversation and Send to team on each answer, where an edition gives them (room-additions.ts). */
+	teamNotes?: TeamNotes;
+	/** A learn's line with See and Undo (learned-line.tsx); without it the line is its words alone. */
+	learnedLines?: LearnedLines;
+	/** The row under an answer that took notes out of memory (forgotten-notes-row.tsx); without it there is none. */
+	forgottenRows?: ForgottenRows;
+	/** Notes waiting for the running answer's end, drawn under it by the note view until the server places them. */
+	waitingNotes?: readonly ChatItem[];
+	/** Notes from the box, where a shared room gives them (ComposerInput's `notes`), its mode when filled again, and each change of it. */
+	composerNotes?: ComposerNotes;
+	initialNote?: BoxNote;
+	onNoteChange?: (note: BoxNote) => void;
 	/** What the newest failure line's buttons do. */
 	failureLineActions?: FailureLineActions;
 	/** The answer a reconnect's replay drew in one paint: the blocks drawn then do not fade in. */
 	answerDrawnAtOnceId?: string | null;
 	/** Another window took the room: its running steps go on there. */
 	stepsElsewhere?: boolean;
+	/** The running answer shows from its newest message on: a line above that message says its earlier steps show once it is done. */
+	earlierStepsLater?: boolean;
 	/** A quiet line in the working dot's place while the room does something other than answer, such as shortening the conversation. */
 	statusLine?: string | null;
 	aboveComposerSlot?: ReactNode;
@@ -151,6 +205,8 @@ export interface InRoomChatShellViewProps {
 export interface LastMessageEdit {
 	/** The bubble that shows the pencil, when one may be edited. */
 	editableId: string | null;
+	/** The bubble that says how to correct it where the pencil would be: in a room shared with anyone else. */
+	hintId: string | null;
 	/** The bubble being edited, with the text it shows. */
 	editing: { id: string; text: string } | null;
 	/** The bubble whose edit was sent and is not yet taken. */
@@ -203,6 +259,8 @@ export interface ConnectionStopped {
 	signInLabel?: string;
 	/** This room's Room settings, Model. */
 	onChooseModel?: () => void;
+	/** That button's words, when not "Choose another model". */
+	chooseModelLabel?: string;
 	/** A conversation the room closed (the save that filled it): Home, or Memorize. */
 	onReturnHome?: () => void;
 	onMemorize?: () => void;
@@ -210,6 +268,8 @@ export interface ConnectionStopped {
 	onReload?: () => void;
 	/** A window another took the room from: take it back here. */
 	onOpenHere?: () => void;
+	/** The room still writes an answer this window cannot follow: it opens again by itself once the answer lands. */
+	answering?: true;
 	/** The room stopped on its key or sign-in: the notice carries the failure lines' mark. */
 	failed?: true;
 }
@@ -307,7 +367,7 @@ function ContextPill({
 	currentModelProvider,
 	connected,
 	reconnectState = "idle",
-	stopped = false,
+	stopped,
 }: {
 	status: ContextHealthStatus;
 	usage: InRoomChatUsage;
@@ -315,8 +375,8 @@ function ContextPill({
 	currentModelProvider?: string | null;
 	connected: boolean;
 	reconnectState?: "idle" | "reconnecting" | "failed";
-	/** Stopped on its model, not offline: the notice above the composer says so. */
-	stopped?: boolean;
+	/** Not offline: the notice above the composer says why the room stopped, or that it still answers. */
+	stopped?: "paused" | "answering";
 }) {
 	const [open, setOpen] = useState(false);
 	const anchorRef = useRef<HTMLDivElement | null>(null);
@@ -324,23 +384,13 @@ function ContextPill({
 	const known = status.tokens != null && status.checkpointPercent != null;
 	const offline = !connected && !stopped;
 	const reconnecting = offline && reconnectState === "reconnecting";
-	// Its dot is red whenever the room is down, reconnecting too, as on main; the line in the working dot's place says the words.
-	const zone = offline ? "offline" : (status.zone ?? "unknown");
+	// Its dot is red whenever the room is down, reconnecting too; the line in the working dot's place says the words.
+	const zone = offline ? "offline" : status.zone ?? "unknown";
 	// While it reconnects, the line in the working dot's place says so.
 	const shownPercent = known && !(offline && !reconnecting) ? Math.round(status.checkpointPercent!) : null;
-	// Nothing here names plumbing the user did not install and cannot restart.
-	// While a retry is running, say so; once it has given up, the Reconnect
-	// button beside this pill is the next move, and restarting the app is the
-	// one after that. A shared server's room keeps trying until it is stopped
-	// on purpose, and nothing there is the person's to restart.
-	const { sharedServer } = useRemoteClientContext();
-	const title = !offline
-		? "Context and model details"
-		: sharedServer
-			? (reconnectState === "failed" ? "This room lost its connection. Use Reconnect to try again." : "This room lost its connection. It keeps trying by itself.")
-			: reconnecting
-				? "This room lost its connection. Trying to pick it up again…"
-				: "This room lost its connection. Use Reconnect to try again, or restart the app if it keeps happening.";
+	// Only a shared server's rooms have the meter, and they keep trying until
+	// stopped on purpose: nothing there is the person's to restart.
+	const title = offline ? "This room lost its connection. It keeps trying by itself." : "Context and model details";
 
 	useEscapeKey(() => setOpen(false), open);
 
@@ -417,7 +467,7 @@ function ContextPill({
 					</div>
 					<div className="composer-context-popover-row">
 						<span>connection</span>
-						<strong>{connected ? "Online" : stopped ? "Paused" : reconnecting ? "Reconnecting…" : "Offline"}</strong>
+						<strong>{connected ? "Online" : stopped === "answering" ? "Answering" : stopped ? "Paused" : reconnecting ? "Reconnecting…" : "Offline"}</strong>
 					</div>
 					<p className="composer-context-popover-note">
 						{zone === "red"
@@ -455,20 +505,22 @@ function ConnectionBanner({ connected, reconnectState, onReconnect, stopped }: {
 	// It takes the workspace nudge's panel, in the same place, so the two
 	// read as one family and stack cleanly.
 	if (stopped && stoppedNoticeShows(stopped, connected, reconnectState)) {
+		// Someone who can only chat may get the line alone, with no way on of their own: then no empty row of buttons under it.
+		const anyWay = !!(stopped.onChooseModel || stopped.onSignIn || stopped.onReturnHome || stopped.onMemorize || stopped.onReload || stopped.onOpenHere);
 		return (
 			<div className="room-workspace-nudge room-model-notice" role="status">
 				<span className={`room-workspace-nudge-text${stopped.failed ? " with-failure-mark" : ""}`}>
 					{stopped.failed && <span className="failure-mark" aria-hidden="true" />}
 					{stopped.failed ? <span>{stopped.line}</span> : stopped.line}
 				</span>
-				<div className="room-workspace-nudge-actions">
-					{stopped.onChooseModel && <button type="button" className="rs-btn rs-btn-sm" onClick={stopped.onChooseModel}>Choose another model</button>}
+				{anyWay && <div className="room-workspace-nudge-actions">
+					{stopped.onChooseModel && <button type="button" className="rs-btn rs-btn-sm" onClick={stopped.onChooseModel}>{stopped.chooseModelLabel ?? "Choose another model"}</button>}
 					{stopped.onSignIn && <button type="button" className="rs-btn rs-btn-primary rs-btn-sm" onClick={stopped.onSignIn}>{stopped.signInLabel ?? "Sign in"}</button>}
 					{stopped.onReturnHome && <button type="button" className="rs-btn rs-btn-sm" onClick={stopped.onReturnHome}>{BACK_TO_ROOMS_LABEL}</button>}
 					{stopped.onMemorize && <button type="button" className="rs-btn rs-btn-primary rs-btn-sm" onClick={stopped.onMemorize}>Memorize</button>}
 					{stopped.onReload && <button type="button" className="rs-btn rs-btn-primary rs-btn-sm" onClick={stopped.onReload}>Reload</button>}
 					{stopped.onOpenHere && <button type="button" className="rs-btn rs-btn-primary rs-btn-sm" onClick={stopped.onOpenHere}>Open here</button>}
-				</div>
+				</div>}
 			</div>
 		);
 	}
@@ -482,7 +534,11 @@ function ConnectionBanner({ connected, reconnectState, onReconnect, stopped }: {
 	);
 }
 
+/** How a conversation draws its notes, and the Send to team button beside each answer's Copy; pass a stable object. */
+export type TeamNotes = { readonly view?: (item: Extract<ChatItem, { kind: "system" }>) => ReactNode; readonly sendToTeam?: { readonly label: string; readonly onSend: (answerId: string) => void } };
+
 interface TranscriptItemsProps {
+	newFrom?: string | null;
 	items: ChatItem[];
 	empty: boolean;
 	emptySlot?: ReactNode;
@@ -495,6 +551,12 @@ interface TranscriptItemsProps {
 	onOpenTaskArtifact?: (taskId: string, relativePath: string) => void;
 	/** Taste pass: a message's attachment chip opens that file in the viewer, like its Files row. */
 	attachmentAccess?: MessageAttachmentAccess;
+	/** A note in the conversation and Send to team on each answer, where an edition gives them (room-additions.ts). */
+	teamNotes?: TeamNotes;
+	/** A learn's line with See and Undo (learned-line.tsx); without it the line is its words alone. */
+	learnedLines?: LearnedLines;
+	/** The row under an answer that took notes out of memory (forgotten-notes-row.tsx); without it there is none. */
+	forgottenRows?: ForgottenRows;
 	showThinkingIndicator: boolean;
 	/** Turn in flight: the last reply's copy button waits for it to end. */
 	busy: boolean;
@@ -507,9 +569,15 @@ interface TranscriptItemsProps {
 	turnStatusLine?: string | null;
 	/** Another window took the room: its running steps go on there. */
 	stepsElsewhere?: boolean;
+	/** The running answer shows from its newest message on (InRoomChat's `earlierStepsLater`). */
+	earlierStepsLater?: boolean;
 	/** The "Queued" bubbles, under everything else in the last turn. */
 	queuedSlot?: ReactNode;
+	/** A closed part drawn above the conversation: the conversation follows everything in it, so no line in it is the newest. */
+	earlierPart?: boolean;
 	edit?: LastMessageEdit;
+	/** The messages a delete takes on its own, judged over the whole chat in order, every part drawn above included. */
+	deletable: ReadonlySet<ChatItem>;
 }
 
 /**
@@ -519,6 +587,34 @@ interface TranscriptItemsProps {
  * folds its work into one card above its answer. The reply
  * copy buttons are decided over the raw array (reply-copy.ts).
  */
+/**
+ * A stop told once: the answers a room's line below names someone else as the stopper of, before the next message (the
+ * line tells it, so the answer draws no mark), and this person's own stop lines whose answer already shows its mark.
+ */
+function stopsToldOnce(items: readonly ChatItem[]): { toldBelow: ReadonlySet<string>; markedAbove: ReadonlySet<string> } {
+	const toldBelow = new Set<string>();
+	const markedAbove = new Set<string>();
+	let answer: { id: string; marked: boolean } | null = null;
+	for (const item of items) {
+		if (item.kind === "user") answer = null;
+		else if (item.kind === "assistant") answer = { id: item.id, marked: answerStopNote(item.text).stopLine !== null };
+		else if (item.kind === "system" && isStopLine(item.text)) answer = { id: item.id, marked: true };
+		else if (item.kind === "system" && item.stopTold && answer) toldBelow.add(answer.id);
+		else if (item.kind === "system" && item.stopMine && answer?.marked) markedAbove.add(item.id);
+	}
+	return { toldBelow, markedAbove };
+}
+
+/** The keyed turns whose answer showed words: another person's failed turn keeps a plain mark only under words that showed. */
+function turnsWithWords(items: readonly ChatItem[]): ReadonlySet<string> {
+	const keys = new Set<string>();
+	for (const item of items) {
+		const key = item.kind === "assistant" && item.text.trim() ? keyOfId(item.id) : undefined;
+		if (key) keys.add(key);
+	}
+	return keys;
+}
+
 function renderTranscript(
 	items: ChatItem[],
 	busy: boolean,
@@ -532,18 +628,30 @@ function renderTranscript(
 	stepsElsewhere: boolean,
 	edit: LastMessageEdit | undefined,
 	messagesWaitBelow: boolean,
+	teamNotes: TeamNotes | undefined,
+	earlierStepsLater: boolean,
+	earlierPart: boolean,
+	deletable: ReadonlySet<ChatItem>,
+	learnedLines?: LearnedLines,
+	forgottenRows?: ForgottenRows,
 ): IndexedNode[] {
 	const copyTargets = replyCopyTargets(items, busy);
+	const madeFiles = filesUnderAnswers(items, copyTargets);
 	// The conversation's last items: the last answer or message and the lines after it. Everything above them has
 	// something after it, and with queued or held messages under the transcript, so do they.
 	let lastFrom = items.length - 1;
 	while (lastFrom > 0 && items[lastFrom].kind === "system") lastFrom--;
-	const followedBefore = messagesWaitBelow ? items.length : lastFrom;
+	const followedBefore = messagesWaitBelow || earlierPart ? items.length : lastFrom;
 	const keyboardApprovalId = soleKeyboardApproval(items)?.requestId ?? null;
-	const newestFailureId = newestFailureLineId(items);
+	const newestFailureId = earlierPart ? null : newestFailureLineId(items);
+	const stops = stopsToldOnce(items);
+	const answerShown = turnsWithWords(items);
 	const rendered: IndexedNode[] = [];
 	for (let index = 0; index < items.length; index++) {
 		const it = items[index];
+		// Tries one after the other, with nothing said between them: the newest one's line says it for all.
+		const after = items[index + 1];
+		if (it.kind === "system" && it.level === "error" && it.failure && after?.kind === "system" && after.level === "error" && after.failure) continue;
 		if (isWorkItem(it)) {
 			let end = index;
 			while (end + 1 < items.length && isWorkItem(items[end + 1])) end++;
@@ -565,14 +673,64 @@ function renderTranscript(
 				<ConsultThreadItem key={it.id} item={it} pending={pendingConsultIds?.has(it.id) ?? false} />
 			) : it.kind === "task" ? (
 				<TaskThreadItem key={it.id} item={it} onOpenTaskArtifact={onOpenTaskArtifact} />
+			) : isRoomFromRoomLine(it) ? (
+				<RoomFromRoomLine key={it.id} item={it} />
+			) : it.kind === "system" && it.note && teamNotes?.view ? (
+				<Fragment key={it.id}>{teamNotes.view(it)}</Fragment>
+			) : it.kind === "system" && it.learned && learnedLines ? (
+				<LearnedLine key={it.id} item={it} lines={learnedLines} />
 			) : it.kind === "user" && edit?.editing?.id === it.id ? (
 				<BubbleEditor key={`edit-${it.id}`} text={edit.editing.text} onCancel={edit.onCancel} onSend={edit.onSend} />
 			) : (
-				<Message key={it.id} item={it} attachmentAccess={attachmentAccess} copyText={copyTargets.get(it.id)?.text} copyTs={copyTargets.get(it.id)?.ts} newestFailure={it.id === newestFailureId} failureActions={it.id === newestFailureId ? failureLineActions : undefined} drawnAtOnce={it.id === answerDrawnAtOnceId} elsewhere={stepsElsewhere} followed={index < followedBefore} onEdit={it.id === edit?.editableId && !edit.editing ? edit.onEdit : undefined} sender={it.kind === "user" ? it.sender : undefined} />
+				<Message key={it.id} item={it} madeFiles={madeFiles.get(it.id)} attachmentAccess={attachmentAccess} copyText={copyTargets.get(it.id)?.text} copyTs={copyTargets.get(it.id)?.ts} newestFailure={it.id === newestFailureId} failureActions={it.id === newestFailureId ? failureLineActions : undefined} drawnAtOnce={it.id === answerDrawnAtOnceId} elsewhere={stepsElsewhere} followed={index < followedBefore} stopToldBelow={stops.toldBelow.has(it.id)} stopMarkedAbove={stops.markedAbove.has(it.id)} answerShown={it.kind === "system" && it.forOthers === true && answerShown.has(keyOfId(it.id) ?? "")} onEdit={it.id === edit?.editableId && !edit.editing ? edit.onEdit : undefined} editHint={it.id === edit?.hintId} sender={it.kind === "user" ? it.sender : undefined} sendToTeam={teamNotes?.sendToTeam} deletable={deletable.has(it)} />
 			),
 		});
 	}
+	if (forgottenRows) placeForgottenRows(items, rendered, forgottenRows);
+	if (earlierStepsLater) placeEarlierStepsLine(items, rendered);
 	return foldLongTurns(items, rendered, busy);
+}
+
+/**
+ * The row of each step that took notes out of memory, under the end of its answer: after the last item before the
+ * person's next message, in that item's node, so it stays in its turn.
+ */
+function placeForgottenRows(items: ChatItem[], rendered: IndexedNode[], rows: ForgottenRows): void {
+	for (let at = 0; at < items.length; at++) {
+		const item = items[at];
+		// Every forget step gets its row: a delete's shows what its result holds; an archiving step's shows only what the
+		// archive holds from it, a step cut before its result too.
+		if (item.kind !== "tool" || item.name !== PERSISTENT_ROOM_FORGET_TOOL_NAME || !item.callId) continue;
+		const callId = item.callId;
+		let end = at;
+		while (end + 1 < items.length && !(items[end + 1].kind === "user" && (items[end + 1] as { steered?: true }).steered !== true)) end++;
+		let host = -1;
+		for (let node = 0; node < rendered.length; node++) if (rendered[node].index <= end) host = node;
+		if (host < 0) continue;
+		const row = <ForgottenNotesRow key={`forgotten-${item.id}`} callId={callId} details={item.details} rows={rows} />;
+		rendered[host] = { ...rendered[host], node: <Fragment key={`with-forgotten-${item.id}`}>{rendered[host].node}{row}</Fragment> };
+	}
+}
+
+/**
+ * The line where a running answer's earlier steps go, while it shows from its
+ * newest message on: under the message the answer is for, the person's last
+ * one not sent into it, in that message's node, so it stays in its turn. Never
+ * an item, so never saved.
+ */
+function placeEarlierStepsLine(items: ChatItem[], rendered: IndexedNode[]): void {
+	const line = <div key="earlier-steps" className="thinking-row turn-status-line earlier-steps-line">{EARLIER_STEPS_LATER_SENTENCE}</div>;
+	let askedAt = items.length - 1;
+	for (; askedAt >= 0; askedAt--) {
+		const item = items[askedAt];
+		if (item.kind === "user" && item.steered !== true) break;
+	}
+	const at = askedAt < 0 ? -1 : rendered.findIndex((node) => node.index === askedAt);
+	if (at < 0) {
+		rendered.unshift({ index: 0, node: line });
+		return;
+	}
+	rendered[at] = { ...rendered[at], node: <Fragment key={items[askedAt].id}>{rendered[at].node}{line}</Fragment> };
 }
 
 /**
@@ -642,7 +800,8 @@ export function newestFailureLineId(items: ChatItem[]): string | null {
 	for (let index = items.length - 1; index >= 0; index--) {
 		const item = items[index];
 		if (item.kind !== "system") return null;
-		if (item.level === "error") return item.id;
+		// Another person's failure offers this page nothing to do.
+		if (item.level === "error" && !item.forOthers) return item.id;
 	}
 	return null;
 }
@@ -754,6 +913,10 @@ const TranscriptItems = memo(function TranscriptItems({
 	pendingConsultIds,
 	onOpenTaskArtifact,
 	attachmentAccess,
+	newFrom,
+	teamNotes,
+	learnedLines,
+	forgottenRows,
 	showThinkingIndicator,
 	busy,
 	reservedTurnId,
@@ -761,8 +924,11 @@ const TranscriptItems = memo(function TranscriptItems({
 	answerDrawnAtOnceId = null,
 	turnStatusLine = null,
 	stepsElsewhere = false,
+	earlierStepsLater = false,
 	queuedSlot = null,
 	edit,
+	earlierPart = false,
+	deletable,
 }: TranscriptItemsProps) {
 	// A live card or thinking row already says the room works: the dot shows only before anything has arrived.
 	const last = items[items.length - 1];
@@ -782,8 +948,15 @@ const TranscriptItems = memo(function TranscriptItems({
 	if (empty) return <>{emptySlot ?? null}{trailing}</>;
 	const nodes: IndexedNode[] = renderItem
 		? items.map((it, index) => ({ index, node: renderItem(it, index, items) }))
-		: renderTranscript(items, busy, onResolveApproval, onApprovalPreview, pendingConsultIds, onOpenTaskArtifact, attachmentAccess, failureLineActions, answerDrawnAtOnceId, stepsElsewhere, edit, queuedSlot !== null);
-	return <RunningAnswerSteps.Provider value={runningSteps}>{groupIntoTurns(items, nodes, trailing, reservedTurnId, edit)}</RunningAnswerSteps.Provider>;
+		: renderTranscript(items, busy, onResolveApproval, onApprovalPreview, pendingConsultIds, onOpenTaskArtifact, attachmentAccess, failureLineActions, answerDrawnAtOnceId, stepsElsewhere, edit, queuedSlot !== null, teamNotes, earlierStepsLater, earlierPart, deletable, learnedLines, forgottenRows);
+	// A node holds the items from its own up to the next node's: the first new answer may have folded into a card.
+	const newAt = newFrom ? items.findIndex((item) => item.id === newFrom) : -1;
+	let newNode = -1;
+	if (newAt >= 0) for (let at = 0; at < nodes.length && nodes[at].index <= newAt; at++) newNode = at;
+	const marked = newNode >= 0
+		? nodes.map((each, at) => (at === newNode ? { ...each, node: <Fragment key={`new-${newFrom}`}><div className="new-since" role="separator">New</div>{each.node}</Fragment> } : each))
+		: nodes;
+	return <RunningAnswerSteps.Provider value={runningSteps}>{groupIntoTurns(items, marked, trailing, reservedTurnId, edit)}</RunningAnswerSteps.Provider>;
 });
 
 interface ComposerInputProps {
@@ -814,15 +987,30 @@ interface ComposerInputProps {
 	onPasteFiles?: (files: File[]) => void;
 	/** The sole pending yes/no card, answered by Enter and Escape while the composer is empty. */
 	keyboardApproval?: { approve: () => void; decline: () => void } | null;
+	/** The room is hidden behind another room's frame: no key, pressed on the page or in its box, answers its question,
+	 *  stops its answer or types into the box, whether or not the browser keeps the hidden box focused. */
+	keysOff?: boolean;
 	onSendNow?: (text: string) => boolean;
 	onSendQueuedNow?: () => boolean;
 	queueRefusal?: (text: string, asking: string | null) => string | null;
 	onEscapeStop?: () => boolean;
 	/** Whether the box holds words or a room on its label, so Cmd/Ctrl+Enter is the box's and not the first queued message's; told on each change. */
 	onBoxHoldsChange?: (holds: boolean) => void;
-	/** A line above the box about what the person just tried; it goes once the box changes. `key` tells one try from the next. */
-	notice?: { key: number; words: string } | null;
+	/** A line above the box about what the person just tried; it goes once the box changes. `key` tells one try from the next; `mark` names the line on the page (data-notice), for a check that it is in view. */
+	notice?: { key: number; words: string; mark?: string } | null;
+	/** Notes from this box, where a shared room gives them; none elsewhere. */
+	notes?: ComposerNotes;
+	/** The people picked in the box when it is filled again (draftResetKey). */
+	initialNote?: BoxNote;
+	/** Told the people picked in the box on each change. */
+	onNoteChange?: (note: BoxNote) => void;
 }
+
+/**
+ * Notes from a shared room's box (room-additions.ts, addNoteBox): the room's name for the hint, the people a note may
+ * name, the words, and the send, which answers null once the server has the note, else the line saying why.
+ */
+export type ComposerNotes = { readonly room: string; readonly people: readonly MentionPerson[]; readonly words: NoteBoxWords; readonly send: (note: NoteSend) => Promise<string | null> };
 
 /** Something else on the page takes Esc first: a dialog, a menu, a viewer. */
 function otherLayerOpen(): boolean {
@@ -851,12 +1039,16 @@ export function ComposerInput({
 	allowEmptySend = false,
 	onPasteFiles,
 	keyboardApproval = null,
+	keysOff = false,
 	onSendNow,
 	onSendQueuedNow,
 	queueRefusal,
 	onEscapeStop,
 	onBoxHoldsChange,
 	notice = null,
+	notes,
+	initialNote,
+	onNoteChange,
 }: ComposerInputProps) {
 	// The box draws again once the page hears which server it is on.
 	useRemoteClientContext();
@@ -865,10 +1057,25 @@ export function ComposerInput({
 	// until that answer comes, or after a first read failed.
 	const idsByStart = knownRemoteClientContext() !== null && !mayBeOnSharedServer();
 	const [draft, setDraft] = useState(() => initialDraftValue ?? "");
+	// The draft as last drawn, for a note's answer that comes after the person typed on.
+	const draftRef = useRef(draft);
+	draftRef.current = draft;
 	const boxHasText = draft.trim() !== "";
 	const [caret, setCaret] = useState(0);
 	// The room the message goes to instead of this one, by its id: a label on the box, never a word in the text.
 	const [asking, setAsking] = useState<string | null>(() => initialAsking ?? null);
+	// The people picked and the last note's key, where the room gives notes: a draft that starts with a pick is a note.
+	const [note, setNote] = useState<BoxNote>(() => initialNote ?? NO_NOTE);
+	const noteRef = useRef(note);
+	noteRef.current = note;
+	const noting = !!notes && boxIsNote({ text: draft, asking, note });
+	const [noteSending, setNoteSending] = useState(false);
+	const [noteFailed, setNoteFailed] = useState<string | null>(null);
+	// Each fill of the box counts one, so a note's answer for the box before it changes nothing.
+	const fillsRef = useRef(0);
+	useEffect(() => {
+		onNoteChange?.(note);
+	}, [note, onNoteChange]);
 	// Archived or deleted since it was picked: the label stays, without its name, and nothing is sent to it.
 	const askedRoom = asking && mention ? listedRoom(asking, mention.candidates, mention.currentRoomId) : null;
 	const askingGone = !!asking && !askedRoom;
@@ -899,24 +1106,35 @@ export function ComposerInput({
 	// Asking a room needs a question, files attached or not: files do not go with it.
 	const awaitingQuestion = !!asking && !draft.trim();
 	const queueRefused = draft.trim() ? queueRefusal?.(draft, asking) ?? null : null;
-	const sendDisabled = sendUnavailable || askingGone || awaitingQuestion || !!queueRefused || (!draft.trim() && !allowEmptySend);
-	const sendButtonTitle = sendUnavailable ? sendTitle : askingGone ? ROOM_GONE : awaitingQuestion ? TYPE_QUESTION : queueRefused ?? sendTitle;
+	const sendOff = sendUnavailable;
+	// A note goes by itself, whatever the answer does: only its words and its send on the way decide.
+	const sendDisabled = noting ? noteSending || !draft.trim() : sendOff || askingGone || awaitingQuestion || !!queueRefused || (!draft.trim() && !allowEmptySend);
+	const sendButtonTitle = noting ? notes!.words.send : sendUnavailable ? sendTitle : askingGone ? ROOM_GONE : awaitingQuestion ? TYPE_QUESTION : queueRefused ?? sendTitle;
 	// A later '@' word that names one room: the line above the box says how to ask it; the message still goes to this room.
-	const laterRoom = mention && !asking ? laterMentionRoom(draft, mention.candidates, mention.currentRoomId, idsByStart) : null;
+	const laterRoom = mention && !asking && !noting ? laterMentionRoom(draft, mention.candidates, mention.currentRoomId, idsByStart) : null;
 
 	// Mention popover state. The interactive picker opens only when a trigger is
 	// active, no room is on the box, the room is not busy, it has not been
 	// dismissed, and at least one room matches, so an unmatched '@' never traps
 	// Enter. While busy a trigger shows only the disabled affordance (with a
 	// title).
-	const rawTrigger = mention && !asking ? detectMentionQuery(draft, caret) : null;
+	const rawTrigger = mention && !asking && !noting ? detectMentionQuery(draft, caret) : null;
 	const mentionQuery = mention && !mention.busy && !mentionDismissed ? rawTrigger : null;
 	const mentionMatches: MentionCandidateRoom[] = mention && mentionQuery
 		? filterMentionCandidates(mention.candidates, mentionQuery.query, mention.currentRoomId, idsByStart)
 		: [];
-	const mentionOpen = Boolean(mentionQuery) && mentionMatches.length > 0;
+	// People, where the room gives notes, everyone first: after any @ in a note, and after the rooms for an @ that starts
+	// the draft, where a pick makes it a note. A later @ in a message to the assistant offers none: a pick there would
+	// tell nobody.
+	const personQuery = notes && !asking && !mentionDismissed ? detectPersonQuery(draft, caret) : null;
+	const peopleMatches = personQuery && (noting || personQuery.start === draftStart(draft)) ? [...filterMentionPeople([EVERYONE], personQuery.query), ...filterMentionPeople(notes!.people, personQuery.query)] : [];
+	// The people a note picked, as the line over it names them: everyone, or each by name.
+	const notePicks = noting ? picksInText(note.picks, draft) : [];
+	const noteLine = !noting ? null : notePicks.some((pick) => pick.everyone) ? notes!.words.noteToEveryone(notes!.room) : notes!.words.noteTo(notePicks.map((pick) => pick.name), notes!.room);
+	const menuRows = mentionMatches.length + peopleMatches.length;
+	const mentionOpen = menuRows > 0;
 	const mentionBusyActive = Boolean(mention?.busy) && rawTrigger !== null;
-	const activeMentionIndex = mentionMatches.length > 0 ? Math.min(mentionIndex, mentionMatches.length - 1) : 0;
+	const activeMentionIndex = menuRows > 0 ? Math.min(mentionIndex, menuRows - 1) : 0;
 
 	// The "/" list: the skills on in this room, asked for at each opening, so a
 	// skill switched on a moment ago is there. Never under a room's label (that
@@ -953,6 +1171,7 @@ export function ComposerInput({
 	}, [skillQuery]);
 
 	const setTextareaNode = useCallback((node: HTMLTextAreaElement | null) => {
+		if (node) keepDraftOutOfPage(node);
 		textareaNodeRef.current = node;
 		assignRef(textareaRef, node);
 	}, [textareaRef]);
@@ -960,6 +1179,10 @@ export function ComposerInput({
 	useEffect(() => {
 		setDraft(initialDraftValue ?? "");
 		setAsking(initialAsking ?? null);
+		setNote(initialNote ?? NO_NOTE);
+		fillsRef.current++;
+		setNoteSending(false);
+		setNoteFailed(null);
 		setMentionDismissed(false);
 		setSkillDismissed(false);
 	}, [draftResetKey]);
@@ -987,18 +1210,17 @@ export function ComposerInput({
 	// Reset the highlighted row whenever the query changes.
 	useEffect(() => {
 		setMentionIndex(0);
-	}, [mentionQuery?.query]);
+	}, [mentionQuery?.query, personQuery?.query]);
 
 	// Auto-grow: the draft's own height drives the box, the stylesheet's
 	// max-height (40vh) is the single cap — past it the textarea scrolls
 	// internally, and a viewport resize re-clamps without any JS. The textarea
 	// must NOT be a flex-basis-0 item for this to work (a `flex: 1` in the
 	// column layout silently discarded this height for a month).
+	const fittedRef = useRef<FittedBox | null>(null);
 	useLayoutEffect(() => {
 		const el = textareaNodeRef.current;
-		if (!el) return;
-		el.style.height = "auto";
-		el.style.height = `${el.scrollHeight}px`;
+		if (el) fittedRef.current = fitBox(el, fittedRef.current);
 	}, [draft]);
 
 	// Restore the caret after picking or labelling a room rewrote the draft.
@@ -1027,6 +1249,7 @@ export function ComposerInput({
 	// Allow this time where the box would send nothing.
 	const pageKeyRef = useRef<(key: "enter" | "escape" | "chord", repeat: boolean) => boolean>(() => false);
 	pageKeyRef.current = (key, repeat) => {
+		if (keysOff) return false;
 		if (key === "chord") return askPanelChord(repeat);
 		if (keyboardApproval && boxEmpty) {
 			if (key === "enter") keyboardApproval.approve();
@@ -1057,13 +1280,29 @@ export function ComposerInput({
 		setCaret(el.selectionStart ?? el.value.length);
 	}, []);
 
+	/** The draft rewritten, by a pick, the box's own label or typing (with the caret after it): the people picked move with their words. */
+	const setDraftKeepingPicks = useCallback((next: string, caret?: number) => {
+		setNote((now) => (now.picks.length ? { ...now, picks: picksAfterEdit(now.picks, draft, next, caret) } : now));
+		setDraft(next);
+	}, [draft]);
+
 	const selectMention = useCallback((room: MentionCandidateRoom) => {
 		const rest = draftAfterPick(draft);
 		pendingCaretRef.current = Math.max(0, caret - (draft.length - rest.length));
 		setMentionDismissed(false);
 		setAsking(room.id);
-		setDraft(rest);
-	}, [draft, caret]);
+		setDraftKeepingPicks(rest);
+	}, [draft, caret, setDraftKeepingPicks]);
+
+	// A person picked, or everyone: "@Name " in the @ word's place. At the draft's start it makes the draft a note.
+	const selectPerson = useCallback((person: MentionPerson) => {
+		if (!personQuery) return;
+		const picked = draftAfterPersonPick(draft, personQuery, person, note.picks);
+		pendingCaretRef.current = picked.caret;
+		setMentionDismissed(false);
+		setNote((now) => ({ ...now, picks: picked.picks }));
+		setDraft(picked.text);
+	}, [draft, personQuery, note.picks]);
 
 	// A skill picked from the "/" list: the draft's first word becomes "/name ", the caret after it.
 	const selectSkill = useCallback((entry: SkillPickEntry) => {
@@ -1080,21 +1319,51 @@ export function ComposerInput({
 	function changeDraft(box: HTMLTextAreaElement, from = draft) {
 		const next = box.value;
 		const composing = composeFromRef.current !== null;
-		const labelled = !composing && mention && !mention.busy && !asking && !mentionDismissed ? labelAtFirstSpace(from, next, mention.candidates, mention.currentRoomId, idsByStart) : null;
+		const labelled = !composing && mention && !mention.busy && !asking && !noting && !mentionDismissed ? labelAtFirstSpace(from, next, mention.candidates, mention.currentRoomId, idsByStart) : null;
 		// Esc holds while an input method composes, so the word it ends with is judged with Esc's choice.
 		if (!composing) {
 			setMentionDismissed(false);
 			setSkillDismissed(false);
 		}
 		setConsultGateNotice(null);
+		setNoteFailed(null);
 		if (labelled) {
 			pendingCaretRef.current = Math.max(0, (box.selectionStart ?? next.length) - (next.length - labelled.rest.length));
 			setAsking(labelled.room.id);
-			setDraft(labelled.rest);
+			setDraftKeepingPicks(labelled.rest);
 			return;
 		}
-		setDraft(next);
+		setDraftKeepingPicks(next, box.selectionStart ?? undefined);
 		syncCaret(box);
+	}
+
+	// A note: the words as typed and each person still picked in them, with the last try's key while those stay the same.
+	async function sendNote() {
+		if (!notes || noteSending || !draft.trim()) return;
+		const text = draft;
+		const carried = note.picks;
+		const named = picksInText(note.picks, text).map(({ person, everyone, at, length }) => (everyone ? { everyone, at, length } : { person, at, length }));
+		const sent = JSON.stringify([text, named]);
+		const key = note.tried?.sent === sent ? note.tried.key : newRequestId();
+		const fills = fillsRef.current;
+		setNote((now) => ({ ...now, tried: { key, sent } }));
+		setNoteSending(true);
+		setNoteFailed(null);
+		const failed = await notes.send({ text, named, requestId: key });
+		if (fills !== fillsRef.current) return;
+		setNoteSending(false);
+		if (failed !== null) {
+			setNoteFailed(failed);
+			return;
+		}
+		// Sent: its words leave the box, and what the person typed after them stays, with its picks: a note again only if it starts with one.
+		// When the box can't be sure which words left, it never guesses a recipient: it keeps everything, and the person decides.
+		const now = draftRef.current;
+		const left = picksAfterSent(carried, text, noteRef.current.picks, now);
+		if (left === null) return;
+		const rest = now.slice(text.length);
+		setDraft(rest);
+		setNote(rest === "" ? NO_NOTE : { picks: left, tried: null });
 	}
 
 	// The label comes off; the text stays, and goes to this room.
@@ -1107,12 +1376,16 @@ export function ComposerInput({
 	// Asking a room: a fresh question to it, now or once the answer here ends.
 	const askRoom = useCallback((now: boolean) => {
 		if (!mention || !asking) return;
-		// A mention here always means a fresh consult, so while a card is docked
-		// it is refused visibly: the card is where you follow up, and a keystroke
-		// must never drop a stack not yet added to the conversation. The draft
-		// is kept so nothing is lost.
+		// A mention here always means a fresh consult, so while one is asked it is
+		// refused visibly: where the answer is a card, the card is where you follow
+		// up, and a keystroke must never drop a stack not yet added to the
+		// conversation. The draft is kept so nothing is lost.
+		if (mention.refusedLine) {
+			setConsultGateNotice(mention.refusedLine);
+			return;
+		}
 		if (mention.activeConsultDisplayName) {
-			setConsultGateNotice(`a consult with @${mention.activeConsultDisplayName} is open. Follow up in the card, or dismiss it first.`);
+			setConsultGateNotice(knownOnThisComputer() ? `${mention.activeConsultDisplayName} is still answering.` : `a consult with @${mention.activeConsultDisplayName} is open. Follow up in the card, or dismiss it first.`);
 			return;
 		}
 		// Only clear the box if the consult was accepted. With one already
@@ -1128,6 +1401,10 @@ export function ComposerInput({
 
 	const submitDraft = useCallback(() => {
 		if (sendDisabled) return;
+		if (noting) {
+			void sendNote();
+			return;
+		}
 		if (asking) {
 			askRoom(false);
 			return;
@@ -1136,13 +1413,19 @@ export function ComposerInput({
 		if (accepted) {
 			setDraft("");
 		}
-	}, [draft, onSend, sendDisabled, asking, askRoom]);
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [draft, onSend, sendDisabled, asking, askRoom, noting, note, notes, noteSending]);
 
 	// Cmd+Enter on a Mac, Ctrl+Enter elsewhere: now, even through the answer; in an empty box, the first queued message goes now.
 	function sendNowByChord() {
+		// In a note the chord sends it as Enter does: it never cuts the answer or sends a queued message.
+		if (noting) {
+			if (!sendDisabled) void sendNote();
+			return;
+		}
 		// A room on the label waits for its question, also with messages queued.
 		if (!boxHolds) onSendQueuedNow?.();
-		else if (sendUnavailable || askingGone || awaitingQuestion || queueRefused) return;
+		else if (sendOff || askingGone || awaitingQuestion || queueRefused) return;
 		else if (asking) askRoom(true);
 		else if (onSendNow?.(draft)) setDraft("");
 	}
@@ -1150,6 +1433,10 @@ export function ComposerInput({
 	useBoxChord(sendNowByChord);
 
 	function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+		if (keysOff) {
+			e.preventDefault();
+			return;
+		}
 		// Enter that confirms a Japanese, Chinese or Korean word is the input method's, never a send.
 		if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 		// Backspace at the very start of the box takes the room's label off.
@@ -1166,10 +1453,15 @@ export function ComposerInput({
 			if (e.key === "Escape") { e.preventDefault(); setSkillDismissed(true); return; }
 		}
 		if (mentionOpen) {
-			// Navigation and selection never submit the message (spec invariant).
-			if (e.key === "ArrowDown") { e.preventDefault(); setMentionIndex((i) => (Math.min(i, mentionMatches.length - 1) + 1) % mentionMatches.length); return; }
-			if (e.key === "ArrowUp") { e.preventDefault(); setMentionIndex((i) => (Math.min(i, mentionMatches.length - 1) - 1 + mentionMatches.length) % mentionMatches.length); return; }
-			if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); selectMention(mentionMatches[activeMentionIndex]); return; }
+			// Navigation and selection never submit the message (spec invariant). The rooms come first, then the people.
+			if (e.key === "ArrowDown") { e.preventDefault(); setMentionIndex((i) => (Math.min(i, menuRows - 1) + 1) % menuRows); return; }
+			if (e.key === "ArrowUp") { e.preventDefault(); setMentionIndex((i) => (Math.min(i, menuRows - 1) - 1 + menuRows) % menuRows); return; }
+			if (e.key === "Enter" || e.key === "Tab") {
+				e.preventDefault();
+				if (activeMentionIndex < mentionMatches.length) selectMention(mentionMatches[activeMentionIndex]);
+				else selectPerson(peopleMatches[activeMentionIndex - mentionMatches.length]);
+				return;
+			}
 			if (e.key === "Escape") { e.preventDefault(); setMentionDismissed(true); return; }
 		}
 		// An empty composer answers the one pending yes/no card; with text in
@@ -1218,7 +1510,8 @@ export function ComposerInput({
 	// rides with its own name as the text: that name is the file, not a
 	// message, so it is not pasted either.
 	function handleComposerPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-		if (!onPasteFiles) return;
+		// A note is words only: a pasted file is not taken, and its words, if any, paste as words.
+		if (!onPasteFiles || noting) return;
 		const files = Array.from(e.clipboardData?.files ?? []);
 		if (files.length === 0) return;
 		onPasteFiles(files);
@@ -1231,23 +1524,28 @@ export function ComposerInput({
 	return (
 		<>
 		{/* Above the box, outside it: a line about the message, never a line of it. */}
-		{noticeShown && <div className="composer-edit-line" role="status">{noticeShown}</div>}
+		{noticeShown && <div className="composer-edit-line" role="status" data-notice={notice?.mark}>{noticeShown}</div>}
 		{laterRoom && <div className="composer-ask-hint" role="status">{askHint(laterRoom.displayName)}</div>}
 		{askingGone && <div className="composer-room-gone" role="status">{`${ROOM_GONE}.`}</div>}
-		<div className="composer-box">
-			{mentionOpen && mentionQuery && (
+		{/* Before it goes, who reads the note: the box holds it, so this line is its hint. A refused send takes its place
+		    until the next edit, so the line never says the note will go beside the line saying it didn't. */}
+		{noteFailed ? <div className="composer-edit-line composer-note-failed" role="alert">{noteFailed}</div> : noteLine && <div className="composer-edit-line composer-note-line" role="status">{noteLine}</div>}
+		<div className={`composer-box${noting ? " composer-box-note" : notes ? " composer-box-notes" : ""}`}>
+			{mentionOpen && (
 				<MentionConsultPopover
 					matches={mentionMatches}
-					query={mentionQuery.query}
+					query={mentionQuery?.query ?? ""}
 					activeIndex={activeMentionIndex}
 					onHover={setMentionIndex}
 					onSelect={selectMention}
+					people={notes ? { people: peopleMatches, heading: notes.words.people, everyone: notes.words.everyone, onSelect: selectPerson } : undefined}
 				/>
 			)}
 			{mentionBusyActive && mention && <MentionConsultPopoverBusy title={mention.busyTitle} />}
 			{skillOpen && <SkillPickList entries={skillMatches} activeIndex={activeSkillIndex} onHover={setSkillIndex} onSelect={selectSkill} />}
 			{consultGateNotice && <div className="composer-consult-gate" role="status">{consultGateNotice}</div>}
 			{stagingSlot}
+			{noting && stagingSlot && <div className="composer-note-files" role="note">{notes!.words.filesStay}</div>}
 			<div className="composer-input">
 				{askingName && (
 					<span className="composer-asking">
@@ -1282,12 +1580,109 @@ export function ComposerInput({
 					{stopVisible && !draft.trim() ? (
 						<button className="send-btn stop-btn" onClick={onStop} disabled={stopDisabled} aria-label={stopLabel} title={stopLabel}><span aria-hidden="true">■</span></button>
 					) : (
-						<button className="send-btn" onClick={submitDraft} disabled={sendDisabled} aria-label="Send" title={sendButtonTitle}>↑</button>
+						<button className="send-btn" onClick={submitDraft} disabled={sendDisabled} aria-label={noting ? notes!.words.send : "Send"} title={sendButtonTitle}>↑</button>
 					)}
 				</div>
 			</div>
 		</div>
 		</>
+	);
+}
+
+/** The room's top bar's way back to All rooms, drawn also by the room's frame while it opens (RoomFrame). */
+export function TopbarHomeButton({ onHome }: { onHome: () => void }) {
+	return (
+		<button className="topbar-home-btn" aria-label={BACK_TO_ROOMS_LABEL} title={BACK_TO_ROOMS_LABEL} onClick={onHome}>
+			<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+				<path d="M2.5 7.5 8 2.5l5.5 5" />
+				<path d="M4 7v6h8V7" />
+			</svg>
+		</button>
+	);
+}
+
+/** How long a room's frame stays still before it shows it is still opening: a quick switch shows no sign. */
+const FRAME_SIGN_AFTER_MS = 500;
+
+/** The box a room's frame draws: what it starts with (the room's words as the person left them), its hint, and each change typed in it. */
+export interface FrameBox {
+	start: string;
+	placeholder: string;
+	onWords: (text: string) => void;
+}
+
+/** A room's screen before the room binds (App.tsx, while a switch to it passes): the room's top bar with its name, the
+ *  places of the model line and the buttons kept empty (38-phone.css), and the room's box, so nothing moves when the
+ *  room shows. The box takes the keys from the click, as the room's own box takes them once it opens (focus as
+ *  ComposerInput's): what is typed in it is the room's (`box.onWords`), and Enter waits for the room. `since` is the
+ *  click's time (performance.now()): from FRAME_SIGN_AFTER_MS after it, the room's own working sign shows beside the
+ *  name, also when the frame is drawn anew on the way. */
+export function RoomFrame({ name, since, asked, onHome, box }: { name: string; since: number; asked: number; onHome: () => void; box: FrameBox }) {
+	const phone = usePhoneWidth();
+	const [slowSince, setSlowSince] = useState<number | null>(() => (performance.now() - since >= FRAME_SIGN_AFTER_MS ? since : null));
+	useEffect(() => {
+		const timer = window.setTimeout(() => setSlowSince(since), Math.max(0, since + FRAME_SIGN_AFTER_MS - performance.now()));
+		return () => window.clearTimeout(timer);
+	}, [since]);
+	const boxRef = useRef<HTMLTextAreaElement | null>(null);
+	// Before the browser paints and before any key comes: the frame is drawn anew where Home would be once the room left
+	// is gone, and its box keeps the keys; a press that asks for the room again (`asked`) gives them back to it.
+	useLayoutEffect(() => {
+		const el = boxRef.current;
+		if (!el || (typeof window.matchMedia === "function" && window.matchMedia("(hover: none)").matches)) return;
+		const active = document.activeElement;
+		if (active instanceof HTMLElement && active !== el && !active.closest(".composer-box") && (active.isContentEditable || active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) return;
+		el.focus();
+		el.setSelectionRange(el.value.length, el.value.length);
+	}, [asked]);
+	return (
+		<div className="workbench room-frame">
+			<main className="main" aria-busy="true">
+				<div className="topbar">
+					<div className="left">
+						<TopbarHomeButton onHome={onHome} />
+						<div className="title-stack">
+							<div className="title-row">
+								<span className="title">{name || "…"}</span>
+								{slowSince === since && <span className="spinner" />}
+							</div>
+							{phone && <span className="room-frame-model-place" aria-hidden="true" />}
+						</div>
+					</div>
+					<div className="topbar-actions" />
+				</div>
+				<div className="messages-frame">
+					<div className="messages" />
+				</div>
+				<div className="composer">
+					<div className="composer-layout">
+						<div className="composer-stack">
+							<div className="composer-box">
+								<div className="composer-input">
+									<textarea
+										ref={boxRef}
+										defaultValue={box.start}
+										onInput={(e) => box.onWords(e.currentTarget.value)}
+										onKeyDown={(e) => {
+											if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) e.preventDefault();
+										}}
+										placeholder={box.placeholder}
+										rows={2}
+										spellCheck={false}
+									/>
+								</div>
+								<div className="composer-box-bottom">
+									<div className="composer-box-status" />
+									<div className="composer-box-controls">
+										<button className="send-btn" disabled aria-label="Send" title="Send">↑</button>
+									</div>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</main>
+		</div>
 	);
 }
 
@@ -1327,7 +1722,15 @@ export function InRoomChatShellView({
 	queueRefusal,
 	onEscapeStop,
 	queued,
+	askedSlot,
+	askedSize,
 	queuedActions,
+	heldWaits = false,
+	heldStays = false,
+	waitingLine,
+	waitingLineActions,
+	othersWrite = false,
+	sentHere = null,
 	textareaRef,
 	composerPlaceholder,
 	sendUnavailable,
@@ -1346,20 +1749,31 @@ export function InRoomChatShellView({
 	workbenchRef,
 	workbenchClassName,
 	workbenchStyle,
+	covering,
 	beforeMessagesSlot,
 	emptySlot,
 	renderItem,
 	pendingConsultIds,
 	onOpenTaskArtifact,
 	attachmentAccess,
+	newFrom,
+	teamNotes,
+	learnedLines,
+	forgottenRows,
 	failureLineActions,
 	answerDrawnAtOnceId = null,
 	stepsElsewhere = false,
+	earlierStepsLater = false,
 	statusLine = null,
 	aboveComposerSlot,
 	edit,
+	waitingNotes,
+	composerNotes,
+	initialNote,
+	onNoteChange,
+	earlier,
+	onEarlierMessages,
 }: InRoomChatShellViewProps) {
-	const sharedServer = useRemoteClientContext().sharedServer;
 	// At the phone breakpoint the model moves to the header and the row under the box goes.
 	const phone = usePhoneWidth();
 	const messagesElRef = useRef<HTMLDivElement | null>(null);
@@ -1371,6 +1785,8 @@ export function InRoomChatShellView({
 	const lastItemIdRef = useRef<string | null>(null);
 	const lastScrollTopRef = useRef(0);
 	const prevItemsRef = useRef<ChatItem[]>(items);
+	// The list on screen, by its first item, and its newest question as it opened; none once the view has gone to it.
+	const openedRef = useRef<{ list?: string; asked?: string }>({});
 	// The turn the user just sent (see groupIntoTurns). Kept until the next
 	// send so a short answer never snaps the view back when the turn ends.
 	const [reservedTurnId, setReservedTurnId] = useState<string | null>(null);
@@ -1389,8 +1805,13 @@ export function InRoomChatShellView({
 	const lastProgrammaticScrollAtRef = useRef(0);
 	const lastScrollHeightRef = useRef(0);
 	const [showJumpToLatest, setShowJumpToLatest] = useState(false);
-	const [dockPresent, setDockPresent] = useState(false);
 	const lastItem = items[items.length - 1];
+	// A message another person sent, or a schedule's run, as the newest item: it never pulls the reader down. One whose
+	// sender is not told yet counts as another's unless this page sent it.
+	const othersNewest = othersWrite && lastItem?.kind === "user" && (lastItem.sender ? lastItem.sender.is !== "you" : lastItem.id !== sentHere);
+	// Other people's messages that came while the reader was further up, by id: the jump button counts them.
+	const [unseenOthers, setUnseenOthers] = useState<ReadonlySet<string>>(() => new Set());
+	const seenOthersRef = useRef<Set<string> | null>(null);
 	// Busy spans the whole turn (agent_start -> agent_end). Thinking phases
 	// and gaps between tool calls used to read as dead air because the
 	// indicator vanished once anything followed the user's message; hide it
@@ -1400,7 +1821,12 @@ export function InRoomChatShellView({
 	const turnStatusLine = !connected && reconnectState === "reconnecting" && !connectionStopped ? "Reconnecting…" : statusLine;
 	const showThinkingIndicator = Boolean(turnStatusLine) || (busy && items.length > 0 && !visiblyStreaming);
 	const [boxHolds, setBoxHolds] = useState(false);
-	const queuedSlot = useMemo(() => (queued && queued.length > 0 && queuedActions ? <QueuedBubbles key="queued" messages={queued} actions={queuedActions} boxHolds={boxHolds} /> : null), [queued, queuedActions, boxHolds]);
+	const queuedSlot = useMemo(() => {
+		const waiting = waitingNotes?.length && teamNotes?.view ? waitingNotes.map((item) => (item.kind === "system" ? <Fragment key={item.id}>{teamNotes.view!(item)}</Fragment> : null)) : null;
+		const lineShown = waitingLine && waitingLine.length > 0 && waitingLineActions ? <WaitingLine key="line" messages={waitingLine} actions={waitingLineActions} /> : null;
+		const queuedShown = queued && queued.length > 0 && queuedActions ? <QueuedBubbles key="queued" messages={queued} actions={queuedActions} boxHolds={boxHolds} heldWaits={heldWaits} heldStays={heldStays} /> : null;
+		return askedSlot || waiting || lineShown || queuedShown ? <>{askedSlot}{waiting}{lineShown}{queuedShown}</> : null;
+	}, [askedSlot, waitingNotes, teamNotes, waitingLine, waitingLineActions, queued, queuedActions, boxHolds, heldWaits, heldStays]);
 	const soleApproval = soleKeyboardApproval(items);
 	const keyboardApproval = useMemo(() => {
 		if (!soleApproval) return null;
@@ -1413,9 +1839,13 @@ export function InRoomChatShellView({
 	// The context ring and Reconnect: under the box on wider screens, inside it
 	// on the phone. Before the room's first ready frame, an empty ring.
 	const offlineWord = !connected && !connectionStopped && reconnectState !== "reconnecting" ? "Offline" : null;
+	// A room still answering where this window cannot follow has no reading yet: the pill says what the notice says.
+	const waitingWord = offlineWord ?? (!connected && connectionStopped?.answering ? "Answering" : null);
+	// Where the room shortens a long chat by itself there is no share to watch: only the word, when there is one.
+	const meterGone = rememberGone(useRemoteClientContext());
 	const contextSlot = (
 		<>
-			{contextHealth ? (
+			{meterGone && !waitingWord ? null : contextHealth && !meterGone ? (
 				<ContextPill
 					status={contextHealth}
 					usage={usage}
@@ -1423,16 +1853,18 @@ export function InRoomChatShellView({
 					currentModelProvider={currentModelProvider}
 					connected={connected}
 					reconnectState={reconnectState}
-					stopped={!!connectionStopped}
+					stopped={connectionStopped ? (connectionStopped.answering ? "answering" : "paused") : undefined}
 				/>
 			) : (
-				<span className={`composer-context-pill composer-context-waiting ${offlineWord ? "offline" : "unknown"}`} role="status" aria-label={offlineWord ?? "Context: appears when the room is ready"}>
+				<span className={`composer-context-pill composer-context-waiting ${offlineWord ? "offline" : "unknown"}`} role="status" aria-label={waitingWord ?? "Context: appears when the room is ready"} title={offlineWord && meterGone ? "This room lost its connection. Use Reconnect to try again, or restart the app if it keeps happening." : undefined}>
 					<ContextRing percent={null} />
-					{offlineWord && <span className="composer-context-pill-label">{offlineWord}</span>}
+					{/* Under the box, an empty label keeps the share's place, so Remember
+					    and the model do not move when the room becomes ready. */}
+					{waitingWord ? <span className="composer-context-pill-label">{waitingWord}</span> : <span className="composer-context-pill-label composer-context-keep" aria-hidden="true" />}
 				</span>
 			)}
 			{!connected && reconnectState === "failed" && onReconnect && !connectionStopped && (
-				<button type="button" className="rs-btn rs-btn-sm composer-reconnect-btn" title={sharedServer ? "Try again now. If it keeps failing, reload the page or tell your admin." : "The automatic reconnect gave up. Try again now. If it keeps failing, restart exxperts."} onClick={onReconnect}>Reconnect</button>
+				<button type="button" className="rs-btn rs-btn-sm composer-reconnect-btn" title="The automatic reconnect gave up. Try again now. If it keeps failing, restart exxperts." onClick={onReconnect}>Reconnect</button>
 			)}
 		</>
 	);
@@ -1525,9 +1957,30 @@ export function InRoomChatShellView({
 		};
 	}, [empty]);
 
+	// The chat's earlier messages: the next part is asked for while the reader is within a screen of the top, which
+	// is also where a chat that does not fill the view sits. The asker drops a repeat while one is on its way.
+	const earlierRef = useRef(earlier);
+	earlierRef.current = earlier;
+	const askEarlierNearTop = useCallback((el: HTMLElement) => {
+		if (earlierRef.current?.more && el.scrollTop <= el.clientHeight) earlierRef.current.onLoad();
+	}, []);
+	useEffect(() => {
+		const el = messagesElRef.current;
+		if (el) askEarlierNearTop(el);
+	}, [earlier, askEarlierNearTop]);
+	// One rule over the whole chat, as the server reads it: a message taken into an answer can open the part after the
+	// message whose answer took it, which then loses its bin all the same. Kept while every part holds the same items: the
+	// page hands in `earlier` anew on each of its renders, and a new set would draw every part again.
+	const deletableRef = useRef<{ lists: ReadonlyArray<readonly ChatItem[]>; set: ReadonlySet<ChatItem> } | null>(null);
+	const lists = [...(earlier?.parts.map((part) => part.items) ?? []), items];
+	const kept = deletableRef.current;
+	if (!kept || kept.lists.length !== lists.length || kept.lists.some((list, index) => list !== lists[index])) deletableRef.current = { lists, set: deletableMessages(lists.flat()) };
+	const deletable = deletableRef.current!.set;
+
 	const handleMessagesScroll = useCallback(() => {
 		const el = messagesElRef.current;
 		if (!el) return;
+		askEarlierNearTop(el);
 		const now = performance.now();
 		const previousScrollTop = lastScrollTopRef.current;
 		const previousScrollHeight = lastScrollHeightRef.current;
@@ -1598,10 +2051,7 @@ export function InRoomChatShellView({
 		// With no dock nothing is measured, so what the last dock left behind
 		// is cleared here.
 		const column = columnElRef.current;
-		if (!dock) {
-			setDockPresent(false);
-			column?.style.removeProperty("--above-composer-dock-height");
-		}
+		if (!dock) column?.style.removeProperty("--above-composer-dock-height");
 		// Re-pins only while following; a resize never moves a reader who
 		// stopped following, it only refreshes the pill.
 		const pinOrRefresh = () => {
@@ -1610,13 +2060,7 @@ export function InRoomChatShellView({
 			else setShowJumpToLatest(shouldShowJumpToLatest(el, empty));
 		};
 		const observer = new ResizeObserver(() => {
-			// The scrollbar gutter the messages keep (8px styled in Chromium,
-			// wider in a browser that draws its own): the topbar centres on
-			// what is left, so the room name starts where the answers do and
-			// the actions end where the person's message bubbles end.
-			column?.style.setProperty("--messages-gutter", `${el.offsetWidth - el.clientWidth}px`);
 			if (dock) {
-				setDockPresent(dock.offsetHeight > 0);
 				// The room's notices float above the composer; this keeps them
 				// above the dock too (the workspace hint, a consult card).
 				column?.style.setProperty("--above-composer-dock-height", `${dock.offsetHeight}px`);
@@ -1628,6 +2072,23 @@ export function InRoomChatShellView({
 		if (dock) observer.observe(dock);
 		return () => observer.disconnect();
 	}, [empty, aboveComposerSlot != null, pinToBottom]);
+
+	// Earlier messages drawn above keep what the reader sees where it was, the newest message included while following:
+	// the view moves down by what was added. The height is the one the last commit left (measured below, after the pin).
+	const earlierCountRef = useRef(0);
+	const heightAfterCommitRef = useRef(0);
+	useLayoutEffect(() => {
+		const el = messagesElRef.current;
+		const count = earlier?.parts.reduce((sum, part) => sum + part.items.length, 0) ?? 0;
+		if (el && count > earlierCountRef.current && heightAfterCommitRef.current > 0) {
+			lastProgrammaticScrollAtRef.current = performance.now();
+			// From where the reader was, not where the browser left it: a browser that keeps its own anchor has moved it already.
+			el.scrollTop = lastScrollTopRef.current + el.scrollHeight - heightAfterCommitRef.current;
+			lastScrollTopRef.current = el.scrollTop;
+			lastScrollHeightRef.current = el.scrollHeight;
+		}
+		earlierCountRef.current = count;
+	}, [earlier?.parts]);
 
 	useLayoutEffect(() => {
 		const el = messagesElRef.current;
@@ -1642,6 +2103,7 @@ export function InRoomChatShellView({
 		prevItemsRef.current = items;
 		const appendedSend = items.length === prevItems.length + 1
 			&& lastItem?.kind === "user"
+			&& !othersNewest
 			&& (prevItems.length === 0 || items[items.length - 2]?.id === prevItems[prevItems.length - 1]?.id);
 		if (appendedSend) {
 			if (lastItem.id !== reservedTurnId) {
@@ -1654,10 +2116,32 @@ export function InRoomChatShellView({
 			setReservedTurnId(null);
 		}
 
+		// Back in a room that is still answering: its question stands at the top and the view stays there, as if the
+		// person had never left. Never once the reader has moved.
+		const question = [...items].reverse().find((item) => item.kind === "user" && !item.steered)?.id;
+		if (items[0]?.id !== openedRef.current.list) openedRef.current = { list: items[0]?.id, asked: question };
+		if (busy && question && question === openedRef.current.asked && autoFollowRef.current) {
+			if (reservedTurnId !== question) {
+				setReservedTurnId(question);
+				return;
+			}
+			openedRef.current.asked = undefined;
+			fitReservedTurn(el);
+			const above = el.querySelector(":scope > .transcript-turn.reserved")?.previousElementSibling;
+			lastProgrammaticScrollAtRef.current = performance.now();
+			el.scrollTop = above ? Math.ceil(el.scrollTop + above.getBoundingClientRect().bottom - el.getBoundingClientRect().top) : 0;
+			lastScrollTopRef.current = el.scrollTop;
+			lastScrollHeightRef.current = el.scrollHeight;
+			lastItemIdRef.current = lastItem?.id ?? null;
+			autoFollowRef.current = false;
+			setShowJumpToLatest(shouldShowJumpToLatest(el, empty));
+			return;
+		}
+
 		const lastItemId = lastItem?.id ?? null;
 		const lastItemChanged = lastItemIdRef.current !== lastItemId;
 		lastItemIdRef.current = lastItemId;
-		if (lastItemChanged && lastItem?.kind === "user") {
+		if (lastItemChanged && lastItem?.kind === "user" && !othersNewest) {
 			autoFollowRef.current = true;
 			if (lastItem.id === reservedTurnId) {
 				// The reserved turn is at least the box's height, so the bottom
@@ -1684,38 +2168,87 @@ export function InRoomChatShellView({
 		// Each reveal tick commits one items change, so while not following
 		// this measures the growing reply once per tick and never per token.
 		setShowJumpToLatest(shouldShowJumpToLatest(el, empty));
-	}, [empty, items, lastItem, showThinkingIndicator, reservedTurnId, pinToBottom, glideToBottom, queued?.length]);
+	}, [busy, empty, items, lastItem, showThinkingIndicator, reservedTurnId, pinToBottom, glideToBottom, queued?.length, waitingLine?.length, othersNewest, askedSize]);
+
+	useLayoutEffect(() => {
+		heightAfterCommitRef.current = messagesElRef.current?.scrollHeight ?? 0;
+	});
+
+	// While the reader follows the newest, every message is seen; while they read further up, other people's new
+	// messages, sent or waiting in the line, are counted once each (a waiting one keeps its id when its turn starts).
+	useEffect(() => {
+		if (!othersWrite) return;
+		const others = [
+			...items.flatMap((item) => (item.kind === "user" && item.sender && item.sender.is !== "you" && item.sender.is !== "unknown" ? [item.id] : [])),
+			...(waitingLine ?? []).flatMap((message) => (message.sender.is !== "you" && message.sender.is !== "unknown" ? [message.id] : [])),
+		];
+		if (!showJumpToLatest || !seenOthersRef.current) {
+			seenOthersRef.current = new Set(others);
+			setUnseenOthers((was) => (was.size ? new Set() : was));
+			return;
+		}
+		const seen = seenOthersRef.current;
+		const fresh = others.filter((id) => !seen.has(id));
+		if (fresh.length === 0) return;
+		for (const id of fresh) seen.add(id);
+		setUnseenOthers((was) => new Set([...was, ...fresh]));
+	}, [othersWrite, items, waitingLine, showJumpToLatest]);
 
 	return (
 		<div className="app">
 			<SidebarDrawerBackdrop />
 			{sidebar}
 
-			<div ref={workbenchRef} className={`workbench ${withPreview ? "with-preview" : ""} ${workbenchClassName ?? ""}`.trim()} style={workbenchStyle}>
+			{covering}
+			{/* Inert as well as undisplayed: a browser that keeps focus on a hidden element must not let it answer the
+			    room left's question. React 18 knows no `inert` prop, so the attribute is passed as a string. */}
+			<div ref={workbenchRef} className={`workbench ${withPreview ? "with-preview" : ""} ${workbenchClassName ?? ""}`.trim()} style={covering ? { ...workbenchStyle, display: "none" } : workbenchStyle} {...(covering ? ({ inert: "" } as HTMLAttributes<HTMLDivElement>) : {})}>
 				<main className="main" ref={columnElRef}>
 					<div className="topbar">
 						<div className="left">
-							{onHome && (
-								<button className="topbar-home-btn" aria-label={BACK_TO_ROOMS_LABEL} title={BACK_TO_ROOMS_LABEL} onClick={onHome}>
-									<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-										<path d="M2.5 7.5 8 2.5l5.5 5" />
-										<path d="M4 7v6h8V7" />
-									</svg>
-								</button>
-							)}
+							{onHome && <TopbarHomeButton onHome={onHome} />}
 							<div className="title-stack">
-								<span className="title">{activeDisplay || "…"}</span>
+								{/* The working spinner keeps to the name's line, right after it however the name is cut. */}
+								<div className="title-row">
+									<span className="title">{activeDisplay || "…"}</span>
+									{busy && <span className="spinner" />}
+								</div>
 								{ownerSecondary && <span className="subtitle">{ownerSecondary}</span>}
 								{phone && composerModelSlot?.("header")}
 							</div>
-							{busy && <span className="spinner" />}
 						</div>
 						{topbarActions && <div className="topbar-actions">{topbarActions}</div>}
 					</div>
 
 					{beforeMessagesSlot}
-					<div className={`messages-frame${dockPresent ? " with-dock" : ""}`}>
+					<div className="messages-frame">
 						<div className="messages" ref={setMessagesNode} onScroll={handleMessagesScroll} data-has-unseen-latest={showJumpToLatest ? "true" : undefined}>
+							{onEarlierMessages && <p className="cleared-messages"><button type="button" onClick={onEarlierMessages}>Earlier messages</button></p>}
+							{/* Each part on its own: one a later release wrote in a shape this page can't draw is left out, and the rest still show. */}
+							{earlier?.parts.map((part) => (
+								<AppErrorBoundary key={part.seq} leaveOut>
+									<DeleteHolder.Provider value={part.from}>
+										<TranscriptItems
+											items={part.items}
+											empty={false}
+											renderItem={renderItem}
+											onResolveApproval={onResolveApproval}
+											onApprovalPreview={onApprovalPreview}
+											pendingConsultIds={pendingConsultIds}
+											onOpenTaskArtifact={onOpenTaskArtifact}
+											attachmentAccess={attachmentAccess}
+											teamNotes={teamNotes}
+											learnedLines={learnedLines}
+											forgottenRows={forgottenRows}
+											showThinkingIndicator={false}
+											busy={false}
+											reservedTurnId={null}
+											earlierPart
+											deletable={deletable}
+										/>
+									</DeleteHolder.Provider>
+								</AppErrorBoundary>
+							))}
 							<TranscriptItems
 								items={items}
 								empty={empty}
@@ -1726,6 +2259,10 @@ export function InRoomChatShellView({
 								pendingConsultIds={pendingConsultIds}
 								onOpenTaskArtifact={onOpenTaskArtifact}
 								attachmentAccess={attachmentAccess}
+								newFrom={newFrom}
+								teamNotes={teamNotes}
+								learnedLines={learnedLines}
+								forgottenRows={forgottenRows}
 								showThinkingIndicator={showThinkingIndicator}
 								busy={busy}
 								reservedTurnId={reservedTurnId}
@@ -1733,17 +2270,16 @@ export function InRoomChatShellView({
 								answerDrawnAtOnceId={answerDrawnAtOnceId}
 								turnStatusLine={turnStatusLine}
 								stepsElsewhere={stepsElsewhere}
+								earlierStepsLater={earlierStepsLater}
 								queuedSlot={queuedSlot}
 								edit={edit}
+								deletable={deletable}
 							/>
 						</div>
 						{showJumpToLatest && (
-							<>
-								<div className="jump-to-latest-fade" aria-hidden="true" />
-								<button type="button" className="jump-to-latest" onClick={jumpToLatest} aria-label="Jump to latest message" title="Jump to the newest message">
-									{busy ? "↓ New text" : "↓ Latest"}
-								</button>
-							</>
+							<button type="button" className="jump-to-latest" onClick={jumpToLatest} aria-label="Jump to latest message" title="Jump to the newest message">
+								{jumpWords(unseenOthers.size, busy)}
+							</button>
 						)}
 					</div>
 					{aboveComposerSlot && (
@@ -1758,6 +2294,7 @@ export function InRoomChatShellView({
 						<div className={composerLayoutClass}>
 							<div className="composer-stack">
 							<ComposerInput
+								keysOff={!!covering}
 								onSend={onSend}
 								onStop={onStop}
 								stopVisible={stopVisible}
@@ -1784,6 +2321,9 @@ export function InRoomChatShellView({
 								onEscapeStop={onEscapeStop}
 								onBoxHoldsChange={setBoxHolds}
 								notice={composerNotice}
+								notes={composerNotes}
+								initialNote={initialNote}
+								onNoteChange={onNoteChange}
 							/>
 							{/* Wider screens keep the box to the text, the paperclip and Send;
 							    the meter, Remember and the model sit on one quiet row under it.

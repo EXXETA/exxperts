@@ -8,8 +8,11 @@
 import type { ChatItem } from "./types";
 import { ASK_FOLDER, ASK_FOR_COMMANDS_TOOL_NAME, ASK_FOR_FOLDER_TOOL_NAME, ASK_OUTCOME, ASKED_FOR_COMMANDS, ASKED_FOR_FOLDER, type AskOutcome, commandAsShown, type FolderAskAccess, type FolderLasts, pageCardAddress, RUN_OUTSIDE_BOX_TOOL_NAME } from "../../web-server/src/room-box/card-text";
 import { commandAborted, commandDeclined, connectorCallRefused, connectorNotRunLine, isCommandStep, lastName, nobodyToApprove, pageNotOpened, stoppedBeforeAnswer, stoppedBeforeAsking } from "./step-lines";
-import { approvalAsking, declinedAnswer, splitFencedBrief } from "./components/Approval";
+import { approvalAsking, declinedAnswer } from "./components/Approval";
+import { splitFencedBrief } from "./card-answers";
 import { connectorApprovalSubject } from "../../web-server/src/room-approval-titles";
+import { PERSISTENT_ROOM_FORGET_TOOL_NAME, PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME } from "../../web-server/src/persistent-room-tool-policy";
+import { FORGET_STEP, FORGET_STEP_DELETED, forgetStepDone } from "./memory-surface-copy";
 
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
 type ApprovalItem = Extract<ChatItem, { kind: "approval" }>;
@@ -62,8 +65,8 @@ function askOwner(pieces: WorkPiece[], ask: ApprovalItem): Extract<WorkPiece, { 
 	// A page card names its address: it is the earliest page step for that address, ended or not.
 	if (ask.uiKind === "site" && ask.address !== undefined) return open.find((piece) => piece.item.name === "fetch_url" && pageCardAddress(String(piece.item.args?.url ?? "")) === ask.address) ?? null;
 	if (ask.uiKind === "run") return open.find((piece) => piece.item.name === "bash" && commandAsShown(String(piece.item.args?.command ?? "")) === ask.command) ?? null;
-	// Asking, or answered no: its step says so. After a yes the step runs, and the question keeps a row of its own, which says it ran outside.
-	if (ask.uiKind === "outside") return askOpen(ask) || declinedAnswer(ask.done) ? open.find((piece) => isOutsideAskStep(piece.item, ask)) ?? null : null;
+	// Asking, answered no, or still waiting when exxperts closed: its step says so. After a yes the step runs, and the question keeps a row of its own, which says it ran outside.
+	if (ask.uiKind === "outside") return askOpen(ask) || declinedAnswer(ask.done) || ask.unanswered === true ? open.find((piece) => isOutsideAskStep(piece.item, ask)) ?? null : null;
 	if (command !== null) return open.find((piece) => isCommandStep(piece.item.name) && commandHead(String(piece.item.args?.command ?? "")) === commandHead(command)) ?? null;
 	if (ask.uiKind === "connector" && ask.toolCallId) return open.find((piece) => piece.item.callId === ask.toolCallId) ?? null;
 	// A connector's form asks for details, not whether the step may run: its answer never says the step was not done, so it keeps a row of its own.
@@ -72,10 +75,10 @@ function askOwner(pieces: WorkPiece[], ask: ApprovalItem): Extract<WorkPiece, { 
 	return newest && !isCommandStep(newest.item.name) && (newest.item.status === "writing" || newest.item.status === "running") ? newest : null;
 }
 
-/** Whether a run-outside question is this step's: its command, at work or ended by that question's no. A call refused before it asked never takes one. */
+/** Whether a run-outside question is this step's: its command, at work or ended by that question's no or by the stop while it waited. A call refused before it asked never takes one. */
 function isOutsideAskStep(item: ToolItem, ask: ApprovalItem): boolean {
 	if (item.name !== RUN_OUTSIDE_BOX_TOOL_NAME || commandAsShown(String(item.args?.command ?? "")) !== ask.command) return false;
-	return item.status === "running" || (!askOpen(ask) && commandDeclined(item.result));
+	return item.status === "running" || (!askOpen(ask) && (commandDeclined(item.result) || (ask.unanswered === true && stoppedBeforeAsking(item.result))));
 }
 
 /** The pieces of one stretch, each question in the row of the step that asks it, or a row of its own. */
@@ -179,8 +182,10 @@ export function stepState(item: ToolItem, ask: ApprovalItem | undefined): StepSt
 	if (ask && item.status !== "done" && (ask.stopped || declinedAnswer(ask.done))) return "denied";
 	if (item.status === "writing") return "writing";
 	if (item.status === "running") return "running";
-	if (item.status === "done") return "done";
-	if (item.status === "stopped" || (item.status === "error" && (commandAborted(item.result) || stoppedBeforeAsking(item.result) || stoppedBeforeAnswer(item.result)))) return "stopped";
+	// The room's folder and commands asks land the stop's answer to their question as their own answer, so it ends them too.
+	const askStopped = roomAskResult(item)?.outcome === "not-asked" && stoppedBeforeAsking(item.result);
+	if (item.status === "done" && !askStopped) return "done";
+	if (item.status === "stopped" || askStopped || (item.status === "error" && (commandAborted(item.result) || stoppedBeforeAsking(item.result) || stoppedBeforeAnswer(item.result)))) return "stopped";
 	if (item.status === "error" && (commandDeclined(item.result) || nobodyToApprove(item.result) || connectorNotRunLine(item) !== null || connectorCallRefused(item) || pageNotOpened(item) !== null)) return "denied";
 	return "failed";
 }
@@ -220,6 +225,8 @@ export function stepKind(name: string): StepKind {
 		case "mcp":
 			return "connector";
 		case "memory_recall":
+		case PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME:
+		case PERSISTENT_ROOM_FORGET_TOOL_NAME:
 			return "memory";
 		case "read_skill":
 			return "skill";
@@ -536,6 +543,22 @@ const KIND_PHRASES: Record<StepKind, (count: number) => string> = {
 	other: (n) => (n === 1 ? "used a tool" : `used ${n} tools`),
 };
 
+/** Whether a failed step was made good: a later one of its kind worked, so the line above the answer doesn't count it. */
+export function madeGood(steps: ReadonlyArray<{ item: ToolItem; ask?: ApprovalItem }>, failed: { item: ToolItem }): boolean {
+	const at = steps.findIndex((step) => step.item === failed.item);
+	return steps.slice(at + 1).some((later) => itemKind(later.item) === itemKind(failed.item) && stepState(later.item, later.ask) === "done");
+}
+
+/** A forget step is counted by what it did, in its own done words: one that took notes out never reads as a search. */
+type PhraseKind = StepKind | "forget" | "forget-deleted" | "forget-none";
+const timesOf = (done: string) => (n: number) => (n === 1 ? lowerFirst(done) : `${lowerFirst(done)} ${n} times`);
+const PHRASES: Record<PhraseKind, (count: number) => string> = { ...KIND_PHRASES, forget: timesOf(FORGET_STEP.done), "forget-deleted": timesOf(FORGET_STEP_DELETED), "forget-none": timesOf(forgetStepDone({ outcome: "none" })) };
+function phraseKind(item: ToolItem): PhraseKind {
+	if (item.name !== PERSISTENT_ROOM_FORGET_TOOL_NAME) return itemKind(item);
+	const done = forgetStepDone(item.details);
+	return done === FORGET_STEP.done ? "forget" : done === FORGET_STEP_DELETED ? "forget-deleted" : "forget-none";
+}
+
 /**
  * The folded line's words, from the steps alone: "Read 2 files, searched
  * once", at most three kinds and then "and 2 more", with what did not work
@@ -546,18 +569,18 @@ export function foldedWords(steps: ReadonlyArray<{ item: ToolItem; ask?: Approva
 	const [only] = steps;
 	const query = steps.length === 1 && itemKind(only.item) === "web" && stepState(only.item, only.ask) === "done" ? String(only.item.args?.query ?? "").trim().slice(0, 120) : "";
 	if (query) return `Searched the web for ${query}`;
-	const counts = new Map<StepKind, number>();
+	const counts = new Map<PhraseKind, number>();
 	let failed = 0;
 	let stopped = 0;
 	let notRun = 0;
 	for (const step of steps) {
 		const state = stepState(step.item, step.ask);
-		if (state === "failed") failed++;
+		if (state === "failed") failed += madeGood(steps, step) ? 0 : 1;
 		else if (state === "stopped") stopped++;
 		else if (state === "denied") notRun++;
-		else counts.set(itemKind(step.item), (counts.get(itemKind(step.item)) ?? 0) + 1);
+		else counts.set(phraseKind(step.item), (counts.get(phraseKind(step.item)) ?? 0) + 1);
 	}
-	const phrases = [...counts.entries()].map(([kind, count]) => KIND_PHRASES[kind](count));
+	const phrases = [...counts.entries()].map(([kind, count]) => PHRASES[kind](count));
 	const words = phrases.length <= 3 ? phrases.join(", ") : `${phrases.slice(0, 3).join(", ")} and ${phrases.length - 3} more`;
 	const ends = ([[failed, "failed"], [stopped, "stopped"], [notRun, "not run"]] as const).filter(([count]) => count > 0);
 	const tail = ends.map(([count, end]) => `${count} ${end}`).join(", ");

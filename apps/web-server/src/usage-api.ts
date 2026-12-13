@@ -1,5 +1,5 @@
 /**
- * Wallet aggregations over the local usage ledger.
+ * Aggregations over the local usage ledger.
  *
  * The ledger's `cost` is always tokens x public API list price — honest as a
  * measure of usage, fiction as a bill when the turn rode a subscription. The
@@ -12,11 +12,15 @@
  * itself is never rewritten.
  */
 
+import { createHmac, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { calculateCost } from "@exxeta/exxperts-runtime";
-import { canonicalModelName, modelIdDate, providerDisplayName, realModelName } from "../../web-ui/src/model-names.js";
+import { requestPrice } from "@exxeta/exxperts-ai";
+import { canonicalModelName, modelIdDate, providerDisplayName, realModelName, vendorFamilyId } from "../../web-ui/src/model-names.js";
 import { GATEWAY_PROVIDER_ID_PREFIX } from "./openai-compatible-gateways.js";
 import { forEachUsageRowYielding, loadUsage } from "./usage-log.js";
+import { usageSums } from "./usage-sums.js";
+import { remoteRoomExposure } from "./request-checks.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
 import type { UsageRow } from "./usage-log.js";
 
@@ -45,9 +49,11 @@ const isGateway = (provider: string): boolean => provider === "openai-compatible
 // iff they display as the same canonical name (model-names.ts is the spec),
 // and a dated snapshot stays apart from its undated name. A gateway's model is
 // named from its id alone, never from the name its owner saved for it: two
-// gateways can save "Fast" for two different models, and the Wallet counts
+// gateways can save "Fast" for two different models, and the Usage page counts
 // real models, so a known family joins its row wherever it ran, a Bedrock
-// region's copy included (realModelName).
+// region's copy included (realModelName). OpenRouter's known family is named
+// from its id behind the vendor too, since OpenRouter's name repeats the vendor
+// ("OpenAI: GPT-6.3 Astra") and would split the row (vendorFamilyId).
 // Cached because every request keys thousands of rows.
 const modelGroupCache = new Map<string, { key: string; name: string; date?: string }>();
 export function modelGroupOf(row: { model?: string; modelLabel?: string; provider?: string }): { key: string; name: string; date?: string } {
@@ -55,7 +61,8 @@ export function modelGroupOf(row: { model?: string; modelLabel?: string; provide
 	let group = modelGroupCache.get(cacheKey);
 	if (!group) {
 		const provider = providerOfRow(row);
-		const real = provider && isGateway(provider) && row.model ? realModelName(row.model) : { name: canonicalModelName(row).name, date: row.model ? modelIdDate(row.model) : null };
+		const routed = provider === "openrouter" && row.model ? vendorFamilyId(row.model) : null;
+		const real = provider && isGateway(provider) && row.model ? realModelName(row.model) : routed ? realModelName(routed) : { name: canonicalModelName(row).name, date: row.model ? modelIdDate(row.model) : null };
 		const name = real.name || (row.model ?? "");
 		const date = real.date;
 		group = date ? { key: `${name.toLowerCase()} (${date})`, name, date } : { key: name.toLowerCase(), name };
@@ -89,7 +96,9 @@ export interface UsageApiDeps {
  */
 export type PricedAt = "turn" | "today" | "none";
 
-function tokensOf(row: UsageRow): number {
+type PricedUsage = Pick<UsageRow, "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h" | "cost" | "provider" | "model" | "modelLabel">;
+
+function tokensOf(row: PricedUsage): number {
 	return row.input + row.output + row.cacheRead + (row.cacheWrite || 0);
 }
 
@@ -100,10 +109,10 @@ function tokensOf(row: UsageRow): number {
  * read later, or never), so it is priced at today's rate and marked as an
  * estimate. A price block that is all zeros counts as no price at all: a
  * model declared free looks exactly like a model nobody priced, and the
- * wallet would rather say "no price" than show a free turn it cannot vouch
+ * Usage page would rather say "no price" than show a free turn it cannot vouch
  * for. A zero that moved no tokens is an empty turn, exact at zero.
  */
-function priceRow(row: UsageRow, priceOf: (row: UsageRow) => UsagePrice | undefined): { cost: number; pricedAt: PricedAt } {
+function priceRow(row: PricedUsage, priceOf: (row: PricedUsage) => UsagePrice | undefined): { cost: number; pricedAt: PricedAt } {
 	if (row.cost > 0 || tokensOf(row) === 0) return { cost: row.cost, pricedAt: "turn" };
 	const price = priceOf(row);
 	if (!price || price.input + price.output + price.cacheRead + price.cacheWrite <= 0) return { cost: 0, pricedAt: "none" };
@@ -138,7 +147,7 @@ function providerOfRow(row: Pick<UsageRow, "provider" | "modelLabel">): string |
  * is authenticated TODAY says nothing about how a past turn was billed, so
  * we never guess (billed dollars must never be invented or hidden).
  */
-function sourceOfRow(row: UsageRow): UsageSource {
+function sourceOfRow(row: Pick<UsageRow, "authType" | "provider" | "modelLabel">): UsageSource {
 	if (row.authType === "api_key") return "billed";
 	if (row.authType === "oauth") return "plan";
 	const provider = providerOfRow(row);
@@ -256,8 +265,13 @@ function allTokensOf(row: Pick<UsageRow, "input" | "output" | "cacheRead" | "cac
 // --- A shared server: a person's own usage, and the organisation's totals ---
 // Turns and tokens only, never money; every token count is all of it.
 
-/** The room names a person's own usage may show: the rooms they may see that exist, and those archived. */
-export type OwnRoomNames = { live: ReadonlyMap<string, string>; archived: ReadonlyMap<string, string> };
+/**
+ * The room names a person's own usage may show: the rooms they may see that
+ * exist, those archived, and a linked room's name (room-content-source.ts),
+ * asked once for each of its ids their rows hold; nothing for one they can't
+ * reach now.
+ */
+export type OwnRoomNames = { live: ReadonlyMap<string, string>; archived: ReadonlyMap<string, string>; linked?: (roomId: string) => string | undefined };
 
 type TokenCounts = { turns: number; input: number; output: number; cacheRead: number; cacheWrite: number };
 type TokenBucket = { label: string; ts?: number; turns: number; tokens: number };
@@ -291,8 +305,8 @@ function ownTurn(row: UsageRow) {
 }
 
 /**
- * A person's own usage from their own rows, oldest first: the Wallet's views
- * without money, every token counted, "all" without the Wallet's 120-day cap.
+ * A person's own usage from their own rows, oldest first: this computer's views
+ * without money, every token counted, "all" without this computer's 120-day cap.
  */
 export function ownUsage(rows: readonly UsageRow[], query: { range?: unknown; model?: unknown; agent?: unknown }, names: OwnRoomNames, now = Date.now()) {
 	const range = rangeOf(query.range, ALL_RANGES);
@@ -361,10 +375,15 @@ export function ownUsage(rows: readonly UsageRow[], query: { range?: unknown; mo
 		if (recent.length < OWN_RECENT_TURNS) recent.push(ownTurn(rows[i]));
 	}
 
-	// A room the person's rows name that has neither a live nor an archived name is gone, or its record can't be read: it gets no name.
+	// A room the person's rows name that has neither a live, an archived nor a linked room's name is gone, or its record can't be read: it gets no name.
+	const linkedNames = new Map<string, string | undefined>();
+	const linkedName = (id: string): string | undefined => {
+		if (!linkedNames.has(id)) linkedNames.set(id, names.linked?.(id));
+		return linkedNames.get(id);
+	};
 	const agentNames: Record<string, string> = {};
 	for (const r of rows) {
-		const name = names.live.get(r.agent) ?? names.archived.get(r.agent);
+		const name = names.live.get(r.agent) ?? names.archived.get(r.agent) ?? linkedName(r.agent);
 		if (name !== undefined) agentNames[r.agent] = name;
 	}
 
@@ -377,7 +396,7 @@ export function ownUsage(rows: readonly UsageRow[], query: { range?: unknown; mo
 		totals: { ...totals, activeDays: activeDays.size },
 		previous,
 		byAgent: Array.from(byAgent.entries())
-			.map(([id, a]) => ({ agent: id, retired: !names.live.has(id), ...a }))
+			.map(([id, a]) => ({ agent: id, retired: !names.live.has(id) && linkedName(id) === undefined, ...a }))
 			.sort((a, b) => b.tokens - a.tokens || b.turns - a.turns),
 		byModel: Array.from(byModel.entries())
 			.map(([id, m]) => ({ id, label: catalog.label(id), rawIds: catalog.rawIdCount(id), ...m }))
@@ -508,6 +527,24 @@ async function readCompanyUsage(req: FastifyRequest, reply: FastifyReply): Promi
 	return company;
 }
 
+type KeptSums = Pick<Awaited<ReturnType<typeof usageSums>>, "rooms" | "sources" | "sums">;
+
+// Keyed per start, so the version a phone holds can't be checked against a guessed room's id.
+const ANSWER_SALT = randomBytes(16);
+
+/** The sums without these rooms, and without what answered only in them: neither names nor totals give them away. */
+function withoutRooms(kept: KeptSums, out: ReadonlySet<string>): KeptSums {
+	const rooms: string[] = [], sources: KeptSums["sources"] = [], roomAt = new Map<number, number>(), sourceAt = new Map<number, number>();
+	const sums = kept.sums.flatMap((sum) => {
+		const id = kept.rooms[sum.room]!;
+		if (out.has(id)) return [];
+		if (!roomAt.has(sum.room)) roomAt.set(sum.room, rooms.push(id) - 1);
+		if (!sourceAt.has(sum.source)) sourceAt.set(sum.source, sources.push(kept.sources[sum.source]!) - 1);
+		return [{ ...sum, room: roomAt.get(sum.room)!, source: sourceAt.get(sum.source)! }];
+	});
+	return { rooms, sources, sums };
+}
+
 /** A log that cannot be read is never shown as an empty one: the page says so in its own words. */
 function usageUnreadable(req: FastifyRequest, reply: FastifyReply, err: unknown): FastifyReply {
 	req.log.warn({ err }, "the usage log could not be read");
@@ -519,7 +556,7 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 	// thousands of rows and a few dozen distinct models.
 	const priceLookup = () => {
 		const cache = new Map<string, UsagePrice | undefined>();
-		return (row: UsageRow): UsagePrice | undefined => {
+		return (row: Pick<UsageRow, "provider" | "model" | "modelLabel">): UsagePrice | undefined => {
 			const provider = providerOfRow(row);
 			if (!provider || !row.model) return undefined;
 			const key = provider + "|" + row.model;
@@ -538,8 +575,8 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 		// removed; its turns still happened and still cost money.
 		(provider.startsWith(GATEWAY_PROVIDER_ID_PREFIX) ? `Removed gateway (${provider})` : provider);
 
-	// The Wallet: every row, with money, on the desktop only.
-	const walletUsage = (req: FastifyRequest, reply: FastifyReply) => {
+	// Every row, with money, on the desktop only.
+	const wholeUsage = (req: FastifyRequest, reply: FastifyReply) => {
 		let rows: UsageRow[];
 		try {
 			rows = loadUsage();
@@ -602,7 +639,7 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 
 		type Bucket = { label: string; ts?: number; turns: number; tokens: number } & SourceSplit;
 		const newBucket = (label: string, ts?: number): Bucket => ({ label, ts, turns: 0, tokens: 0, ...newSplit() });
-		// The Wallet's "all" chart shows at most 120 days.
+		// The "all" chart shows at most 120 days.
 		const { dayIndex: dayIndexByMidnight, ...series } = emptySeries(range, now, todayStartMs, rows[0]?.ts, 120, newBucket);
 		const weekHour: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
 
@@ -618,7 +655,8 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 			if (priced.pricedAt === "today") totals.estimatedTurns += 1;
 			if (priced.pricedAt === "none") totals.unpricedTurns += 1;
 
-			const price = priceOf(r);
+			const listed = priceOf(r);
+			const price = listed && requestPrice(listed, r.input + r.cacheRead + (r.cacheWrite || 0));
 			if (price && price.input > 0) {
 				totals.cacheSavedEst += (r.cacheRead * (price.input - price.cacheRead)) / 1_000_000;
 				totals.cacheSavedKnownTurns += 1;
@@ -693,7 +731,7 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 			model,
 			models,
 			agent: agentParam,
-			// Current display names for live rooms, so the Wallet shows what a
+			// Current display names for live rooms, so the Usage page shows what a
 			// room is CALLED now (renames included), not the id the ledger
 			// recorded. Retired rooms are absent and fall back client-side.
 			agentNames: Object.fromEntries(live),
@@ -722,7 +760,7 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 				.filter((r) => modelOk(r) && agentOk(r))
 				.map((r) => {
 					const priced = priceRow(r, priceOf);
-					// Named as the Wallet's model rows name it, so a gateway's
+					// Named as the Usage page's model rows name it, so a gateway's
 					// turn reads as its real model, not the name saved for it.
 					return { ...r, ...(r.model ? { modelName: modelGroupOf(r).name } : {}), cost: priced.cost, estimated: priced.pricedAt === "today" };
 				})
@@ -733,13 +771,54 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 	// On a shared server a person reads only their own rows, and the admin only
 	// the organisation's totals; the desktop's answers stay.
 	app.get("/api/usage", async (req, reply) => {
-		if (!isSharedServer()) return walletUsage(req, reply);
+		if (!isSharedServer()) return wholeUsage(req, reply);
 		const company = await readCompanyUsage(req, reply);
 		return company ? company.answer((req.query as Record<string, unknown> | undefined) ?? {}) : reply;
 	});
 
+	// The Usage page of this computer: sums, never the rows. Money only where an account is paid per use.
+	app.get("/api/usage/sums", async (req, reply) => {
+		if (isSharedServer()) return reply.code(404).send({ code: "usage_sums_off" });
+		let read: Awaited<ReturnType<typeof usageSums>>;
+		try {
+			read = await usageSums();
+		} catch (err) {
+			return usageUnreadable(req, reply, err);
+		}
+		// A paired phone never hears of a room hidden from it.
+		const hidden = (req as any).exxRemoteDevice ? read.rooms.filter((id) => remoteRoomExposure.isHidden(id)) : [];
+		const told = hidden.length ? withoutRooms(read, new Set(hidden)) : read;
+		const live = deps.liveAgents(), priceOf = priceLookup();
+		// A sum adds up requests, so no one request's prompt is known: its tokens stored at zero are priced under any
+		// long-prompt size, never above what they cost.
+		const underLongPrompt = (row: PricedUsage): UsagePrice | undefined => {
+			const price = priceOf(row);
+			return price && { input: price.input, output: price.output, cacheRead: price.cacheRead, cacheWrite: price.cacheWrite };
+		};
+		// What the page has seen covers all its answer is made of beside the log: the names and today's prices. Which rooms are
+		// hidden is not in it: a room hidden before its first use would enter that list with it.
+		const besides = JSON.stringify([told.rooms.map((id) => live.get(id) ?? null), told.sources.map((source) => (sourceOfRow(source) === "billed" ? priceOf(source) ?? null : null))]);
+		const version = (of: string) => createHmac("sha256", ANSWER_SALT).update(of).digest("hex").slice(0, 16);
+		// A paired phone's version is made of what it is told alone: the log's length would move with a hidden room's use.
+		const at = (req as any).exxRemoteDevice ? version(JSON.stringify([besides, told.rooms, told.sources, told.sums])) : `${read.mark?.at ?? 0}.${version(besides)}`;
+		// The page asks again every few seconds: nothing new is said in a word.
+		if ((req.query as { seen?: unknown } | undefined)?.seen === at) return { at };
+		const sources = told.sources.map((source) => ({ ...source, ...(source.model ? { modelName: modelGroupOf(source).name } : {}) }));
+		const billed = told.sources.map((source) => sourceOfRow(source) === "billed");
+		return {
+			at,
+			rooms: told.rooms.map((id) => ({ id, name: live.get(id) ?? null })),
+			sources,
+			sums: told.sums.map(({ hour, room, source, answers, tokens, cost, unpriced }) => {
+				if (!billed[source]) return [hour, room, source, answers, tokens];
+				const today = unpriced ? priceRow({ ...unpriced, cost: 0, ...told.sources[source]! }, underLongPrompt) : undefined;
+				return [hour, room, source, answers, tokens, cost + (today?.cost ?? 0), today?.pricedAt ?? "turn"];
+			}),
+		};
+	});
+
 	app.get("/api/usage/mine", async (req, reply) => {
-		if (!isSharedServer()) return walletUsage(req, reply);
+		if (!isSharedServer()) return wholeUsage(req, reply);
 		const asker = await askerOrRefusal(req, reply);
 		if (!asker) return reply;
 		const rows: UsageRow[] = [];
@@ -765,18 +844,19 @@ export function registerUsageApi(app: FastifyInstance, deps: UsageApiDeps): void
 		}
 		let rows: UsageRow[];
 		try {
-			rows = loadUsage();
+			// A paired phone's leaves out the rooms hidden from it, as its sums do.
+			rows = (req as any).exxRemoteDevice ? loadUsage().filter((row) => !remoteRoomExposure.isHidden(row.agent)) : loadUsage();
 		} catch (err) {
 			return usageUnreadable(req, reply, err);
 		}
 		const priceOf = priceLookup();
 		const esc = csvCell;
-		// cost_est_usd is the same effective cost the wallet shows, and priced_at
-		// says where it came from, so a spreadsheet can tell a stored cost from
-		// a read-time estimate from a turn nobody could price.
+		// A price only for what is paid per use, as the Usage page shows it: a subscription's
+		// turn, and one from before the log kept how it was paid, have none. priced_at says
+		// whether it is the turn's own, today's, or missing.
 		const header = "ts,iso,agent,persona,kind,provider,auth,model,model_label,input,output,cache_read,cache_write,cost_est_usd,priced_at,tools";
 		const lines = rows.map((r) => {
-			const priced = priceRow(r, priceOf);
+			const source = sourceOfRow(r), priced = source === "billed" ? priceRow(r, priceOf) : { cost: "", pricedAt: source === "plan" ? "subscription" : "unknown" };
 			return [
 				r.ts,
 				new Date(r.ts).toISOString(),

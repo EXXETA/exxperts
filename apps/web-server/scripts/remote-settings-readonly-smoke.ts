@@ -8,12 +8,15 @@
 // never fail closed on the computer itself.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { CONNECTOR_WORDS, lineText } from "../../web-ui/src/connector-rows.js";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { clickSidebarGear, closeSidebarDrawer } from "./smoke-open-app.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-remote-readonly-"));
 process.env.HOME = tempHome;
@@ -21,6 +24,9 @@ process.env.USERPROFILE = tempHome;
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
+// The connector's address below, which answers 404 to everything; listening before the server's port is chosen, so it never takes that one.
+const notFound = http.createServer((_req, res) => { res.writeHead(404).end(); });
+await new Promise<void>((resolve) => notFound.listen(0, "127.0.0.1", resolve));
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -33,8 +39,10 @@ const agentDir = path.join(tempHome, ".exxperts", "agent");
 fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
 fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ "openai-codex": { type: "api_key", key: "sk-smoke" } }), { mode: 0o600 });
 // One added web connector whose last check found no address there, so on
-// the computer its row offers Change address; port 9 is closed, nothing is reached.
-fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { "readonly-notes": { url: "http://127.0.0.1:9/mcp", displayName: "Readonly notes" } } }));
+// the computer its row offers Change address. Its address answers 404 to
+// everything: the computer checks it again when Connectors opens, and that
+// check finds the same, whether it ends before the page is read or after.
+fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { "readonly-notes": { url: `http://127.0.0.1:${(notFound.address() as AddressInfo).port}/mcp`, displayName: "Readonly notes" } } }));
 fs.writeFileSync(path.join(agentDir, "mcp-connector-checks.json"), JSON.stringify({ schemaVersion: 1, checks: { "readonly-notes": { at: Date.now(), ok: false, httpStatus: 404, error: "HTTP 404" } } }));
 
 let server: ChildProcessWithoutNullStreams | null = null;
@@ -43,13 +51,13 @@ let server: ChildProcessWithoutNullStreams | null = null;
 const PAGE_WAYS = ".connector-slot-btn, .pane-check-link, .connector-way, .rs-btn-danger, .connector-edit-input, .connector-remove-group";
 const SECTIONS: Array<{ tab: string; honest: string; absent: string[] }> = [
 	{
-		tab: "AI setup",
+		tab: "AI models",
 		honest: "Providers and gateways are set up on the computer itself.",
 		// No radio: providers are rows, and the defaults for new rooms choose the models.
 		absent: [".ai-profile-signin", ".ai-profile-menu-btn", ".add-provider-toggle", '[role="radio"]', ".ai-profile-radio", ".room-model-pick:not(:disabled)"],
 	},
 	{
-		tab: "Web search",
+		tab: "General",
 		honest: "Web search is set up on the computer itself.",
 		absent: ['input[type="checkbox"]', 'input[type="radio"]', "select"],
 	},
@@ -85,7 +93,7 @@ try {
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;
 	await waitForServer(server, baseUrl, { tries: 100 });
-	// One room, so Home shows a card whose model label opens Room settings, Model.
+	// One room, so All rooms shows one door, whose gear opens Room settings.
 	const created = await authedFetch(`${baseUrl}/api/persistent-agents`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ displayName: "Readonly Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) });
 	assert(created.ok, `room create failed: ${created.status}`);
 
@@ -96,18 +104,18 @@ try {
 		const page = await remoteCtx.newPage();
 		await page.route("**/api/remote/client-context", (route) =>
 			route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability: "read-only" }) }));
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
-		await page.locator(".product-sidebar-footer button").first().click();
+		await clickSidebarGear(page);
 		await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 		await page.waitForSelector(".settings-overlay", { timeout: 10000 });
 
-		// The Remote access section is not offered to remote devices at all
+		// The Phone access section is not offered to remote devices at all
 		// (the shell drops it); its in-page gate is unreachable depth.
-		const remoteTab = await page.locator(".settings-dialog-nav button").filter({ hasText: "Remote access" }).count();
-		assert(remoteTab === 0, "Remote access tab must be absent on a remote device");
+		const remoteTab = await page.locator(".settings-dialog-nav button").filter({ hasText: "Phone access" }).count();
+		assert(remoteTab === 0, "Phone access tab must be absent on a remote device");
 
 		for (const section of SECTIONS) {
 			await page.locator(".settings-dialog-nav button").filter({ hasText: section.tab }).first().click();
@@ -136,10 +144,13 @@ try {
 			await page.waitForTimeout(200);
 		}
 		// AI setup renders the defaults for new rooms, read-only.
-		await page.locator(".settings-dialog-nav button").filter({ hasText: "AI setup" }).first().click();
+		await page.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 		await page.waitForTimeout(700);
+		// The desktop's one default row, Conversation: a room there has one model.
+		const defaultRows = await page.locator(".settings-overlay .ai-defaults-group .room-model-row .settings-row-label").allInnerTexts();
+		assert(JSON.stringify(defaultRows) === JSON.stringify(["Conversation"]), `AI models: expected the one Conversation default row, saw ${JSON.stringify(defaultRows)}`);
 		const defaultPickers = await page.locator(".settings-overlay .ai-defaults-group .room-model-pick").count();
-		assert(defaultPickers === 2, `AI setup: expected the two default rows, saw ${defaultPickers}`);
+		assert(defaultPickers === 1, `AI models: expected the default room model's row alone (the Memory model is a shared server's), saw ${defaultPickers}`);
 		await page.keyboard.press("Escape");
 		await page.waitForTimeout(300);
 		if (await page.locator(".settings-overlay").count()) {
@@ -147,31 +158,36 @@ try {
 			await page.waitForTimeout(300);
 		}
 
-		// The card's model is a label that opens Room settings on the Model
-		// pane; on a read-only device its pickers are disabled.
-		const label = page.locator(".card-model-label").first();
-		await label.waitFor({ timeout: 10000 });
-		await label.click();
+		// A room's settings are on its door, on a read-only device too: the Model pane's picker is disabled.
+		// The gear opened the phone's drawer; the person closes it to reach the card.
+		await closeSidebarDrawer(page);
+		await page.locator(".persistent-agent-card").first().getByRole("button", { name: "Room settings" }).click({ timeout: 10000 });
+		await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).first().click();
 		await page.waitForSelector(".settings-dialog .room-model-section", { timeout: 10000 });
 		const modelPane = page.locator(".settings-dialog .room-model-section");
-		assert(await modelPane.isVisible(), "the card label must open Room settings on the Model pane");
-		assert((await modelPane.locator(".pane-head h2").innerText()).trim() === "Model", "the pane opened is Model");
+		assert(await modelPane.isVisible(), "Room settings shows the model");
+		assert((await page.locator(".settings-dialog-pane .room-settings-section:not([hidden]) > .pane-top .pane-head h2").first().innerText()).trim() === "General", "the page opened is General, where the model is");
+		// On the desktop a room has one model: General's one Model row.
+		const paneRows = await modelPane.locator(".room-model-row .settings-row-label").allInnerTexts();
+		assert(JSON.stringify(paneRows) === JSON.stringify(["Model"]), `Model part: expected the one Model row, saw ${JSON.stringify(paneRows)}`);
 		const pickers = await modelPane.locator(".room-model-pick").count();
-		assert(pickers === 2, `Model pane: expected two rows, saw ${pickers}`);
+		assert(pickers === 1, `Model part: expected one picker, saw ${pickers}`);
 		assert((await modelPane.locator(".room-model-pick:not(:disabled)").count()) === 0, "Model pane: a picker is enabled on a read-only device");
+		// A client-context answer still on its way through the stand-in when the page closes is dropped, not thrown.
+		await page.unrouteAll({ behavior: "ignoreErrors" });
 		await remoteCtx.close();
 
 		// Loopback: the same tabs stay operable (the gate must fail open).
 		const localCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const localPage = await localCtx.newPage();
-		await localPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await localPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await localPage.waitForLoadState("networkidle");
 		const localDismiss = localPage.locator(".whats-new-close");
 		if (await localDismiss.count()) await localDismiss.click();
-		await localPage.locator(".product-sidebar-footer button").first().click();
+		await clickSidebarGear(localPage);
 		await localPage.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 		await localPage.waitForSelector(".settings-overlay", { timeout: 10000 });
-		await localPage.locator(".settings-dialog-nav button").filter({ hasText: "AI setup" }).first().click();
+		await localPage.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 		await localPage.waitForTimeout(700);
 		assert((await localPage.locator(".add-provider-toggle").count()) === 1, "loopback: Add another provider must render");
 		assert((await localPage.locator(".settings-overlay").getByText(SECTIONS[0].honest, { exact: true }).count()) === 0, "loopback: the remote honest line must not render");
@@ -194,16 +210,17 @@ try {
 		await tunnelCtx.route("**/api/remote/status", (route) =>
 			route.fulfill({ contentType: "application/json", body: JSON.stringify({ enabled: false, address: null, port, tunnelAddress: "100.64.0.1", scheme: null, dnsName: null, tlsFallbackReason: null, degradedReason: null, stateFile: "absent", keepAwake: true }) }));
 		const tunnelPage = await tunnelCtx.newPage();
-		await tunnelPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await tunnelPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await tunnelPage.waitForLoadState("networkidle");
 		const tunnelDismiss = tunnelPage.locator(".whats-new-close");
 		if (await tunnelDismiss.count()) await tunnelDismiss.click();
-		await tunnelPage.locator(".product-sidebar-footer button").first().click();
+		await clickSidebarGear(tunnelPage);
 		await tunnelPage.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 		await tunnelPage.waitForSelector(".settings-overlay", { timeout: 10000 });
-		await tunnelPage.locator(".settings-dialog-nav button").filter({ hasText: "Remote access" }).first().click();
+		await tunnelPage.locator(".settings-dialog-nav button").filter({ hasText: "Phone access" }).first().click();
 		await tunnelPage.waitForSelector(".settings-overlay .workspaces-tool-switch", { timeout: 10000 });
-		const tunnelLine = "Found. Your phone needs Tailscale on too, signed in to the same account as this computer.";
+		// The new look's words; the old look keeps "Found. Your phone needs Tailscale on too, signed in to the same account as this computer."
+		const tunnelLine = "Ready. Your phone needs it too, with the same account.";
 		const tunnelLineCount = await tunnelPage.locator(".settings-overlay").getByText(tunnelLine, { exact: true }).count();
 		assert(tunnelLineCount === 1, `loopback Remote access: expected the Tunnel row's sentence once, saw ${tunnelLineCount}`);
 		assert((await tunnelPage.locator(".settings-overlay").getByText(/Only devices signed in to your Tailscale account/).count()) === 0, "loopback Remote access: the Tunnel row must not claim who can reach this computer");
@@ -215,5 +232,6 @@ try {
 	console.log("remote-settings-readonly smoke: ok");
 } finally {
 	await stopSmokeServer(server);
+	notFound.close();
 	fs.rmSync(tempHome, { recursive: true, force: true });
 }

@@ -1,8 +1,12 @@
 import type { RememberRead } from "./remember-read";
+import type { MemorySaveEvent, MemoryUndoLeftNote } from "./memory-surface-copy";
 import type { CredentialKey } from "../../web-server/src/model-not-offered";
 import type { FolderPanelPress, SuggestedFolder } from "../../web-server/src/room-box/card-text";
+import type { RoomSharing } from "../../web-server/src/shared-room-label";
+import type { NoteOrigin } from "../../web-server/src/memory-entries";
+import type { CardClosing } from "../../web-server/src/thread-items-by-id";
 import type { FailureCause, FailureLineParts, GatewayFind, QuotaWay, Unreached } from "./turn-failure-line";
-import type { MessageSender } from "../../web-server/src/thread-items-by-id";
+import type { LearnedSave, MessageSender, QuotedLine, RoomCarried, ShownNote, ShownRoom } from "../../web-server/src/thread-items-by-id";
 import type { ConnectorFormField } from "../../web-server/src/connector-form-ask";
 
 /**
@@ -96,7 +100,8 @@ export interface RoomModelRowView {
 	/** Null while the chosen model cannot run: the room waits, nothing runs in its place. */
 	effective: RoomModelLockView | null;
 	source: "room" | "default" | "fallback" | "none";
-	reason?: "signed-out" | "not-offered";
+	/** Why nothing runs: the chosen model can't, or ("damaged") the room's model choices can't be read, so nothing is chosen either. */
+	reason?: "signed-out" | "not-offered" | "damaged";
 	/** Signed out on a key provider or a gateway: its key is gone, so no sign-in brings it back. */
 	keyGone?: true;
 	/** The server's refusal while the chosen model cannot run: the model, its provider, why, and the way out. */
@@ -191,6 +196,15 @@ export interface PersistentRoomWorkspaceDefaultResponse {
 }
 
 /** A room's protection as the server reads it. Off with no cause: the person turned it off. */
+export interface PersistentRoomBashSettings {
+	schemaVersion: 1;
+	/** Commands run without asking: Semi and Auto alike. */
+	autoApprove: boolean;
+	/** Auto in a protected room: public websites are reached without asking too. Only while the room is protected; absent from an older server. */
+	free?: true;
+	updatedAt: string;
+}
+
 export type PersistentRoomProtection = { state: "on" } | { state: "off"; cause?: "computer" | "folder" | "unknown" };
 
 export type SystemChooseFolderResponse =
@@ -481,6 +495,29 @@ export interface AbsorbApprovalResponse {
 	rebasedOnto?: string[];
 	/** The save changed what a conversation reads while the room's open conversation had started: that one keeps the memory it started with. */
 	openConversationKeepsMemory?: true;
+	/** The run's changes that met a note she changed while it ran: each waits for her pick, hers kept meanwhile. */
+	held?: HeldChange[];
+	/** Every change met a note of hers: nothing was saved, so there is nothing to undo. */
+	heldOnly?: true;
+}
+
+/** A note as a held change shows it: where it sits and its words. */
+export interface HeldNoteSide {
+	topic: string;
+	section: "Deep Memory" | "Active Items";
+	entry: { id: string; text: string; pinned?: boolean };
+}
+
+/** A Memorize's or Review's change to a note she changed while it ran: her version (null: she deleted it) and the run's (null: it takes the note out). */
+export interface HeldChange {
+	id: string;
+	runKind: "memorize" | "review" | "chat-learn";
+	noteId: string;
+	why: "changed-since" | "her-note";
+	hers: HeldNoteSide | null;
+	run: HeldNoteSide | null;
+	/** The other notes of the same merge, as she has them and as the run left them: her pick answers them with this note. */
+	together?: Array<{ noteId: string; hers: HeldNoteSide | null; run: HeldNoteSide | null }>;
 }
 
 // ── Memory v2 ──────────────────────────────────────────────────────────────
@@ -503,6 +540,20 @@ export interface EntryCard {
 	status?: "open" | "done";
 	updated?: string;
 	refs?: number;
+	/** A note copied from another room: that room as this page is shown it, and the day. */
+	copied?: { room: ShownRoom; day: string };
+	/** YYYY-MM-DD the room learned what the text says; the line dates "from the chat" and "per ‹source›" by it. */
+	learned?: string;
+	/** Where the words came from; absent on a note from before, and "yours" never on a shared server. */
+	origin?: NoteOrigin;
+	/** Her words came from her hand edit, not her Add: only beside origin "you". */
+	edited?: true;
+	/** What the room read it in: a file's name, a site, an email's sender. */
+	source?: string;
+	/** YYYY-MM-DD she pinned it; absent on a pin from before, and on a shared server. */
+	pinnedOn?: string;
+	/** The notes it disagrees with: a kept pair's other note, or the pinned note a learn set it beside. Absent on an older server. */
+	disagrees?: string[];
 	tokens: number;
 	/** Full markdown text of the entry, without its metadata line. */
 	text: string;
@@ -558,13 +609,20 @@ export interface ArchivedEntryCard extends EntryCard {
 	/** YYYY-MM-DD */
 	archived: string;
 	/** "stale" and "duplicate" are Review's own reasons; "history" is an older value a newer conversation replaced, which is never restored as current. */
-	why: "budget" | "superseded" | "done" | "user" | "stale" | "duplicate" | "history" | "sorted";
+	why: "budget" | "superseded" | "done" | "user" | "stale" | "duplicate" | "history" | "sorted" | "asked" | "update";
 	/** YYYY-MM-DD of the conversation that wrote the text, when one dated it. */
 	learned?: string;
 	/** YYYY-MM-DD the text stopped holding: the day the newer text was learned. */
 	until?: string;
+	/** A note the chat took out at the person's ask: the conversation and step that took it (forgottenRowKey). */
+	askedIn?: string;
 	/** The note is still in memory under this id or another version of it, so it cannot be restored. */
 	standing?: true;
+	/**
+	 * A note in use has this row's id, as an archive from before ids were minted against it can file two rows under one:
+	 * its Delete takes the row alone, and its earlier versions stay in the history.
+	 */
+	idInUse?: true;
 }
 
 export interface BudgetState {
@@ -730,6 +788,8 @@ export interface AbsorbRunSession {
 
 export interface AbsorbRun {
 	runId: string;
+	/** A Forget erased words this run read: it was stopped or discarded whole, and nothing of it was saved. */
+	discardedByForget?: true;
 	agentId: PersistentAgentId;
 	state: AbsorbRunState;
 	startedAt: string;
@@ -831,6 +891,8 @@ export interface ReviewGuidance {
 
 export interface ReviewRun {
 	runId: string;
+	/** A Forget erased words this run read: it was stopped or discarded whole, and nothing of it was saved. */
+	discardedByForget?: true;
 	agentId: PersistentAgentId;
 	state: ReviewRunState;
 	depth: ReviewDepth;
@@ -891,6 +953,10 @@ export interface ReviewRunApprovalResponse {
 	/** The save changed what a conversation reads while the room's open conversation had started: that one keeps the memory it started with. */
 	openConversationKeepsMemory?: true;
 	warnings: string[];
+	/** The run's changes that met a note she changed while it ran: each waits for her pick, hers kept meanwhile. */
+	held?: HeldChange[];
+	/** Every change met a note of hers: nothing was saved, so there is nothing to undo. */
+	heldOnly?: true;
 }
 
 /** What a room says about Review before anything starts. */
@@ -917,14 +983,34 @@ export interface MemoryEntriesTopicGroup {
 	entries: EntryCard[];
 }
 
+export interface SavedSummary {
+	id: string;
+	/** "" when nothing dates it. */
+	saved: string;
+	text: string;
+}
+
+/** Where a room's move of its older memory stands: owed before her first message, at work on the server right now, stopped half way, or waiting for Memory to be on; and its steps done of them all. */
+export interface MemoryMoveProgress {
+	state: "owed" | "at-work" | "stopped" | "memory-off";
+	done: number;
+	of: number;
+}
+
 export interface MemoryEntriesResponse {
 	budget: BudgetState;
 	/** A room in a conversation reads its memory but cannot be written to; the reason is the server's own sentence. */
 	readOnly?: boolean;
 	reason?: string;
 	topics: MemoryEntriesTopicGroup[];
+	/** The summaries Remember saved that are not notes yet, newest first: read-only. Absent when none waits. */
+	summaries?: SavedSummary[];
+	/** Present only while the move is owed or unfinished, Memory on or off; never on a shared server. */
+	move?: MemoryMoveProgress;
 	/** `history`: of `count`, the older values kept as history, which never left memory. */
 	archive: { count: number; history?: number; byTopic: { section: string; topic: string; count: number; earliest: string; latest: string }[] };
+	/** The lines of deletes asked in the chat whose Undo was pressed, by their key (forgottenRowKey): they read back after a reload. */
+	undoneInChat?: string[];
 }
 
 export interface MemoryArchiveResponse {
@@ -948,14 +1034,19 @@ export interface MemoryEntryDeleteResponse {
 	alreadySaved?: true;
 }
 
-/** What the server answers when the room's latest Memorize or Review save is taken back. */
+/** What the server answers when a change is taken back: one note's row, or a whole Memorize or Review save. */
 export interface MemoryUndoResponse {
 	agentId: PersistentAgentId;
 	/** The undo's own id in the room's memory history. */
 	undoId: string;
 	/** The undo changed what a conversation reads while a started conversation is open: that one keeps the memory it started with. */
 	openConversationKeepsMemory?: true;
-	undone: { saveId: string; kind: "memorize" | "review"; approvedAt: string };
+	/** The save taken back, and the one note of it when only that row was undone. */
+	undone: { saveId: string; kind: NonNullable<MemorySaveEvent["undoneKind"]>; approvedAt: string; note?: string };
+	/** The same Undo was sent before and went through then: nothing was written this time. */
+	alreadyUndone?: true;
+	/** The save's notes that changed again since, left as they are. */
+	left: MemoryUndoLeftNote[];
 	memoryBudget: { budgetTokens: number; reviewTargetEstimatedTokens: number; overBudget: boolean };
 	/** Conversations back in Recent Context now the save is taken back. */
 	recentContextCount: number;
@@ -1174,6 +1265,38 @@ export interface PersistentAgentPiSessionJsonlThreadRuntime {
 
 export type PersistentAgentThreadRuntime = PersistentAgentTranscriptRecapThreadRuntime | PersistentAgentPiSessionJsonlThreadRuntime;
 
+/** One part of a chat's earlier messages, as `GET .../threads/:threadId/earlier` answers: none when nothing earlier is kept. */
+export interface EarlierMessagesAnswer {
+	segment: { seq: number; items: unknown[]; adopted?: true; from?: string } | null;
+	/** Whether an older part may follow this one. */
+	more: boolean;
+	/** Parts skipped because they could not be read. */
+	unreadable: number;
+}
+
+/** One closed part of a conversation, as the page shows it. */
+export interface EarlierPart {
+	seq: number;
+	items: ChatItem[];
+	/** An earlier conversation read in place: its items are its own, whatever their ids. */
+	adopted?: true;
+	/** That earlier conversation's id: a delete names what went by the conversation that held it. */
+	from?: string;
+}
+
+/** The chat's earlier messages the page has loaded for one conversation, held apart from the items it saves. */
+export interface EarlierMessages {
+	/** The room and conversation they belong to. */
+	key: string;
+	/** The parts loaded, oldest first. */
+	parts: EarlierPart[];
+	/** The oldest part loaded, by its number; null before the first. */
+	oldest: number | null;
+	more: boolean;
+	/** Raised each time the page asks again from the newest, so a reply to an ask made before is not taken. */
+	generation: number;
+}
+
 export interface PersistentAgentThreadRecord {
 	schemaVersion: 1;
 	threadId: string;
@@ -1192,6 +1315,8 @@ export interface PersistentAgentThreadRecord {
 	 * runtime continuity truth.
 	 */
 	items: unknown[];
+	/** The items a delete took out of this conversation: a window that still shows one leaves it out. */
+	deleted?: string[];
 	/** Consult MR-5 pending-transfer queue (§2.3); omitted when empty. */
 	pendingHandoffs?: string[];
 	createdAt: number;
@@ -1217,10 +1342,14 @@ export interface PersistentAgentActiveThreadSummary {
 	runtime: PersistentAgentThreadRuntime;
 	itemCount: number;
 	hasUserVisibleTurns: boolean;
+	/** A message of the person's with words in it, Remember's rule (thread-items-by-id.ts hasUserMessage). */
+	hasUserMessage?: boolean;
 	preparedByBoundary: PersistentAgentRuntimeBoundaryReason | null;
 	preparedByCheckpoint: boolean;
 	/** Still empty, so its first message runs on the room's conversation pick. */
 	followsConversationPick?: boolean;
+	/** The last thing said, as one short line; absent on an older server. */
+	lastLine?: string;
 	activeTurn?: PersistentAgentActiveTurnState;
 	inFlight?: boolean;
 	working?: boolean;
@@ -1243,6 +1372,12 @@ export interface PersistentRoomScheduleJob {
 	lastStatus: PersistentRoomScheduleStatus | null;
 	lastError: string | null;
 	nextRunAt: string | null;
+	/** Only tells the person when there is something new. */
+	tellOnlyNew?: boolean;
+	/** Its runs teach the room nothing. */
+	memoryOff?: boolean;
+	/** In a room shared with others, who set it up, as the conversation names them to this reader. */
+	setUpBy?: MessageSender;
 }
 
 export interface PersistentRoomScheduleSummary {
@@ -1358,6 +1493,8 @@ export interface PersistentRoomScheduleCreateRequest {
 	schedule: string;
 	prompt: string;
 	enabled?: boolean;
+	tellOnlyNew?: boolean;
+	memoryOff?: boolean;
 }
 
 export interface PersistentRoomScheduleUpdateRequest {
@@ -1366,6 +1503,22 @@ export interface PersistentRoomScheduleUpdateRequest {
 	schedule?: string;
 	prompt?: string;
 	enabled?: boolean;
+	/** Switched on only if, at this write, it is still a one-time task switched off because its time went by while its room was archived. */
+	switchOnIfMissed?: true;
+	tellOnlyNew?: boolean;
+	memoryOff?: boolean;
+}
+
+/** A room as a list of its tasks names it. */
+export type ScheduledRoom = Pick<PersistentAgentStatus, "id" | "displayName" | "sharing" | "waitsForYou" | "lastUsedAt">;
+
+/** A task's run; in the list over all rooms, a finished one with its answer as one line. */
+export type ScheduledRun = PersistentRoomBackgroundRunView & { answer?: string };
+
+/** Every task of every room this person may see. */
+export interface ScheduledTasksResponse {
+	timeZone: string;
+	rooms: { room: ScheduledRoom; jobs: PersistentRoomScheduleJob[]; runs: ScheduledRun[]; unread?: true }[];
 }
 
 export interface PersistentRoomScheduleManagementResponse extends PersistentRoomSchedulesResponse {
@@ -1389,10 +1542,20 @@ export interface PersistentAgentStatus {
 	activeLock?: { surface: "web" | "scheduler" | string; acquiredAt: number } | null;
 	/** The web lock is held by a detached turn still cooking with NO client attached, so stepping back in is offered; a room genuinely open in another window stays locked out. */
 	answeringDetached?: boolean;
-	/** When a turn last started in this room, through any door, or the estimate below; null when the room has neither (never used, or archived before it was given an estimate). Read by the "Recently used" order only. */
+	/** A card of the room's running answer waits for this person's answer; false for anyone else in the room, and after a restart. */
+	waitsForYou?: boolean;
+	/** On a shared server: the asker's role, whose room it is and whether it is new to them; absent on the desktop. */
+	sharing?: RoomSharing;
+	/** When the room at this address was made: a room made again at a gone room's address has a new one. */
+	createdAt?: number;
+	/** When a turn last started in this room, through any door, or the estimate below; null when the room has neither (never used, or archived before it was given an estimate). Read by the "Recently used" order and each door's "Used" line. */
 	lastUsedAt: string | null;
 	/** True while `lastUsedAt` is an estimate rather than a turn's stamp: the newest change of any conversation somebody spoke in, given once to a room that was in use before stamps existed. The room's first turn replaces it. The room list leaves it out; the one-room status carries it. */
 	lastUsedIsEstimate?: boolean;
+	/** The room is one continuous chat: deleting messages and clearing the screen are offered there. */
+	oneChat?: boolean;
+	/** The last message the person put out of view with Clear screen. */
+	clearedUpTo?: string;
 	displayName?: string;
 	description?: string;
 	/** The room list leaves it out; the one-room status carries it. */
@@ -1401,6 +1564,13 @@ export interface PersistentAgentStatus {
 	model?: { provider: string; model: string } | string;
 	/** The room's two model rows, resolved on the server. */
 	models?: RoomModelsView;
+	/** What stands under the room's message box, for its first moment on screen: the room list only. */
+	messageBox?: {
+		model: RoomModelLockView | null;
+		effort: { level: string; ladder: Array<{ level: string; label: string }> } | null;
+		commands?: { settings: PersistentRoomBashSettings; protection: PersistentRoomProtection } | null;
+		memory?: { on: boolean; paused?: "sign-in" | "choose-model" };
+	};
 	/** The room list leaves it out; the one-room status carries it. */
 	l1a?: { path: string; exists: boolean; bytes?: number };
 	/** The room list keeps `sections` only; the one-room status carries the rest. */
@@ -1420,6 +1590,8 @@ export interface PersistentAgentStatus {
 		/** Notes Memorize has work for with no conversation waiting: to sort into topics, or to read again. Absent on an older server. */
 		notesToSort?: number;
 	};
+	/** How many open items the room's memory holds; absent on an older server. */
+	openItems?: number;
 	scheduleSummary: PersistentRoomScheduleSummary;
 	/** The room list leaves it out; the one-room status carries it. */
 	promptBudget?: {
@@ -1441,12 +1613,6 @@ export interface PersistentAgentStatus {
 	memoryBudget?: { budgetTokens: number; reviewTargetEstimatedTokens: number; overBudget: boolean };
 	errors: string[];
 	warnings: string[];
-}
-
-export interface PersistentAgentModeOption {
-	id: string;
-	label: string;
-	description: string;
 }
 
 export interface PersistentAgentCreateRequest {
@@ -1518,6 +1684,8 @@ export interface ArchivedPersistentAgentSummary {
 	archivedAt: number;
 	archivedReason?: string;
 	counts: PersistentAgentLifecycleCounts;
+	/** As on the room list. */
+	sharing?: RoomSharing;
 }
 
 export interface PersistentAgentRestoreResponse {
@@ -1552,8 +1720,9 @@ type ChatItemOfKind =
 	// `ts` (epoch ms) is when the item was born; absent on items written before
 	// the field existed, which then show no date/time on hover.
 	// `steered`: the room took it while it answered (its id is the queued message's, steer-route.ts bubbleIdOf), so it is part of that answer's turn.
+	// `afterAnswer`: it went in once the answer's last message asked for no step, so it starts an answer of its own (deletable-message.ts).
 	// `sender`: on a shared server, who sent it as this page is shown it; only the server sets it, and a save never writes it.
-	| { kind: "user"; id: string; text: string; ts?: number; attachments?: { name: string; bytes: number; extension: string }[]; steered?: true; sender?: MessageSender }
+	| { kind: "user"; id: string; text: string; ts?: number; attachments?: { name: string; bytes: number; extension: string }[]; steered?: true; afterAnswer?: true; sender?: MessageSender }
 	// `stoppedAt`: a Stop kept this many characters of the answer's words; the rest of its text is the Stop note.
 	| { kind: "assistant"; id: string; text: string; ts?: number; streaming?: boolean; stoppedAt?: number }
 	// The model thinking before it answers: drawn only, never saved. `ms` once it has ended; its words live in thinking-text-store.ts.
@@ -1593,10 +1762,9 @@ type ChatItemOfKind =
 			anyway?: boolean;
 			/** A site or connector card: whether the answer may last for the room; for the web reader's card the page's address, hidden characters already written out. */
 			lasting?: boolean;
-			/** A connector card: the connector's name as shown, what the room would send (one line of JSON, hidden characters already written out) and how many characters were cut from its end. */
+			/** A connector card: the connector's name as shown, and what the room would send (one line of JSON, whole, hidden characters already written out). */
 			connector?: string;
 			sent?: string;
-			cut?: number;
 			/** A connector card: the connector marks the tool read-only (no risk line), or as not destructive (`destructive: false`, the softer line); and the call that asks, whose step the card belongs to. */
 			readOnly?: true;
 			destructive?: false;
@@ -1619,6 +1787,8 @@ type ChatItemOfKind =
 			unanswered?: boolean | "withdrawn";
 			/** Stop answered the question for the person: shown resolved, and its step says it was not done. */
 			stopped?: true;
+			/** On a shared server, how the server saw the card close as answered or chosen: the card's words are built from it. */
+			closed?: CardClosing;
 			/** When it was asked, by this page's clock: a message the person started typing after this declines it (question-keys.ts). Drawn only. */
 			openedAt?: number;
 			/** When the server last sent this card, by this page's clock: the panel's pause counts from the later of this and `openedAt`. Drawn only. */
@@ -1629,17 +1799,23 @@ type ChatItemOfKind =
 			suggested?: SuggestedFolder;
 			/** A site or commands card whose yes couldn't be saved: the line it shows with its buttons back. Drawn only. */
 			failure?: string;
-			/** A shared room's question in another person's answer: this page shows it waiting for them (`name`, null when unknown), with no answers, and `refused` once an answer from here was refused. Drawn only, never saved. */
-			waitingFor?: { name: string | null; refused?: true };
+			/** When the server says it was asked, by its clock (epoch ms): the card shows how long it has waited. */
+			askedAt?: number;
+			/** A shared room's question this page can't answer, drawn waiting with no answers: in another person's answer it waits for them (`name`, null when unknown), with `refused` once an answer from here was refused; in a schedule's run, which is no one's answer, for the room's owner and editors (`editors`); on a device that can only view, for the person elsewhere (`viewOnly`). Drawn only, never saved. */
+			waitingFor?: { name: string | null; refused?: true } | { editors: true } | { viewOnly: true };
 			/** A shared room's question in a person's answer: that person (`name`, null when unknown), saved so the card says who answered it, and `here` on that person's own page, drawn only. */
 			askedBy?: { name: string | null; here?: true };
 	  }
 	// `details`: a failed turn's line keeps the provider's own sentence, keys masked, behind Details.
-	// `returnedId`: the line of a message handed back to the box, by the step back's id.
+	// `returnedId`: the line of a message no longer in the conversation, by the id its not-sent copy is held under.
 	// `failure` and `provider`: what the newest line's buttons are decided from; `detailsFrom`: whose words Details shows.
 	// `parts`: a failure line's words, the cause first; its text is built from them and from where the message is.
-	// `messageAbove`: the failed message and what its turn showed stay above, and Try again continues that turn; `messageBack`: it is back in the box.
-	| { kind: "system"; id: string; text: string; level?: "info" | "error"; details?: string; quotaWay?: QuotaWay; gatewayFind?: GatewayFind; returnedId?: string; failure?: FailureCause; provider?: string; detailsFrom?: string; parts?: FailureLineParts; messageAbove?: true; messageBack?: true }
+	// `messageAbove`: the failed message and what its turn showed stay above, and Try again continues that turn; `messageBack`: it is back in the box; `messageHeld`: it went back to its sender as their held message.
+	// `ts`: when the server wrote the line, where it says (a room's line, a note).
+	// `stopTold`: a room's line saying who stopped an answer; the answer above it then draws no stop mark of its own.
+	// `stopMine`: the same line for the person who stopped it: drawn as the answer's stop mark where the answer keeps none of its own.
+	// `forOthers`: a failure line of a turn another person asked for: drawn as a plain mark under the part of the answer that showed, or not at all.
+	| { kind: "system"; id: string; text: string; ts?: number; level?: "info" | "error"; details?: string; quotaWay?: QuotaWay; gatewayFind?: GatewayFind; returnedId?: string; failure?: FailureCause; provider?: string; detailsFrom?: string; parts?: FailureLineParts; messageAbove?: true; messageBack?: true; messageHeld?: true; note?: ShownNote; passing?: true; stopTold?: true; stopMine?: true; forOthers?: true; learned?: LearnedSave; startedFrom?: { room: ShownRoom; carried: RoomCarried; undo: boolean; made?: string }; startedHere?: { room: ShownRoom }; quote?: { room: ShownRoom; day: string; messages: QuotedLine[] }; roomCard?: { topic: string } }
 	| {
 			// Consult MR-5 (§4.4): the permanent thread item left by a transfer.
 			// `l1bFingerprint` is the `algorithm:value` string — machine provenance
@@ -1653,6 +1829,10 @@ type ChatItemOfKind =
 			l1bFingerprint: string;
 			consultedAt: number;
 			transferred: true;
+			/** The consult it came from (the card's last id): a second Add of the same consult adds nothing. */
+			consultId?: string;
+			/** The server joined it by itself (the desktop): an edit of the message before it leaves it, for the edited message to bring. */
+			joined?: true;
 			// Stacked consult (§8.4): the whole conversation, oldest-first, present
 			// only for N≥2 transfers. The flat fields above mirror the LATEST exchange.
 			// Legacy/N=1 items omit this and keep rendering from the flat fields.

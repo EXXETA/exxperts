@@ -2,7 +2,7 @@
 // server, as a Mac (⌘↵ is the chord):
 //
 // - Enter while the room writes queues the message: a filled bubble under
-//   the answer with Edit, Copy and Remove beside it, "Queued" and Send now
+//   the answer with Copy, Edit and Remove beside it, "Queued" and Send now
 //   under it, the answer goes on, and the bubble becomes the conversation's
 //   own message once the room takes it; the chord's keys show beside Send now
 //   on the first message queued for the answer only, and hide while the box
@@ -14,24 +14,29 @@
 //   bubble sends every queued message now, as one; ⌘↵ in an empty box during
 //   a step sends the queued ones now;
 // - the button is Stop with an empty box and Send once text is typed; Stop
-//   and Esc put the queued messages that go where the box's message goes back
-//   into the box, in order, above what is typed there, and the rest stay held;
+//   and Esc keep every queued message held, in order, and the box as it was;
+// - Stop while the room waits to ask a busy model again, with two messages
+//   queued: the open page shows the not-sent message above them, in the order
+//   sent, and the window's reconnect keeps that order;
 // - the answer after a Stop can be stopped from its start, with Stop and with
 //   Esc, though the page's last read of the room still says it is stopping;
 // - a command that asked before the person typed: their message counts as Not
 //   now, as the box says; one that asked while they typed is not;
 // - "@Room question" typed while the room answers waits, and goes to that room
-//   once the answer ends;
+//   once the answer ends; its answer stands in the chat under the question and
+//   joins the conversation by itself;
 // - a window reloaded into a running answer takes no message until the replay
 //   of that answer is in: Send, Send now and ⌘↵ wait, then Enter queues,
 //   never a new message, and the answer is never cut;
 // - queued messages no answer took when the server stopped wait as held
 //   messages: after the restart, a reload and a second window show them with
-//   Edit, Copy, Remove and Send now (not on Windows, where a stop is a kill); the
+//   Copy, Edit, Remove and Send now (not on Windows, where a stop is a kill); the
 //   cut answer's line leaves out "Send your message again if something is
 //   missing." on the page while they wait under it, and once one is sent or a
 //   message typed after the restart follows it; it keeps it in the saved
 //   thread, and shows it while the line is the conversation's last;
+// - a held message another window of the person sent on first goes once: its
+//   Send now here, during an answer, never sends it again;
 // - the box's hint says what Enter does in each state, and never "Working".
 //
 // Offline: the model is a synthetic gateway on this machine that answers each
@@ -102,7 +107,9 @@ const HINTS = {
 
 // The gateway: each model call takes the next leg, a tool call or text. A
 // held leg writes its lead, then waits until the scene lets it go.
-interface Leg { tool?: { name: string; args: Record<string, unknown> }; text?: string; lead?: string; held?: boolean }
+interface Leg { tool?: { name: string; args: Record<string, unknown> }; text?: string; lead?: string; held?: boolean; busy?: boolean }
+/** The runtime's wait before it asks a busy model again (settings.json). */
+const RETRY_WAIT_MS = 3_000;
 let legs: Leg[] = [];
 let release = () => {};
 let held: Promise<void> = Promise.resolve();
@@ -121,6 +128,10 @@ const gateway = http.createServer((req, res) => {
 		const messages: any[] = Array.isArray(parsed?.messages) ? parsed.messages : [];
 		calls.push({ userTexts: messages.filter((m) => m?.role === "user").map((m) => textOf(m.content)), toolTexts: messages.filter((m) => m?.role === "tool").map((m) => textOf(m.content)) });
 		const leg = legs.shift() ?? { text: "Done." };
+		if (leg.busy) {
+			res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "The model is overloaded right now.", type: "server_error" } }));
+			return;
+		}
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
 		const base = { id: `cmpl_${calls.length}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: String(parsed?.model ?? "room-model") };
 		if (leg.held) {
@@ -154,6 +165,8 @@ try {
 		providers: { "fake-gpt": { name: "Fake GPT", baseUrl: `http://127.0.0.1:${gatewayPort}/v1`, api: "openai-completions", models: [{ id: "gpt-fake", name: "GPT Fake", input: ["text"], contextWindow: 128000, maxTokens: 16000 }] } },
 	}, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ "fake-gpt": { type: "api_key", key: "synthetic-send-edges" } }, null, 2), { mode: 0o600 });
+	// A busy reply makes the runtime wait before it asks again, and the provider's own client never asks again unseen.
+	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: RETRY_WAIT_MS, provider: { maxRetries: 0 } } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(appDir, "custom-ai-profiles.json"), JSON.stringify({ version: 1, profiles: [
 		{ id: "custom-fake-gpt", providerId: "fake-gpt", label: "Fake GPT", roomModels: ["gpt-fake"], learnModel: "gpt-fake", reviewMemoryModel: "gpt-fake" },
 	] }, null, 2), { mode: 0o600 });
@@ -222,11 +235,11 @@ try {
 		});
 	});
 	const enterRoom = async (page: Page) => {
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
-		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		await page.locator("textarea").first().waitFor({ timeout: 15_000 });
 	};
 	const page = await ctx.newPage();
@@ -237,7 +250,18 @@ try {
 	const sendButton = page.locator('.composer-box button.send-btn[aria-label="Send"]');
 	const queued = (p: Page = page) => p.locator(".bubble-row.user.queued");
 	const queuedTexts = async (p: Page = page) => (await queued(p).locator(".bubble.user").allInnerTexts()).map((text) => text.trim());
+	// The held messages above the box, oldest first: what nothing sends until the person does.
+	const heldTexts = async () => (await page.locator(".bubble-row.user.queued[data-held]").locator(".bubble.user").allInnerTexts()).map((text) => text.trim());
 	const taken = (text: string) => page.locator(".bubble-row.user:not(.queued)", { hasText: text });
+	// Another room's answer in the chat, right under the person's question to it.
+	const askedAnswer = (question: string) => page.locator(`.bubble-row.user:not(.queued):has-text(${JSON.stringify(question)}) + .asked-answer`);
+	// The answer has ended and joined this conversation by itself: its words show with nothing under them to stop or add,
+	// and the conversation as saved holds it.
+	const answerJoined = (question: string, label: string) => waitUntil(async () => {
+		const answer = askedAnswer(question);
+		if ((await answer.count()) !== 1 || !(await answer.innerText()).includes("Done.") || (await answer.getByRole("button").count()) > 0) return false;
+		return (await threadItems()).some((item) => item?.kind === "consult" && String(item.answer ?? "").endsWith("Done.") && String(item.question ?? "").includes(question));
+	}, label);
 	// What one queued bubble offers: its icons by name, its caption's word, Send now, and whether the chord's keys show.
 	const offers = async (bubble: ReturnType<Page["locator"]>) => {
 		const tools = await bubble.locator(".queued-tools button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? ""));
@@ -253,7 +277,7 @@ try {
 		return bubble.getByRole("button", { name }).click({ timeout: 1_000 }).then(() => true, () => false);
 	}, `${name} on the queued message`);
 	// Every queued bubble offers these; a held one never shows the keys.
-	const ALL_TOOLS = "Edit|Copy message|Remove";
+	const ALL_TOOLS = "Copy message|Edit|Remove";
 	const KEYS = "\u2318\u21b5";
 	// Waits until the bubble offers what is expected: the keys follow the box a render after it changes.
 	const offered = async (bubble: ReturnType<Page["locator"]>, expected: { tools: string; keys: string }, label: string) => {
@@ -338,8 +362,8 @@ try {
 			letCatchUpGo();
 			release();
 			if (await stopButton.count()) await stopButton.click().catch(() => {});
-			// A consult card a failed case left docked would refuse the next case's @mention.
-			for (const dismiss of await page.locator(".consult-card").getByRole("button", { name: "Dismiss" }).all()) await dismiss.click().catch(() => {});
+			// A question to another room a failed case left asking would still run into the next case.
+			for (const stop of await page.locator(".asked-answer").getByRole("button", { name: "Stop" }).all()) await stop.click().catch(() => {});
 		}
 		release();
 		await roomIdle().catch(() => {});
@@ -438,7 +462,7 @@ try {
 		assert((await taken("Started already.").count()) === 1, "it stays the conversation's message once the answer ends");
 	});
 
-	await scene("Edit on two messages the running answer holds, the link dropping before the server's answers: both texts are back in the box, in order, once the window reconnects", async () => {
+	await scene("Edit on two messages the running answer holds, the link dropping before the server's answers: both stay held, once each, once the window reconnects", async () => {
 		legs = [{ held: true, lead: "An answer across a dropped link", text: "." }, { text: "Handled the one that stayed." }];
 		holdNextLeg();
 		await send("Start an answer across a dropped link.");
@@ -457,11 +481,14 @@ try {
 		catchUpHeld = null;
 		links.at(-1)!.close();
 		await waitUntil(() => frames.slice(from).some(({ out, frame }) => !out && frame.type === "ready"), "the window reconnects");
-		await waitUntil(async () => (await composer.inputValue()) === "Edit across the drop.\n\nEdit this too across the drop." && (await queuedTexts()).join("|") === "Stays across the drop.", "both edited texts are back in the box in the order sent, the other still queued");
-		await composer.fill("");
+		// The Edits never reached the box: their words stay as held messages, nothing writes the box after the reconnect.
+		await waitUntil(async () => (await heldTexts()).join("|") === "Edit across the drop.|Edit this too across the drop." && (await queuedTexts()).filter((text) => text === "Stays across the drop.").length === 1, `both edited texts stay held, once each, the other still queued, got ${JSON.stringify(await queuedTexts())}`);
+		assert((await composer.inputValue()) === "", `nothing is put in the box, got ${JSON.stringify(await composer.inputValue())}`);
 		release();
 		await waitUntil(async () => (await taken("Stays across the drop.").count()) === 1 && (await shown("Handled the one that stayed.")), "the one that stayed went in and is answered");
 		assert(!calls.some((call) => call.userTexts.some((text) => text.includes("Edit across the drop.") || text.includes("Edit this too across the drop."))), "the model never read the edited ones");
+		for (const text of ["Edit across the drop.", "Edit this too across the drop."]) await useTool(queued().filter({ hasText: text }), "Remove");
+		await waitUntil(async () => (await heldTexts()).length === 0, "the held ones are removed");
 	});
 
 	await scene("⌘↵ stops the answer at the words on screen and sends the message", async () => {
@@ -533,7 +560,7 @@ try {
 		await waitUntil(async () => (await taken("Second during the step.").count()) === 1 && (await shown("Answer to the second.")), "the second went in after");
 	});
 
-	await scene("Stop puts every queued message back into the box, in order", async () => {
+	await scene("Stop keeps every queued message held, in order, and the box as it was", async () => {
 		legs = [{ held: true, lead: "An answer to stop" }];
 		holdNextLeg();
 		await send("Begin an answer to stop.");
@@ -542,15 +569,18 @@ try {
 		await queue("One to keep.");
 		await queue("Two to keep.");
 		await stopButton.click();
-		await waitUntil(async () => (await composer.inputValue()) === "One to keep.\n\nTwo to keep.", `both are back in the box, oldest first, got ${JSON.stringify(await composer.inputValue())}`);
-		assert((await queued().count()) === 0, "no bubble stays queued");
+		await waitUntil(async () => (await heldTexts()).join("|") === "One to keep.|Two to keep.", `both stay held, oldest first, got ${JSON.stringify(await heldTexts())}`);
+		assert((await composer.inputValue()) === "" && (await queuedTexts()).length === 2, `the box is left as it was and nothing else is queued, got ${JSON.stringify(await composer.inputValue())}, ${JSON.stringify(await queuedTexts())}`);
 		release();
 		await roomIdle();
 		assert(!calls.slice(before).some((call) => call.userTexts.some((text) => text.includes("One to keep."))), "the model never read them");
 		assert(await shown("You stopped this answer."), "the answer says the person stopped it");
+		assert((await heldTexts()).join("|") === "One to keep.|Two to keep.", "they stay held once the answer has ended");
+		for (const text of ["One to keep.", "Two to keep."]) await useTool(queued().filter({ hasText: text }), "Remove");
+		await waitUntil(async () => (await queued().count()) === 0, "the held ones are removed");
 	});
 
-	await scene("Esc stops the answer and puts the queued message above what is typed", async () => {
+	await scene("Esc stops the answer, keeps the queued message held, and leaves what is typed", async () => {
 		legs = [{ held: true, lead: "An answer for Esc" }];
 		holdNextLeg();
 		await send("Begin an answer for Esc.");
@@ -559,10 +589,45 @@ try {
 		await composer.fill("words typed after");
 		await hintIs(HINTS.answering, "before Esc");
 		await composer.press("Escape");
-		await waitUntil(async () => (await composer.inputValue()) === "Back with Esc.\n\nwords typed after", `the message is back above the typed words, got ${JSON.stringify(await composer.inputValue())}`);
+		await waitUntil(async () => (await heldTexts()).join("|") === "Back with Esc.", `the message stays held, got ${JSON.stringify(await heldTexts())}`);
+		assert((await composer.inputValue()) === "words typed after", `the box keeps what was typed, got ${JSON.stringify(await composer.inputValue())}`);
 		release();
 		await roomIdle();
-		assert((await queued().count()) === 0, "no bubble stays queued");
+		assert((await queuedTexts()).join("|") === "Back with Esc.", "only the held message stays above the box");
+		await useTool(queued().filter({ hasText: "Back with Esc." }), "Remove");
+		await waitUntil(async () => (await queued().count()) === 0, "the held one is removed");
+		await composer.fill("");
+	});
+
+	await scene("Stop while the room waits to ask a busy model again, two messages queued: the open page shows the not-sent one above them, in the order sent, and a reconnect keeps it", async () => {
+		const sent = ["First, while the model is busy.", "Second, queued for that answer.", "Third, queued after it."];
+		try {
+			legs = [{ busy: true }, { busy: true }, { busy: true }, { busy: true }];
+			await composer.fill(sent[0]!);
+			await sendFromBox(page);
+			await waitUntil(() => frames.some(({ out, frame }) => !out && frame.type === "event" && frame.event?.type === "auto_retry_start"), "the room waits to ask the busy model again");
+			for (const [index, text] of sent.slice(1).entries()) {
+				await composer.fill(text);
+				await sendFromBox(page);
+				// The answer can't take a message while it waits, so the page asks the room to hold it, and shows it queued until the answer ends.
+				await waitUntil(async () => (await queuedTexts()).length === index + 1 && (await composer.inputValue()) === "" && frames.some(({ out, frame }) => out && frame.type === "hold" && JSON.stringify(frame.messages ?? []).includes(text)), `"${text}" is queued and the room asked to hold it, got ${JSON.stringify(await queuedTexts())}, frames ${JSON.stringify(frames.slice(-14).map(({ out, frame }) => `${out ? ">" : "<"}${frame.type}${frame.event?.type ? `:${frame.event.type}` : ""}`))}`);
+			}
+			// Control: the two queued keep their order between themselves.
+			assert((await queuedTexts()).join("|") === sent.slice(1).join("|"), `the two queued show in the order sent, got ${JSON.stringify(await queuedTexts())}`);
+			await stopButton.click();
+			await roomIdle();
+			await waitUntil(async () => (await heldTexts()).length === 3, `the stopped message is held too, got ${JSON.stringify(await heldTexts())}`);
+			assert((await heldTexts()).join("|") === sent.join("|"), `on the open page the not-sent message shows above the two queued after it, got ${JSON.stringify(await heldTexts())}`);
+			assert((await page.locator(".bubble-row.user.queued[data-not-sent]").locator(".bubble.user").allInnerTexts()).map((text) => text.trim()).join("|") === sent[0], "only the stopped message reads not sent");
+			const from = frames.length;
+			links.at(-1)!.close();
+			await waitUntil(() => frames.slice(from).some(({ out, frame }) => !out && frame.type === "ready"), "the window reconnects");
+			await waitUntil(async () => (await heldTexts()).join("|") === sent.join("|"), `once the window reconnects the order stays, got ${JSON.stringify(await heldTexts())}`);
+		} finally {
+			legs = [];
+			for (const text of sent) if (await queued().filter({ hasText: text }).count()) await useTool(queued().filter({ hasText: text }), "Remove").catch(() => {});
+			await waitUntil(async () => (await queued().count()) === 0, "the held ones are removed").catch(() => {});
+		}
 	});
 
 	await scene("the answer after a Stop: Stop and Esc work from its start, though the last read said the room was stopping", async () => {
@@ -679,14 +744,10 @@ try {
 		await waitUntil(async () => (await queuedTexts()).some((text) => text.includes("what do you think?")), "the consult shows queued");
 		assert(!calls.slice(before).some((call) => call.userTexts.some((text) => text.includes("what do you think?"))), "the other room is not asked while the answer runs");
 		release();
-		const card = page.locator(".consult-card").first();
-		await card.waitFor({ timeout: 20_000 });
-		await waitUntil(async () => (await card.innerText()).includes("From Other Room's memory") && calls.length > before, "the other room is asked once the answer ended, and answers");
-		assert((await card.innerText()).includes("what do you think?"), "the card asks the question typed");
+		await answerJoined("what do you think?", "the other room is asked once the answer ended, and its answer joins the chat under the question typed");
+		assert(calls.length > before, "the other room's model was asked after this room's answer");
+		assert((await askedAnswer("what do you think?").innerText()).includes("Other Room"), "the answer stands under the room's name");
 		assert((await queued().count()) === 0, "the consult no longer shows queued");
-		// A docked card refuses another @mention: dismissed, the next case starts clean.
-		await card.getByRole("button", { name: "Dismiss" }).click();
-		await waitUntil(async () => (await page.locator(".consult-card").count()) === 0, "the card is dismissed");
 	});
 
 	await scene("⌘↵ in the empty box with a consult queued first asks that room first; the message after it goes once it has answered", async () => {
@@ -700,16 +761,13 @@ try {
 		await queue("Message after the consult.");
 		const mark = calls.length;
 		await composer.press("Meta+Enter");
-		const card = page.locator(".consult-card").first();
-		await waitUntil(async () => (await card.count()) > 0 && (await card.innerText()).includes("consult asked first") && (await taken("Message after the consult.").count()) === 1, "the consult was asked and the message went");
+		await waitUntil(async () => (await askedAnswer("consult asked first").count()) === 1 && (await taken("Message after the consult.").count()) === 1, "the consult was asked and the message went");
 		// The other room's call asks it to answer from its memory (the question rides in its instructions).
 		await waitUntil(() => calls.slice(mark).some((call) => call.userTexts.some((text) => text.includes("Message after the consult."))), "the message reached this room's model");
 		const consulted = calls.findIndex((call, index) => index >= mark && call.userTexts.some((text) => text.startsWith("Answer the consult question now")));
 		const message = calls.findIndex((call, index) => index >= mark && call.userTexts.some((text) => text.includes("Message after the consult.")));
 		assert(consulted >= 0 && message > consulted, `the consult chosen first went first, got consult at ${consulted}, message at ${message}`);
-		await waitUntil(async () => (await card.getByRole("button", { name: "Dismiss" }).count()) > 0, "the consult answered");
-		await card.getByRole("button", { name: "Dismiss" }).click();
-		await waitUntil(async () => (await page.locator(".consult-card").count()) === 0, "the card is dismissed");
+		await answerJoined("consult asked first", "the consult answered");
 	});
 
 	await scene("while a chosen consult runs, Send now on the message behind it sends that message", async () => {
@@ -730,10 +788,7 @@ try {
 		await waitUntil(() => calls.slice(mark).some((call) => call.userTexts.some((text) => text.includes("Sent during the consult."))), "Send now sent it while the consult runs");
 		await waitUntil(async () => (await taken("Sent during the consult.").count()) === 1 && (await queued().count()) === 0, "it is the conversation's message, nothing stays queued");
 		release();
-		const card = page.locator(".consult-card").first();
-		await waitUntil(async () => (await card.getByRole("button", { name: "Dismiss" }).count()) > 0, "the consult answered");
-		await card.getByRole("button", { name: "Dismiss" }).click();
-		await waitUntil(async () => (await page.locator(".consult-card").count()) === 0, "the card is dismissed");
+		await answerJoined("consult held open", "the consult answered");
 	});
 
 	await scene("Edit and Remove on a queued consult take it off the page; the other room is never asked", async () => {
@@ -758,7 +813,7 @@ try {
 		await composer.fill("");
 		release();
 		await roomIdle();
-		assert((await page.locator(".consult-card").count()) === 0, "no consult card opens");
+		assert((await askedAnswer("consult edited").count()) === 0 && (await askedAnswer("consult removed").count()) === 0, "no room's answer shows for either");
 		assert(!calls.some((call) => call.userTexts.some((text) => text.includes("consult edited") || text.includes("consult removed"))), "no room read the consults taken back");
 	});
 
@@ -788,10 +843,7 @@ try {
 		await waitUntil(async () => (await composer.inputValue()) === "Behind the consult, edited." && (await queued().count()) === 0, "Edit puts it in the box");
 		await composer.fill("");
 		release();
-		const card = page.locator(".consult-card").first();
-		await waitUntil(async () => (await card.getByRole("button", { name: "Dismiss" }).count()) > 0, "the consult answered");
-		await card.getByRole("button", { name: "Dismiss" }).click();
-		await waitUntil(async () => (await page.locator(".consult-card").count()) === 0, "the card is dismissed");
+		await answerJoined("consult with two behind", "the consult answered");
 		await roomIdle();
 		assert(!calls.some((call) => call.userTexts.some((text) => text.includes("Behind the consult"))), "the model never read the two taken back");
 	});
@@ -805,15 +857,12 @@ try {
 		await composer.fill(`@${otherId} a question instead`);
 		await sendFromBox(page);
 		await waitUntil(async () => (await runQuestion.count()) === 0, "the step no longer asks");
-		const card = page.locator(".consult-card").first();
-		await waitUntil(async () => (await card.count()) > 0 && (await card.innerText()).includes("a question instead") && calls.length > before + 1, "the consult goes once the answer ended");
+		await waitUntil(async () => (await askedAnswer("a question instead").count()) === 1 && calls.length > before + 1, "the consult goes once the answer ended");
 		assert(!calls.some((call) => call.toolTexts.some((text) => text.trim() === "fourth")), "the denied step did not run");
-		await waitUntil(async () => (await card.getByRole("button", { name: "Dismiss" }).count()) > 0, "the consult answered");
-		await card.getByRole("button", { name: "Dismiss" }).click();
-		await waitUntil(async () => (await page.locator(".consult-card").count()) === 0, "the card is dismissed");
+		await answerJoined("a question instead", "the consult answered");
 	});
 
-	await scene("two \"@Room questions\" queued in one answer: dismissing the first consult starts the second", async () => {
+	await scene("two \"@Room questions\" queued in one answer: the second asks once the first has joined the chat", async () => {
 		legs = [{ held: true, lead: "Answering before two consults", text: "." }];
 		holdNextLeg();
 		await send("Something to answer before two consults.");
@@ -824,14 +873,13 @@ try {
 			await waitUntil(async () => (await queuedTexts()).some((text) => text.includes(question)), `"${question}" shows queued`);
 		}
 		release();
-		const card = page.locator(".consult-card").first();
-		await waitUntil(async () => (await card.count()) > 0 && (await card.innerText()).includes("first consult question") && (await card.getByRole("button", { name: "Dismiss" }).count()) > 0, "the first consult answered");
-		await card.getByRole("button", { name: "Dismiss" }).click();
-		await waitUntil(async () => (await card.count()) > 0 && (await card.innerText()).includes("second consult question"), "dismissing the first starts the second");
+		await answerJoined("first consult question", "the first consult answered");
+		await answerJoined("second consult question", "the second asks by itself, and answers");
 		await waitUntil(async () => (await queued().count()) === 0, "nothing stays queued");
-		await waitUntil(async () => (await card.getByRole("button", { name: "Dismiss" }).count()) > 0, "the second consult answered");
-		await card.getByRole("button", { name: "Dismiss" }).click();
-		await waitUntil(async () => (await page.locator(".consult-card").count()) === 0, "the card is dismissed");
+		const asked = (await page.locator(".bubble-row.user:not(.queued)").allInnerTexts()).map((text) => text.trim());
+		const first = asked.findIndex((text) => text.includes("first consult question"));
+		const second = asked.findIndex((text) => text.includes("second consult question"));
+		assert(first >= 0 && second > first, `the chat shows the first question and its answer, then the second, got ${JSON.stringify(asked.slice(-4))}`);
 	});
 
 	await scene("files staged while the room answers: Send is greyed and says why", async () => {
@@ -982,8 +1030,14 @@ try {
 		await stopLineShown(second, "a second window");
 		const box = second.locator("textarea").first();
 		await useTool(queued(second).filter({ hasText: "Keep this for later." }), "Edit");
-		await waitUntil(async () => (await box.inputValue()) === "Keep this for later." && (await queued(second).count()) === 2, "Edit puts the message in the box");
-		await waitUntil(() => heldOnDisk().length === 2, "Edit takes it off the held list");
+		// Edit puts its words in the box and keeps the held copy, said to be edited, until the box's Send replaces it.
+		await waitUntil(async () => (await box.inputValue()) === "Keep this for later." && (await queued(second).count()) === 3, "Edit puts the message in the box");
+		assert((await queued(second).filter({ hasText: "Keep this for later." }).locator(".bubble-queued-word").innerText()).trim() === "Being edited" && heldOnDisk().length === 3, `Edit keeps the held copy, said to be edited, got ${JSON.stringify(heldOnDisk())}`);
+		legs = [{ text: "Sent from the box." }];
+		await sendFromBox(second);
+		await waitUntil(() => calls.some((call) => call.userTexts.at(-1) === "Keep this for later."), "the box's Send sends the edited words");
+		await waitUntil(async () => (await queued(second).count()) === 2 && heldOnDisk().length === 2 && (await box.inputValue()) === "", "the box's Send replaces the held copy");
+		await roomIdle();
 		await useTool(queued(second).filter({ hasText: "Keep this too." }), "Remove");
 		await waitUntil(async () => (await queued(second).count()) === 1 && heldOnDisk().length === 1, "Remove takes it off");
 		await stopLineShown(second, "one held message left");
@@ -1059,6 +1113,31 @@ try {
 		await stopLineShown(other, "a message typed after the restart, another window");
 		await other.close();
 		await savedWhole("a message typed after the restart");
+	});
+
+	await scene("a held message another window of the person sent on first goes once: Send now here never sends it again", async () => {
+		await roomIdle();
+		const threadId = String(((await (await authedFetch(`${baseUrl}/api/persistent-agents/${roomId}/status`)).json()) as any)?.activeThread?.threadId ?? "");
+		const heldFile = path.join(agentsRoot, roomId, "runtime", "held-messages", `${threadId}.json`);
+		const words = "Held words another window sent.";
+		fs.mkdirSync(path.dirname(heldFile), { recursive: true });
+		fs.writeFileSync(heldFile, JSON.stringify({ schemaVersion: 1, messages: [{ id: "k_sent_elsewhere", text: words }] }));
+		await page.reload();
+		await composer.waitFor({ timeout: 15_000 });
+		await waitUntil(async () => (await page.locator(".bubble-row.user.queued[data-held]", { hasText: words }).count()) === 1, "the held message shows");
+		legs = [{ held: true, lead: "Answering while one is held", text: "." }, { text: "." }];
+		holdNextLeg();
+		await send("Something to answer while one is held.");
+		await waitUntil(() => shown("Answering while one is held"), "the answer is being written");
+		// Another window of the person sent it on first: the room holds it no more, and this page has not heard yet.
+		fs.writeFileSync(heldFile, JSON.stringify({ schemaVersion: 1, messages: [] }));
+		await queued().filter({ hasText: words }).getByRole("button", { name: "Send now" }).click();
+		await waitUntil(() => frames.some(({ out, frame }) => !out && frame.type === "steer_refused" && frame.id === "k_sent_elsewhere"), "the room says it went already");
+		release();
+		await roomIdle();
+		await waitUntil(async () => (await queued().filter({ hasText: words }).count()) === 0, "the page no longer shows it waiting");
+		await roomIdle();
+		assert(!calls.some((call) => call.userTexts.some((typed) => typed.includes(words))), "a held message another window sent on first was sent again from this one");
 	});
 
 	await scene("the box never says Working", async () => {

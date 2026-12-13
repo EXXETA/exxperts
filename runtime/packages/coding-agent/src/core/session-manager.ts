@@ -843,6 +843,38 @@ export class SessionManager {
 		this._rewriteFile();
 	}
 
+	/**
+	 * Replace entries in place and rewrite the file whole, in one synchronous call,
+	 * so memory and disk agree and a later append lands after the rewrite.
+	 * `change` returns the new entry, or undefined to keep it as it is; an entry's
+	 * id, parent and type stay. Returns how many entries changed. A session not
+	 * yet written to its file is changed in memory only. When the file is no
+	 * longer what this manager wrote (another writer changed it since), nothing
+	 * changes and it throws with the code SESSION_FILE_CHANGED: its rewrite would
+	 * write the other writer's change over. A failed write changes nothing either.
+	 */
+	rewriteEntries(change: (entry: SessionEntry) => SessionEntry | undefined): number {
+		const next = this.fileEntries.map((entry) => {
+			if (entry.type === "session") return entry;
+			const changed = change(entry);
+			if (!changed || changed === entry) return entry;
+			if (changed.id !== entry.id || changed.parentId !== entry.parentId || changed.type !== entry.type) throw new Error("rewriteEntries keeps an entry's id, parent and type");
+			return changed;
+		});
+		const changed = next.filter((entry, at) => entry !== this.fileEntries[at]) as SessionEntry[];
+		if (changed.length === 0) return 0;
+		if (this.persist && this.sessionFile && this.flushedEntryCount > 0) {
+			const onDisk = existsSync(this.sessionFile) ? parseSessionEntries(readFileSync(this.sessionFile, "utf8")).map((entry) => JSON.stringify(entry)) : [];
+			const written = this.fileEntries.slice(0, this.flushedEntryCount).map((entry) => JSON.stringify(entry));
+			if (onDisk.length !== written.length || onDisk.some((line, at) => line !== written[at])) throw Object.assign(new Error("the session file changed since this manager last wrote it"), { code: "SESSION_FILE_CHANGED" });
+			writeFileAtomic(this.sessionFile, `${next.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+			this.flushedEntryCount = next.length;
+		}
+		this.fileEntries = next;
+		for (const entry of changed) this.byId.set(entry.id, entry);
+		return changed.length;
+	}
+
 	_persist(entry: SessionEntry): void {
 		if (!this.persist || !this.sessionFile) return;
 

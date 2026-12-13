@@ -62,7 +62,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
 const box = new WatchedBox({
 	roomId: ROOM_ID,
 	conversationId: () => "check",
-	questions: { watcher: () => "none", askSite: () => Promise.reject(new Error("nobody is there")), closeSiteCards: () => {} },
+	questions: { canAsk: () => false, askSite: () => Promise.reject(new Error("nobody is there")), closeSiteCards: () => {} },
 	rights: () => ({ canChangeFiles: false, skillFolders: [] }),
 	warn: (detail, message) => console.log(`The server would log: ${message} ${JSON.stringify(detail)}`),
 });

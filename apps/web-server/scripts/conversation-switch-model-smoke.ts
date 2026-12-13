@@ -8,8 +8,9 @@
 //
 // - the switch is refused while a turn is in flight and while a Remember
 //   reads the conversation, each refusal with its code;
-// - a target window too small for the conversation is refused, the sentence
-//   naming Remember and Forget, with the numbers the fit used;
+// - a target window too small for the conversation is refused with the numbers
+//   the fit used, on the desktop in the picker row's words, on a shared server
+//   naming Remember;
 // - a switch rebinds the live session: the socket hears model_switched with a
 //   "Continued on" line, the Pi session gains a model_change entry, the
 //   conversation's lock moves with the old one in its history, and the pick
@@ -39,7 +40,7 @@
 // - a switch on an empty conversation stays through its boot and first
 //   message; a live switch whose rebind fails answers with the stored model.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -47,7 +48,8 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -223,10 +225,7 @@ try {
 	seed.appendMessage({ role: "toolResult", toolCallId: "toolu_seed_01", toolName: "read", content: [{ type: "text", text: "PLAN_FILE_CONTENT the launch moves to November." }], isError: false, timestamp: Date.now() } as any);
 	seed.appendMessage({ role: "assistant", content: [{ type: "text", text: "The launch moves to November." }], api: "anthropic-messages", provider: CLAUDE.provider, model: CLAUDE.model, usage, stopReason: "stop", timestamp: Date.now() } as any);
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -281,11 +280,11 @@ try {
 	const beforeTooSmall = modelsFileText();
 	const tooSmall = await switchTo(TINY);
 	assert(modelsFileText() === beforeTooSmall, `a switch refused as too long leaves the room's models, got ${modelsFileText()}`);
-	assert(tooSmall.status === 409 && tooSmall.body?.code === "switch_too_long" && /^This conversation is too long for Gemma 3 12b to read\. /.test(tooSmall.body?.error) && !/tokens|holds about/.test(tooSmall.body?.error) && /It stays on its current model\. To continue on Gemma 3 12b, Remember it and start a new conversation\.$/.test(tooSmall.body?.error) && !/Forget|compact/.test(tooSmall.body?.error) && !/gemma-3-12b/.test(tooSmall.body?.error), `a target too small is refused with Remember named, never Forget, got ${tooSmall.status} ${JSON.stringify(tooSmall.body?.error)}`);
+	assert(tooSmall.status === 409 && tooSmall.body?.code === "switch_too_long" && tooSmall.body?.error === "This chat is too long for Gemma 3 12b to read now. It stays on Claude Fake." && !/gemma-3-12b/.test(tooSmall.body?.error), `on the desktop a target too small is refused in the picker row's words, naming the model it stays on, got ${tooSmall.status} ${JSON.stringify(tooSmall.body?.error)}`);
 	const fit = tooSmall.body.fit;
 	assert(fit.window === 20000 && fit.reserve === 16384 && fit.available === 3616 && fit.margin === 1.15 && fit.needed > fit.available && fit.estimated.systemPrompt > 0 && fit.estimated.tools > 0 && fit.estimated.toolsFrom === "session", `the refusal carries the numbers the fit used, got ${JSON.stringify(fit)}`);
 	console.log(`      fit on Gemma 3 12b: measured ${fit.measured}, estimated messages ${fit.estimated.messages} + system prompt ${fit.estimated.systemPrompt} + tools ${fit.estimated.tools} (${fit.estimated.toolsFrom}), x${fit.margin} = ${fit.needed} needed against ${fit.window} - ${fit.reserve} = ${fit.available}`);
-	pass("a target window too small is refused with Remember and Forget named and the fit's numbers");
+	pass("a target window too small is refused in the picker row's words, with the model it stays on and the fit's numbers");
 
 	// --- Refused for a model not offered ------------------------------------------------------
 	const beforeNotOffered = modelsFileText();
@@ -553,6 +552,20 @@ try {
 	assert(overUnreadable.status === 200, `the switch itself goes through, got ${overUnreadable.status} ${JSON.stringify(overUnreadable.body)}`);
 	assert(modelsFileText(defaultRoomId) === unreadable, `a models file that cannot be read keeps its bytes, got ${modelsFileText(defaultRoomId)}`);
 	pass("a switch never writes over a models file that cannot be read");
+
+	// --- A shared server names Remember, where the desktop has none -----------------------
+	try { socket?.close(); } catch {}
+	await stopSmokeServer(server);
+	fs.writeFileSync(roomModels.roomModelsPath(defaultRoomId), defaultRoomBefore, { mode: 0o600 });
+	server = startSmokeServer({
+		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
+	}, { shared: true });
+	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
+	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
+	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "shared server ready");
+	const tooSmallShared = await switchDefaultRoom(TINY);
+	assert(tooSmallShared.status === 409 && tooSmallShared.body?.code === "switch_too_long" && tooSmallShared.body?.error === "This conversation is too long for Gemma 3 12b to read. It stays on its current model. To continue on Gemma 3 12b, Remember it and start a new conversation.", `on a shared server a target too small is refused with Remember named, got ${tooSmallShared.status} ${JSON.stringify(tooSmallShared.body)}`);
+	pass("on a shared server a target window too small is refused with Remember named");
 
 	console.log("conversation switch model smoke passed");
 } catch (error) {

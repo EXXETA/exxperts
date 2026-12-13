@@ -10,7 +10,10 @@
 //   - consecutive previews of one tool call being written: the newest stands
 //     for them all, since each one carries the whole label so far;
 //   - consecutive type-only frames (progress with nothing to say) collapse
-//     to the first of them.
+//     to the first of them;
+//   - consecutive bare progress updates of one step (a command printing for
+//     hours sends one every 100 ms) are one frame, the first, however long
+//     the run lasts; one that names something never merges.
 // When it sends:
 //   - a merge-able frame that arrives with no window open goes out at once
 //     and opens a window; so do text or thinking words inside a window that
@@ -45,6 +48,14 @@ function mergeKeyOf(frame: unknown): MergeKey | null {
 	return null;
 }
 
+/** The step a progress update the projection cut to its step's id belongs to (web-client-event-projection.ts); null for any other frame. */
+function bareStepUpdateOf(frame: unknown): string | null {
+	const f = frame as { type?: unknown; event?: Record<string, unknown> } | null;
+	const event = f?.type === "event" ? f.event : undefined;
+	if (event?.type !== "tool_execution_update" || typeof event.toolCallId !== "string") return null;
+	return Object.keys(event).every((key) => key === "type" || key === "toolCallId") ? event.toolCallId : null;
+}
+
 function sameKey(a: MergeKey, b: MergeKey): boolean {
 	return a.kind === b.kind && (a.kind === "heartbeat" || a.contentIndex === (b as { contentIndex: unknown }).contentIndex);
 }
@@ -63,15 +74,21 @@ export function createTurnFrameCoalescer(emit: (frame: unknown) => void, setTime
 	let pending: { key: MergeKey; frame: unknown; parts: string[]; chars: number } | null = null;
 	// What the open window last sent, null while no window is open: words never wait in a window that has not just sent their kind.
 	let windowSent: MergeKey["kind"] | null = null;
+	// The step whose bare progress was the last frame sent: its next bare progress adds nothing while nothing is held after it.
+	let stepLastSent: string | null = null;
+	const send = (frame: unknown) => {
+		stepLastSent = bareStepUpdateOf(frame);
+		emit(frame);
+	};
 
 	const flush = () => {
 		const held = pending;
 		if (!held) return;
 		// Cleared before emitting: the emitter may send another frame, which flushes again.
 		pending = null;
-		if (!isDelta(held.key.kind) || held.parts.length <= 1) { emit(held.frame); return; }
+		if (!isDelta(held.key.kind) || held.parts.length <= 1) { send(held.frame); return; }
 		const f = held.frame as { event: { assistantMessageEvent: Record<string, unknown> } };
-		emit({ ...f, event: { ...f.event, assistantMessageEvent: { ...f.event.assistantMessageEvent, delta: held.parts.join("") } } });
+		send({ ...f, event: { ...f.event, assistantMessageEvent: { ...f.event.assistantMessageEvent, delta: held.parts.join("") } } });
 	};
 	const openWindow = (sent: MergeKey["kind"]) => {
 		windowSent = sent;
@@ -88,8 +105,9 @@ export function createTurnFrameCoalescer(emit: (frame: unknown) => void, setTime
 		push(frame) {
 			const key = mergeKeyOf(frame);
 			if (!key) {
+				if (!pending && stepLastSent !== null && bareStepUpdateOf(frame) === stepLastSent) return;
 				flush();
-				emit(frame);
+				send(frame);
 				return;
 			}
 			const delta = isDelta(key.kind) ? (frame as { event: { assistantMessageEvent: { delta: string } } }).event.assistantMessageEvent.delta : "";
@@ -106,7 +124,7 @@ export function createTurnFrameCoalescer(emit: (frame: unknown) => void, setTime
 			}
 			flush();
 			if (windowSent === null || (isDelta(key.kind) && windowSent !== key.kind)) {
-				emit(frame);
+				send(frame);
 				if (windowSent === null) openWindow(key.kind);
 				else windowSent = key.kind;
 				return;

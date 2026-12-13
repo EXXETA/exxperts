@@ -5,8 +5,9 @@ import { fetchPersistentRoomWorkspaceDefault } from "../persistent-room-workspac
 import { confirmDialog } from "./confirm-dialog";
 import { PaneHeader } from "./pane-header";
 import { shownRoomName } from "../../../web-server/src/room-name";
-import { showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
+import { knownRemoteClientContext, mayBeOnSharedServer, showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
 import { useSettingsLookNext } from "../settings-look";
+import { linkedRoomDef } from "../room-additions";
 
 function plural(count: number, noun: string, pluralNoun = `${noun}s`): string {
 	return `${count} ${count === 1 ? noun : pluralNoun}`;
@@ -20,9 +21,9 @@ export function roomFilesSentence(counts: { files: number; documents: number }):
 	return `Its ${plural(counts.files, "file")} include ${plural(counts.documents, "document")} the room created. `;
 }
 
-/** "6 memories, 3 conversations, 2 scheduled tasks and 4 files": what the room holds, and what a delete takes. */
+/** "6 notes, 3 conversations, 2 scheduled tasks and 4 files": what the room holds, and what a delete takes. */
 function lifecycleCountsList(counts: PersistentAgentLifecycleCounts): string {
-	return `${plural(counts.memories, "memory", "memories")}, ${plural(counts.conversations, "conversation")}, ${plural(counts.scheduledTasks, "scheduled task")} and ${plural(counts.files, "file")}`;
+	return `${plural(counts.memories, "note")}, ${plural(counts.conversations, "conversation")}, ${plural(counts.scheduledTasks, "scheduled task")} and ${plural(counts.files, "file")}`;
 }
 
 // A delete never follows the room's folder policies into the folder the person
@@ -32,16 +33,24 @@ function lifecycleCountsList(counts: PersistentAgentLifecycleCounts): string {
 const LINKED_FOLDER_STAYS = "The folder you linked is not touched.";
 const NO_UNDO = "This cannot be undone.";
 
-/** What Delete takes and what it leaves, said the same in the pane and in its question. */
+/**
+ * What Delete takes and what it leaves, said the same in the pane and in its
+ * question. Where rooms have linked rooms (room-additions.ts), that they go
+ * too, the same whether or not the room has any, and never how many; left out
+ * only where the page knows it is on this computer, so a page whose read of
+ * its server failed never says less than Delete takes.
+ */
 function deleteSentence(counts: PersistentAgentLifecycleCounts | null, onThisComputer: boolean, folderLinked: boolean): string {
 	const goes = counts ? `${lifecycleCountsList(counts)} are deleted.` : `Everything the room holds${onThisComputer ? " on this machine" : ""} is deleted.`;
-	return folderLinked ? `${goes} ${LINKED_FOLDER_STAYS} ${NO_UNDO}` : `${goes} ${NO_UNDO}`;
+	const knownHere = onThisComputer && knownRemoteClientContext() !== null && !mayBeOnSharedServer();
+	const linkedGo = knownHere ? undefined : linkedRoomDef()?.words.roomDeleted;
+	return [goes, ...(linkedGo ? [linkedGo] : []), ...(folderLinked ? [LINKED_FOLDER_STAYS] : []), NO_UNDO].join(" ");
 }
 
-// Deleting is the one action the room cannot come back from, so the pane
-// states what is at stake in real numbers and the red button asks first, in
-// the app's own dialog, with the counts spelled out. `visible` is the pane's
-// own visibility (the modal keeps panes mounted): entering refetches the counts.
+// Deleting is the one action the room cannot come back from, so the red button
+// asks first, in the app's own dialog, with what is at stake counted in real
+// numbers (the old look's pane states them too). `visible` is the pane's own
+// visibility (the modal keeps panes mounted): entering refetches the counts.
 export function RoomDangerZone({ status, visible, onArchive, onPurge }: {
 	status: PersistentAgentStatus;
 	visible: boolean;
@@ -57,7 +66,8 @@ export function RoomDangerZone({ status, visible, onArchive, onPurge }: {
 	const onThisComputer = showsComputerOnlyControls(useRemoteClientContext());
 	const onThisMachine = onThisComputer ? " on this machine" : "";
 	// The new look gives Delete room the soft red box beside Archive's.
-	const deleteClass = useSettingsLookNext() ? "rs-btn rs-btn-danger rs-btn-danger-soft" : "rs-btn rs-btn-danger";
+	const lookNext = useSettingsLookNext();
+	const deleteClass = lookNext ? "rs-btn rs-btn-danger rs-btn-danger-soft" : "rs-btn rs-btn-danger";
 
 	useEffect(() => {
 		if (!visible) return;
@@ -125,19 +135,19 @@ export function RoomDangerZone({ status, visible, onArchive, onPurge }: {
 
 	return (
 		<div className="room-danger-zone">
-			<PaneHeader
+			{!lookNext && <PaneHeader
 				title="Archive or delete"
 				line={counts
 					? `This room holds ${lifecycleCountsList(counts)}${onThisMachine}.`
 					: countsFailed
 						? "The room's contents could not be counted right now."
 						: `Checking what this room holds${onThisMachine}…`}
-			/>
+			/>}
 			<div className="settings-rows">
 				<div className="settings-row">
 					<div className="settings-row-main">
-						<span className="settings-row-label">Archive</span>
-						<span className="settings-row-sub">Archive hides the room from Rooms and pauses its scheduled tasks. Everything stays; restore it from Archived rooms.</span>
+						<span className="settings-row-label">{lookNext ? "Archive the room" : "Archive"}</span>
+						<span className="settings-row-sub">{lookNext ? "Pauses its tasks. You can bring it back any time." : "Archive hides the room from Rooms and pauses its scheduled tasks. Everything stays; restore it from Archived rooms."}</span>
 					</div>
 					<button className="rs-btn" disabled={submitting !== null} onClick={() => void submitArchive()}>
 						{submitting === "archive" ? "Archiving…" : "Archive"}
@@ -145,11 +155,11 @@ export function RoomDangerZone({ status, visible, onArchive, onPurge }: {
 				</div>
 				<div className="settings-row">
 					<div className="settings-row-main">
-						<span className="settings-row-label">Delete</span>
-						<span className="settings-row-sub">{deleteSentence(counts, onThisComputer, folderLinked)}</span>
+						<span className="settings-row-label">{lookNext ? "Delete the room" : "Delete"}</span>
+						<span className="settings-row-sub">{lookNext ? "You can't undo this" : deleteSentence(counts, onThisComputer, folderLinked)}</span>
 					</div>
 					<button className={deleteClass} disabled={submitting !== null} onClick={() => void submitPurge()}>
-						{submitting === "purge" ? "Deleting…" : "Delete room"}
+						{submitting === "purge" ? "Deleting…" : lookNext ? "Delete" : "Delete room"}
 					</button>
 				</div>
 			</div>

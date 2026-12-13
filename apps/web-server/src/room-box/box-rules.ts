@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { realPlace } from "../path-shapes.js";
 import { closedForReading, homeFolders, isInside, realPathOf } from "./box-closed.js";
+import { cacheEnvironment } from "./room-caches.js";
 
 /** What one room's commands may reach right now, read fresh for each command. */
 export interface BoxPolicy {
@@ -12,6 +13,8 @@ export interface BoxPolicy {
 	/** The folders of the skills on in the room (`roomSkillFolders`): reopened for reading and running. They never add or take away a write: the room's write roots alone decide writes. */
 	skillFolders: readonly string[];
 	places: BoxPlaces;
+	/** The app's own programs commands read and run and never write: its Python's build and the Python stand-ins, by real path (room-python/room-python.ts). */
+	programs?: readonly string[];
 }
 
 /** The room's own pieces under its closed data folder, which the box reopens. */
@@ -307,7 +310,8 @@ export function boxRules(policy: BoxPolicy): { filesystem: Record<string, unknow
 	const gitSettings = homeFolders().flatMap((home) => [".gitconfig", ".config/git/config", ".config/git/ignore", ".config/git/attributes"].map((name) => path.join(home, name)));
 	// The app's data folder holds the room's own temp and caches, so it can't be a deny: it stays closed by not being a write root.
 	const closedAroundRoom = always.filter((closed) => !isInside(temp, closed));
-	const reopened = [policy.folder, ...policy.alsoAllowed.map((entry) => entry.path), ...policy.skillFolders, ...gitSettings, temp, caches, shim, gitTemplate];
+	const programs = policy.programs ?? [];
+	const reopened = [policy.folder, ...policy.alsoAllowed.map((entry) => entry.path), ...policy.skillFolders, ...programs, ...gitSettings, temp, caches, shim, gitTemplate];
 	// A skill's folder in or holding a room's write root keeps the room's writes there; every other one stays closed to writes.
 	const skillsOutsideRoom = policy.skillFolders.filter((skill) => !writableRoots.some((root) => isInside(skill, root) || isInside(root, skill)));
 	return {
@@ -319,7 +323,7 @@ export function boxRules(policy: BoxPolicy): { filesystem: Record<string, unknow
 				...writableRoots.flatMap(closedPatterns),
 				// In the private temp and caches too, so no repository or file another tool runs is made there and moved into the room. The bare-repository names are ordinary there.
 				...[temp, caches].flatMap(carriedPatterns),
-				...[...closedAroundRoom, ...skillsOutsideRoom, ...LIBRARY_DEFAULT_TEMP, ...homeFolders().map((home) => path.join(home, "Library/LaunchAgents"))].map(literal),
+				...[...closedAroundRoom, ...skillsOutsideRoom, ...programs, ...LIBRARY_DEFAULT_TEMP, ...homeFolders().map((home) => path.join(home, "Library/LaunchAgents"))].map(literal),
 			],
 		},
 		profileRules: profileRules(policy, writeRoots),
@@ -426,19 +430,12 @@ export function boxEnvironment(base: NodeJS.ProcessEnv, places: BoxPlaces): Node
 		GIT_CONFIG_COUNT: "1",
 		GIT_CONFIG_KEY_0: "credential.helper",
 		GIT_CONFIG_VALUE_0: "",
-		XDG_CACHE_HOME: cache("xdg"),
-		npm_config_cache: cache("npm"),
-		npm_config_store_dir: cache("pnpm"),
-		YARN_CACHE_FOLDER: cache("yarn"),
-		PIP_CACHE_DIR: cache("pip"),
+		...cacheEnvironment(cache),
 		// Where pip installs when the system's Python can't be written, and where Python finds it: kept for the room, so a library is installed once.
+		// For a Python of the person's alone: the app's own Python installs into the room's setup, and both go once it is made (room-python/room-python.ts).
 		PYTHONUSERBASE: cache("python"),
 		// A Python that calls itself externally managed refuses that install otherwise. Safe here: a boxed command can't write the system's Python, so the install goes into the room's caches.
 		PIP_BREAK_SYSTEM_PACKAGES: "1",
-		UV_CACHE_DIR: cache("uv"),
-		GOCACHE: cache("go-build"),
-		GOMODCACHE: cache("go-mod"),
-		CARGO_HOME: cache("cargo"),
 	};
 }
 

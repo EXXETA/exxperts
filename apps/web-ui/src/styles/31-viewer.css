@@ -8,7 +8,9 @@
 	min-width: 0;
 	min-height: 0;
 	background: var(--bg);
-	border-left: 1px solid var(--border);
+	border-left: 1px solid var(--exx-divider);
+	/* What an open file lays over itself: its zoom. A phone's is fixed (38-phone.css). */
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	color: var(--fg);
@@ -23,56 +25,60 @@
 @media (prefers-reduced-motion: reduce) {
 	.artifact-viewer { animation: none; }
 }
+/* One slim row, level with the room's bar: back, the name, what opens it, the rest in ⋯, enlarge, close. */
 .artifact-viewer-head {
-	min-height: 72px;
-	border-bottom: 1px solid var(--border);
-	padding: var(--exx-sp-3) var(--exx-sp-4);
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--exx-sp-3);
-	flex-wrap: wrap;
+	gap: 8px;
+	box-sizing: border-box;
+	min-height: 48px;
+	padding: 0 12px 0 14px;
+	border-bottom: 1px solid var(--exx-divider);
 }
+.artifact-viewer-head:has(> .artifact-viewer-back) { padding-left: 9px; }
 .artifact-viewer-provenance {
 	display: flex;
+	flex: 1;
 	flex-direction: column;
+	justify-content: center;
 	gap: 2px;
 	min-width: 0;
 }
+/* What kind of thing it is and where it came from: read by screen readers alone. */
+.artifact-viewer-kicker-noun,
+.artifact-viewer-origin {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
 .artifact-viewer-kicker {
-	font-family: var(--exx-font-display);
 	font-size: var(--exx-font-size-xs);
 	font-weight: 700;
 	color: var(--dim);
 }
 .artifact-viewer-template {
-	font-family: var(--exx-font-display);
-	font-size: 15px;
-	font-weight: 700;
+	max-width: 100%;
+	overflow: hidden;
 	color: var(--fg);
-	overflow: hidden;
+	font-size: 14px;
+	line-height: 20px;
+	font-weight: 600;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	max-width: 100%;
 }
-/* Room-scoped history: the one-line origin disclosure for rows born in an
-   earlier conversation — muted, informative, not invasive. */
-.artifact-viewer-origin {
-	font-size: var(--exx-font-size-xs);
-	color: var(--dim);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	max-width: 100%;
-}
+.artifact-viewer-template > .thinking-dot { display: inline-block; margin-right: 10px; vertical-align: 1px; }
 .artifact-viewer-head-right {
 	display: flex;
+	flex: none;
 	align-items: center;
 	gap: var(--exx-sp-3);
-	flex-wrap: wrap;
 }
 .artifact-viewer-badge {
-	font-family: var(--exx-font-display);
 	font-size: var(--exx-font-size-xs);
 	font-weight: 700;
 	color: var(--exx-success);
@@ -85,10 +91,7 @@
 .artifact-viewer-actions {
 	display: flex;
 	align-items: center;
-	gap: var(--exx-sp-2);
-}
-.asset-viewer-details {
-	margin-left: auto;
+	gap: 4px;
 }
 /* Screen-reader-only text: visually removed, still announced. */
 .artifact-viewer-sr-note {
@@ -99,31 +102,28 @@
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
-/* Orphan rows render Delete then Details; only the first right-aligner keeps
- * the auto margin, so the pair sits together at the edge. */
-.asset-viewer-delete:has(+ .asset-viewer-details) {
-	margin-left: 0;
-}
-/* The maximize toggle (aria-pressed) stays out of the button family. */
+/* The maximize toggle (aria-pressed) stays out of the button family, with its marks' look. */
 .artifact-viewer-icon {
-	background: transparent;
-	border: 1px solid transparent;
-	color: var(--muted);
-	border-radius: var(--exx-radius-sm);
-	width: 28px;
-	height: 28px;
 	display: grid;
-	place-items: center;
-	padding: 0;
 	flex: none;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: var(--exx-text-soft);
 	cursor: pointer;
 }
-.artifact-viewer-icon:hover,
-.artifact-viewer-icon:focus-visible {
-	color: var(--fg);
-	border-color: var(--border);
-	background: var(--exx-surface, transparent);
+.artifact-viewer-icon:hover { background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
+/* What opens the file in its program, in its own words. */
+.asset-viewer-open.rs-btn.rs-btn-sm { --btn-fg: var(--exx-text); --btn-pad: 9px; --btn-radius: 8px; }
+.asset-viewer-open > svg { width: 14px; height: 14px; margin-inline-end: 7px; }
+@media (hover: hover) and (min-width: 761px) {
+	.asset-viewer-open.rs-btn.rs-btn-sm { --btn-h: 30px; }
 }
+:root:root .artifact-viewer-head .room-menu { z-index: 40; min-width: 190px; }
 .artifact-viewer-body {
 	flex: 1;
 	min-height: 0;
@@ -135,20 +135,14 @@
 }
 .artifact-viewer-body-image {
 	overflow: auto;
-	align-items: center;
-	justify-content: center;
-	padding: var(--exx-sp-5);
-	/* The letterbox mat: a barely-raised surface derived from the contrast
-	 * plate, so an artifact that does not fill the pane sits ON something
-	 * instead of floating in void. Full-bleed frames are unaffected. */
-	margin: 2px;
-	background: color-mix(in srgb, var(--contrast-fg) 5%, var(--contrast-bg));
-	border: 1px solid color-mix(in srgb, var(--contrast-fg) 10%, var(--contrast-bg));
-	border-radius: var(--exx-radius-sm);
+	align-items: safe center;
+	justify-content: safe center;
+	padding: 24px;
+	/* A picture lies on the same quiet grey as a Word page. */
+	background: color-mix(in srgb, var(--exx-text) 5%, var(--bg));
 }
 .artifact-viewer-body-image .artifact-viewer-image {
-	/* A print lying on the mat, not a texture painted onto it. */
-	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 4px 14px rgba(0, 0, 0, 0.08);
 }
 .artifact-viewer-frame {
 	display: block;
@@ -157,8 +151,8 @@
 	height: 100%;
 	min-height: 100%;
 	border: 0;
-	background: var(--contrast-bg);
-	color: var(--contrast-fg);
+	/* A web page that sets no colours has the browser's black ink: white paper in both themes, as a PDF's page has. */
+	background: #fff;
 }
 .artifact-viewer-frame-text {
 	background: var(--panel);
@@ -184,9 +178,180 @@
 	justify-content: center;
 	text-align: center;
 	padding: var(--exx-sp-6);
-	color: var(--dim);
+	/* The line is all the panel shows: the dim ink measured under 4.5:1 on the panel in both themes. */
+	color: var(--muted);
 	font-size: var(--exx-font-size-small);
 }
+
+/* A chat file drawn by the app itself (file-previews/): a sheet, a deck, a PDF
+   or Markdown. A sheet and a slide keep the file's own white paper and ink in
+   both themes, as the file looks; the chrome around them follows the theme. */
+.file-view-body {
+	position: relative;
+	flex-direction: column;
+	overflow: hidden;
+}
+.file-view-loading {
+	flex: 1;
+	min-height: 0;
+}
+/* A link's address, asked about before anything opens. */
+.file-link-question {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	display: grid;
+	place-items: center;
+	padding: var(--exx-sp-4);
+	background: color-mix(in srgb, var(--exx-ink) 45%, transparent);
+}
+.file-link-question-card {
+	width: min(440px, 100%);
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: var(--exx-sp-3);
+	padding: var(--exx-sp-4);
+	background: var(--exx-surface-raised);
+	color: var(--fg);
+	border: 1px solid var(--exx-edge-dialog);
+	border-radius: var(--exx-radius-card);
+	box-shadow: var(--exx-shadow-popover);
+}
+.file-link-question-title {
+	font-weight: 700;
+}
+.file-link-question-address {
+	font-family: var(--exx-font-mono);
+	font-size: var(--exx-font-size-small);
+	overflow-wrap: anywhere;
+	padding: var(--exx-sp-2);
+	border-radius: var(--exx-radius-sm);
+	background: var(--exx-surface-inset);
+}
+.file-link-question-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--exx-sp-2);
+}
+
+/* A PDF: its tools, then its pages on the mat. pdf.js's viewer needs its
+   scrolling box placed absolutely. */
+.file-pdf {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	container-type: inline-size;
+}
+/* One quiet row, its first and last thing on the panel's edges. */
+.file-pdf-tools {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--exx-sp-2);
+	box-sizing: border-box;
+	height: 40px;
+	padding: 0 12px 0 16px;
+	border-bottom: 1px solid var(--border);
+}
+.file-pdf-tools .rs-btn.rs-btn-sm { --btn-bg: transparent; --btn-radius: 8px; --btn-fg: var(--exx-text-soft); }
+.file-pdf-find {
+	flex: 1 1 auto;
+	display: flex;
+	align-items: center;
+	gap: var(--exx-sp-1);
+	min-width: 0;
+}
+.file-pdf-find-input {
+	flex: 0 1 180px;
+	width: 180px;
+	min-width: 72px;
+	font: inherit;
+	font-size: var(--exx-font-size-small);
+	color: var(--fg);
+	background: color-mix(in srgb, var(--exx-text) 5%, transparent);
+	box-sizing: border-box;
+	height: 28px;
+	border: 1px solid transparent;
+	border-radius: 8px;
+	padding: 0 10px;
+}
+/* The hint reads as the note does: the input's default hint ink measured under 4.5:1. */
+.file-pdf-find-input::placeholder {
+	color: var(--muted);
+	opacity: 1;
+}
+.file-pdf-find-count {
+	color: var(--muted);
+	font-size: var(--exx-font-size-small);
+	white-space: nowrap;
+}
+.file-pdf-stage {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+}
+.file-pdf-scroll {
+	position: absolute;
+	inset: 0;
+	overflow: auto;
+}
+/* pdf.js sizes a page with its border outside it; the app's border-box would
+   shrink the drawn page inside the border while its text layer keeps the full
+   size, and selection and find marks would drift off the words. */
+.file-pdf .pdfViewer .page {
+	box-sizing: content-box;
+	/* A hairline at the paper's edge, as a slide has; pdf.js's 9 px border is clear. */
+	outline: 1px solid var(--border);
+	outline-offset: -9px;
+}
+
+/* Markdown: the page drawn as the chat draws a message, or the raw frame. */
+.file-markdown {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+.file-markdown-page {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: var(--exx-sp-4);
+}
+
+/* A file's link holds no address (Markdown.tsx, asFile): it still reads and points as a link. */
+.file-markdown-page a[role="link"] {
+	cursor: pointer;
+}
+
+/* Text files: notes as a page, code with line numbers, a table as a table; in the app's own colours. */
+.file-text { height: 100%; overflow: auto; color: var(--exx-text); }
+.file-plain { max-width: 74ch; padding: 18px 20px 60px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-plain.is-aligned { max-width: none; font-family: var(--exx-font-mono); font-size: 12.5px; white-space: pre; }
+.file-code { min-width: max-content; margin: 0; padding: 14px 20px 60px 0; border: 0; background: none; font: 12.5px/1.6 var(--exx-font-mono); counter-reset: line; white-space: pre; }
+.file-code-line { display: block; counter-increment: line; }
+.file-code-line::before { content: counter(line); display: inline-block; width: calc(var(--digits) * 1ch + 20px); margin-right: 16px; color: var(--exx-text-muted); text-align: right; opacity: .6; user-select: none; }
+.file-table { min-width: 100%; border-collapse: collapse; font-size: 13px; }
+.file-table :is(th, td) { max-width: 420px; padding: 8px 16px; overflow: hidden; border-bottom: 1px solid var(--exx-border); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.file-table th { position: sticky; top: 0; background: var(--bg); font-weight: 600; }
+.file-table .is-number { text-align: right; font-variant-numeric: tabular-nums; }
+.file-table tbody tr:hover { background: var(--exx-row-hover); }
+.file-table-more { padding: 12px 16px 60px; color: var(--exx-text-muted); font-size: 12.5px; }
+
+/* One zoom for every open file, in the same corner. */
+.scaled-frame { position: relative; flex: 1 1 auto; align-self: stretch; min-width: 0; min-height: 0; overflow: hidden; }
+.scaled-frame > div { display: flex; }
+.file-zoom { position: absolute; right: 20px; bottom: 20px; z-index: 6; display: flex; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--exx-menu-bg); box-shadow: var(--exx-menu-shadow); }
+.file-zoom button { min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 7px; background: none; color: var(--exx-text); font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+.file-zoom .file-zoom-fit { padding: 0 8px; font-size: 13px; }
+.file-zoom button:hover:not(:disabled) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
+.file-zoom button:disabled { opacity: .35; cursor: default; }
+@media (hover: none), (max-width: 760px) { .file-zoom button { min-width: 44px; height: 44px; } }
+/* Above a workbook's sheets. */
+.artifact-viewer:has([role="tablist"] > [role="tab"]:nth-child(2)) .file-zoom { bottom: 58px; }
+.artifact-viewer:has(.artifact-viewer-error) .file-zoom { display: none; }
 
 /* Maximize: the viewer asks the pane grid to hand it (almost) the whole
    workbench. The App applies .artifact-pane-maximized to .workbench (see
@@ -204,25 +369,31 @@
 	.artifact-viewer-frame { min-height: 0; }
 }
 
-/* Visuals V6: the permanent transferred task item in the thread transcript —
-   the sibling of .consult-item (same rail, same lila edge, no card chrome).
-   Reuses the .task-artifact-strip/.task-thumb/.task-file-chip atoms of
-   30-tasks.css. */
+/* What a specialist made, in the chat: a quiet line, then its files as every
+   answer's files (14-answer-content.css). */
 .task-item {
 	width: min(var(--chat-rail-width), 100%);
 	box-sizing: border-box;
-	border-left: 3px solid var(--exx-plan);
-	padding: 2px 0 2px 14px;
 	margin: 6px 0;
 }
+.task-item .task-artifact-strip { gap: 8px; margin-top: 8px; }
+.task-item .task-notes-toggle {
+	display: inline-flex;
+	align-items: center;
+	min-height: 30px;
+	margin: 4px 0 0 -8px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: var(--exx-text-muted);
+	font-size: 13px;
+}
+.task-item .task-notes-toggle:hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); color: var(--exx-text); text-decoration: none; }
 .task-item > * { max-width: 780px; }
 .task-item .head-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-/* Plain grey speaker label for the task family (the lila chip stays consult-only,
-   where it marks another room's voice). */
-.task-who { font-weight: 700; color: var(--exx-text-soft); font-size: 12.5px; }
-.task-item-sub { font-size: 12px; color: var(--exx-text-muted); }
-.task-item-foot { margin-top: 8px; }
-.task-item-foot .meta { font-size: 11.5px; color: var(--exx-text-muted); font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; }
+.task-who { color: var(--exx-text-muted); font-size: 13px; }
+.task-item-sub { font-size: 12.5px; color: var(--exx-text-muted); }
 
 /* One toast home (taste pass): every transient notice lands in this stack,
    floating directly above the composer and anchored to the COMPOSER COLUMN —
@@ -261,8 +432,6 @@
 /* The action ends the toast's line on its right edge (--exx-btn-inset-sm), as
    far as the toast's 16 px padding leaves its 4 px focus ring. */
 .room-toast > .room-toast-action { margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 16px - 4px)); }
-.room-toast.success { border-color: color-mix(in srgb, var(--exx-success) 55%, transparent); }
-.room-toast.error { border-color: color-mix(in srgb, var(--exx-danger) 60%, transparent); }
 /* The two lines are a deliberate hierarchy (fact, then the nuance the fact
    must not carry), not an accidental wrap. */
 .room-toast-text {
@@ -300,23 +469,26 @@
 .task-run-view-pulse { margin-right: 7px; }
 .artifact-viewer-template .task-run-view-pulse { display: inline-block; }
 
-/* The relocated done-card "Details": the specialist's summary, collapsed by
-   default behind the footer toggle. */
+/* What the specialist wrote about the file, under the head. */
 .asset-viewer-summary {
-	margin-top: 8px;
-	padding: 8px 10px;
-	background: var(--exx-surface-inset);
-	border: 1px solid var(--border-soft);
-	border-radius: var(--exx-radius-control);
+	position: absolute;
+	top: 56px;
+	right: 12px;
+	left: 12px;
+	z-index: 35;
+	max-height: 180px;
+	padding: 12px 16px;
+	overflow-y: auto;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--exx-menu-bg);
+	box-shadow: var(--exx-menu-shadow);
+	color: var(--fg-soft);
 	font-size: 12.5px;
 	line-height: 1.55;
-	color: var(--fg-soft);
-	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	max-height: 180px;
-	overflow-y: auto;
+	white-space: pre-wrap;
 }
-
 
 /* The viewer's and the Attachments panel's head keep their marks where they
    were at a finger's 44 px: the closer (28 px) reaches past the head's end,
@@ -332,4 +504,8 @@
 		margin-block: var(--touch-pull);
 		margin-left: var(--touch-pull);
 	}
+	/* The heads leave the pulled marks room for their focus ring, inside the screen's edge and the sheet's round corner. */
+	.attachments-panel .att-head { height: 56px; min-height: 56px; padding-top: 8px; padding-right: 14px; }
+	.artifact-viewer-head,
+	.artifact-viewer-head:has(> .artifact-viewer-back) { padding: 6px 14px; }
 }

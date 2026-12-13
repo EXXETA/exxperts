@@ -26,9 +26,9 @@ import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
 import { parseFrontmatter as parseYamlFrontmatter } from "@exxeta/exxperts-runtime";
 import { frontmatterFlagTrue } from "./skills-executable.js";
-import { SKILL_ID_MAX_LENGTH, SKILL_PROVENANCE_FILENAME, type SkillRefKind } from "./skills-store.js";
+import { SKILL_PROVENANCE_FILENAME, type SkillRefKind } from "./skills-store.js";
 import { filterRepoScanSkillFiles, isSkillScript, keepsRunMark, keptFileMode, nameFoldsOnto, outsidePath, scanInvisibleUnicode, SCRIPT_HEAD_BYTES, skillFileKind, skillFileList, skillOverLimit, SkillTooBigError, type InvisibleUnicodeScan, type SkillFile } from "./skills-import.js";
-import { repositoryFailedLine, type SkillTooBig } from "../../web-ui/src/skill-source-copy.js";
+import { repositoryFailedLine, SKILL_NAME_MAX_LENGTH, type SkillTooBig } from "../../web-ui/src/skill-source-copy.js";
 
 /** A skill discovered in a cloned repo (the multi-select list row, spec §3). */
 export interface RepoFoundSkill {
@@ -1199,8 +1199,13 @@ async function gitRemoteRefs(source: ResolvedRepoSource, options: RepoAskOptions
 
 const WALK_MAX_FILES = 20_000;
 
-/** List repo-relative POSIX file paths under `root`, skipping `.git`, symlinks and `node_modules`. */
-function walkFiles(root: string): string[] {
+/**
+ * List repo-relative POSIX file paths under `root`, skipping `.git` and symlinks,
+ * and `node_modules` unless `withDependencies`: the search for skills skips it, as
+ * the leading tools search, so a dependency's SKILL.md is never a skill; a
+ * skill's own files bring it.
+ */
+function walkFiles(root: string, withDependencies = false): string[] {
 	const out: string[] = [];
 	const stack: string[] = [""];
 	while (stack.length > 0 && out.length < WALK_MAX_FILES) {
@@ -1216,7 +1221,7 @@ function walkFiles(root: string): string[] {
 			if (entry.isSymbolicLink()) continue; // never follow links out of the checkout
 			const childRel = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) {
-				if (entry.name === ".git" || entry.name === "node_modules") continue;
+				if (entry.name === ".git" || (entry.name === "node_modules" && !withDependencies)) continue;
 				stack.push(childRel);
 			} else if (entry.isFile()) {
 				out.push(childRel);
@@ -1348,6 +1353,12 @@ function readPlainScalar(rest: string, lines: string[], start: number): [string,
  * first line with text (`descriptionFromBody`), as the leading tools read it, so every
  * reader (the scan, a review, the library, an update, the model's list) shows the same.
  */
+/** Whether `raw` opens a front matter and never closes it, as `parseSkillFrontmatter` reads one: a cut head of a SKILL.md whose front matter runs past it. */
+export function frontmatterUnclosed(raw: string): boolean {
+	const normalized = raw.replace(/\r\n?/g, "\n");
+	return normalized.startsWith("---\n") && !FRONTMATTER.test(normalized);
+}
+
 export function parseSkillFrontmatter(raw: string): { fm: Record<string, string>; body: string } {
 	const parsed = readFrontmatter(raw);
 	if (!parsed.fm.description?.trim()) {
@@ -1377,6 +1388,78 @@ function descriptionFromBody(body: string): string {
 	return "";
 }
 
+/** A SKILL.md's front matter between its fences, and the body after it, once line ends are "\n". */
+const FRONTMATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
+/** A front-matter line that starts an entry: a zero-indent `key:`; every line up to the next one is that entry's. */
+const FRONTMATTER_KEY = /^(\w[\w-]*)\s*:\s*(.*)$/;
+
+/**
+ * `raw` with its front matter's top-level entries named `keys` taken out and
+ * `lines` put first in it, every other line and line end kept as written. A
+ * SKILL.md with no front matter gets one of `lines` alone.
+ */
+export function frontmatterReplacing(raw: string, keys: readonly string[], lines: readonly string[]): string {
+	// Text and line ends in turn, so a line's place is the same as in the reader's "\n" copy.
+	const parts = raw.split(/(\r\n|\r|\n)/);
+	const eol = parts[1] ?? "\n";
+	const matched = raw.replace(/\r\n?/g, "\n").match(FRONTMATTER);
+	if (!matched) return ["---", ...lines, "---", ""].join(eol) + raw;
+	const closing = matched[1].split("\n").length + 1;
+	// Where each entry starts, as the reader reads them: a line inside a quoted or block value is never one.
+	const starts = new Map(frontmatterEntries(matched[1].split("\n")).map((entry) => [entry.start + 1, entry.key]));
+	let dropping = false;
+	let kept = "";
+	for (let line = 1; line < closing; line++) {
+		const key = starts.get(line);
+		if (key !== undefined) dropping = keys.includes(key);
+		if (!dropping) kept += parts[2 * line] + parts[2 * line + 1];
+	}
+	return parts[0] + parts[1] + lines.map((line) => line + eol).join("") + kept + parts.slice(2 * closing).join("");
+}
+
+/**
+ * The front matter's top-level entries in order, each with the line it starts on
+ * and its value as read (`below` when YAML decides it after the walk: empty, a
+ * nested map or list, or a plain value on the lines below). The one walk the
+ * reader and `frontmatterReplacing` share, so both end an entry at the same line.
+ * Lenient: a malformed value ends the walk with the entries read so far.
+ */
+function frontmatterEntries(lines: string[]): Array<{ key: string; start: number; value: string; below: boolean }> {
+	const entries: Array<{ key: string; start: number; value: string; below: boolean }> = [];
+	try {
+		let i = 0;
+		while (i < lines.length) {
+			const line = lines[i];
+			// Only a zero-indent `key:` starts an entry; blanks, comments and stray
+			// indented lines (nested-value leftovers) are skipped by their owning key or here.
+			const kv = /^\s/.test(line) ? null : line.match(FRONTMATTER_KEY);
+			if (!kv) { i++; continue; }
+			const key = kv[1];
+			const rest = kv[2];
+			const start = i;
+			let value = "";
+			let below = false;
+			const block = rest.match(/^([|>])([+-]?)\d*\s*(?:#.*)?$/);
+			if (block) {
+				[value, i] = readBlockScalar(lines, i + 1, block[1] === ">", block[2]);
+			} else if (rest[0] === '"' || rest[0] === "'") {
+				const quoted = tryReadQuotedScalar(rest, lines, i);
+				if (quoted) [value, i] = quoted;
+				else [value, i] = readPlainScalar(rest, lines, i); // begins with a quote but isn't one → verbatim
+			} else if (rest.trim() === "") {
+				below = true; // empty, a nested map/list or a plain value below: YAML decides, after the walk
+				i++;
+			} else {
+				[value, i] = readPlainScalar(rest, lines, i);
+			}
+			entries.push({ key, start, value, below });
+		}
+	} catch {
+		// Malformed frontmatter: keep whatever parsed cleanly (lenient, never throws).
+	}
+	return entries;
+}
+
 /** The front matter's fields as written, and the body (`parseSkillFrontmatter`). */
 function readFrontmatter(raw: string): { fm: Record<string, string>; body: string } {
 	// Normalize CRLF/CR to LF up front: the fence regex is LF-only, so a CRLF (or
@@ -1384,38 +1467,13 @@ function readFrontmatter(raw: string): { fm: Record<string, string>; body: strin
 	// block would leak into the body and every key/value/body line would keep a
 	// trailing `\r`. After this a CRLF file parses identically to its LF twin.
 	const normalized = raw.replace(/\r\n?/g, "\n");
-	const m = normalized.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+	const m = normalized.match(FRONTMATTER);
 	if (!m) return { fm: {}, body: normalized };
 	const fm: Record<string, string> = {};
 	const readBelow: string[] = [];
-	try {
-		const lines = m[1].split("\n");
-		let i = 0;
-		while (i < lines.length) {
-			const line = lines[i];
-			// Only a zero-indent `key:` starts an entry; blanks, comments and stray
-			// indented lines (nested-value leftovers) are skipped by their owning key or here.
-			const kv = /^\s/.test(line) ? null : line.match(/^(\w[\w-]*)\s*:\s*(.*)$/);
-			if (!kv) { i++; continue; }
-			const key = kv[1];
-			const rest = kv[2];
-			const block = rest.match(/^([|>])([+-]?)\d*\s*(?:#.*)?$/);
-			if (block) {
-				[fm[key], i] = readBlockScalar(lines, i + 1, block[1] === ">", block[2]);
-			} else if (rest[0] === '"' || rest[0] === "'") {
-				const quoted = tryReadQuotedScalar(rest, lines, i);
-				if (quoted) [fm[key], i] = quoted;
-				else [fm[key], i] = readPlainScalar(rest, lines, i); // begins with a quote but isn't one → verbatim
-			} else if (rest.trim() === "") {
-				fm[key] = ""; // empty, a nested map/list or a plain value below: YAML decides, after the loop
-				if (key !== "name") readBelow.push(key);
-				i++;
-			} else {
-				[fm[key], i] = readPlainScalar(rest, lines, i);
-			}
-		}
-	} catch {
-		// Malformed frontmatter: keep whatever parsed cleanly (lenient, never throws).
+	for (const entry of frontmatterEntries(m[1].split("\n"))) {
+		fm[entry.key] = entry.value;
+		if (entry.below && entry.key !== "name") readBelow.push(entry.key);
 	}
 	if (readBelow.length > 0) {
 		let yaml: unknown;
@@ -1491,7 +1549,7 @@ export function detectLicense(dir: string, root: string = dir): string | null {
  */
 function skillFilesFor(root: string, skillDir: string): { files: string[]; tooBig: SkillTooBig | null } {
 	const dir = path.join(root, skillDir);
-	const files = walkFiles(dir).filter((file) => file !== path.basename(file) || !nameFoldsOnto(file, SKILL_PROVENANCE_FILENAME));
+	const files = walkFiles(dir, true).filter((file) => file !== path.basename(file) || !nameFoldsOnto(file, SKILL_PROVENANCE_FILENAME));
 	let bytes = 0;
 	for (const file of files) bytes += fs.lstatSync(path.join(dir, file)).size;
 	return { files, tooBig: skillOverLimit(files.length, bytes) };
@@ -1572,8 +1630,26 @@ export function fitSkillName(value: string): string {
 		.replace(/[^a-z0-9-]/g, "")
 		.replace(/-+/g, "-")
 		.replace(/^-|-$/g, "")
-		.slice(0, SKILL_ID_MAX_LENGTH)
+		.slice(0, SKILL_NAME_MAX_LENGTH)
 		.replace(/-$/, "");
+}
+
+/** How long a name could be before it could have `SKILL_NAME_MAX_LENGTH` characters: a skill added then is kept under its name cut there. */
+const OLD_SKILL_NAME_MAX_LENGTH = 48;
+
+/**
+ * Whether the skill kept in the folder `folder` is the one whose name fits to
+ * `id` (`fitSkillName`): under that name, or under it cut as names were cut
+ * before (`OLD_SKILL_NAME_MAX_LENGTH`), which such a skill keeps, so its rooms,
+ * an update and adding it again all still find it there.
+ */
+export function skillKeptUnder(id: string, folder: string): boolean {
+	return folder === id || (id.length > OLD_SKILL_NAME_MAX_LENGTH && folder === oldSkillId(id));
+}
+
+/** `id` as names were cut before they could be longer (`OLD_SKILL_NAME_MAX_LENGTH`). */
+export function oldSkillId(id: string): string {
+	return id.slice(0, OLD_SKILL_NAME_MAX_LENGTH).replace(/-$/, "");
 }
 
 /**

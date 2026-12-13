@@ -2,13 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { listPersistentAgents, type RoomViewer } from "./persistent-agents.js";
-import { readPersistentRoomSkillSettings, roomSkillState } from "./persistent-room-skill-settings.js";
+import { roomSkillState } from "./persistent-room-skill-settings.js";
 import { agentSkillsDir, isAbsent, isSkillId, readSkillFileText, readSkillIdentity, readSkillProvenance, SKILL_PROVENANCE_FILENAME } from "./skills-store.js";
 import { type InvisibleUnicodeFinding, isSkillScript, keptFileMode, nameFoldsOnto, scanInvisibleUnicode, filterRepoScanSkillFiles, SCRIPT_HEAD_BYTES, skillFileList, skillOverLimit, SkillTooBigError, type SkillFile } from "./skills-import.js";
-import { detectLicense, fitSkillName, parseSkillFrontmatter as parseFrontmatter, registerCheckout, scriptFiles, skillIdFor, skillOutsidePath, skillVersion } from "./skills-repo-fetch.js";
-import { SKILL_LIMITS, SKILL_UPLOAD_MAX_BYTES } from "../../web-ui/src/skill-source-copy.js";
+import { detectLicense, fitSkillName, frontmatterReplacing, oldSkillId, parseSkillFrontmatter as parseFrontmatter, registerCheckout, scriptFiles, skillIdFor, skillOutsidePath, skillVersion } from "./skills-repo-fetch.js";
+import { SKILL_LIMITS, SKILL_MEASURED_MAX_BYTES } from "../../web-ui/src/skill-source-copy.js";
 import JSZip from "jszip";
-import { claimKey, frontmatterFlagTrue, inReadingOrder, libraryKey, librarySkillFolderView, type NameClaim, readLibrary, type SharedFilesView, readLibrarySkill, resolveLibrarySkillManifest, skillDirs, skillManifestReader, type SkillSource } from "./skills-executable.js";
+import { claimKey, frontmatterFlagTrue, inReadingOrder, libraryKey, librarySkillFolderView, type NameClaim, readLibrary, type SharedFilesView, readLibrarySkill, resolveLibrarySkillManifest, roomSkillEntries, skillDirs, skillManifestReader, type SkillSource } from "./skills-executable.js";
 import { roomBoxComputer } from "./room-box/box-available.js";
 import { windowsSkillFolder } from "./room-box/windows/windows-engine.js";
 import { remoteRoomExposure } from "./request-checks.js";
@@ -68,10 +68,10 @@ interface SkillUploadCandidate {
 	version: string | null;
 	/** Hidden/zero-width/bidi characters found in the body (never silently stripped). */
 	scanFindings: InvisibleUnicodeFinding[];
-	/** Checkout token when the upload was a zip with bundled files: accept passes
-	 *  it back so the reviewed files are vendored beside the SKILL.md, the same
-	 *  continuity contract as repo import. Absent for single-file uploads. */
-	token?: string;
+	/** The upload's checkout token: accept passes it back and adds the SKILL.md as it
+	 *  came (`keptUploadManifest`) and the reviewed files beside it, the same
+	 *  continuity contract as repo import. */
+	token: string;
 	/** Every file accept writes, SKILL.md included, with its kind, which the review lists. */
 	files: SkillFile[];
 	/** The author marked it `disable-model-invocation`. Accept writes a new SKILL.md
@@ -81,11 +81,6 @@ interface SkillUploadCandidate {
 	outsidePath?: string;
 }
 
-/** Ceiling on a single SKILL.md body pulled from an archive (zip-bomb guard). */
-const MAX_SKILL_BODY_BYTES = 512 * 1024;
-
-/** Past the limit, an archive's size is measured no further than this (zip-bomb guard), and said as "over". */
-const MAX_SKILL_MEASURED_BYTES = 64 * 1024 * 1024;
 
 
 function listSkills(): SkillInfo[] {
@@ -113,7 +108,8 @@ function listSkills(): SkillInfo[] {
 		byName.set(key, skill);
 		writtenOf.set(key, written);
 	};
-	const readManifest = skillManifestReader();
+	// The Skills page shows a skill's instructions whole, so its list reads each SKILL.md whole.
+	const readManifest = skillManifestReader(Number.MAX_SAFE_INTEGER);
 	for (const { dir, source } of skillDirs()) {
 		// A store folder it can't list is left out, so one never fails the list. A
 		// SKILL.md that is there but can't be read (`skillManifestReader`) is listed
@@ -125,7 +121,7 @@ function listSkills(): SkillInfo[] {
 			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 			let manifest: string;
 			try {
-				manifest = readManifest(source, path.join(dir, entry.name));
+				manifest = readManifest(source, path.join(dir, entry.name)).text;
 			} catch (error) {
 				if (!isAbsent(error)) {
 					const { key, exact } = libraryKey(source, entry.name);
@@ -181,7 +177,7 @@ function skillRoomsByName(viewer: RoomViewer, req: unknown): Map<string, SkillRo
 	for (const room of listPersistentAgents(viewer)) {
 		if (remote && remoteRoomExposure.isHidden(room.id)) continue;
 		const ref = { id: room.id, name: room.displayName?.trim() || room.id };
-		for (const skill of readPersistentRoomSkillSettings(room.id).enabledSkills) {
+		for (const skill of roomSkillEntries(room.id, libraryRead)) {
 			if (roomSkillState(skill, libraryRead(skill.name)) === "gone") continue;
 			const rooms = byName.get(skill.name) ?? [];
 			rooms.push(ref);
@@ -268,6 +264,20 @@ function getUserSkillFile(id: string): { file: string; manifest: string | null }
 }
 
 /**
+ * The name the library keeps a skill whose name fits to `id` under: `id`, or the
+ * folder of the person's own skill kept under `id` cut as names were cut before
+ * (`skillKeptUnder`) when that skill's own name fits to `id` too, so adding it
+ * again finds it there.
+ */
+function keptSkillId(id: string): string {
+	const old = oldSkillId(id);
+	if (old === id || getUserSkillFile(id)) return id;
+	const manifest = getUserSkillFile(old)?.manifest;
+	const written = manifest ? parseFrontmatter(manifest).fm.name : undefined;
+	return written !== undefined && fitSkillName(written) === id ? old : id;
+}
+
+/**
  * Emit a frontmatter scalar that round-trips through parseFrontmatter. A value that
  * BEGINS with a quote char, written as a bare plain scalar, would be mis-read by the
  * parser (a leading `'`/`"` is the quoted-scalar sigil) — so wrap those in an escaped
@@ -281,15 +291,52 @@ function frontmatterScalar(value: string): string {
 	return value;
 }
 
-/** A SKILL.md the app writes; its name line is the id, or an upload's written name, kept as it came when the library reads it back under the id (`libraryKey`). */
+/** The fields a review sets, as the app writes them: the name line is the id, or an upload's written name, kept as it came when the library reads it back under the id (`libraryKey`). */
+function reviewedFieldLines(input: { id: string; writtenName?: string; displayName: string; description: string }, quoted = false): string[] {
+	const writtenName = input.writtenName?.trim() ?? "";
+	// `quoted`: the written name, display name and description double-quoted, so no text in them can change how a whole parse of the front matter reads the fields beside them.
+	const scalar = quoted ? (value: string) => JSON.stringify(value) : frontmatterScalar;
+	return [
+		`name: ${writtenName && !/[\r\n]/.test(writtenName) && libraryKey("user", input.id, writtenName).key === input.id ? scalar(writtenName) : input.id}`,
+		`displayName: ${quoted ? scalar(input.displayName.trim()) : input.displayName.trim()}`,
+		`description: ${scalar(input.description.trim())}`,
+	];
+}
+
+/** The front-matter entries `reviewedFieldLines` stands for. */
+const REVIEWED_FIELDS = ["name", "displayName", "display_name", "description"];
+
+/**
+ * An uploaded SKILL.md as it is added: as it came, its reviewed fields set
+ * (`reviewedFieldLines`), every other line kept. Read back with the library's
+ * own reader, it must say what the review said: the by-hand mark as it came,
+ * the reviewed description and the instructions. The fields go in plain where
+ * that reads back so, else double-quoted; where neither does, it is written as
+ * the app writes a skill (`buildUserSkillMarkdown`), keeping those and leaving
+ * its other fields out.
+ */
+function keptUploadManifest(asCame: string, input: { id: string; writtenName?: string; displayName: string; description: string }): string {
+	const before = parseFrontmatter(asCame);
+	const byHand = frontmatterFlagTrue(before.fm["disable-model-invocation"]);
+	for (const quoted of [false, true]) {
+		const kept = frontmatterReplacing(asCame, REVIEWED_FIELDS, reviewedFieldLines(input, quoted));
+		const after = parseFrontmatter(kept);
+		if (frontmatterFlagTrue(after.fm["disable-model-invocation"]) === byHand && (after.fm.description ?? "").trim() === input.description.trim() && after.body === before.body) return kept;
+	}
+	return buildUserSkillMarkdown({ ...input, instructions: before.body, disableModelInvocation: byHand, version: skillVersion(asCame) });
+}
+
+/** A new folder an upload is kept in until it is added or expires. */
+function keptUploadDir(): string {
+	return fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-skill-upload-"));
+}
+
+/** A SKILL.md the app writes, with the fields a review sets (`reviewedFieldLines`). */
 function buildUserSkillMarkdown(input: { id: string; writtenName?: string; displayName: string; description: string; instructions: string; disableModelInvocation?: boolean; version?: string | null }): string {
 	const version = input.version?.trim() ?? "";
-	const writtenName = input.writtenName?.trim() ?? "";
 	return [
 		"---",
-		`name: ${writtenName && !/[\r\n]/.test(writtenName) && libraryKey("user", input.id, writtenName).key === input.id ? frontmatterScalar(writtenName) : input.id}`,
-		`displayName: ${input.displayName.trim()}`,
-		`description: ${frontmatterScalar(input.description.trim())}`,
+		...reviewedFieldLines(input),
 		// Only when stated, and one line, so an upload's version shows on its page.
 		// Double-quoted, so it reads back as the same text however a reader takes YAML (`1.0` stays `1.0`).
 		...(version && !/[\r\n]/.test(version) ? [`version: ${JSON.stringify(version)}`] : []),
@@ -336,56 +383,99 @@ function looksLikeZip(buffer: Buffer): boolean {
 }
 
 /**
- * Decompress a zip entry via JSZip's PUBLIC `nodeStream()` API, aborting the instant
- * the decompressed size exceeds `maxBytes`. This is the zip-bomb guard: it never
- * trusts JSZip's private `_data.uncompressedSize` shape and never materializes
- * oversized content (a small zip inflating to GBs is stopped mid-stream instead of
- * OOMing the server). Throws `onOverflow()` the moment the cap is crossed. Raw bytes
- * out: bundled skill files are not necessarily text and must survive verbatim.
+ * Decompress a zip entry via JSZip's PUBLIC `nodeStream()` API, handing each piece
+ * to `onChunk` as it comes and stopping the instant the decompressed size passes
+ * `maxBytes`. This is the zip-bomb guard: it never trusts JSZip's private
+ * `_data.uncompressedSize` shape and keeps nothing itself, so a small zip
+ * inflating to GBs is stopped mid-stream. Resolves to the entry's size, or null
+ * once it passes `maxBytes` (`onChunk` then had no more than `maxBytes`). Raw
+ * bytes out: bundled skill files are not necessarily text and must survive verbatim.
  */
-function readZipEntryBufferCapped(entry: JSZip.JSZipObject, maxBytes: number, onOverflow: () => Error): Promise<Buffer> {
+function streamZipEntryWithin(entry: JSZip.JSZipObject, maxBytes: number, onChunk: (chunk: Buffer) => void): Promise<number | null> {
 	return new Promise((resolve, reject) => {
-		const chunks: Buffer[] = [];
 		let total = 0;
-		let aborted = false;
+		let done = false;
 		const stream = entry.nodeStream();
+		const stop = (): void => {
+			done = true;
+			stream.pause();
+			(stream as unknown as { destroy?: () => void }).destroy?.();
+		};
 		stream.on("data", (chunk: Buffer | string) => {
-			if (aborted) return;
+			if (done) return;
 			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf-8");
 			total += buf.length;
 			if (total > maxBytes) {
-				aborted = true;
-				reject(onOverflow());
-				stream.pause();
-				(stream as unknown as { destroy?: () => void }).destroy?.();
+				stop();
+				resolve(null);
 				return;
 			}
-			chunks.push(buf);
+			try {
+				onChunk(buf);
+			} catch (error) {
+				stop();
+				reject(error);
+			}
 		});
-		stream.on("error", (err: Error) => { if (!aborted) reject(err); });
-		stream.on("end", () => { if (!aborted) resolve(Buffer.concat(chunks)); });
+		stream.on("error", (err: Error) => {
+			if (done) return;
+			done = true;
+			reject(err);
+		});
+		stream.on("end", () => {
+			if (done) return;
+			done = true;
+			resolve(total);
+		});
 	});
 }
 
-/** An entry's decompressed bytes, or null once they pass `maxBytes` (`readZipEntryBufferCapped`). */
-function readZipEntryWithin(entry: JSZip.JSZipObject, maxBytes: number): Promise<Buffer | null> {
-	const past = new Error("past the limit");
-	return readZipEntryBufferCapped(entry, maxBytes, () => past).catch((error) => {
-		if (error === past) return null;
-		throw error;
-	});
+/** An entry's decompressed bytes, or null once they pass `maxBytes` (`streamZipEntryWithin`). */
+async function readZipEntryWithin(entry: JSZip.JSZipObject, maxBytes: number): Promise<Buffer | null> {
+	const chunks: Buffer[] = [];
+	return (await streamZipEntryWithin(entry, maxBytes, (chunk) => chunks.push(chunk))) === null ? null : Buffer.concat(chunks);
+}
+
+/**
+ * Writes an entry's decompressed bytes to `dest` as they come, the owner's alone,
+ * so no more than a piece of it is held at once: its size and first
+ * `SCRIPT_HEAD_BYTES`, or null once it passes `maxBytes`, the file then removed.
+ */
+async function writeZipEntryWithin(entry: JSZip.JSZipObject, dest: string, maxBytes: number): Promise<{ bytes: number; head: Buffer } | null> {
+	const fd = fs.openSync(dest, "wx", 0o600);
+	const head: Buffer[] = [];
+	let headBytes = 0;
+	let bytes: number | null;
+	try {
+		bytes = await streamZipEntryWithin(entry, maxBytes, (chunk) => {
+			if (headBytes < SCRIPT_HEAD_BYTES) {
+				const part = chunk.subarray(0, SCRIPT_HEAD_BYTES - headBytes);
+				head.push(part);
+				headBytes += part.length;
+			}
+			fs.writeSync(fd, chunk);
+		});
+	} finally {
+		fs.closeSync(fd);
+	}
+	if (bytes === null) {
+		fs.rmSync(dest, { force: true });
+		return null;
+	}
+	return { bytes, head: Buffer.concat(head) };
 }
 
 /** The refusal for a skill folder past the size limit: its real size, measured
- *  again from the start no further than `MAX_SKILL_MEASURED_BYTES`, from the
- *  archive read afresh (an entry whose read was cut short does not read whole again). */
+ *  again from the start no further than `SKILL_MEASURED_MAX_BYTES`, counted and
+ *  kept nowhere, from the archive read afresh (an entry whose read was cut short
+ *  does not read whole again). */
 async function measuredTooBig(buffer: Buffer, relPaths: string[]): Promise<SkillTooBigError> {
 	const zip = await JSZip.loadAsync(buffer);
 	let total = 0;
 	for (const rel of relPaths) {
-		const bytes = await readZipEntryWithin(zip.files[rel], MAX_SKILL_MEASURED_BYTES - total);
-		if (bytes === null) return new SkillTooBigError({ bytes: MAX_SKILL_MEASURED_BYTES, over: true });
-		total += bytes.length;
+		const bytes = await streamZipEntryWithin(zip.files[rel], SKILL_MEASURED_MAX_BYTES - total, () => {});
+		if (bytes === null) return new SkillTooBigError({ bytes: SKILL_MEASURED_MAX_BYTES, over: true });
+		total += bytes;
 	}
 	return new SkillTooBigError({ bytes: total });
 }
@@ -400,7 +490,6 @@ async function measuredTooBig(buffer: Buffer, relPaths: string[]): Promise<Skill
  * Error (mapped to 400) on any other validation failure.
  */
 async function buildSkillCandidateFromUpload(filename: string, buffer: Buffer): Promise<SkillUploadCandidate> {
-	if (buffer.byteLength > SKILL_UPLOAD_MAX_BYTES) throw new SkillTooBigError({ bytes: SKILL_UPLOAD_MAX_BYTES, over: true });
 	let skillMd: string;
 	let dirHint: string;
 	// The zip's own name, which an unnamed skill falls back on after its folder's.
@@ -409,8 +498,10 @@ async function buildSkillCandidateFromUpload(filename: string, buffer: Buffer): 
 	const scripts = new Set<string>();
 	// Where the zip's other files are kept for accept, once there are any.
 	let bundledDir = "";
+	// Where the upload is kept for accept: its SKILL.md as it came, and its other files.
+	let keptDir = "";
+	let asCame: Buffer;
 	let folderLicense: string | null = null;
-	let token: string | undefined;
 
 	if (looksLikeZip(buffer)) {
 		let zip: JSZip;
@@ -428,19 +519,24 @@ async function buildSkillCandidateFromUpload(filename: string, buffer: Buffer): 
 		const skillRoot = path.posix.dirname(manifestPath);
 		const prefix = skillRoot === "." ? "" : `${skillRoot}/`;
 		// The files accept writes beside the SKILL.md: its folder's, a nested skill's
-		// SKILL.md included, as a repository's add keeps it. Never, at the top, a name
-		// a Mac's or Windows' disk takes for SKILL.md (`skill.md`, or Windows'
-		// `SKILL.md.`), which would overwrite the instructions reviewed, nor the
-		// skill's own `provenance.json`, which the app's import record takes the place of.
-		const leftOut = (p: string) => !p.slice(prefix.length).includes("/") && (nameFoldsOnto(path.posix.basename(p), "SKILL.md") || nameFoldsOnto(path.posix.basename(p), SKILL_PROVENANCE_FILENAME));
+		// SKILL.md included, as a repository's add keeps it. Never, at the top, a file or
+		// folder under a name a Mac's or Windows' disk takes for SKILL.md (`skill.md`, or
+		// Windows' `SKILL.md.`), which would take the place of the instructions reviewed,
+		// nor the skill's own `provenance.json`, which the app's import record takes the place of.
+		const leftOut = (p: string) => {
+			const top = p.slice(prefix.length).split("/")[0]!;
+			return nameFoldsOnto(top, "SKILL.md") || nameFoldsOnto(top, SKILL_PROVENANCE_FILENAME);
+		};
 		const bundledRelPaths = relPaths.filter((p) => p !== manifestPath && (prefix === "" || p.startsWith(prefix)) && !leftOut(p));
 		const files = 1 + bundledRelPaths.length;
 		const countRefusal = skillOverLimit(files, 0);
 		if (countRefusal) throw new SkillTooBigError(countRefusal);
 		const skillEntries = [manifestPath, ...bundledRelPaths];
-		// Enforce the SKILL.md cap over the DECOMPRESSED byte stream, aborting the moment
-		// it is exceeded — a zip bomb never gets fully materialized (zip-bomb guard).
-		const manifestBytes = await readZipEntryBufferCapped(zip.files[manifestPath], MAX_SKILL_BODY_BYTES, () => new Error("SKILL.md in the archive is too large"));
+		// The SKILL.md has no cap of its own: the skill's limit holds it, read over the
+		// decompressed bytes and stopped the moment it passes, so a zip bomb is never held whole.
+		const manifestBytes = await readZipEntryWithin(zip.files[manifestPath], SKILL_LIMITS.bytes);
+		if (manifestBytes === null) throw await measuredTooBig(buffer, skillEntries);
+		asCame = manifestBytes;
 		skillMd = manifestBytes.toString("utf-8");
 		let remaining = SKILL_LIMITS.bytes - manifestBytes.length;
 		written = ["SKILL.md", ...bundledRelPaths.map((p) => p.slice(prefix.length))];
@@ -451,7 +547,8 @@ async function buildSkillCandidateFromUpload(filename: string, buffer: Buffer): 
 		// continuity repo import gets from its checkout. Extraction is read-only,
 		// held to the limit in total, and refuses traversal paths outright.
 		if (bundledRelPaths.length > 0) {
-			const retainDir = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-skill-upload-"));
+			const retainDir = keptUploadDir();
+			keptDir = retainDir;
 			// A refused archive leaves nothing behind: the folder is no checkout's yet.
 			try {
 				for (const rel of bundledRelPaths) {
@@ -463,16 +560,16 @@ async function buildSkillCandidateFromUpload(filename: string, buffer: Buffer): 
 					// text, and a colon on Windows writes an NTFS alternate data stream
 					// beside a file instead of the file. No legitimate skill file needs any of them.
 					if (/[\p{Cc}\p{Cf}:]/u.test(inner)) throw new Error(`archive contains an unsafe file name: ${rel}`);
-					const bytes = await readZipEntryWithin(zip.files[rel], remaining);
-					if (bytes === null) throw await measuredTooBig(buffer, skillEntries);
-					remaining -= bytes.length;
 					const dest = path.join(retainDir, safe);
 					fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+					const written = await writeZipEntryWithin(zip.files[rel], dest, remaining);
+					if (written === null) throw await measuredTooBig(buffer, skillEntries);
+					remaining -= written.bytes;
 					// A script the zip marks runnable stays so (Windows' zips mark none).
 					const mode = Number(zip.files[rel].unixPermissions) || 0;
-					const head = bytes.subarray(0, SCRIPT_HEAD_BYTES);
-					fs.writeFileSync(dest, bytes, { mode: keptFileMode(inner, mode, head) });
-					if (isSkillScript(inner, mode, head)) scripts.add(inner);
+					const kept = keptFileMode(inner, mode, written.head);
+					if (kept !== 0o600) fs.chmodSync(dest, kept);
+					if (isSkillScript(inner, mode, written.head)) scripts.add(inner);
 				}
 			} catch (error) {
 				fs.rmSync(retainDir, { recursive: true, force: true });
@@ -480,19 +577,32 @@ async function buildSkillCandidateFromUpload(filename: string, buffer: Buffer): 
 			}
 			folderLicense = detectLicense(retainDir);
 			bundledDir = retainDir;
-			token = registerCheckout(retainDir, "upload");
 		}
 	} else {
-		if (buffer.byteLength > MAX_SKILL_BODY_BYTES) throw new Error("skill file is too large");
+		// No cap of its own: the upload's own limit, under the skill's, holds it.
+		asCame = buffer;
 		skillMd = buffer.toString("utf-8");
 		dirHint = filename ? path.basename(filename).replace(/\.(md|skill|txt)$/i, "") : "";
 	}
 
 	const { fm, body } = parseFrontmatter(skillMd);
 	const instructions = body.trim();
-	if (!instructions) throw new Error("the SKILL.md has no instruction body");
+	if (!instructions) {
+		if (keptDir) fs.rmSync(keptDir, { recursive: true, force: true });
+		throw new Error("the SKILL.md has no instruction body");
+	}
+	// The SKILL.md is kept as it came, beside the files, for accept to add (`keptUploadManifest`).
+	keptDir ||= keptUploadDir();
+	try {
+		fs.writeFileSync(path.join(keptDir, "SKILL.md"), asCame, { mode: 0o600, flag: "wx" });
+	} catch (error) {
+		// No checkout holds the folder yet, so nothing else would ever remove it.
+		fs.rmSync(keptDir, { recursive: true, force: true });
+		throw error;
+	}
+	const token = registerCheckout(keptDir, "upload");
 	const rawName = (fm.name || dirHint || "").trim();
-	const id = skillIdFor(fm.name, dirHint, zipHint);
+	const id = keptSkillId(skillIdFor(fm.name, dirHint, zipHint));
 	const displayName = (fm.displayName || fm.display_name || rawName || id).trim();
 	const description = (fm.description || "").trim();
 	const license = (fm.license || "").trim() || folderLicense;
@@ -511,9 +621,9 @@ async function buildSkillCandidateFromUpload(filename: string, buffer: Buffer): 
 		scanFindings: scanInvisibleUnicode(`${instructions}\n${description}`).findings,
 		files: skillFileList(written, scripts),
 		disableModelInvocation: frontmatterFlagTrue(fm["disable-model-invocation"]),
-		...(token ? { token } : {}),
+		token,
 		...(pointsOutside ? { outsidePath: pointsOutside } : {}),
 	};
 }
 
-export { buildSkillCandidateFromUpload, buildUserSkillMarkdown, frontmatterFlagTrue, getUserSkillFile, librarySkillFiles, librarySkillFilesReader, librarySkillView, listSkills, resolveLibrarySkillManifest, skillExistsAnySource, skillLibraryFingerprint, skillRoomsByName, validateSkillWritePayload, withSkillDisplayNames };
+export { buildSkillCandidateFromUpload, buildUserSkillMarkdown, keptUploadManifest, frontmatterFlagTrue, getUserSkillFile, keptSkillId, librarySkillFiles, librarySkillFilesReader, librarySkillView, listSkills, resolveLibrarySkillManifest, skillExistsAnySource, skillLibraryFingerprint, skillRoomsByName, validateSkillWritePayload, withSkillDisplayNames };

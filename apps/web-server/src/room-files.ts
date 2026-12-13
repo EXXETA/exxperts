@@ -6,7 +6,9 @@ import { PlaceRefused, placeRefused, refusedShape, type WalkedPlace, walkPlace }
 import type { PersistentRoomCapabilityPolicy } from "./persistent-room-workspace-policy.js";
 import { hashPersistentRoomPath, PERSISTENT_ROOM_APP_SIBLING_GLOBS, PERSISTENT_ROOM_APP_STATE_SEGMENTS, PERSISTENT_ROOM_DEFAULT_DENY_CREDENTIAL_PATHS, PERSISTENT_ROOM_DEFAULT_DENY_FILENAME_GLOBS, PERSISTENT_ROOM_DEFAULT_DENY_SEGMENTS, PERSISTENT_ROOM_HOME_CLOSED_PATHS, PERSISTENT_ROOM_READ_ONLY_PATHS, PERSISTENT_ROOM_SECRET_FILENAME_TEMPLATES, PERSISTENT_ROOM_ZIP_OPENS_FILENAME_GLOBS } from "./persistent-room-workspace-policy.js";
 import { persistentRoomWorkspaceToolNamesForPolicy } from "./persistent-room-tool-policy.js";
-import { PersistentRoomShelfError, persistentRoomShelfDirPath, validateShelfFilename } from "./persistent-room-shelf.js";
+import { linkedRoomFilesSource, PersistentRoomShelfError, persistentRoomShelfDirPath, validateShelfFilename } from "./persistent-room-shelf.js";
+import { ROOM_FILES_FOLDER, ROOM_FILES_PREFIX } from "./shared-room-label.js";
+import { isLinkedRoomId } from "./room-content-source.js";
 import { readAlsoAllowed } from "./room-box/also-allowed.js";
 import { appDataPlaces, isInside } from "./room-box/box-closed.js";
 import { CLOSED_TO_WRITES_ASKING_NOTHING, closedAtTop, GIT_CLOSED, NEVER_WRITABLE_FILES, NEVER_WRITABLE_FOLDERS, NEVER_WRITABLE_GLOBS } from "./room-box/box-rules.js";
@@ -39,6 +41,8 @@ export interface FenceRoot {
 	shared?: true;
 	/** No folder of the room's covers it: a room that asks nothing opens it, from its disk's top. */
 	beyond?: true;
+	/** Another room's files a linked room reads: paths there show under this name (ROOM_FILES_PREFIX). */
+	shownUnder?: string;
 }
 
 /**
@@ -80,6 +84,9 @@ export const FILES_PATHS_RELATIVE = "Paths are relative to this room's files; ab
 export const FILES_NO_FOLDERS = "This room's files have no folders yet: use a plain name, for example notes-plan.md.";
 export const filesDotName = (shown: string): string => `${shown} starts with a dot: names like that are the app's own in this room's files, so rooms don't open them.`;
 export const FILES_UNAVAILABLE = "This room's files can't be opened right now. Tell the person.";
+export const ROOM_FILES_NONE = `${ROOM_FILES_FOLDER} is empty: the room has no files yet.`;
+export const ROOM_FILES_CLOSED = `${ROOM_FILES_FOLDER} can't be read from this private conversation right now. Tell the person.`;
+export const roomFilesReadOnly = (shown: string): string => `${shown} is one of the room's files, which this private conversation can only read. To keep a changed copy, write it under a plain name.`;
 
 export function normalizeSlashes(value: string): string {
 	return value.replace(/\\/g, "/");
@@ -363,6 +370,12 @@ export interface RoomFence {
 	asksNothing: boolean;
 	/** The person's keys this call keeps closed: in a room that asks nothing, only the connector settings and running programs' details. */
 	keys: ClosedKeys;
+	/**
+	 * A linked room's files only: the room it reads's files, read only, under
+	 * Room files; "none" when that room has no files folder yet, null when it
+	 * can't be opened now. Never among `roots()`: only a Room files path opens it.
+	 */
+	roomFiles?: FenceRoot | "none" | null;
 }
 
 /** The room's folder as it was chosen: its real path now must still hash to the one the person picked, and a room may use it, judged at each call, since the rule can be newer than the room. */
@@ -474,6 +487,7 @@ export function roomFilesFence(roomId: string): RoomFence {
 		room = null;
 	}
 	return {
+		...(isLinkedRoomId(roomId) ? { roomFiles: linkedRoomFiles(roomId) } : {}),
 		kind: "files",
 		room,
 		refused: false,
@@ -489,8 +503,30 @@ export function roomFilesFence(roomId: string): RoomFence {
 	};
 }
 
-/** A path in the room's own files: "." for the files themselves, or one plain name there, the shelf's own rule, no link. */
-function filesPath(fence: RoomFence, rawPath: string): FencedPath {
+/**
+ * The files a linked room reads under Room files: the other room's own files
+ * folder by its real path, read only, never made from here; "none" while it
+ * has none, null when that room or its folder can't be opened now.
+ */
+function linkedRoomFiles(roomId: string): FenceRoot | "none" | null {
+	const source = linkedRoomFilesSource(roomId);
+	if (!source) return null;
+	try {
+		const files = persistentRoomShelfDirPath(source);
+		const kind = fs.lstatSync(files, { throwIfNoEntry: false });
+		if (!kind) return "none";
+		return kind.isDirectory() ? { path: fs.realpathSync.native(files), access: "read", shownUnder: ROOM_FILES_FOLDER } : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * A path in the room's own files: "." for the files themselves, or one plain
+ * name there, the shelf's own rule, no link. In a linked room, Room files and
+ * "Room files/<name>" are the room's files it reads, and only for reading.
+ */
+function filesPath(fence: RoomFence, rawPath: string, access: FenceAccess): FencedPath {
 	const room = fence.room;
 	if (!room) throw new RoomFilesError("folder_moved", FILES_UNAVAILABLE);
 	const raw = String(rawPath ?? "").trim();
@@ -498,8 +534,29 @@ function filesPath(fence: RoomFence, rawPath: string): FencedPath {
 	if (raw.includes("\0")) throw new RoomFilesError("outside_workspace", FILES_PATHS_RELATIVE);
 	if (raw.startsWith("~") || path.posix.isAbsolute(raw) || path.win32.isAbsolute(raw)) throw new RoomFilesError("outside_workspace", FILES_PATHS_RELATIVE);
 	if (raw === "." || raw === "./") return { real: room.path, root: room, shown: ".", exists: true, needsDeck: false };
+	if (fence.roomFiles !== undefined) {
+		const slashed = normalizeSlashes(raw);
+		if (slashed === ROOM_FILES_FOLDER || slashed === ROOM_FILES_PREFIX) return roomFilesPlace(fence.roomFiles, null, access);
+		if (slashed.startsWith(ROOM_FILES_PREFIX)) return roomFilesPlace(fence.roomFiles, slashed.slice(ROOM_FILES_PREFIX.length), access);
+	}
+	return plainFilesName(room, raw);
+}
+
+/** Room files itself (`name` null) or one of its files, in a linked room: read only, a write refused before anything is looked at. */
+function roomFilesPlace(roomFiles: FenceRoot | "none" | null, name: string | null, access: FenceAccess): FencedPath {
+	const shown = name === null ? ROOM_FILES_FOLDER : `${ROOM_FILES_PREFIX}${name}`;
+	if (access === "write") throw new RoomFilesError("read_only_folder", roomFilesReadOnly(shown));
+	if (roomFiles === null) throw new RoomFilesError("folder_moved", ROOM_FILES_CLOSED);
+	if (roomFiles === "none") throw new RoomFilesError(name === null ? "not_readable" : "file_not_found", name === null ? ROOM_FILES_NONE : `Path not found: ${shown}`);
+	if (name === null) return { real: roomFiles.path, root: roomFiles, shown, exists: true, needsDeck: false };
+	return plainFilesName(roomFiles, name);
+}
+
+/** One plain name in a files folder, the shelf's own rule, no link. */
+function plainFilesName(root: FenceRoot, raw: string): FencedPath {
+	const shownRaw = root.shownUnder ? `${root.shownUnder}/${raw}` : raw;
 	if (/[\\/]/.test(raw)) throw new RoomFilesError("outside_workspace", FILES_NO_FOLDERS);
-	if (raw.startsWith(".")) throw new RoomFilesError("blocked_by_policy", filesDotName(raw));
+	if (raw.startsWith(".")) throw new RoomFilesError("blocked_by_policy", filesDotName(shownRaw));
 	let name: string;
 	try {
 		name = validateShelfFilename(raw);
@@ -507,15 +564,16 @@ function filesPath(fence: RoomFence, rawPath: string): FencedPath {
 		if (error instanceof PersistentRoomShelfError) throw new RoomFilesError("invalid_name", error.message);
 		throw error;
 	}
-	const real = path.join(room.path, name);
+	const real = path.join(root.path, name);
+	const shown = showPath(real, root);
 	let kind: fs.Stats | undefined;
 	try {
 		kind = fs.lstatSync(real, { throwIfNoEntry: false });
 	} catch {
 		kind = undefined;
 	}
-	if (kind?.isSymbolicLink()) throw new RoomFilesError("link", linkRefused(name));
-	return { real, root: room, shown: name, exists: kind !== undefined, needsDeck: false };
+	if (kind?.isSymbolicLink()) throw new RoomFilesError("link", linkRefused(shown));
+	return { real, root, shown, exists: kind !== undefined, needsDeck: false };
 }
 
 /** A path as the model wrote it, made absolute: relative to the room's folder, `~` for the person's home. */
@@ -550,8 +608,9 @@ export interface FencedPath {
 }
 
 export function showPath(real: string, root: FenceRoot): string {
-	if (!root.room) return real;
+	if (!root.room && !root.shownUnder) return real;
 	const relative = normalizeSlashes(path.relative(root.path, real));
+	if (root.shownUnder) return relative === "" ? root.shownUnder : `${root.shownUnder}/${relative}`;
 	return relative === "" ? "." : relative;
 }
 
@@ -594,7 +653,7 @@ function closedLine(fence: RoomFence, real: string, access: FenceAccess, shown: 
  * opens nothing here.
  */
 export function fencePath(fence: RoomFence, rawPath: string, access: FenceAccess, { decksInBox = false }: { decksInBox?: boolean } = {}): FencedPath {
-	if (fence.kind === "files") return filesPath(fence, rawPath);
+	if (fence.kind === "files") return filesPath(fence, rawPath, access);
 	if (fence.refused) throw new RoomFilesError("folder_refused", ROOM_FOLDER_REFUSED);
 	if (!fence.room) throw new RoomFilesError("folder_moved", ROOM_FOLDER_MOVED);
 	const raw = String(rawPath ?? "").trim();

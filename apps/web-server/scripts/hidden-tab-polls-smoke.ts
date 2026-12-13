@@ -1,5 +1,5 @@
-// A tab nobody is looking at asks the server nothing. With the tab hidden the
-// Memory page and the Wallet send no polls; shown again, each asks once at once
+// A tab nobody is looking at asks the server nothing. With the tab hidden,
+// Home and Usage send no polls; shown again, each asks once at once
 // and shows the news with no reload, then polls as before. A shown tab polls as
 // it always did.
 //
@@ -9,13 +9,15 @@
 // page's clock is paused, so a count is exact and nothing waits out a poll.
 //
 // Offline: no model is called.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext, type Locator, type Page, type Request } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { markWhatsNewSeen } from "./smoke-open-app.js";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -61,7 +63,7 @@ interface PolledPage {
 	everyMs: number;
 	shown: (page: Page) => Locator;
 	news: (page: Page) => Locator;
-	bringNews: () => void;
+	bringNews: () => unknown;
 }
 
 // The tab's state, set before the page's own scripts run so a tab can open
@@ -130,7 +132,7 @@ async function checkHiddenAndBack(ctx: BrowserContext, target: PolledPage): Prom
 	await page.evaluate(() => { (window as unknown as { sameDocument: boolean }).sameDocument = true; });
 	await setTabHidden(page, true);
 	const beforeHidden = await settled();
-	target.bringNews();
+	await target.bringNews();
 	await page.clock.runFor(target.everyMs * 5);
 	const hiddenAsks = (await settled()) - beforeHidden;
 	assert(hiddenAsks === 0, `${target.label}: a hidden tab sends no polls, got ${hiddenAsks} in 5 rounds`);
@@ -153,7 +155,7 @@ async function checkHiddenAndBack(ctx: BrowserContext, target: PolledPage): Prom
 	console.log(`  ok  ${target.label}: back to one poll a round`);
 
 	// Leaving the page ends it: a later hide and show asks nothing.
-	await page.getByRole("button", { name: "Rooms", exact: true }).click();
+	await page.locator(".product-nav").getByRole("button", { name: "All rooms", exact: true }).click();
 	await target.shown(page).first().waitFor({ state: "detached", timeout: 10000 });
 	const left = await settled();
 	await setTabHidden(page, true);
@@ -167,7 +169,7 @@ async function checkHiddenAndBack(ctx: BrowserContext, target: PolledPage): Prom
 
 async function checkOpenedHidden(ctx: BrowserContext, target: PolledPage): Promise<void> {
 	const { page, settled } = await openTab(ctx, target, true);
-	// The Wallet mounts only once the server has said what kind it is, so the
+	// Usage mounts only once the server has said what kind it is, so the
 	// page's first requests must be over before the rounds below count for it.
 	await page.locator(".product-nav").waitFor({ timeout: 20000 });
 	await page.waitForLoadState("networkidle");
@@ -188,35 +190,39 @@ try {
 	const { appendUsage } = await import("../src/usage-log.js");
 	const newRoom = (displayName: string) => agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	const spend = (agent: string) => appendUsage({ ts: Date.now(), agent, persona: "synthetic", model: "claude-fake", provider: "fake-claude", kind: "chat", input: 100, output: 50, cacheRead: 0, cacheWrite: 0, cost: 0.25 });
-	spend(newRoom("Kept Room"));
+	const keptRoom = newRoom("Kept Room");
+	spend(keptRoom);
 	const quietRoom = newRoom("Quiet Spender");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready", 60_000);
+	await markWhatsNewSeen(baseUrl);
 
-	const memory: PolledPage = {
-		label: "Memory",
-		address: "/#/memory",
-		pollPath: "/api/memory/overview",
-		everyMs: 8000,
-		shown: (page) => page.locator(".mem-card-name", { hasText: "Kept Room" }),
-		news: (page) => page.locator(".mem-card-name", { hasText: "Fresh Room" }),
-		bringNews: () => { newRoom("Fresh Room"); },
+	const openItem = async (text: string) => {
+		const added = await authedFetch(`${baseUrl}/api/persistent-agents/${keptRoom}/memory/entries`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "item", text }) });
+		if (!added.ok) throw new Error(`an open item: ${added.status}`);
 	};
-	const wallet: PolledPage = {
-		label: "Wallet",
+	await openItem("Send the budget");
+	const home: PolledPage = {
+		label: "Home",
+		address: "/#/",
+		pollPath: "/api/home",
+		everyMs: 60_000,
+		shown: (page) => page.locator(".home-open").getByText("Send the budget"),
+		news: (page) => page.locator(".home-open").getByText("Book the kickoff"),
+		bringNews: () => openItem("Book the kickoff"),
+	};
+	const usage: PolledPage = {
+		label: "Usage",
 		address: "/#/dashboard",
-		pollPath: "/api/usage",
-		everyMs: 5000,
-		shown: (page) => page.locator(".dashboard").getByText("Kept Room"),
-		news: (page) => page.locator(".dashboard").getByText("Quiet Spender"),
+		pollPath: "/api/usage/sums",
+		everyMs: 15_000,
+		shown: (page) => page.locator(".usage-share-name", { hasText: "Kept Room" }),
+		news: (page) => page.locator(".usage-share-name", { hasText: "Quiet Spender" }),
 		bringNews: () => spend(quietRoom),
 	};
 
@@ -227,27 +233,29 @@ try {
 		await signIn.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
 		await signIn.close();
 
-		await checkHiddenAndBack(ctx, memory);
-		await checkHiddenAndBack(ctx, wallet);
-		await checkOpenedHidden(ctx, memory);
-		await checkOpenedHidden(ctx, wallet);
+		await checkHiddenAndBack(ctx, home);
+		await checkHiddenAndBack(ctx, usage);
+		await checkOpenedHidden(ctx, home);
+		await checkOpenedHidden(ctx, usage);
 
-		// A filter picked before hiding is the one the tab asks with when shown.
-		const { page, asked, settled } = await openTab(ctx, wallet);
-		await wallet.shown(page).first().waitFor({ timeout: 20000 });
+		// A time picked before hiding is still the one picked when shown again.
+		const { page, settled } = await openTab(ctx, usage);
+		await usage.shown(page).first().waitFor({ timeout: 20000 });
 		await stopClock(page);
-		await page.getByRole("button", { name: "7d", exact: true }).click();
-		await waitUntil(() => asked.at(-1)?.includes("range=7d") === true, "the Wallet asks for the picked range");
+		const before = await settled();
+		const week = page.getByRole("button", { name: "7 days", exact: true });
+		await week.click();
+		await waitUntil(async () => (await week.getAttribute("aria-pressed")) === "true", "7 days is picked");
+		assert((await settled()) === before, "picking a time asks nothing: the page has the sums");
 		await setTabHidden(page, true);
-		const beforeHidden = await settled();
-		await page.clock.runFor(wallet.everyMs * 2);
-		assert((await settled()) === beforeHidden, "a hidden Wallet sends no polls after a filter change");
+		await page.clock.runFor(usage.everyMs * 2);
+		assert((await settled()) === before, "a hidden Usage sends no polls after a time is picked");
 		await setTabHidden(page, false);
-		assert((await settled()) === beforeHidden + 1, "a shown Wallet asks once after a filter change");
-		assert(asked.at(-1)?.includes("range=7d"), `shown again, the Wallet asks with the picked range, got ${asked.at(-1)}`);
-		await page.clock.runFor(wallet.everyMs);
-		assert((await settled()) === beforeHidden + 2, "a filter change leaves one poll a round");
-		console.log("  ok  Wallet: a picked range holds through a hide and show, with one poll a round");
+		assert((await settled()) === before + 1, "a shown Usage asks once after a time is picked");
+		assert((await week.getAttribute("aria-pressed")) === "true", "shown again, Usage keeps the picked time");
+		await page.clock.runFor(usage.everyMs);
+		assert((await settled()) === before + 2, "a picked time leaves one poll a round");
+		console.log("  ok  Usage: a picked time holds through a hide and show, with one poll a round");
 	} finally {
 		await browser.close();
 	}

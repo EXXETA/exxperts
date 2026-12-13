@@ -1,17 +1,18 @@
-import { addAlsoAllowedSite, AnswerSites, coversSite, readAlsoAllowed, sameSite } from "../also-allowed.js";
+import { addAlsoAllowedSite, AnswerSites, coversSite, PACKAGE_SITES, readAlsoAllowed, sameSite } from "../also-allowed.js";
 import type { SiteAnswer, SiteAsk, SiteAskHow } from "../box-process.js";
-import { type BoxQuestions, SITE_REQUESTS_PER_TURN } from "../box-session.js";
+import { type BoxQuestions, CommandClocks, SITE_REQUESTS_PER_TURN } from "../box-session.js";
 import { WINDOWS_CERTIFICATE_CHECK, WINDOWS_SITE_DECLINED, WINDOWS_SITE_NOBODY_THERE, WINDOWS_SITE_STOPPED, WINDOWS_SITE_TOO_MANY, WINDOWS_SITE_TURN_ENDED, WINDOWS_SITE_UNANSWERED, windowsSiteRefusedLine } from "./model-lines.js";
 import { QuestionDeclined, type SiteApply } from "../../web-ui-context.js";
 import type { WorkerSites } from "./start-check.js";
 
 /**
  * A Windows room's decision on each site its commands ask for, by the Mac's
- * rules (`permission` and `askPerson` in ../box-session.ts): this answer's yes,
- * the room's list, then one card per site with its three answers, where only
+ * rules (`permission` and `askPerson` in ../box-session.ts): Python's package
+ * site, this answer's yes, the room's list, then one card per site with its three answers, where only
  * the computer's "for this room" adds to the list and a phone's yes lasts for
- * the answer. Nobody there, past the cap of cards in a turn, or after the turn's
- * end, the site is refused. What the proxy refuses on its own, before or after
+ * the answer. A card waits for a person who is away. Once nobody can answer,
+ * past the cap of cards in a turn, or after the turn's end, the site is refused.
+ * While a card waits, the commands' own time limits stop counting (`clocks`). What the proxy refuses on its own, before or after
  * a yes (a local address, a raw one), comes back through `refused` as well, so
  * every refusal becomes one line after its command.
  *
@@ -59,6 +60,8 @@ export interface WindowsSites extends WorkerSites {
 	startCommand(): (failed: boolean) => string[];
 	/** The turn's end: its open cards close, and its yeses go with it. */
 	endTurn(): void;
+	/** The commands' time limits, which stop counting while a card waits. */
+	readonly clocks: CommandClocks;
 }
 
 /**
@@ -71,6 +74,7 @@ export interface WindowsSites extends WorkerSites {
 export function windowsSiteDecision(options: { roomId: string; questions: BoxQuestions; sites?: () => AnswerSites; free?: () => boolean }): WindowsSites {
 	const { roomId, questions } = options;
 	let turn = freshTurn();
+	const clocks = new CommandClocks();
 	const answerSites = (at: Turn): AnswerSites => options.sites?.() ?? at.sites;
 
 	/** Closes a card nobody waits for: its question alone, its line once. */
@@ -81,8 +85,7 @@ export function windowsSiteDecision(options: { roomId: string; questions: BoxQue
 	}
 
 	async function askPerson(at: Turn, host: string, port: number, closed: AbortSignal): Promise<SiteAnswer> {
-		const watcher = questions.watcher();
-		if (watcher === "none") return { allow: false, reason: WINDOWS_SITE_NOBODY_THERE };
+		if (!questions.canAsk()) return { allow: false, reason: WINDOWS_SITE_NOBODY_THERE };
 		const key = `${host}:${port}`;
 		if (!at.cards.has(key) && at.cards.size >= SITE_REQUESTS_PER_TURN) return { allow: false, reason: WINDOWS_SITE_TOO_MANY };
 		at.cards.add(key);
@@ -90,6 +93,7 @@ export function windowsSiteDecision(options: { roomId: string; questions: BoxQue
 			at.declined.push({ host, port });
 			return { allow: false, reason: WINDOWS_SITE_DECLINED };
 		};
+		const cardEnds = clocks.cardOpens();
 		try {
 			// Only the computer changes the list; a phone's yes lasts for this answer, and reaches its pages too.
 			const apply: SiteApply = (choice, answeredBy) => {
@@ -100,7 +104,8 @@ export function windowsSiteDecision(options: { roomId: string; questions: BoxQue
 				}
 				return answerSites(at).give({ host, port }, "commands") ? "once" : null;
 			};
-			const { choice } = await questions.askSite({ host, port, lasting: watcher === "computer" }, apply, closed);
+			// Always allow is offered by the device that shows the card, and lasts only from the computer (`apply`).
+			const { choice } = await questions.askSite({ host, port, lasting: true }, apply, closed);
 			if (at.ended) return { allow: false, reason: WINDOWS_SITE_TURN_ENDED };
 			if (choice === "decline") return declined();
 			return { allow: true };
@@ -109,8 +114,10 @@ export function windowsSiteDecision(options: { roomId: string; questions: BoxQue
 			if (closed.aborted) return { allow: false, reason: WINDOWS_SITE_UNANSWERED };
 			// A message sent while the card waited is the person's no.
 			if (error instanceof QuestionDeclined) return declined();
-			// The person left, or stopped the turn.
-			return questions.watcher() !== "none" ? { allow: false, reason: WINDOWS_SITE_STOPPED } : { allow: false, reason: WINDOWS_SITE_NOBODY_THERE };
+			// The person stopped the turn, or nobody can answer any more.
+			return questions.canAsk() ? { allow: false, reason: WINDOWS_SITE_STOPPED } : { allow: false, reason: WINDOWS_SITE_NOBODY_THERE };
+		} finally {
+			cardEnds();
 		}
 	}
 
@@ -136,11 +143,13 @@ export function windowsSiteDecision(options: { roomId: string; questions: BoxQue
 	}
 
 	return {
+		clocks,
 		async ask(site: SiteAsk, how: SiteAskHow = {}): Promise<SiteAnswer> {
 			const { host, port } = site;
 			const at = turn;
 			if (at.ended) return { allow: false, reason: WINDOWS_SITE_TURN_ENDED };
 			if (options.free?.() === true) return { allow: true, publicOnly: true };
+			if (coversSite(PACKAGE_SITES, site)) return { allow: true };
 			if (answerSites(at).commandsReach(site)) return { allow: true };
 			// The room's own list, read now: a yes in the pane or on a card reaches the next connection.
 			if (coversSite(readAlsoAllowed(roomId).sites, site)) return { allow: true };

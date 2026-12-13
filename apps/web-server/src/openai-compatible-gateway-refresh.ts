@@ -10,7 +10,7 @@ import { parseGatewayDetectedSnapshot, type GatewayModelDetected, type OpenAiCom
  * window is, and what a million tokens cost. That snapshot used to change only
  * when somebody opened the Add Provider panel, pressed reload and saved. Prices
  * move, deployments gain and lose flags, and nobody visits that panel for
- * weeks, so the wallet was multiplying by last month's rate and the effort
+ * weeks, so the Usage page was multiplying by last month's rate and the effort
  * dial was offering rungs the gateway had since withdrawn. Worse, a field that
  * detection learned to read for the first time (the price was the latest)
  * stayed unknown on every existing setup until each owner made that trip.

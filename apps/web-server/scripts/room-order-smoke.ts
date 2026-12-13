@@ -9,7 +9,7 @@ process.env.HOME = tempHome;
 process.env.USERPROFILE = tempHome;
 delete process.env.EXXPERTS_STATE_HOME;
 
-const { compareRoomsByName, compareRoomsByRecentUse, isRoomOrderMode, orderRooms, roomLastUsedTimes, ROOM_ORDER_CUSTOM_MAX, ROOM_ORDER_DEFAULT_MODE, ROOM_ORDER_MODES, sanitizeRoomOrderCustomOrder, validateRoomOrderMode, mergeRoomOrderCustomOrder, reconcileRoomsByCustomOrder, validateRoomOrderCustomOrder } = await import("../src/room-order.js");
+const { compareRoomsByName, compareRoomsByRecentUse, isRoomOrderMode, orderRooms, roomLastUsedTimes, roomOrderNoFileMode, ROOM_ORDER_CUSTOM_MAX, ROOM_ORDER_DEFAULT_MODE, ROOM_ORDER_MODES, sanitizeRoomOrderCustomOrder, validateRoomOrderMode, mergeRoomOrderCustomOrder, reconcileRoomsByCustomOrder, validateRoomOrderCustomOrder } = await import("../src/room-order.js");
 const { readRoomOrder, ROOM_ORDER_FILENAME, ROOM_ORDER_SAVE_FAILED_SENTENCE, roomOrderPath, roomOrderPayload, saveRoomOrder } = await import("../src/room-order-store.js");
 const { classifyRemoteRoute } = await import("../src/remote-route-policy.js");
 const { shownRoomName } = await import("../src/room-name.js");
@@ -42,8 +42,8 @@ try {
 	const file = roomOrderPath();
 	assert(file === productAppStatePath(ROOM_ORDER_FILENAME), "the saved order lives in the app's state folder");
 
-	// --- The modes: a list, a default that is the order the home screen always had ---
-	assert(ROOM_ORDER_DEFAULT_MODE === "name-asc" && isRoomOrderMode(ROOM_ORDER_DEFAULT_MODE), "the default is A to Z and is a mode");
+	// --- The modes: a list, and Last used for a person who never chose one ---
+	assert(ROOM_ORDER_DEFAULT_MODE === "recent" && isRoomOrderMode(ROOM_ORDER_DEFAULT_MODE), "the default is Last used and is a mode");
 	for (const mode of ROOM_ORDER_MODES) assert(validateRoomOrderMode(mode) === mode, `${mode} validates as itself`);
 	for (const bad of [undefined, null, "", "NAME-ASC", "frequency", 1, ["name-asc"], { mode: "name-asc" }]) {
 		const refused = assertThrows(() => validateRoomOrderMode(bad), "mode must be one of", `mode ${JSON.stringify(bad)} is refused`);
@@ -52,8 +52,14 @@ try {
 
 	// --- Nothing saved: the default, no timestamp, no complaint, and no file made by reading ---
 	const nothing = readRoomOrder();
-	assert(nothing.preference.mode === "name-asc" && nothing.preference.customOrder.length === 0 && nothing.updatedAt === null && nothing.unreadable === undefined, "no file reads as the default");
+	assert(nothing.preference.mode === "recent" && nothing.preference.customOrder.length === 0 && nothing.updatedAt === null && nothing.unreadable === undefined, "no file reads as the default, Last used");
 	assert(!fs.existsSync(file), "reading creates nothing");
+	// On a shared server a person who never chose an order still reads A to Z, as before; this computer reads Last used.
+	for (const [sharedServer, want] of [[true, "name-asc"], [false, "recent"]] as const) {
+		const folder = fs.mkdtempSync(path.join(tempHome, "own-order-"));
+		const read = readRoomOrder({ appStateRoot: folder, noFileMode: roomOrderNoFileMode(sharedServer) });
+		assert(read.preference.mode === want && read.updatedAt === null && read.unreadable === undefined, `with nothing saved, ${sharedServer ? "a shared server" : "this computer"} reads ${want}: got ${read.preference.mode}`);
+	}
 
 	// --- Save and read back ---
 	const saved = saveRoomOrder({ mode: "name-desc" }, {}, stamp);
@@ -67,6 +73,10 @@ try {
 	// --- A refused save leaves the file alone ---
 	assertThrows(() => saveRoomOrder({ mode: "frequency" }), "mode must be one of", "an unknown mode is refused");
 	assert(readRoomOrder().preference.mode === "name-desc", "and the saved order is unchanged");
+	// A to Z, the order before Last used became the default, once saved is the person's choice and stays.
+	saveRoomOrder({ mode: "name-asc" }, {}, stamp);
+	assert(readRoomOrder().preference.mode === "name-asc", "a saved A to Z stays A to Z");
+	saveRoomOrder({ mode: "name-desc" }, {}, stamp);
 
 	// --- The arrangement rides along untouched through every change of mode ---
 	fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, mode: "name-asc", customOrder: ["room-c", "room-a", "room-b"], updatedAt: stamp.toISOString() }));
@@ -95,7 +105,7 @@ try {
 		fs.writeFileSync(file, contents);
 		const broken = readRoomOrder();
 		assert(broken.unreadable === "its contents are not what the app saved", `contents ${JSON.stringify(contents)} are unreadable, got ${JSON.stringify(broken.unreadable)}`);
-		assert(broken.preference.mode === "name-asc" && broken.preference.customOrder.length === 0, "and the rooms show A to Z");
+		assert(broken.preference.mode === "name-asc" && broken.preference.customOrder.length === 0, "and the rooms show A to Z, as its line says");
 		assert(broken.saveBlocked === undefined, "a save can replace it, and the read does not say otherwise");
 		assert(!String(broken.unreadable).includes(tempHome), "never a path");
 	}
@@ -376,7 +386,7 @@ try {
 	];
 	for (let shift = 0; shift < digitFree.length; shift++) {
 		const rotated = [...digitFree.slice(shift), ...digitFree.slice(0, shift)];
-		assert(ids(orderRooms(rotated, { mode: ROOM_ORDER_DEFAULT_MODE })) === ids(homeScreenBefore(rotated)), `names without digits keep the order they had before the feature (rotation ${shift})`);
+		assert(ids(orderRooms(rotated, { mode: "name-asc" })) === ids(homeScreenBefore(rotated)), `names without digits keep the order they had before the feature (rotation ${shift})`);
 	}
 	// The name the card shows: a blank or invisible name reads "Unnamed room" and sorts under U, and an invisible character at an end is not part of the name.
 	const shown = [{ id: "u1", displayName: "\u200b" }, { id: "t", displayName: "Tango" }, { id: "c", displayName: "\u200bCharlie" }, { id: "v", displayName: "Victor" }, { id: "b", displayName: "   " }];

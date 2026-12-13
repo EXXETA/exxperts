@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { cacheEnvironment } from "../room-caches.js";
 import { joinCommandLine, powerShellLine } from "./command-line.js";
 
 const win = path.win32;
@@ -27,6 +28,8 @@ export interface WindowsRoomRules {
 	alsoAllowed: readonly { path: string; access: "read" | "write" }[];
 	/** The folders of the skills on in the room that `windowsSkillFolder` passed: read and run, never written. */
 	skillFolders: readonly string[];
+	/** The app's own programs for this command: its Python's build and the Python stand-ins, read and run, never written. They lie in the app's data, which no other grant opens. */
+	appPrograms?: readonly string[];
 	/** The turn's own temp and the room's caches, both written, and curl's settings folder, read, when the turn has it. */
 	places: {
 		temp: string;
@@ -226,7 +229,7 @@ function fileRule(rules: WindowsRoomRules, extra: { readwrite: readonly string[]
 	const notWritten = (place: string) => !readwrite.some((root) => atOrInside(place, root));
 	const readonly = [
 		// A skill's folder in a written place keeps that place's writes; one holding it stays read-only around it.
-		...roomReadOnly, ...readAlso, ...rules.skillFolders.map(local).filter(notWritten), ...extra.readonly.map(local),
+		...roomReadOnly, ...readAlso, ...rules.skillFolders.map(local).filter(notWritten), ...(rules.appPrograms ?? []).map(local).filter(notWritten), ...extra.readonly.map(local),
 		...[...windowsFolders(rules.environment), ...rules.tools.map(local)].filter((place) => fromSystem(place) && notWritten(place)),
 		...programs.filter((place) => notWritten(place) && !shut.some((closed) => atOrInside(place, closed))),
 		...writable.flatMap((root) => rules.closedNames.readOnly.map((name) => closedName(root, name))),
@@ -294,16 +297,7 @@ export function commandRequest(rules: WindowsRoomRules, call: CommandCall): Requ
 			// Windows' own module folders only, so PowerShell never loads a module from Documents.
 			PSModulePath: [win.join(root, "System32", "WindowsPowerShell", "v1.0", "Modules"), ...(programFiles === undefined ? [] : [win.join(programFiles, "WindowsPowerShell", "Modules")])].join(";"),
 			...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, NO_PROXY: "", no_proxy: "", NODE_USE_ENV_PROXY: "1" }),
-			// The same cache names as a Mac command's (boxEnvironment in ../box-rules.ts).
-			XDG_CACHE_HOME: cache("xdg"),
-			npm_config_cache: cache("npm"),
-			npm_config_store_dir: cache("pnpm"),
-			YARN_CACHE_FOLDER: cache("yarn"),
-			PIP_CACHE_DIR: cache("pip"),
-			UV_CACHE_DIR: cache("uv"),
-			GOCACHE: cache("go-build"),
-			GOMODCACHE: cache("go-mod"),
-			CARGO_HOME: cache("cargo"),
+			...cacheEnvironment(cache),
 			// Its _curlrc tells Windows' curl to go on when the room refuses its certificate check.
 			...(curlHome === undefined ? {} : { CURL_HOME: curlHome }),
 			// The person's git name and e-mail alone, in place of their settings, which a command can't read.

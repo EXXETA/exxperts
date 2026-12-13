@@ -1,19 +1,23 @@
-// Arranging the rooms on Home, in the browser: Arrange turns into Done, Done
+// Arranging the rooms on All rooms, in the browser: Arrange… in the sort menu
+// of a touch screen (and Custom the first time) turns the sort button into Done, Done
 // keeps the order with one request, and every way out of Home while arranging
 // keeps it too, asking nothing; Escape puts the cards back (a carried card
 // first, nothing while a save runs); each card's two arrows move it one place
 // for a click or a tap and never start a carry; a failed save says it may not
 // have been saved, on Done and on the next visit, never in the server's words.
-// At desktop width with a mouse and at phone width with a finger.
+// At desktop width with a mouse, on a wide touch screen with a mouse and the
+// keys, and at phone width with a finger.
 //
 // Offline: no model is called; no room is entered.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page, type Route } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { ROOM_ARRANGE_DONE_FAILED, ROOM_ARRANGE_FAILED_AWAY, ROOM_ARRANGE_HINT_POINTER, ROOM_ARRANGE_HINT_TOUCH, ROOM_ARRANGE_MOVE_EARLIER, ROOM_ARRANGE_MOVE_LATER } from "../../web-ui/src/home-room-arrange.js";
 import { ROOM_LONG_PRESS_MS } from "../../web-ui/src/home-room-drag.js";
@@ -56,9 +60,10 @@ const serverOutput: string[] = [];
 const ORDER_ROUTE = "**/api/settings/room-order";
 const ROOMS = ["Alpha Room", "Bravo Room", "Charlie Room"];
 
-/** One page on Home, with what it sends to the order's route and every system box it is shown. */
-async function openHome(browser: Browser, phone = false) {
-	const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 } });
+/** One page on All rooms, with what it sends to the order's route and every system box it is shown. A wide
+ * touch screen ("touch") has Arrange… in the sort menu; a mouse alone has it only as Custom the first time. */
+async function openHome(browser: Browser, screen: "mouse" | "touch" | "phone" = "mouse") {
+	const context = await browser.newContext(screen === "phone" ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 }, hasTouch: screen === "touch" });
 	const page = await context.newPage();
 	const saves: { mode: string; customOrder?: string[] }[] = [];
 	const boxes: string[] = [];
@@ -66,10 +71,7 @@ async function openHome(browser: Browser, phone = false) {
 		if (request.method() === "PUT" && request.url().endsWith("/api/settings/room-order")) saves.push(JSON.parse(request.postData() ?? "{}"));
 	});
 	page.on("dialog", (dialog) => { boxes.push(dialog.message()); void dialog.dismiss(); });
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
+	await openAppHome(page, baseUrl);
 	await page.locator(".persistent-agent-card").nth(ROOMS.length - 1).waitFor({ timeout: 20_000 });
 	return { page, saves, boxes };
 }
@@ -80,15 +82,16 @@ const shownOrder = (page: Page) => page.locator(".landing-grid .persistent-agent
 const slotIds = (page: Page) => slots(page).evaluateAll((all) => all.map((slot) => (slot as HTMLElement).dataset.arrangeSlot ?? ""));
 const slotOf = (page: Page, name: string) => slots(page).filter({ has: page.locator("h2", { hasText: name }) });
 const doneButton = (page: Page) => page.locator(".room-arrange-done");
-const arrangeButton = (page: Page) => page.locator(".room-sort-arrange");
+const sortButton = (page: Page) => page.locator(".room-sort-btn:not(.room-arrange-done)");
 const announced = (page: Page) => page.locator(".room-arrange-live").textContent();
-const atRest = async (page: Page) => (await arrangeButton(page).isVisible()) && (await doneButton(page).count()) === 0;
+const atRest = async (page: Page) => (await sortButton(page).isVisible()) && (await doneButton(page).count()) === 0;
 const orderIs = (page: Page, expected: string[], label: string) => waitUntil(async () => (await shownOrder(page)).join() === expected.join(), `${label}: ${expected.join(", ")}`);
 /** A thing that must not happen has no state to wait on: the page gets time to do it, and each such check has a neighbour where the same input does it. */
 const settleFor = (page: Page) => page.waitForTimeout(400);
 
 async function startArranging(page: Page): Promise<void> {
-	await arrangeButton(page).click();
+	await sortButton(page).click();
+	await page.getByRole("menuitem", { name: "Arrange…", exact: true }).click();
 	await doneButton(page).waitFor({ timeout: 10_000 });
 }
 
@@ -112,14 +115,14 @@ async function holdSaves(page: Page) {
 	};
 }
 
-async function sidebar(page: Page, name: "Wallet" | "Memory" | "Rooms"): Promise<void> {
+async function sidebar(page: Page, name: "Usage" | "Home" | "All rooms"): Promise<void> {
 	await page.locator(".product-nav").getByRole("button", { name, exact: true }).click();
 }
 
 async function backHome(page: Page): Promise<void> {
-	await sidebar(page, "Rooms");
+	await sidebar(page, "All rooms");
 	await page.locator(".persistent-agent-card").nth(ROOMS.length - 1).waitFor({ timeout: 15_000 });
-	await arrangeButton(page).waitFor({ timeout: 10_000 });
+	await sortButton(page).waitFor({ timeout: 10_000 });
 }
 
 /** The first time: Custom from the menu opens arranging, and Done with no move keeps Custom. */
@@ -128,56 +131,61 @@ async function checkFirstCustom(browser: Browser): Promise<void> {
 	await page.locator(".room-sort-btn").first().click();
 	await page.getByRole("menuitemradio", { name: /Custom/ }).click();
 	await doneButton(page).waitFor({ timeout: 10_000 });
+	assert((await page.locator(".room-arrange-hint").textContent()) === ROOM_ARRANGE_HINT_POINTER, `a mouse's hint, got ${await page.locator(".room-arrange-hint").textContent()}`);
 	const entry = await shownOrder(page);
 	assert(saves.length < 1, "choosing Custom the first time opens arranging and sends nothing yet");
 	await doneButton(page).click();
-	await waitUntil(() => atRest(page), "Done with no move returns to Sort and Arrange");
+	await waitUntil(() => atRest(page), "Done with no move returns to the sort button");
 	assert(saves.length === 1 && saves[0].mode === "custom", `Done with no move, the first time, sends Custom once, got ${JSON.stringify(saves)}`);
 	await page.reload();
-	await arrangeButton(page).waitFor({ timeout: 15_000 });
-	assert((await page.locator(".room-sort-btn").first().textContent())?.includes("Custom"), "after a reload the order is still Custom");
+	await sortButton(page).click();
+	assert(await page.getByRole("menuitemradio", { name: /Custom/ }).getAttribute("aria-checked") === "true", "after a reload the order is still Custom");
+	assert(await page.getByRole("menuitem", { name: "Arrange…", exact: true }).count() === 0, "with a mouse alone the menu has no Arrange…: a door is dragged");
+	await page.keyboard.press("Escape");
 	assert((await shownOrder(page)).join() === entry.join(), "with the cards where they were");
 	assert(boxes.length === 0, `no system box, got ${JSON.stringify(boxes)}`);
-	console.log("  ok  Custom chosen the first time and Done with no move keeps Custom");
+	console.log("  ok  Custom chosen the first time opens arranging with a mouse's hint, and Done with no move keeps Custom");
 	await page.context().close();
 }
 
-/** Arranging at desktop width: the hint and Done, Done, Escape, the arrows, what happens while a save runs, and the failures. */
+/** Arranging at desktop width on a touch screen, by mouse and keys: the hint and Done, Done, Escape, the arrows, what happens while a save runs, and the failures. */
 async function checkDesktop(browser: Browser): Promise<void> {
-	const { page, saves, boxes } = await openHome(browser);
+	const { page, saves, boxes } = await openHome(browser, "touch");
 
-	// Arrange: the hint and Done, no Cancel, no Save. Done after a move: one request with the whole order, then Sort and Arrange.
+	// Arrange: the hint and Done, no Cancel, no Save. Done after a move: one request with the whole order, then the sort button.
 	const rest = await shownOrder(page);
-	// Arrange turns into Done in the same place: Done's text keeps Arrange's right edge and bottom, and no card moves.
+	// Done takes the place of the sort button and New room: on the sort button's bottom, the word "Done" ending
+	// on the cards' right edge, and no card moves.
 	const firstCard = page.locator(".landing-grid .persistent-agent-card").first();
-	const atRestBoxes = { arrange: (await arrangeButton(page).boundingBox())!, card: (await firstCard.boundingBox())! };
+	const atRestBoxes = { sort: (await sortButton(page).boundingBox())!, card: (await firstCard.boundingBox())! };
 	await startArranging(page);
-	const arrangingBoxes = { done: (await doneButton(page).boundingBox())!, card: (await firstCard.boundingBox())! };
+	const arrangingBoxes = { done: (await doneButton(page).boundingBox())!, card: (await firstCard.boundingBox())!, grid: (await page.locator(".landing-grid").boundingBox())! };
+	const donePadding = await doneButton(page).evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
 	const shift = {
-		right: arrangingBoxes.done.x + arrangingBoxes.done.width - (atRestBoxes.arrange.x + atRestBoxes.arrange.width),
-		bottom: arrangingBoxes.done.y + arrangingBoxes.done.height - (atRestBoxes.arrange.y + atRestBoxes.arrange.height),
+		word: arrangingBoxes.done.x + arrangingBoxes.done.width - donePadding - (arrangingBoxes.grid.x + arrangingBoxes.grid.width),
+		bottom: arrangingBoxes.done.y + arrangingBoxes.done.height - (atRestBoxes.sort.y + atRestBoxes.sort.height),
 		card: arrangingBoxes.card.y - atRestBoxes.card.y,
 	};
-	assert(Object.values(shift).every((px) => Math.abs(px) <= 1), `Done takes Arrange's place and the cards stay, got ${JSON.stringify(shift)}`);
-	assert((await page.locator(".room-arrange-hint").textContent()) === ROOM_ARRANGE_HINT_POINTER, `the pointer's hint, got ${await page.locator(".room-arrange-hint").textContent()}`);
+	assert(Object.values(shift).every((px) => Math.abs(px) <= 1), `Done takes the sort button's place, its word on the cards' edge, and the cards stay, got ${JSON.stringify(shift)}`);
+	assert((await page.locator(".room-arrange-hint").textContent()) === ROOM_ARRANGE_HINT_TOUCH, `a touch screen's hint, got ${await page.locator(".room-arrange-hint").textContent()}`);
 	assert((await doneButton(page).textContent()) === "Done", "the button reads Done");
 	assert(await page.getByRole("button", { name: "Cancel", exact: true }).count() === 0 && await page.getByRole("button", { name: "Save", exact: true }).count() === 0, "no Cancel and no Save while arranging");
 	await keyMove(page, rest[0]);
 	const moved = await shownOrder(page);
 	const movedIds = await slotIds(page);
 	await doneButton(page).click();
-	await waitUntil(() => atRest(page), "Done returns to Sort and Arrange");
+	await waitUntil(() => atRest(page), "Done returns to the sort button");
 	assert(saves.length === 1 && saves[0].mode === "custom" && saves[0].customOrder?.join() === movedIds.join(), `Done sends one request with the whole order, got ${JSON.stringify(saves)}`);
 	assert((await shownOrder(page)).join() === moved.join(), "the cards stay where they were put");
 	await page.reload();
-	await arrangeButton(page).waitFor({ timeout: 15_000 });
+	await sortButton(page).waitFor({ timeout: 15_000 });
 	await orderIs(page, moved, "the order holds after a reload");
-	console.log("  ok  Arrange shows the hint and Done in Arrange's place, no card moving; Done after a move sends one request with the whole order, and the order holds after a reload");
+	console.log("  ok  Arrange… shows the hint and Done in the sort button's place, no card moving; Done after a move sends one request with the whole order, and the order holds after a reload");
 
 	// Done with nothing moved: arranging ends, nothing is sent.
 	await startArranging(page);
 	await doneButton(page).click();
-	await waitUntil(() => atRest(page), "Done with no move returns to Sort and Arrange");
+	await waitUntil(() => atRest(page), "Done with no move returns to the sort button");
 	await settleFor(page);
 	assert(saves.length === 1, `Done with no move and Custom already kept sends nothing, got ${saves.length} requests`);
 
@@ -231,19 +239,15 @@ async function checkDesktop(browser: Browser): Promise<void> {
 		return Math.round(Math.atan2(b, a) * 180 / Math.PI);
 	});
 	assert(await arrowFacing(current[1], "earlier") === 90 && await arrowFacing(current[1], "later") === -90, "beside each other, the arrows point left and right");
-	// A window wider than a phone whose grid still has room for one column only: the cards stack, so the arrows point up and down.
-	await page.setViewportSize({ width: 960, height: 900 });
-	await waitUntil(async () => new Set(await slots(page).evaluateAll((all) => all.map((slot) => Math.round(slot.getBoundingClientRect().left)))).size === 1, "at 960 px the cards stack in one column");
-	assert(await arrowFacing(current[1], "earlier") === 180 && await arrowFacing(current[1], "later") === 0, "in one column, the arrows point up and down at any window width");
-	// A short window tightens the grid's gap, so 950 px holds two columns again: side by side, the arrows point left and right.
-	await page.setViewportSize({ width: 950, height: 700 });
-	await waitUntil(async () => new Set(await slots(page).evaluateAll((all) => all.map((slot) => Math.round(slot.getBoundingClientRect().left)))).size === 2, "at 950 by 700 px the cards sit two to a row");
-	await waitUntil(async () => await arrowFacing(current[1], "earlier") === 90 && await arrowFacing(current[1], "later") === -90, "side by side, the arrows point left and right whatever decided the columns");
+	// The doors never stack: a narrower window still holds two or more to a row, so the arrows still point left and right.
+	await page.setViewportSize({ width: 960, height: 700 });
+	await waitUntil(async () => new Set(await slots(page).evaluateAll((all) => all.map((slot) => Math.round(slot.getBoundingClientRect().left)))).size >= 2, "at 960 by 700 px the doors sit two or more to a row");
+	await waitUntil(async () => await arrowFacing(current[1], "earlier") === 90 && await arrowFacing(current[1], "later") === -90, "at 960 px, the arrows point left and right");
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await waitUntil(async () => await arrowFacing(current[1], "earlier") === 90, "back at 1280 px, side by side again");
 	// A change in the number of columns slides the cards to their new places: the next press waits for them to stop.
 	await waitUntil(() => slots(page).evaluateAll((all) => all.every((slot) => getComputedStyle(slot).transform === "none")), "the cards at rest after the resize");
-	console.log("  ok  the arrows: one click moves one place, announced as a key's move; the ends have one arrow each; they point left and right, and up and down wherever the cards stack");
+	console.log("  ok  the arrows: one click moves one place, announced as a key's move; the ends have one arrow each; they point left and right, the doors two or more to a row");
 
 	// A press on an arrow never starts a carry; the same press on the card does.
 	const arrowBox = (await later(current[2]).boundingBox())!;
@@ -273,7 +277,7 @@ async function checkDesktop(browser: Browser): Promise<void> {
 	assert(await doneButton(page).isVisible() && (await shownOrder(page)).join() === whileSaving.join(), "Escape and a key do nothing while the save runs");
 	assert(await later(whileSaving[0]).isDisabled() && await earlier(whileSaving[1]).isDisabled(), "the arrows are off while the save runs");
 	await hold.pass();
-	await waitUntil(() => atRest(page), "the save lands: Sort and Arrange");
+	await waitUntil(() => atRest(page), "the save lands: the sort button");
 	assert(saves.at(-1)?.customOrder?.join() === savingIds.join(), "what was sent is the order on screen");
 	await orderIs(page, whileSaving, "the order stays");
 	console.log("  ok  while a save runs, Done reads Saving…, Escape does nothing and nothing moves");
@@ -321,11 +325,11 @@ async function checkDesktop(browser: Browser): Promise<void> {
 	assert(await page.locator(".room-sort-save-error").count() === 0, "and the line goes");
 	console.log("  ok  after a failed Done and Escape, Arrange again shows no line until Done is pressed");
 
-	// Each way out of Home while arranging with moves keeps the order and asks nothing: the sidebar's Wallet and Memory, a route change.
+	// Each way out of Home while arranging with moves keeps the order and asks nothing: the sidebar's Usage and Memory, a route change.
 	let expected = failedOrder;
 	for (const [label, leave] of [
-		["the sidebar's Wallet", () => sidebar(page, "Wallet")],
-		["the sidebar's Memory", () => sidebar(page, "Memory")],
+		["the sidebar's Usage", () => sidebar(page, "Usage")],
+		["the sidebar's Home", () => sidebar(page, "Home")],
 		["a route change", () => page.evaluate(() => { window.location.hash = "#/memory"; })],
 	] as const) {
 		const sent = saves.length;
@@ -343,24 +347,24 @@ async function checkDesktop(browser: Browser): Promise<void> {
 		console.log(`  ok  leaving Home by ${label} while arranging keeps the order and asks nothing`);
 	}
 
-	// A save that fails after Home was left is said on the next visit, beside Arrange.
+	// A save that fails after All rooms was left is said on the next visit, beside the sort button.
 	const away = await holdSaves(page);
 	await startArranging(page);
 	await keyMove(page, expected[0]);
-	await sidebar(page, "Memory");
+	await sidebar(page, "Home");
 	await away.waitHeld(1, "the way out's save is on its way");
 	await away.fail();
 	await page.unroute(ORDER_ROUTE);
 	await backHome(page);
 	await page.locator(".room-sort-save-error").waitFor({ timeout: 10_000 });
 	assert((await page.locator(".room-sort-save-error").textContent()) === ROOM_ARRANGE_FAILED_AWAY, `the next visit says it, got ${await page.locator(".room-sort-save-error").textContent()}`);
-	assert(await arrangeButton(page).isVisible() && await doneButton(page).count() === 0, "beside Arrange, at rest");
+	assert(await sortButton(page).isVisible() && await doneButton(page).count() === 0, "beside the sort button, at rest");
 	assert(!(await page.locator("body").innerText()).includes("server logs"), "never in the server's words");
 	await startArranging(page);
 	assert(await page.locator(".room-sort-save-error").count() === 0, `Arrange on the next visit shows no line before Done is pressed, got ${await page.locator(".room-sort-save-error").allTextContents()}`);
 	await page.keyboard.press("Escape");
 	await waitUntil(() => atRest(page), "Escape on the next visit");
-	console.log("  ok  a save that failed after Home was left is said on the next visit, beside Arrange, and not again on opening Arrange");
+	console.log("  ok  a save that failed after All rooms was left is said on the next visit, beside the sort button, and not again on opening Arrange…");
 
 	assert(boxes.length === 0, `no system box at any point, got ${JSON.stringify(boxes)}`);
 	await page.context().close();
@@ -392,9 +396,9 @@ async function checkBlocked(browser: Browser): Promise<void> {
 	await page.context().close();
 }
 
-/** At phone width with a finger: the touch hint, the arrows up and down and finger-sized, a tap moves, a hold on an arrow carries nothing. */
+/** At phone width with a finger: the touch hint, the arrows left and right (two doors to a row) and finger-sized, a tap moves, a hold on an arrow carries nothing. */
 async function checkPhone(browser: Browser): Promise<void> {
-	const { page, saves, boxes } = await openHome(browser, true);
+	const { page, saves, boxes } = await openHome(browser, "phone");
 	await startArranging(page);
 	assert((await page.locator(".room-arrange-hint").textContent()) === ROOM_ARRANGE_HINT_TOUCH, `the touch hint, got ${await page.locator(".room-arrange-hint").textContent()}`);
 	const current = await shownOrder(page);
@@ -409,7 +413,8 @@ async function checkPhone(browser: Browser): Promise<void> {
 		return Math.abs(Math.round(Math.atan2(b, a) * 180 / Math.PI));
 	});
 	const facings = [await facing(earlier(current[1])), await facing(later(current[1]))];
-	assert(facings.join() === "180,0", `in one column, the arrows point up and down, got ${facings.join()} (${await page.evaluate(() => window.innerWidth)} px wide)`);
+	const columns = new Set(await slots(page).evaluateAll((all) => all.map((slot) => Math.round(slot.getBoundingClientRect().left)))).size;
+	assert(columns === 2 && facings.join() === "90,90", `two doors to a row, the arrows point left and right, got ${columns} columns and ${facings.join()} (${await page.evaluate(() => window.innerWidth)} px wide)`);
 	await later(current[0]).tap();
 	await orderIs(page, [current[1], current[0], current[2]], "a tap on later moves the room one place");
 	await waitUntil(async () => (await announced(page)) === `${current[0]}, position 2 of 3`, "and is announced");
@@ -438,7 +443,7 @@ async function checkPhone(browser: Browser): Promise<void> {
 	await waitUntil(() => atRest(page), "Done on a phone");
 	assert(saves.length === 1, `one request, got ${saves.length}`);
 	assert(boxes.length === 0, `no system box, got ${JSON.stringify(boxes)}`);
-	console.log("  ok  at phone width: the touch hint, arrows up and down and 44 px, a tap moves one place, a hold on an arrow carries nothing");
+	console.log("  ok  at phone width: the touch hint, arrows left and right and 44 px, a tap moves one place, a hold on an arrow carries nothing");
 	await page.context().close();
 }
 
@@ -446,10 +451,7 @@ try {
 	const agents = await import("../src/persistent-agents.js");
 	for (const displayName of ROOMS) agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

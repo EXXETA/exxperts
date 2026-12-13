@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
 import { waitEvery } from "./smoke-wait.js";
-import { answered, assert, closeWindow, desktop, goToPage, lookPages, navItem, phone, same } from "./settings-look-smoke-parts.js";
+import { answered, assert, closeWindow, desktop, goToPage, holdClock, lookPages, navItem, phone, same } from "./settings-look-smoke-parts.js";
 
 {
 	const p = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -59,6 +59,8 @@ const { CONNECTOR_WORDS: WORDS } = await import("../../web-ui/src/connector-rows
 const { CONNECTOR_REQUEST_LINES } = await import("../src/connector-form.js");
 
 const ROOM = "Kept Room";
+/** The list's gap between two reads when the window comes back (READ_AGAIN_GAP_MS in ConnectorsPage.tsx). */
+const READ_AGAIN_GAP_MS = 5_000;
 const { openPage, openWindow } = lookPages({ baseUrl, room: ROOM });
 
 // --- The stand-in connectors on this computer: each path is one, and one listed in `refuses` wants a sign-in ---
@@ -171,7 +173,8 @@ async function openRecording(page: Page, label: string, rows: string): Promise<v
 		w.__recording = true;
 		const read = () => {
 			const pane = [...document.querySelectorAll(".settings-dialog-pane")].find((one) => one.getClientRects().length);
-			const shown = [...document.querySelectorAll(".connector-list-section, .room-connectors-section")].some((one) => one.getClientRects().length);
+			// The new look hides an empty list section, so its page showing counts too.
+			const shown = [...document.querySelectorAll(".connector-list-section, .room-connectors-section")].some((one) => one.getClientRects().length || one.parentElement?.getClientRects().length);
 			if (pane && shown) {
 				const directory = pane.querySelector("[aria-label='Connector directory']");
 				const visible = (one: Element) => one.getClientRects().length > 0;
@@ -197,25 +200,33 @@ async function stopFrames(page: Page): Promise<Frame[]> {
 	return framesSoFar(page);
 }
 
-/** The window back in front, until `done`: the page reads its list again, at most once every few seconds. */
+/** The window back in front, until `done`: the page reads its list again, at most once every few seconds. The page's
+ *  clock is held from before the window comes back and moved past that gap, so the read comes by the page's own
+ *  time, however slow the machine. */
 async function backInFront(page: Page, reads: Reads, done: () => Promise<boolean>): Promise<void> {
 	const before = reads.lists;
+	await holdClock(page);
+	await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+	await page.clock.runFor(READ_AGAIN_GAP_MS);
 	await waitUntil(async () => {
 		if (reads.lists === before) await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 		return reads.lists > before && await done();
-	}, "the list read again as the window comes back", 20_000);
+	}, `the list read again by the page's ${READ_AGAIN_GAP_MS} ms after the window comes back`, 20_000);
+	await page.clock.resume();
 }
 
 /** Settings opened on Connectors, with every row read and checked. */
 async function visit(page: Page, what: string): Promise<void> {
 	await openWindow(page, "settings");
 	await goToPage(page, "Connectors");
-	await paneOf(page).locator(".connector-item, .settings-empty").first().waitFor({ timeout: 15_000 });
+	// With none added, the new look's page is the directory that offers the first one.
+	await paneOf(page).locator(".connector-item, .settings-empty, .connector-other-ways").first().waitFor({ timeout: 15_000 });
 	await answered(page, what);
 }
-async function visited(browser: Browser, options = desktop(1440)): Promise<{ page: Page; reads: Reads }> {
+/** `clock`: the page's clock installed, for a row that brings the window back in front. */
+async function visited(browser: Browser, options = desktop(1440), clock = false): Promise<{ page: Page; reads: Reads }> {
 	await startWorld();
-	const page = await openPage(browser, options, "on");
+	const page = await openPage(browser, options, "on", { clock });
 	const reads = new Reads();
 	await reads.listen(page);
 	await visit(page, "the first visit");
@@ -278,17 +289,17 @@ async function checkNoConnectors(browser: Browser): Promise<void> {
 	const { page, reads } = await visited(browser);
 	for (const name of NAMES) await servers("DELETE", `/${id(name)}`);
 	await visit(page, "none left");
-	await paneOf(page).locator(".settings-empty").waitFor();
+	await paneOf(page).locator(".connector-other-ways").waitFor();
 	await closeWindow(page);
 	reads.mode = "held";
 	await openWindow(page, "settings");
 	await openRecording(page, "Connectors", CONNECTOR_NAMES);
-	same(await paneOf(page).locator(".settings-empty").count(), 1, "none kept: the line that says so, before the answer");
+	same(await paneOf(page).locator(".connector-other-ways").count(), 1, "none kept: the page that offers the first one, before the answer");
 	reads.go();
 	await answered(page, "none kept");
 	same((await stopFrames(page)).length, 1, "none kept: no frame differs");
 	await page.context().close();
-	console.log("  ok  with none added, the line that says so is there in the first frame");
+	console.log("  ok  with none added, the page that offers the first one is there in the first frame");
 }
 
 async function checkChanged(browser: Browser): Promise<void> {
@@ -310,7 +321,7 @@ async function checkChanged(browser: Browser): Promise<void> {
 }
 
 async function checkFailed(browser: Browser): Promise<void> {
-	const { page, reads } = await visited(browser);
+	const { page, reads } = await visited(browser, desktop(1440), true);
 	refuses.add("/board/mcp");
 	await servers("POST", "/board/test");
 	reads.mode = "failed";
@@ -363,7 +374,7 @@ async function checkFailed(browser: Browser): Promise<void> {
 
 async function checkClicks(browser: Browser): Promise<void> {
 	// The list as last seen says Board wants a sign-in.
-	const { page, reads } = await visited(browser);
+	const { page, reads } = await visited(browser, desktop(1440), true);
 	refuses.add("/board/mcp");
 	await servers("POST", "/board/test");
 	await visit(page, "Board wants a sign-in");

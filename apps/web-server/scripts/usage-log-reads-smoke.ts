@@ -1,12 +1,12 @@
 // The usage log's reads: bounded however long the log grows, and loud when the
 // log cannot be read. A log that cannot be read is never taken for an empty one:
 // the start's import appends nothing, the duplicate check writes its row marked
-// unchecked and tells the operator, and the Wallet's routes answer an error.
+// unchecked and tells the operator, and the usage routes answer an error.
 //
 //   R1 the start's import with the log unreadable, on two starts in a row
 //   R2 the reader: chunk edges, long and broken lines, the log's end, failures
 //   R3 the duplicate check: its 32 MiB bound and a log it cannot read
-//   R4 the Wallet and the CSV
+//   R4 /api/usage and the CSV
 //
 // A log that refuses reads but takes appends (mode 0200) is what a log past
 // Node's longest string was to the old reader: the case that appended every
@@ -259,7 +259,7 @@ try {
 	if (canForceFsRefusal) await scheduledRunBilling();
 	else skipped("R3 a scheduled run billed on a log the check cannot read");
 
-	// --- R4: the Wallet and the CSV ------------------------------------------
+	// --- R4: /api/usage and the CSV ------------------------------------------
 	const { registerUsageApi } = await import("../src/usage-api.js");
 	const app = Fastify();
 	registerUsageApi(app, { findModel: () => undefined, liveAgents: () => new Map(), roomNames: async () => ({ live: new Map(), archived: new Map() }), providerDisplayName: () => undefined });
@@ -267,7 +267,7 @@ try {
 	fs.writeFileSync(logFile, `${row(1)}\n${row(2)}\n`, { mode: 0o600 });
 	const wallet = await app.inject({ method: "GET", url: "/api/usage" });
 	const csv = await app.inject({ method: "GET", url: "/api/usage/export.csv" });
-	assert(wallet.statusCode === 200 && wallet.json().totals.turns === 2, `R4 control: a readable log's Wallet holds its 2 turns, got ${wallet.statusCode}`);
+	assert(wallet.statusCode === 200 && wallet.json().totals.turns === 2, `R4 control: a readable log's /api/usage holds its 2 turns, got ${wallet.statusCode}`);
 	assert(csv.statusCode === 200 && csv.body.trim().split("\n").length === 3, `R4 control: its CSV holds a header and 2 rows, got ${csv.statusCode}`);
 	clearLog();
 	fs.mkdirSync(logFile);
@@ -277,7 +277,7 @@ try {
 	}
 	await app.close();
 	clearLog();
-	console.log("R4 ok: the Wallet and its CSV answer an error, never an empty log");
+	console.log("R4 ok: /api/usage and its CSV answer an error, never an empty log");
 
 	console.log("usage log reads smoke passed");
 } finally {

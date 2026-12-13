@@ -6,15 +6,19 @@
 // one is about 15 s is model-call-causes-smoke's, on a fake clock.
 // The calls a screen waits on as one request (Memorize's and Review's first
 // reads) publish the same wait on the room's status route while they wait.
-// The address is on this computer, so every notice names the app running the
-// model. Offline: the provider's address is a closed port.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+// Maintain stays only on a shared server, so the address is the server's own:
+// the notice sends the person to their admin. Offline: the provider's address is
+// a closed port.
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
+import { unreachedCause, unreachedWayOn } from "../../web-ui/src/turn-failure-line.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -76,12 +80,10 @@ try {
 	const readRooms = { absorb: createRoom("Memorize Read Room", true), review: createRoom("Review Read Room", true) };
 	const screenRoom = createRoom("Screen Room", true);
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	// A shared server, the one place Maintain stays (the desktop learns from the chat).
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXPERTS_TEST_PATIENCE_WAIT_MS: String(PATIENCE_WAIT_MS) }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	const ready = Date.now() + 25_000;
@@ -107,8 +109,8 @@ try {
 			if (run.stop) {
 				const seconds = (Date.now() - startedAt) / 1000;
 				assert(run.stop.kind === "outage" && run.stop.cause === "not-answering", `${kind}: the run stops on the notice, got ${JSON.stringify(run.stop)}`);
-				// The address is on this computer, so the notice names the app running the model.
-				assert(run.stop.unreached === "local-connection", `${kind}: the stop says the model on this computer could not be reached, got ${JSON.stringify(run.stop)}`);
+				// The address is the server's own, so the notice sends the person to their admin.
+				assert(run.stop.unreached === "local-connection", `${kind}: the stop says the model at the server's own address could not be reached, got ${JSON.stringify(run.stop)}`);
 				assert(sawUnreached && !sawBusy, `${kind}: the wait was said as can't reach, never as busy (unreached ${sawUnreached}, busy ${sawBusy})`);
 				assert(seconds >= PATIENCE_WAIT_MS / 1000 && seconds < 45, `${kind}: the notice comes after the first wait (${PATIENCE_WAIT_MS / 1000} s here), got ${seconds} s`);
 				console.log(`  ok  ${kind}: a dead address says the wait at once and reaches the notice in ${Math.round(seconds)} s`);
@@ -135,7 +137,8 @@ try {
 		// Both reads end in the notice, so the screen offers its ways out instead of a missing first read.
 		const ended = result.status === 503 && result.body?.code === "model_unreachable";
 		assert(ended && Date.now() - startedAt >= PATIENCE_WAIT_MS, `${kind}: the first read ends after the wait, got ${result.status} ${JSON.stringify(result.body).slice(0, 300)}`);
-		assert(result.body?.error === "Claude Fake could not be reached on this computer. Nothing was lost. Check that the app running it is open, then try again.", `${kind}: the Memory model notice names the app running it, got ${JSON.stringify(result.body?.error)}`);
+		const notice = `Claude Fake ${unreachedCause("local-connection", true)}. Nothing was lost. ${unreachedWayOn("local-connection", true)}`;
+		assert(result.body?.error === notice, `${kind}: the Memory model notice sends the person to their admin, got ${JSON.stringify(result.body?.error)}`);
 		const after = await api(`/api/persistent-agents/${agentId}/${kind}/status`);
 		assert(!after.body?.wait, `${kind}: the wait is gone once the read ended, got ${JSON.stringify(after.body?.wait)}`);
 		console.log(`  ok  ${kind}: the first read's wait is said on the room's status while the request is open`);
@@ -149,10 +152,7 @@ try {
 		try {
 			const ui = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
 			await ui.clock.install();
-			await ui.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await ui.waitForLoadState("networkidle");
-			const dismiss = ui.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(ui, baseUrl);
 			await ui.locator(".persistent-agent-card").filter({ hasText: "Screen Room" }).getByRole("button", { name: "Maintain", exact: true }).click();
 			await ui.locator(".maintain-action").filter({ hasText: "Memorize" }).first().click();
 			// The page asks the room's status every 3 s on its own clock: once the

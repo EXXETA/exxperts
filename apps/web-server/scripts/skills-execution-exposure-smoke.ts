@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
 import { listSkillFiles, sha256, writeSkillProvenance } from "../src/skills-store.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
+import { SKILL_LIMITS } from "../../web-ui/src/skill-source-copy.js";
 
 // Pins the REAL execution-exposure chain end to end, through a live room
 // session — the seam every other skill smoke stubs. A synthetic gateway
@@ -34,8 +35,8 @@ import { waitForTurnSettled } from "./smoke-turn-settle.js";
 //   whose protection can't run read as off; and the settings answer's
 //   skillFiles says the same as each room's text;
 // - a shared-folder skill kept to its instructions (its link leads into the
-//   app's data) gets the instructions-only line with its count, and past 2,000
-//   files "more than 2,000", its files counted no further; one linked outside
+//   app's data) gets the instructions-only line with its count, and past the
+//   most files a skill may have "more than" that, counted no further; one linked outside
 //   ~/.agents elsewhere hands over its real folder.
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -383,15 +384,15 @@ try {
 	};
 	const ONLY_LINE = (count: string) => `This skill has ${count} beside these instructions, and rooms can't open them. Work from the instructions alone.`;
 	sharedLinked("shared-few", 2);
-	const manyTarget = sharedLinked("shared-many", 2_001);
-	// A folder past the 2,001st file that can't be listed: a count that walked on would fail there.
+	const manyTarget = sharedLinked("shared-many", SKILL_LIMITS.files + 1);
+	// A folder past the files counted that can't be listed: a count that walked on would fail there.
 	const canForceFsRefusal = process.platform !== "win32" && process.getuid?.() !== 0;
 	if (canForceFsRefusal) {
 		fs.mkdirSync(path.join(manyTarget, "zz-locked"));
 		fs.chmodSync(path.join(manyTarget, "zz-locked"), 0o000);
 	} else console.log("SKIPPED: the locked folder past the count (taking rights away refuses no read on Windows or as root)");
 	try {
-		for (const [name, count] of [["shared-few", "2 more files"], ["shared-many", "more than 2,000 files"]] as const) {
+		for (const [name, count] of [["shared-few", "2 more files"], ["shared-many", `more than ${SKILL_LIMITS.files.toLocaleString("en-US")} files`]] as const) {
 			assert((await requestJson(settingsUrl, { method: "PUT", body: JSON.stringify({ action: "enable", name }) })).status === 200, `${name} enable`);
 			readName = name;
 			await runTurn(agentId, `conv-${name}`);

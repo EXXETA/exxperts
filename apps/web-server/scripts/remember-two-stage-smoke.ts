@@ -51,6 +51,7 @@ const {
 } = await import("../src/persistent-agents.js");
 const { buildRememberPartPrompt, planRememberParts, rememberPartKeyPrompt, REMEMBER_PART_TRIGGER, rememberPartsTargetTokens } = await import("../src/remember-two-stage.js");
 const { baseDensityTarget } = await import("../src/checkpoint-compression.js");
+const { partsOnPath, rememberReadParts } = await import("../src/note-provenance.js");
 const { estimateTokens } = await import("../src/token-estimate.js");
 const { clearRememberWork, rememberPartKey } = await import("../src/remember-parts-cache.js");
 
@@ -210,6 +211,12 @@ try {
 	assert(rejoined === pasted, "the pieces put back together are the whole message");
 	assert(pieces.every((piece) => /^PARAGRAPH_\d{3} /.test(String(piece.text))), "every piece starts at a paragraph");
 	pass(`a message larger than a part is split at paragraph ends into ${pieces.length} pieces, and nothing of it is lost`);
+	// The parts the page names: the pasted message is one session entry, so the parts holding its pieces are one part, and every part follows the one before.
+	const entryIds = oversized.map((_, n) => `entry${String(n).padStart(3, "0")}`);
+	const readParts = rememberReadParts([...split.parts, split.tail], entryIds);
+	assert(readParts && partsOnPath(readParts, entryIds), `the parts of a conversation with a split message are on its path, in order (${JSON.stringify(readParts)})`);
+	assert(readParts[0]!.first === "entry000" && readParts.at(-1)!.last === entryIds.at(-1), `they run from its first entry to its last (${JSON.stringify(readParts)})`);
+	pass("a message split across parts is one part of the page, and the parts save");
 
 	// A chat-heavy conversation that would fit one pass only if the room's long
 	// answers were cut: it is read in parts, and no answer is cut anywhere.

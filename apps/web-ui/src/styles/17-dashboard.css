@@ -33,7 +33,6 @@
 	filter: none;
 }
 .standalone-title {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 24px;
 	font-weight: 700;
 	line-height: 1;
@@ -63,7 +62,6 @@
 }
 .dash-section-label {
 	color: var(--muted);
-	font-family: var(--exx-font-display);
 	font-size: var(--exx-font-size-xs);
 	font-weight: 700;
 	margin: 0;
@@ -93,7 +91,6 @@
 	border: none;
 	border-left: 1px solid var(--border);
 	color: var(--muted);
-	font-family: var(--exx-font-display);
 	font-size: 11px;
 	font-weight: 700;
 	letter-spacing: 0.06em;
@@ -109,7 +106,6 @@
 	border: 1px solid var(--border);
 	border-radius: 7px;
 	color: var(--fg);
-	font-family: var(--exx-font-display);
 	font-size: 11px;
 	font-weight: 700;
 	letter-spacing: 0.06em;
@@ -123,7 +119,6 @@
 }
 .model-select:hover { border-color: var(--fg); }
 .dashboard h2 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 28px;
 	margin: 0;
 	font-weight: 700;
@@ -142,13 +137,11 @@
 	background: var(--panel);
 }
 .kpi .label {
-	font-family: "Bandeins Strange", "Bandeins Strange Variable", "Sen", sans-serif;
 	font-size: 11px;
 	font-weight: 700;
 	color: var(--dim);
 }
 .kpi .value {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 30px;
 	font-weight: 700;
 	margin-top: 4px;
@@ -209,7 +202,6 @@
 .dashboard table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .dashboard table th {
 	text-align: left;
-	font-family: "Bandeins Strange", "Bandeins Strange Variable", "Sen", sans-serif;
 	font-size: 11px;
 	font-weight: 700;
 	color: var(--dim);

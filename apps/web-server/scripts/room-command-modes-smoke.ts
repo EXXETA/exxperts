@@ -280,7 +280,7 @@ try {
 	await row("Windows' decision in Auto: every site allowed for public addresses alone, with no card, a certificate check too, the next turn as well; in Semi a certificate check is refused at once", async () => {
 		const cards: string[] = [];
 		const questions = {
-			watcher: () => "computer" as const,
+			canAsk: () => true,
 			askSite: async (card: { host: string }) => {
 				cards.push(card.host);
 				return { choice: "once" as const, answeredBy: "computer" as const };

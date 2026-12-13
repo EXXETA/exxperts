@@ -12,19 +12,26 @@ import type { PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js
 import { runIsolatedPersistentAgentWorker } from "./persistent-agent-worker-runtime.js";
 import { usageMovedNothing } from "./usage-log.js";
 import { withRoomSaveLock } from "./memory-commit.js";
-import { cancelRememberJob, startRememberJob, rememberJobSettled, getRememberJob, dropKeptProposal, rememberCancelledReply, takeRestartedRemember, discardRememberJob } from "./remember-job.js";
+import { registerStartupResume, startedModelCanRun } from "./memory-resume.js";
+import { assertNoLineWaiting } from "./persistent-agent-turns.js";
+import { cancelRememberJob, startRememberJob, rememberJobSettled, rememberJobStartedWith, getRememberJob, dropKeptProposal, rememberCancelledReply, takeRestartedRemember, discardRememberJob, cutRememberJobs, passOverCutRememberJob } from "./remember-job.js";
 import { countRememberPartNotes, rememberWorkDir, writeRememberFile } from "./remember-parts-cache.js";
 import { MODEL_CALL_IDLE_TIMEOUT_MS } from "./model-call-causes.js";
 import { REPO_ROOT } from "./server-install-root.js";
+import { isSharedServer } from "./server-hooks.js";
 import { app } from "./server-app.js";
+import { remoteRoomExposure } from "./request-checks.js";
 import { browserSafeCheckpointApprovalResponse, getPersistentAgentStatusForCheckpoint, getPersistentAgentStatusForMaintenance, persistentAgentNormalUseErrorReply } from "./room-status.js";
 import { getWebChatModelRegistry, roomModelLockPayload, webChatModelLabel } from "./ai-models.js";
-import { CONSULT_TRIGGER_PROMPT, consultModelWindow, MAINTENANCE_WORKER_TIMEOUT_MS, memoryModelProbe, resolveBoundaryFreshThreadModel, resolveConfiguredWorkerModel, resolveConsultModel, roomMemoryModelSelection, runIsolatedLifecycleWorker } from "./ai-profile-models.js";
+import { CONSULT_TRIGGER_PROMPT, consultedRoomModel, consultModelWindow, MAINTENANCE_WORKER_TIMEOUT_MS, memoryModelProbe, resolveBoundaryFreshThreadModel, resolveConfiguredWorkerModel, resolveConsultModel, roomMemoryModelSelection, runIsolatedLifecycleWorker } from "./ai-profile-models.js";
 import { logProviderCallFailed, recordWorkerUsage } from "./usage-recording.js";
 
 /** The room's memory model for Remember, with the name a person reads. */
 function rememberMemoryModel(agentId: string): PersistentAgentModelLock & { label?: string } {
-	const { modelLock } = roomMemoryModelSelection(agentId);
+	return withModelLabel(roomMemoryModelSelection(agentId).modelLock);
+}
+
+function withModelLabel(modelLock: PersistentAgentModelLock): PersistentAgentModelLock & { label?: string } {
 	const model = getWebChatModelRegistry().find(modelLock.provider, modelLock.model);
 	return model ? { ...modelLock, label: webChatModelLabel(modelLock.provider, model) } : modelLock;
 }
@@ -43,12 +50,12 @@ function rememberModelWindow(modelLock: { provider: string; model: string }) {
  * reads (a prompt frame for it is refused), and its signal stopped only by
  * Cancel, Save or Forget. A closed tab or a dropped connection no longer stops it.
  */
-async function runRememberJob(id: string, conversationId: string, request: Record<string, unknown>, runtimeCwd: string, signal: AbortSignal) {
+async function runRememberJob(id: string, conversationId: string, request: Record<string, unknown>, runtimeCwd: string, signal: AbortSignal, model?: PersistentAgentModelLock & { label?: string }) {
 	// Save and Forget of this conversation stop the job through its reading mark.
 	const generation = beginRememberGeneration(id, conversationId, (reason) => cancelRememberJob(id, conversationId, reason));
 	// Whatever ends the job (a signed-out memory model before any call included) ends the reading mark with it.
 	try {
-		const memoryModel = rememberMemoryModel(id);
+		const memoryModel = model ?? rememberMemoryModel(id);
 		return await buildCheckpointProposal({ ...request, agentId: id, conversationId, runtimeCwd }, async (prompt, modelLock, call) => {
 			const registry = getWebChatModelRegistry();
 			const callKind = call?.callKind ?? "remember-single";
@@ -173,6 +180,8 @@ function rememberRoomAndConversation(req: any, conversationRaw: unknown) {
 // `background: true` answers 202 with the job at once; without it the request
 // waits for the job, as before, but closing it no longer cancels the job. A
 // second start on the same conversation attaches to the running job.
+const START_KEY = /^[A-Za-z0-9_-]{1,64}$/;
+
 app.post("/api/persistent-agents/:id/checkpoint/propose", { bodyLimit: 16 * 1024 * 1024 }, async (req, reply) => {
 	try {
 		const body = (req.body ?? {}) as any;
@@ -180,9 +189,20 @@ app.post("/api/persistent-agents/:id/checkpoint/propose", { bodyLimit: 16 * 1024
 		// Only the room's open conversation is remembered: a window the room moved on from is told so.
 		assertRememberReadsOpenConversation(id, conversationId);
 		// Remember runs on the room's memory model; a model the client names is ignored.
-		const { model: _clientModel, background, continueOn: continueOnRaw, ...request } = body;
+		const { model: _clientModel, background, continueOn: continueOnRaw, startKey: startKeyRaw, ...request } = body;
 		const continueOn = parseContinueOn(continueOnRaw, id, conversationId);
-		const started = startRememberJob(id, conversationId, (signal) => runRememberJob(id, conversationId, request, runtimeCwd, signal));
+		// The page's own key for this start, so a start whose answer was lost can still be cancelled (POST .../checkpoint/cancel).
+		const startKey = typeof startKeyRaw === "string" && START_KEY.test(startKeyRaw) ? startKeyRaw : undefined;
+		// The model is fixed at the start and kept in the job's reading mark, so a job a restart cuts continues on it.
+		let model: (PersistentAgentModelLock & { label?: string }) | undefined;
+		try {
+			model = rememberMemoryModel(id);
+		} catch {
+			// The job itself says why the room's Memory model can't run.
+		}
+		// Kept for the start-up pass, which runs only on the desktop: the whole request, since a continued job reads with what she asked to remember.
+		const record = model && !isSharedServer() ? { ...(startKey ? { startKey } : {}), request, runtimeCwd, model: { provider: model.provider, model: model.model } } : undefined;
+		const started = startRememberJob(id, conversationId, (signal) => runRememberJob(id, conversationId, request, runtimeCwd, signal, model), startKey, record);
 		// A start that attached to the running job keeps that job's own.
 		if (!started.attached) keepContinueOn(id, conversationId, continueOn ? { jobId: started.jobId, lock: continueOn } : null);
 		if (background === true) return reply.code(202).send(started);
@@ -190,6 +210,30 @@ app.post("/api/persistent-agents/:id/checkpoint/propose", { bodyLimit: 16 * 1024
 		return rememberJobResultReply(reply, id, conversationId, runtimeCwd);
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
+	}
+});
+
+// A Remember a restart cut mid-read continues once by itself at start-up, on the
+// model it started with, paying only for the parts it had not read yet; its
+// pick of the model a new conversation continues on stays with it.
+registerStartupResume("remember", async (agentId) => {
+	for (const cut of cutRememberJobs(agentId)) {
+		let canContinue = startedModelCanRun(cut.record.model);
+		try {
+			assertRememberReadsOpenConversation(agentId, cut.conversationId);
+		} catch {
+			canContinue = false;
+		}
+		// Left now, it is left for good: a later start never pays for a job she saw stopped.
+		if (!canContinue) {
+			passOverCutRememberJob(agentId, cut.conversationId);
+			continue;
+		}
+		const model = withModelLabel(cut.record.model);
+		const started = startRememberJob(agentId, cut.conversationId, (signal) => runRememberJob(agentId, cut.conversationId, cut.record.request, cut.record.runtimeCwd, signal, model), cut.record.startKey, { ...cut.record, continued: true });
+		const kept = readContinueOn(agentId, cut.conversationId);
+		if (kept?.jobId === cut.jobId) keepContinueOn(agentId, cut.conversationId, { jobId: started.jobId, lock: kept.lock });
+		await rememberJobSettled(agentId, cut.conversationId);
 	}
 });
 
@@ -246,11 +290,15 @@ app.get("/api/persistent-agents/:id/checkpoint/result", async (req, reply) => {
 });
 
 // Cancel, from any tab: stops a running job; the parts it read stay kept.
-// Discard (`discard: true`) also deletes the kept proposal and parts.
+// Discard (`discard: true`) also deletes the kept proposal and parts. With a
+// `jobId`, only that job: a job of the conversation started since is left as
+// it is, so a late cancel never stops a newer one.
 app.post("/api/persistent-agents/:id/checkpoint/cancel", async (req, reply) => {
 	try {
 		const body = (req.body ?? {}) as any;
 		const { id, conversationId } = rememberRoomAndConversation(req, body.conversationId);
+		if (typeof body.jobId === "string" && getRememberJob(id, conversationId)?.jobId !== body.jobId) return { cancelled: false };
+		if (typeof body.startKey === "string" && !rememberJobStartedWith(id, conversationId, body.startKey)) return { cancelled: false };
 		const cancelled = cancelRememberJob(id, conversationId);
 		keepContinueOn(id, conversationId, null);
 		if (body.discard === true) discardRememberJob(id, conversationId);
@@ -289,6 +337,8 @@ app.post("/api/persistent-agents/:id/checkpoint/approve", async (req, reply) => 
 		const result = await withRoomSaveLock(status.id, () => {
 			const continuation = rememberContinuation(status.id, parsed.request.conversationId, (req.body as any)?.proposal?.continueOn, parsed.request.approvedRecentContext, defaultFreshModel);
 			const freshModel = continuation?.kind === "continued" ? continuation.model : defaultFreshModel;
+			// In the same step as the move, so no message joins the line between this check and the new conversation.
+			assertNoLineWaiting(status.id, parsed.request.conversationId);
 			const saved = writeApprovedCheckpoint(parsed.request, parsed.warnings, new Date(), { runtimeCwd, ...(freshModel ? { freshModel } : {}), ...(continuation ? { freshContinuation: { kind: continuation.kind, line: continuation.line } } : {}) });
 			// The memory is saved and the new conversation runs on the pick: a failed write only leaves the room's model as it was.
 			if (continuation?.kind === "continued") {
@@ -345,16 +395,15 @@ app.post("/api/persistent-agents/:targetId/consult", async (req, reply) => {
 		const status = getPersistentAgentStatusForMaintenance(idRaw);
 		const id = status.id;
 		const body = (req.body ?? {}) as any;
-		// A consult reads the consulted room's memory, so it runs on that room's memory model.
-		const selection = roomMemoryModelSelection(id, status.displayName || id);
+		const model = consultedRoomModel(id, status.displayName || id);
 		// Consult usage bills to the asking room (room A) when one is named;
 		// a direct consult with no asking room bills to the consulted room.
 		const usageAgent = String(body.fromRoomId ?? "").trim() || id;
 		return await buildConsultAnswer(
 			{ ...body, targetAgentId: id, targetLifecycleStatus: status.status },
-			selection.modelLock,
+			model,
 			async (prompt, modelLock) => runIsolatedLifecycleWorker(prompt, modelLock, resolveConsultModel, "consult worker", CONSULT_TRIGGER_PROMPT, "consult worker produced no text", { agent: usageAgent, kind: "consult" }, { callKind: "consult" }),
-			{ resolveModelWindow: consultModelWindow },
+			{ resolveModelWindow: consultModelWindow, ...((req as any).exxRemoteDevice ? { hiddenRoom: (roomId: string) => remoteRoomExposure.isHidden(roomId) } : {}) },
 		);
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);

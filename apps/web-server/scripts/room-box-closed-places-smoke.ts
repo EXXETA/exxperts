@@ -67,7 +67,7 @@ fs.mkdirSync(persistentAgentRootPath(ROOM_ID), { recursive: true });
 const folder = fs.realpathSync(fs.mkdtempSync(path.join(home, "room-folder-")));
 writePersistentRoomDefaultCapabilityPolicy(createPersistentRoomDefaultCapabilityPolicy({ agentId: ROOM_ID, repoRoot: path.resolve(import.meta.dirname, "..", "..", ".."), root: folder, workspaceAccessMode: "localFiles", displayLabel: "Room Folder", source: "manual" }));
 const questions = {
-	watcher: () => "computer" as const,
+	canAsk: () => true,
 	askSite: async () => ({ choice: "decline" as const, answeredBy: "computer" as const }),
 	closeSiteCards: () => {},
 	askOutside: async () => false,

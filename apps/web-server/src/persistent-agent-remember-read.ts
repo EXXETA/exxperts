@@ -6,7 +6,8 @@ import { type RememberPromptContext, RememberTooLargeError, rememberShortMemoryV
 import { rememberPartKey, readRememberPartNote, keepRememberPartNote } from "./remember-parts-cache.js";
 import { conversationForgotten } from "./forget-erase.js";
 import { WaitLine, callWithPatience, classifyModelFailure, patienceSpent, failureWords, ModelUnreachableError, unreachableError } from "./model-call-causes.js";
-import type { PersistentAgentModelLock } from "./persistent-agent-types.js";
+import type { CheckpointTranscriptSourceMetadata, PersistentAgentModelLock, RememberReadPart } from "./persistent-agent-types.js";
+import { rememberReadParts } from "./note-provenance.js";
 import type { CheckpointCompressionGenerateResult, CheckpointModelWindow, CheckpointProposalOptions, CheckpointProposalResponse, CheckpointRememberRead } from "./persistent-agent-memory-types.js";
 import { createPersistentAgentInstance, requestBodyModelLock, validatePersistentAgentId } from "./persistent-agent-store.js";
 import { getPersistentAgentThread } from "./persistent-agent-threads.js";
@@ -37,6 +38,11 @@ export function rememberPromptTokenBudget(window: CheckpointModelWindow, model?:
 	const requestedOutput = rememberWorkerMaxOutputTokens(window);
 	const underTheWindow = window.contextWindow - requestedOutput - CHECKPOINT_PROMPT_OUTPUT_RESERVE_TOKENS;
 	return Math.max(CHECKPOINT_PROMPT_MIN_TOKEN_BUDGET, Math.floor(Math.min(checkpointPromptRealTokenBudget(window), underTheWindow) / modelTokenFactor(model)));
+}
+
+/** The source a proposal carries, with the parts Remember read when the conversation has a session file to name them by. */
+function withReadParts(source: CheckpointTranscriptSourceMetadata, parts: RememberReadPart[] | undefined): CheckpointTranscriptSourceMetadata {
+	return source.runtimeKind === "pi-session-jsonl" && parts ? { ...source, parts } : source;
 }
 
 /** The output cap Remember's worker asks for: 16k, or the model's own ceiling when that is lower. */
@@ -231,6 +237,8 @@ export async function buildCheckpointProposal(raw: any, generate: CheckpointComp
 	let unread = 0;
 	// The part notes, when the conversation was read in parts.
 	let readNotes: string[] = [];
+	// The stretches the page was read from: the whole conversation, or each part and the verbatim end.
+	let readStretches: RememberStretch[] = [{ firstIndex: 0, items: transcriptSource.items }];
 	if (assembly) {
 		try {
 			result = await compress(assembly.prompt, null);
@@ -305,6 +313,7 @@ export async function buildCheckpointProposal(raw: any, generate: CheckpointComp
 			parts = smaller;
 			partsRead = await readAndPlan(parts);
 		}
+		readStretches = [...parts.parts, parts.tail];
 		const { notes: partNotes, finalCall: final } = partsRead;
 		unread = partNotes.unread.length;
 		readNotes = partNotes.notes;
@@ -380,7 +389,7 @@ export async function buildCheckpointProposal(raw: any, generate: CheckpointComp
 		compressionUsage: usage,
 		compressionAttempts: attempts,
 		rememberRead,
-		source: transcriptSource.source,
+		source: withReadParts(transcriptSource.source, rememberReadParts(readStretches, transcriptSource.entryIds)),
 		// How the entry was made is in the diagnostics (validatorWarnings), never on screen.
 		warnings: ["no memory has been written"],
 	};

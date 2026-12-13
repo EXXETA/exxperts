@@ -12,6 +12,8 @@
  * was shown live, under the ids the page holds.
  */
 import { answerPartId, ECHO_WINDOW_MS, evenedText, type MessageAuthor, searchStepId, stepId } from "./thread-items-by-id.js";
+import { PERSISTENT_ROOM_FORGET_TOOL_NAME } from "./persistent-room-tool-policy.js";
+import { answerGoesOn } from "./answer-goes-on.js";
 
 export interface TurnStepItem {
 	kind: "tool";
@@ -21,11 +23,15 @@ export interface TurnStepItem {
 	status: "done" | "error" | "stopped";
 	result?: string;
 	details?: unknown;
+	/** The call's id, as the page keeps it on a live step: a forget's row finds its notes by it (forgottenRowKey). */
+	callId?: string;
+	/** When the call was written (epoch ms, the server's clock), as the page saves a step's start: its card's time after a reload runs from here. A keyed turn's steps only. */
+	startedAt?: number;
 }
 
-/** The page's rules for live steps: memory and knowledge lookups stay behind the activity line, and they and a hand-off show only when they failed. */
+/** The page's rules for live steps: memory and knowledge lookups stay behind the activity line, and they and a hand-off show only when they failed. A forget's step stays: its row is drawn from it. */
 function shownLive(name: string, isError: boolean): boolean {
-	if (name === "memory_recall") return true;
+	if (name === "memory_recall" || name === PERSISTENT_ROOM_FORGET_TOOL_NAME) return true;
 	if (name.startsWith("kb_") || name.startsWith("memory_")) return isError;
 	if (name === "delegate_task") return isError;
 	return true;
@@ -36,11 +42,15 @@ function resultText(content: unknown): string {
 	return content.filter((part: any) => part?.type === "text" && typeof part.text === "string").map((part: any) => part.text).join("\n");
 }
 
-/** `steered`: the room took it while it answered, so it is part of that answer's turn. `author`: who sent it, on a shared server. */
-export interface TurnSteerItem { kind: "user"; id: string; text: string; ts: number; steered: true; author?: MessageAuthor }
+/**
+ * `steered`: the room took it while it answered, so it is part of that answer's turn. `afterAnswer`: it went in after
+ * the answer's last message asked for no step, so it starts an answer of its own; without it, it went in at a step and
+ * sits inside that answer (deletable-message.ts). `author`: who sent it, on a shared server.
+ */
+export interface TurnSteerItem { kind: "user"; id: string; text: string; ts: number; steered: true; afterAnswer?: true; author?: MessageAuthor }
 
 /** A tool the provider ran itself (its own web search): it sits after the block written before it. `ok` stays unset until it ends. */
-type ProviderTool = { id: string; name: string; query?: string; ok?: boolean; after: number };
+type ProviderTool = { id: string; name: string; query?: string; ok?: boolean; after: number; startedAt: number };
 
 /** A stretch of a keyed turn's answer: `stoppedAt` when a Stop or a cut kept only its first words. */
 type AnswerPart = { id: string; text: string; ts: number; stoppedAt?: number };
@@ -77,8 +87,10 @@ export function withFrameIds(projected: any, ids: FrameIds, echoOf: string | und
 }
 
 export function createTurnStepLog(key?: string) {
-	const entries: Array<{ call: { id: string; name: string; args: unknown } } | { steer: { id: string; text: string; ts: number; author?: MessageAuthor } } | { providerTool: ProviderTool } | { part: AnswerPart } | { hiddenFailure: string }> = [];
+	const entries: Array<{ call: { id: string; name: string; args: unknown; startedAt: number } } | { steer: { id: string; text: string; ts: number; afterAnswer?: true; author?: MessageAuthor } } | { providerTool: ProviderTool } | { part: AnswerPart } | { hiddenFailure: string }> = [];
 	const results = new Map<string, { text: string; isError: boolean; details?: unknown }>();
+	// Whether the newest message the turn ended asks the answer to go on: a step's result, or a call for steps.
+	let stepping = false;
 	// The message being written: its own searches, and the newest block it has started.
 	let providerTools: ProviderTool[] = [];
 	let lastBlock = -1;
@@ -89,7 +101,9 @@ export function createTurnStepLog(key?: string) {
 	const callIds = new Map<string, string>();
 	const callNames = new Map<string, string>();
 	const searchIds = new Map<string, string>();
-	let open: { partIds: string[]; partsAtStart: number; textSincePart: boolean; breakPending: boolean; streamedText: boolean } | null = null;
+	// When each stretch's first words arrived: a landed stretch is dated there, as the page dates it, so the card before it ends where its step's work did.
+	const firstWords = new Map<string, number>();
+	let open: { partIds: string[]; partsAtStart: number; callsAtStart: number; searchesAtStart: number; textSincePart: boolean; breakPending: boolean; streamedText: boolean } | null = null;
 	// The parts written so far, for the echo test, and the last message's stretches, for a cut after it ended.
 	const finished: Array<{ id: string; evened: string; endedAt: number }> = [];
 	let lastMessageParts: Array<{ part: AnswerPart; raw: string }> = [];
@@ -99,7 +113,7 @@ export function createTurnStepLog(key?: string) {
 		if (!key) return {};
 		if (event?.type === "message_start" && event.message?.role === "assistant") {
 			const partsAtStart = partCount;
-			open = { partIds: [answerPartId(key, ++partCount)], partsAtStart, textSincePart: false, breakPending: false, streamedText: false };
+			open = { partIds: [answerPartId(key, ++partCount)], partsAtStart, callsAtStart: callCount, searchesAtStart: searchCount, textSincePart: false, breakPending: false, streamedText: false };
 			return { itemId: open.partIds[0], opens: true };
 		}
 		const update = event?.type === "message_update" ? event.assistantMessageEvent : undefined;
@@ -113,7 +127,11 @@ export function createTurnStepLog(key?: string) {
 				return { itemId: open.partIds.at(-1), opens: true };
 			case "text_delta":
 				if (String(update.delta ?? "")) open.streamedText = true;
-				if (String(update.delta ?? "").trim()) open.textSincePart = true;
+				if (String(update.delta ?? "").trim()) {
+					open.textSincePart = true;
+					const partId = open.partIds.at(-1);
+					if (partId && !firstWords.has(partId)) firstWords.set(partId, Date.now());
+				}
 				return {};
 			case "thinking_start":
 				breakIfWritten();
@@ -175,10 +193,11 @@ export function createTurnStepLog(key?: string) {
 		let left = shownAtStop;
 		return stretches.map((stretch, index) => {
 			const id = open?.partIds[index] ?? answerPartId(key!, ++partCount);
-			if (left === undefined) return { part: { id, text: stretch.raw.trim(), ts: now }, raw: stretch.raw, firstBlock: stretch.firstBlock };
+			const ts = firstWords.get(id) ?? now;
+			if (left === undefined) return { part: { id, text: stretch.raw.trim(), ts }, raw: stretch.raw, firstBlock: stretch.firstBlock };
 			const kept = stretch.raw.slice(0, Math.max(0, left)).trim();
 			left = Math.max(0, left - stretch.raw.length);
-			return { part: { id, text: kept, ts: now, ...(kept === stretch.raw.trim() ? {} : { stoppedAt: kept.length }) }, raw: stretch.raw, firstBlock: stretch.firstBlock };
+			return { part: { id, text: kept, ts, ...(kept === stretch.raw.trim() ? {} : { stoppedAt: kept.length }) }, raw: stretch.raw, firstBlock: stretch.firstBlock };
 		});
 	};
 	/** Cuts a part already in the log to its first `kept` characters; a part cut to nothing writes nothing. */
@@ -204,7 +223,7 @@ export function createTurnStepLog(key?: string) {
 			if ((update?.type !== "server_tool_start" && update?.type !== "server_tool_end") || typeof update.id !== "string" || !update.id) return ids;
 			let tool = providerTools.find((known) => known.id === update.id);
 			if (!tool && update.type === "server_tool_start") {
-				tool = { id: update.id, name: String(update.name || "tool"), after: lastBlock };
+				tool = { id: update.id, name: String(update.name || "tool"), after: lastBlock, startedAt: Date.now() };
 				providerTools.push(tool);
 			}
 			if (!tool) return ids;
@@ -213,9 +232,27 @@ export function createTurnStepLog(key?: string) {
 			else if (typeof update.input?.query === "string" && update.input.query) tool.query = update.input.query;
 			return ids;
 		},
-		/** A message of the person's the turn took between its steps; `id` is its bubble's, so a landing replaces the bubble the page saved instead of adding a second. */
-		tookMessage(id: string, text: string, author?: MessageAuthor): void {
-			if (text.trim()) entries.push({ steer: { id, text: text.trim(), ts: Date.now(), ...(author ? { author } : {}) } });
+		/**
+		 * A keyed turn's numbers for what it adds from now on: the message being written counts whole, and so does a
+		 * step whose result has not come back. None for a turn with no key.
+		 */
+		fromNow(): { part: number; step: number; search: number } | undefined {
+			if (!key) return undefined;
+			const waiting = [...callIds].filter(([callId]) => !results.has(callId)).map(([, id]) => Number(/-t(\d+)$/.exec(id)?.[1] ?? callCount + 1));
+			return {
+				part: (open ? open.partsAtStart : partCount) + 1,
+				step: Math.min(open ? open.callsAtStart + 1 : callCount + 1, ...waiting),
+				search: (open ? open.searchesAtStart : searchCount) + 1,
+			};
+		},
+		/**
+		 * A message of the person's the turn took between its steps; `id` is its bubble's, so a landing replaces the bubble
+		 * the page saved instead of adding a second. Answers whether it went in once the answer's last message asked for no step.
+		 */
+		tookMessage(id: string, text: string, author?: MessageAuthor): { afterAnswer: boolean } {
+			const afterAnswer = !stepping;
+			if (text.trim()) entries.push({ steer: { id, text: text.trim(), ts: Date.now(), ...(afterAnswer ? { afterAnswer: true as const } : {}), ...(author ? { author } : {}) } });
+			return { afterAnswer };
 		},
 		/**
 		 * Takes every message the turn ends; only tool calls, their results and
@@ -228,12 +265,16 @@ export function createTurnStepLog(key?: string) {
 		 */
 		note(message: any, options: { retrying?: boolean; shownAtStop?: number; now?: number } = {}): { echoOf?: string } {
 			let echoOf: string | undefined;
+			if ((message?.role === "assistant" || message?.role === "toolResult") && !options.retrying) stepping = answerGoesOn(message);
 			if (message?.role === "assistant" && Array.isArray(message.content)) {
 				const now = options.now ?? Date.now();
 				const parts = key && !options.retrying ? keyedParts(message.content, message.stopReason === "aborted" ? options.shownAtStop : undefined, now) : [];
 				const whole = evenedText(parts.map(({ part }) => part.text).join(" "));
 				if (key && whole && open && !open.streamedText) echoOf = finished.find((earlier) => earlier.evened === whole && now - earlier.endedAt < ECHO_WINDOW_MS)?.id;
-				if (key && options.retrying && open) partCount = open.partsAtStart;
+				if (key && options.retrying && open) {
+					partCount = open.partsAtStart;
+					for (const partId of open.partIds) firstWords.delete(partId);
+				}
 				const written = echoOf ? [] : parts;
 				const placeProviderTools = (placed: (after: number) => boolean) => {
 					for (const tool of providerTools.filter((known) => placed(known.after))) entries.push({ providerTool: tool });
@@ -246,7 +287,7 @@ export function createTurnStepLog(key?: string) {
 						callNames.set(id, String(part.name ?? "tool"));
 						// A call no frame announced is named here, once.
 						if (key && !callIds.has(id)) callIds.set(id, stepId(key, ++callCount));
-						entries.push({ call: { id, name: String(part.name ?? "tool"), args: part.arguments ?? part.args ?? {} } });
+						entries.push({ call: { id, name: String(part.name ?? "tool"), args: part.arguments ?? part.args ?? {}, startedAt: now } });
 					}
 					placeProviderTools((after) => after === index);
 				});
@@ -290,6 +331,7 @@ export function createTurnStepLog(key?: string) {
 		lastMessagePartIds(): string[] {
 			return lastMessageParts.map(({ part }) => part.id);
 		},
+		/** An unkeyed turn's steps carry no start: its answer is dated when the turn settles, so a card ending there would count the answer's writing too. */
 		items(idPrefix: string): Array<TurnStepItem | TurnSteerItem> {
 			const items: Array<TurnStepItem | TurnSteerItem> = [];
 			for (const entry of entries) {
@@ -311,6 +353,7 @@ export function createTurnStepLog(key?: string) {
 					id: `${idPrefix}-${items.length + 1}`,
 					name: call.name,
 					args: call.args,
+					callId: call.id,
 					status: !result ? "stopped" : result.isError ? "error" : "done",
 					...(result ? { result: result.text } : {}),
 					...(result?.details !== undefined ? { details: result.details } : {}),
@@ -321,16 +364,18 @@ export function createTurnStepLog(key?: string) {
 		/** A keyed turn's items in the order the page showed them, under the ids its frames named: its parts, steps, searches and taken messages. */
 		keyedItems(): Array<TurnStepItem | TurnSteerItem | TurnPartItem> {
 			if (!key) return [];
-			const step = (call: { id: string; name: string; args: unknown }): TurnStepItem => {
+			const step = (call: { id: string; name: string; args: unknown; startedAt: number }): TurnStepItem => {
 				const result = results.get(call.id);
 				return {
 					kind: "tool",
 					id: callIds.get(call.id) ?? `${key}-t0`,
 					name: call.name,
 					args: call.args,
+					callId: call.id,
 					status: !result ? "stopped" : result.isError ? "error" : "done",
 					...(result ? { result: result.text } : {}),
 					...(result?.details !== undefined ? { details: result.details } : {}),
+					startedAt: call.startedAt,
 				};
 			};
 			const calls = new Map(entries.flatMap((entry) => ("call" in entry ? [[entry.call.id, entry.call] as const] : [])));
@@ -343,7 +388,7 @@ export function createTurnStepLog(key?: string) {
 				}
 				if ("providerTool" in entry) {
 					const tool = entry.providerTool;
-					return [{ kind: "tool", id: searchIds.get(tool.id) ?? searchStepId(key, ++searchCount), name: tool.name, args: tool.query ? { query: tool.query } : {}, status: tool.ok === undefined ? "stopped" : tool.ok ? "done" : "error" }];
+					return [{ kind: "tool", id: searchIds.get(tool.id) ?? searchStepId(key, ++searchCount), name: tool.name, args: tool.query ? { query: tool.query } : {}, status: tool.ok === undefined ? "stopped" : tool.ok ? "done" : "error", startedAt: tool.startedAt }];
 				}
 				return shownLive(entry.call.name, false) ? [step(entry.call)] : [];
 			});

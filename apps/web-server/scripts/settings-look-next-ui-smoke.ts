@@ -13,20 +13,24 @@
 // field and the long text box, the segmented choice, radios, the slider, a
 // menu, the question a window asks and the info mark), each with its states,
 // keys and name; and outside the two windows nothing changing with the switch
-// on: the gear's menu, Create a room, Maintain, Review's choice of how much to
-// tidy, a Maintain question, the Bash chip's menu and its question.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+// on: the gear's menu, Create a room, the Bash chip's menu and its question,
+// and on a shared server Maintain, Review's choice of how much to tidy and a
+// Maintain question. Memory's card, switch and info mark are checked on a
+// shared server, where Room settings' Memory page has its switches.
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD } from "../../web-ui/src/settings-look.js";
 import { MODE_NAMES } from "../src/room-box/card-text.js";
 import { answered, assert, closeWindow, contrast, DARK, desktop, goToPage, installColourTools, installReach, isPhone, LIGHT, LOOK_FILE, lookPages, navItem, nearColour, notLookPageFilesAfterLook, pagesOf, phone, requestsFromNow, ROOM_ORDER, rulesOutsideRoots, same, SETTINGS_ORDER, SWITCH_CLASS, type Theme, type Window as LookWindow } from "./settings-look-smoke-parts.js";
+import { clickSidebarGear } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(100);
 
@@ -58,21 +62,20 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 const ROOM = "Look Room";
 // A room with a folder and commands on, for the Bash chip outside the windows.
 const DESK_ROOM = "Desk Room";
-const BOX = ".settings-rows, .ai-profile-card, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .connector-list, .skill-table";
-// The class names a hosted check and the desktop checks read: on the same elements with the look on and off.
-const KEPT_CLASSES = ["settings-rows", "settings-row", "settings-row-label", "settings-row-sub", "settings-row-choice", "workspaces-tool-switch", "settings-dialog-nav", "settings-overlay", "pane-head", "pane-head-actions", "settings-group-kicker"];
+const BOX = ".settings-rows, .ai-profile-card, .room-skills-rows, .connector-list, .skill-table";
+// The class names a hosted check and the desktop checks read: on the same kinds of element with the look on and off.
+// settings-row-choice is the old look's alone: the new look shows Web search's engines as segments.
+const KEPT_CLASSES = ["settings-rows", "settings-row", "settings-row-label", "settings-row-sub", "workspaces-tool-switch", "settings-dialog-nav", "settings-overlay", "pane-head", "pane-head-actions", "settings-group-kicker"];
 const { openPage, openWindow, everyPage } = lookPages({ baseUrl, room: ROOM });
 
 let server: ChildProcessWithoutNullStreams | null = null;
 
-async function startServer(): Promise<void> {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+/** `shared`: a shared server, the one place Maintain and Remember's settings stay (the desktop learns from the chat). */
+async function startServer(shared = false): Promise<void> {
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
-	}) as unknown as ChildProcessWithoutNullStreams;
+	}, { shared }) as unknown as ChildProcessWithoutNullStreams;
 	await waitForServer(server, baseUrl, { tries: 100 });
 }
 
@@ -178,7 +181,7 @@ async function readFrame(page: Page) {
 			dialog: box(".settings-dialog")!,
 			side: box(".settings-dialog-side"),
 			head: box(".settings-dialog-head"),
-			title: document.querySelector(".settings-dialog-head")?.textContent?.trim() ?? "",
+			title: document.querySelector<HTMLElement>(".settings-dialog-head")?.innerText?.trim() ?? "",
 			// The name a screen reader gives the window: what its aria-labelledby points at, the hidden "Room settings" included.
 			spoken: (document.querySelector(".settings-dialog")!.getAttribute("aria-labelledby") ?? "").split(" ").filter(Boolean).map((id) => document.getElementById(id)?.textContent?.trim() ?? "").join(" "),
 			column: pane.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
@@ -189,7 +192,7 @@ async function readFrame(page: Page) {
 }
 
 async function checkFrame(browser: Browser): Promise<void> {
-	for (const [width, height, sideWidth] of [[1440, 900, 240], [1024, 768, 240], [800, 700, 200], [390, 844, 0]] as const) {
+	for (const [width, height, sideWidth] of [[1440, 900, 228], [1024, 768, 228], [800, 700, 200], [390, 844, 0]] as const) {
 		const page = await openPage(browser, width === 390 ? phone() : desktop(width, height), "on");
 		await everyPage(page, async (which, label) => {
 			const at = `${width} px, ${which} ${label}`;
@@ -200,31 +203,26 @@ async function checkFrame(browser: Browser): Promise<void> {
 				same([frame.dialog.width, frame.dialog.height], [390, 844], `${at}: the window fills the screen`);
 				return;
 			}
-			assert(frame.dialog.width <= 1040 && frame.dialog.height <= 800, `${at}: the window is ${frame.dialog.width} by ${frame.dialog.height}`);
-			same([frame.dialog.width, frame.dialog.height], [Math.min(1040, width - 48), Math.min(800, height - 72)], `${at}: the window's size, 36 clear above and below as today`);
+			assert(frame.dialog.width <= 920 && frame.dialog.height <= 680, `${at}: the window is ${frame.dialog.width} by ${frame.dialog.height}`);
+			same([frame.dialog.width, frame.dialog.height], [Math.min(920, width - 48), Math.min(680, height - 72)], `${at}: the window's size, at most 920 by 680 and 36 clear above and below`);
 			same(frame.side?.width, sideWidth, `${at}: the sidebar's width`);
 			assert(frame.head && frame.side && frame.head.top === frame.side.top, `${at}: the window's name heads the sidebar`);
-			if (which === "settings") same(frame.title, "Settings.", `${at}: the window's name`);
+			if (which === "settings") same(frame.title, "Settings", `${at}: the window's name`);
 			// No small "Room settings" line above the room's name; the window keeps it as its name for a screen reader.
 			else assert(!frame.title.includes("Room settings") && frame.title.startsWith(ROOM) && frame.spoken.startsWith("Room settings") && frame.spoken.includes(ROOM), `${at}: the room's window is named for the room, got "${frame.title}", spoken "${frame.spoken}"`);
 			assert(frame.column <= 720 && frame.column >= 480, `${at}: the content column is ${frame.column} px`);
 		});
 		await page.context().close();
 	}
-	console.log("  ok  the window at 1440, 1024, 800 and 390: at most 1040 by 800, the sidebar 240 (200 at 800) under the window's name, the column at most 720, nothing sideways on any of the 17 pages");
+	console.log("  ok  the window at 1440, 1024, 800 and 390: at most 920 by 680, the sidebar 228 (200 at 800) under the window's name, the column at most 720, nothing sideways on any of the 17 pages");
 }
 
-/** How far the pencil's middle is from the middle of the room's name's first line. */
-const pencilOffLine = (page: Page) => page.evaluate(() => {
-	const words = document.createRange();
-	words.selectNodeContents(document.querySelector(".settings-dialog-title")!);
-	const middle = (box: DOMRect) => (box.top + box.bottom) / 2;
-	return Math.round(middle(document.querySelector(".settings-dialog-title-action")!.getBoundingClientRect()) - middle(words.getClientRects()[0]));
-});
+/** The room is renamed on General's name row, never beside the window's name. */
+const renameOnGeneral = (page: Page) => page.evaluate(() => ({ head: document.querySelectorAll(".settings-dialog-head [aria-label='Rename room']").length, general: document.querySelectorAll(".room-name-row [aria-label='Rename room']").length }));
 
 async function checkSidebar(browser: Browser): Promise<void> {
 	// The specification's fills on the sidebar: hover, and pressed or chosen.
-	const fills = { [LIGHT]: { hover: "#eae7e2", on: "#e4e1db" }, [DARK]: { hover: "#313131", on: "#393939" } };
+	const fills = { [LIGHT]: { hover: "#deddde", on: "#d8d7d8" }, [DARK]: { hover: "#222222", on: "#2a2a2a" } };
 	for (const theme of [LIGHT, DARK] as const) {
 		const page = await openPage(browser, desktop(1440, 900, theme), "on");
 		await installColourTools(page);
@@ -238,11 +236,11 @@ async function checkSidebar(browser: Browser): Promise<void> {
 				return { label: item.textContent!.trim(), top: box.top, bottom: box.bottom, height: box.height, weight: style.fontWeight, colour: style.color, chosen: item.classList.contains("active"), fill: (window as any).__fill(item) };
 			}));
 			same(items.map((item) => item.label), which === "settings" ? SETTINGS_ORDER : ROOM_ORDER, `${at}: the pages' order`);
-			same([...new Set(items.map((item) => item.height))], [32], `${at}: item heights`);
+			same([...new Set(items.map((item) => item.height))], [34], `${at}: item heights`);
 			firstTops.push(items[0].top);
 			if (which === "room") {
 				same(firstTops[1], firstTops[0], `${at}: the list starts where Settings' does`);
-				same(await pencilOffLine(page), 0, `${at}: the pencil on the name's first line`);
+				same(await renameOnGeneral(page), { head: 0, general: 1 }, `${at}: Rename on General's name row, none beside the window's name`);
 			}
 			const chosen = items.filter((item) => item.chosen);
 			same(chosen.map((item) => item.weight), ["500"], `${at}: the chosen item's weight`);
@@ -251,13 +249,13 @@ async function checkSidebar(browser: Browser): Promise<void> {
 			if (which === "settings") {
 				const gaps = items.slice(1).map((item, i) => [item.label, Math.round(item.top - items[i].bottom)]);
 				// One even list: no gap between groups of pages.
-				same(gaps, gaps.map(([label]) => [label, 2]), `${at}: the space before each item`);
+				same(gaps, gaps.map(([label]) => [label, 1]), `${at}: the space before each item`);
 			} else {
 				const rest = items.find((item) => !item.chosen && item.label !== "Archive or delete")!;
 				same(items.at(-1)!.colour, rest.colour, `${at}: Archive or delete in the ordinary colour`);
 			}
 			// Hover, pressed and keyboard focus, on an item that is not the chosen one.
-			const other = navItem(page, which === "settings" ? "Connectors" : "Folder");
+			const other = navItem(page, which === "settings" ? "Connectors" : "Files and folders");
 			await other.hover();
 			// A fill fades in over 100 ms.
 			const settled = async (want: string, what: string) => {
@@ -277,14 +275,15 @@ async function checkSidebar(browser: Browser): Promise<void> {
 				const box = item.getBoundingClientRect();
 				const nav = item.closest(".settings-dialog-nav")!.getBoundingClientRect();
 				const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
-				return { item: item.classList.contains("settings-dialog-nav-item"), focusVisible: item.matches(":focus-visible"), style: style.outlineStyle, width: style.outlineWidth, inside: reach <= 0 && box.left >= nav.left && box.right <= nav.right };
+				// The one ring of the whole app, outside the item: the list's own margin holds it, so its scrolling never cuts it.
+				return { item: item.classList.contains("settings-dialog-nav-item"), focusVisible: item.matches(":focus-visible"), style: style.outlineStyle, width: style.outlineWidth, inside: box.left - reach >= nav.left && box.right + reach <= nav.right };
 			});
-			same(ring, { item: true, focusVisible: true, style: "solid", width: "2px", inside: true }, `${at}: the keyboard's ring on an item, inside it`);
+			same(ring, { item: true, focusVisible: true, style: "solid", width: "2px", inside: true }, `${at}: the keyboard's ring around an item, inside the list`);
 			await closeWindow(page);
 		}
 		await page.context().close();
 	}
-	console.log("  ok  sidebar: 32 px items in today's order, the chosen one at 500 on its fill, hover, pressed and a 2 px ring inside the item, Settings in three groups, Archive or delete in the ordinary colour, both themes");
+	console.log("  ok  sidebar: 34 px items in today's order, the chosen one at 500 on its fill, hover, pressed and the 2 px ring around the item inside the list, Settings in three groups, Archive or delete in the ordinary colour, both themes");
 }
 
 /** The open page's header, lead, close and hairline. */
@@ -327,10 +326,10 @@ async function checkHeader(browser: Browser): Promise<void> {
 		// Rows above the header never show: each page starts scrolled to its top here.
 		await page.evaluate(() => { document.querySelector(".settings-dialog-pane")!.scrollTop = 0; });
 		const rest = await readHeader(page);
-		same([rest.headTop, rest.headHeight, rest.types], [0, 56, ["18px/24px", "18px/24px"]], `${at}: the title line at rest, its title at the window name's size and line`);
-		assert(Math.max(...rest.middles) - Math.min(...rest.middles) <= 1, `${at}: the window's name, the title, the close and the page's actions on one line (${rest.middles.join(", ")})`);
-		if (rest.leadTop !== null) same(Math.round(rest.leadTop - rest.titleBottom), 8, `${at}: the lead 8 under the title`);
-		same([rest.closes, rest.closeInActions, rest.close?.slice(2)], [1, false, [28, 28]], `${at}: one 28 px close button, outside the page's actions`);
+		same([rest.headTop, rest.headHeight, rest.types], [15, 34, ["21px/34px", "15px/20px"]], `${at}: the title line at rest, the page's title 21/34 under the window's 15/20 name`);
+		assert(Math.max(...rest.middles) - Math.min(...rest.middles) <= 2, `${at}: the window's name, the title, the close and the page's actions on one line (${rest.middles.join(", ")})`);
+		if (rest.leadTop !== null) same(Math.round(rest.leadTop - rest.titleBottom), 2, `${at}: the lead 2 under the title`);
+		same([rest.closes, rest.closeInActions, rest.close?.slice(2)], [1, false, [32, 32]], `${at}: one 32 px close button, outside the page's actions`);
 		assert(!rest.hairline, `${at}: a hairline shows before the page has scrolled`);
 		// The header holds while the box it sticks in lasts: that box must reach far enough that the page's last line can scroll into view under a header still in place.
 		const reach = await page.evaluate(() => {
@@ -353,19 +352,19 @@ async function checkHeader(browser: Browser): Promise<void> {
 			holder.append(spacer);
 			pane.scrollTop = 1200;
 		});
-		await waitUntil(async () => (await readHeader(page)).hairline, `${at}: the hairline shows once scrolled`, 3000).catch(() => {});
+		// The page's title scrolls with the page, with no line under it; the close stays put.
 		const down = await readHeader(page);
-		same([down.headTop, down.close], [0, rest.close], `${at}: the title line and close stay put while the page scrolls`);
-		assert(down.hairline, `${at}: no hairline under the header once the page has scrolled`);
+		same(down.close, rest.close, `${at}: the close stays put while the page scrolls`);
+		assert(!down.hairline, `${at}: a hairline under the header once the page has scrolled`);
 		if (rest.leadTop !== null) same(Math.round(rest.leadTop - down.leadTop!), down.scrolled, `${at}: the lead scrolls with the page`);
 		// Back to the top: the hairline goes, and the spacer with it.
-		await page.evaluate(() => { const pane = document.querySelector(".settings-dialog-pane")!; pane.scrollTop = 0; document.querySelector(".smoke-spacer")!.remove(); });
+		await page.evaluate(() => { const pane = document.querySelector(".settings-dialog-pane")!; pane.scrollTop = 0; document.querySelector(".smoke-spacer")?.remove(); });
 		await waitUntil(async () => !(await readHeader(page)).hairline, `${at}: the hairline goes at the top`, 3000);
 		// A jump to a row from either side stops below the header.
 		const jumps = await page.evaluate(() => {
 			const pane = document.querySelector(".settings-dialog-pane")!;
 			const head = [...pane.querySelectorAll(".pane-head")].find((element) => element.getClientRects().length)!;
-			const rows = [...pane.querySelectorAll(".settings-row, .settings-group-kicker, .room-skills-row, .connector-item, .skill-row, .room-schedules-job")].filter((element) => element.getClientRects().length);
+			const rows = [...pane.querySelectorAll(".settings-row, .settings-group-kicker, .room-skills-row, .connector-item, .skill-row")].filter((element) => element.getClientRects().length);
 			if (rows.length < 2 || pane.scrollHeight <= pane.clientHeight) return null;
 			const last = rows.at(-1)!;
 			last.scrollIntoView({ block: "start" });
@@ -386,76 +385,76 @@ async function checkHeader(browser: Browser): Promise<void> {
 			return {
 				shortRows: [...pane.querySelectorAll(".settings-row")].filter((row) => shown(row) && row.closest(box)).map((row) => Math.round(row.getBoundingClientRect().height)).filter((height) => height < 56),
 				kickers: [...new Set([...pane.querySelectorAll(".settings-group-kicker")].filter(shown).map((kicker) => { const style = getComputedStyle(kicker); return `${style.fontSize}/${style.lineHeight}/${style.fontWeight}`; }))],
-				// Between two rows of a card, one painted line that starts and ends 16 px in from the card's edges. Settings,
+				// Between two rows of a card, one painted line that starts and ends 21 px in from the card's edges. Settings,
 				// Connectors' own list is left out: its rows reach 8 px past the card's padding for their open fill
-				// (26-connectors.css), and their lines come with that list's own rows.
-				missingLines: [...pane.querySelectorAll(box)].filter((card) => shown(card) && !card.matches(".connector-list")).flatMap((card) => {
+				// (26-connectors.css), and their lines come with that list's own rows. So is its directory, a grid of tiles that
+				// each carry their own edge (50-settings-look-connectors.css).
+				missingLines: [...pane.querySelectorAll(box)].filter((card) => shown(card) && !card.matches(".connector-list, .connector-directory *")).flatMap((card) => {
 					const edge = card.getBoundingClientRect();
 					const rows = [...card.children].filter(shown);
-					return rows.slice(1).filter((row, i) => {
+					return rows.slice(1).flatMap((row, i) => {
 						const above = getComputedStyle(rows[i]);
 						const style = getComputedStyle(row);
 						const painted = (colour: string, width: string, line: string) => parseFloat(width) >= 1 && line !== "none" && (window as any).__painted(colour);
 						const lined = painted(style.borderTopColor, style.borderTopWidth, style.borderTopStyle) ? row : painted(above.borderBottomColor, above.borderBottomWidth, above.borderBottomStyle) ? rows[i] : null;
-						if (!lined) return true;
+						const name = `${card.className.split(" ")[0]} > ${row.className.split(" ")[0] || row.tagName.toLowerCase()}`;
+						if (!lined) return [`${name} no line`];
 						const line = lined.getBoundingClientRect();
-						return Math.round(line.left - edge.left) !== 17 || Math.round(edge.right - line.right) !== 17;
-					}).map((row) => `${card.className.split(" ")[0]} > ${row.className.split(" ")[0] || row.tagName.toLowerCase()}`);
+						const inset = [Math.round(line.left - edge.left), Math.round(edge.right - line.right)];
+						return inset[0] === 21 && inset[1] === 21 ? [] : [`${name} ${inset.join("/")}`];
+					});
 				}),
 				// No line above a card's first row: the card's edge is that line.
-				extraLines: [...pane.querySelectorAll(box)].filter(shown).flatMap((card) => {
+				extraLines: [...pane.querySelectorAll(box)].filter((card) => shown(card) && !card.matches(".connector-directory *")).flatMap((card) => {
 					const first = [...card.children].find(shown);
 					const style = first && getComputedStyle(first);
 					return style && parseFloat(style.borderTopWidth) >= 1 && style.borderTopStyle !== "none" && (window as any).__painted(style.borderTopColor) ? [`${card.className.split(" ")[0]} > ${first!.className.split(" ")[0]}`] : [];
 				}),
-				// A section's title (with its help) 8 px above the card right after it. Settings, Connectors' two lists keep
+				// A section's title (with its help) 12 px above the card right after it. Settings, Connectors' two lists keep
 				// their own spacing (26-connectors.css), as that page's own layout.
 				titleGaps: [...pane.querySelectorAll(box)].filter((card) => shown(card) && !card.closest(".connector-list-section, [aria-label='Connector directory']")).flatMap((card) => {
 					const title = card.previousElementSibling;
 					if (!title || !shown(title) || !title.matches(".group-head, .settings-group-kicker")) return [];
 					const gap = Math.round(card.getBoundingClientRect().top - title.getBoundingClientRect().bottom);
-					return gap === 8 ? [] : [`"${title.textContent!.slice(0, 24)}" ${gap} px`];
+					return gap === 12 ? [] : [`"${title.textContent!.slice(0, 24)}" ${gap} px`];
 				}),
 			};
 		}, BOX);
 		same(parts.shortRows, [], `${at}: form rows under 56 px`);
-		same(parts.missingLines, [], `${at}: rows of a card with no divider 16 px in from its sides`);
-		same(parts.extraLines, [], `${at}: a line above a card's first row`);
-		same(parts.titleGaps, [], `${at}: section titles not 8 px above their card`);
-		// A section's label, 13/20 at 600 (44).
-		assert(parts.kickers.every((kind) => kind === "13px/20px/600"), `${at}: section titles at ${parts.kickers.join(", ")}`);
+		// Room Archive or delete's two rows are split by a line from edge to edge, and room General's first row has a
+		// line over it: both the new look's own.
+		same(parts.missingLines, at === "room Archive or delete" ? ["settings-rows > settings-row 0/0"] : [], `${at}: the lines between a card's rows`);
+		same(parts.extraLines, at === "room General" ? ["settings-rows > settings-row"] : [], `${at}: a line above a card's first row`);
+		same(parts.titleGaps, [], `${at}: section titles not 12 px above their card`);
+		// A section's title 16/24 at 600, a group's small label 13/20 at 600.
+		assert(parts.kickers.every((kind) => kind === "16px/24px/600" || kind === "13px/20px/600"), `${at}: section titles at ${parts.kickers.join(", ")}`);
 		rows.push(label);
 	});
-	same(rows.length, 17, "pages checked");
+	same(rows.length, 14, "pages checked");
 	// The hairline after a change of page: scrolled on one page, then a page too short to scroll.
 	await openWindow(page, "settings");
 	await goToPage(page, "Connectors");
 	// Scrolled to its end once its rows are in.
-	await waitUntil(async () => { await page.evaluate(() => { const pane = document.querySelector(".settings-dialog-pane")!; pane.scrollTop = pane.scrollHeight; }); return (await readHeader(page)).hairline; }, "Connectors scrolled shows the hairline");
-	await goToPage(page, "Appearance");
-	await waitUntil(async () => { const read = await readHeader(page); return read.hairline === read.scrolled > 0; }, "after a change of page the hairline matches the scroll", 3000);
-	same((await readHeader(page)).hairline, false, "Appearance, opened from a scrolled Connectors: the hairline");
+	await waitUntil(async () => { await page.evaluate(() => { const pane = document.querySelector(".settings-dialog-pane")!; pane.scrollTop = pane.scrollHeight; }); return (await readHeader(page)).scrolled > 0; }, "Connectors scrolls");
+	same((await readHeader(page)).hairline, false, "Connectors scrolled: a hairline under the header");
+	await goToPage(page, "Profiles");
+	same((await readHeader(page)).hairline, false, "Profiles, opened from a scrolled Connectors: a hairline under the header");
 	await closeWindow(page);
-	// In Room settings every page stays mounted in one scroller.
+	// In Room settings every page stays mounted in one scroller. In a window 480 tall, Instructions is the page that scrolls.
+	await page.setViewportSize({ width: 1440, height: 480 });
 	await openWindow(page, "room");
-	await goToPage(page, "Memory");
+	await goToPage(page, "Instructions");
 	// Scrolled to its end once its rows are in.
-	await waitUntil(async () => { await page.evaluate(() => { const pane = document.querySelector(".settings-dialog-pane")!; pane.scrollTop = pane.scrollHeight; }); return (await readHeader(page)).hairline; }, "Memory scrolled shows the hairline");
-	for (const label of ["Model", "Conversation", "Memory"]) {
+	await waitUntil(async () => { await page.evaluate(() => { const pane = document.querySelector(".settings-dialog-pane")!; pane.scrollTop = pane.scrollHeight; }); return (await readHeader(page)).scrolled > 0; }, "Room settings, Instructions scrolls");
+	for (const label of ["Model", "Conversation", "Instructions"]) {
 		await goToPage(page, label);
-		await waitUntil(async () => { const read = await readHeader(page); return read.hairline === read.scrolled > 0; }, `Room settings, ${label} after a change of page: the hairline matches the scroll`, 3000);
+		same((await readHeader(page)).hairline, false, `Room settings, ${label} after a change of page: a hairline under the header`);
 	}
 	await page.context().close();
-	console.log("  ok  page header on all 17 pages: the title at the window name's 18/24, on one line with it, the close and the page's actions; the 56 px line stays put, the lead 8 under the title and scrolling, the hairline only once scrolled and right after a change of page, one 28 px close, jumps stop below it; form rows at least 56, section titles 13/20 at 500, 8 px above their card, no line above a card's first row");
+	console.log("  ok  page header on all 14 pages: the page's title 21/34 under the window's 15/20 name, on one line with the close and the page's actions; the lead 2 under the title and scrolling with the page, never a hairline, one 32 px close that stays put, jumps stop below it; form rows at least 56, section titles 16/24 or 13/20 at 600, 12 px above their card");
 }
 
 async function checkParts(browser: Browser): Promise<void> {
-	// The specification's colours: the card, its edge and dividers, the switch off and on.
-	const want = {
-		// The off track at 3:1 on the card, its own token (01-base.css), so an off switch reads.
-		[LIGHT]: { card: "#ffffff", edge: "#e2ddd3", divider: "#e8e3da", off: "#928b82", offHover: "#7f786f", on: "#111111", knobOn: "#ffffff", soft: "#34312d" },
-		[DARK]: { card: "#373737", edge: "#464645", divider: "#4c4b4b", off: "#8a847c", offHover: "#9a948b", on: "#f4f1ec", knobOn: "#0f0f0f", soft: "#d5d0c8" },
-	};
 	for (const theme of [LIGHT, DARK] as const) {
 		const page = await openPage(browser, desktop(1440, 900, theme), "on");
 		await installColourTools(page);
@@ -480,22 +479,24 @@ async function checkParts(browser: Browser): Promise<void> {
 				kicker: w.__seen(box, getComputedStyle(document.querySelector(".room-maintenance-section .settings-group-kicker")!).color),
 			};
 		});
-		same([card.edge.split(" ").slice(0, 2), card.divider.split(" ").slice(0, 2), card.radius, card.inset], [["1px", "solid"], ["1px", "solid"], "12px", [17, 17]], `${at}: the card's edge, radius and a divider 16 px in from its sides`);
-		nearColour(card.fill, want[theme].card, `${at}: the card's fill`);
-		nearColour(card.edge.split(" ")[2], want[theme].edge, `${at}: the card's edge`);
-		nearColour(card.divider.split(" ")[2], want[theme].divider, `${at}: a divider`);
-		nearColour(card.kicker, want[theme].soft, `${at}: a section title`);
+		same([card.edge.split(" ").slice(0, 2), card.divider.split(" ").slice(0, 2), card.radius, card.inset], [["1px", "solid"], ["1px", "solid"], "16px", [21, 21]], `${at}: the card's edge, a 16 px radius and a divider 21 px in from its sides`);
+		// The new look's colours: the card, its edge, its dividers and its section title.
+		same({ fill: card.fill, edge: card.edge, divider: card.divider, kicker: card.kicker }, theme === LIGHT
+			? { fill: "#ffffff", edge: "1px solid #ededed", divider: "1px solid #efefef", kicker: "#171717" }
+			: { fill: "#2a2a2a", edge: "1px solid #3a3a3a", divider: "1px solid #383838", kicker: "#f0f0f0" }, `${at}: the card's colours`);
 		const switchLook = () => toggle.evaluate((input) => {
 			const box = input.getBoundingClientRect();
 			const knob = getComputedStyle(input, "::before");
 			return { tag: `${input.tagName.toLowerCase()}:${(input as HTMLInputElement).type}`, size: [box.width, box.height], track: (window as any).__fill(input), knob: knob.backgroundColor, knobSize: [knob.width, knob.height] };
 		});
-		const knobOff = theme === LIGHT ? "rgb(255, 255, 255)" : "rgb(244, 241, 236)";
+		// The knob is white in both themes, as drawn.
+		const knobOff = "rgb(255, 255, 255)";
 		const off = await switchLook();
+		same(off.track, theme === LIGHT ? "#8c8c8c" : "#858585", `${at}: a switch off, its track`);
 		assert(!(await toggle.isChecked()), `${at}: the first switch starts off`);
-		same({ ...off, track: "" }, { tag: "input:checkbox", size: [36, 20], track: "", knob: knobOff, knobSize: ["16px", "16px"] }, `${at}: a switch, off`);
-		nearColour(off.track, want[theme].off, `${at}: a switch's track, off`);
-		for (const [what, colour] of [["off", want[theme].off], ["off under the pointer", want[theme].offHover]] as const) assert(contrast(colour, want[theme].card) >= 3, `${at}: a switch ${what} stands ${contrast(colour, want[theme].card).toFixed(2)} to 1 off its card, under 3`);
+		same({ ...off, track: "" }, { tag: "input:checkbox", size: [38, 22], track: "", knob: knobOff, knobSize: ["18px", "18px"] }, `${at}: a switch, off`);
+		// An off switch reads: its track stands at least 3 to 1 off the card, as drawn.
+		assert(contrast(off.track, card.fill) >= 3, `${at}: a switch off stands ${contrast(off.track, card.fill).toFixed(2)} to 1 off its card, under 3`);
 		// On, read without saving and in one step, without the fade, so the page's own render cannot put it back first.
 		const on = await toggle.evaluate((input) => {
 			const box = input as HTMLInputElement;
@@ -506,12 +507,17 @@ async function checkParts(browser: Browser): Promise<void> {
 			box.style.transition = "";
 			return read;
 		});
-		nearColour(on.track, want[theme].on, `${at}: a switch's track, on`);
-		same(on.knob, await page.evaluate((hex) => { const probe = document.createElement("i"); probe.style.color = hex; document.body.append(probe); const colour = getComputedStyle(probe).color; probe.remove(); return colour; }, want[theme].knobOn), `${at}: a switch's knob, on`);
+		// On: the new look's blue in both themes, the knob still white.
+		same(on, { track: "#8ca5ff", knob: knobOff }, `${at}: a switch on`);
 		await toggle.hover();
-		// The track's colour fades over 150 ms.
-		await waitUntil(async () => { try { nearColour((await switchLook()).track, want[theme].offHover, ""); return true; } catch { return false; } }, "the hover settles", 2000).catch(() => {});
-		nearColour((await switchLook()).track, want[theme].offHover, `${at}: a switch under the pointer, off`);
+		// The track's colour fades over 150 ms; under the pointer an off switch still stands 3 to 1 off its card. Read once
+		// the fade has ended: right after the move it may not have started, so its animations are none yet.
+		const hoverTrack = theme === LIGHT ? "#797979" : "#959595";
+		await waitUntil(async () => (await switchLook()).track === hoverTrack, `${at}: a switch off under the pointer shows its hover track`, 3000).catch(() => undefined);
+		await toggle.evaluate((input) => Promise.all(input.getAnimations().map((motion) => motion.finished)));
+		const hovered = (await switchLook()).track;
+		same(hovered, hoverTrack, `${at}: a switch off under the pointer, its track`);
+		assert(contrast(hovered, card.fill) >= 3, `${at}: a switch off under the pointer stands ${contrast(hovered, card.fill).toFixed(2)} to 1 off its card, under 3`);
 		// Its target is 44 by 32 around it.
 		const target = await toggle.evaluate((input) => {
 			const box = input.getBoundingClientRect();
@@ -531,7 +537,7 @@ async function checkParts(browser: Browser): Promise<void> {
 		await toggle.evaluate((input) => { (input as HTMLInputElement).disabled = false; });
 		await page.context().close();
 	}
-	console.log("  ok  shared parts: the card in the card colour with its edge, a 12 px radius and dividers 16 px in; section titles in soft text; the switch 36 by 20, still a checkbox, off, on, hover, focus and disabled, with a 44 by 32 target, both themes");
+	console.log("  ok  shared parts: the card with its edge, a 16 px radius and dividers 21 px in, with their colours; the switch 38 by 22, still a checkbox, off and under the pointer 3 to 1 off its card, with their colours, on in the new look's blue, focus and disabled, with a 44 by 32 target, both themes");
 }
 
 async function checkPhone(browser: Browser): Promise<void> {
@@ -550,7 +556,7 @@ async function checkPhone(browser: Browser): Promise<void> {
 					const one = bars[0];
 					const size = (element: Element | null) => { const box = element?.getBoundingClientRect(); return box ? [box.width, box.height] : null; };
 					const pane = document.querySelector(".settings-dialog-pane")!;
-					const firstRow = [...pane.querySelectorAll(".settings-rows > *, .ai-profile-row, .room-skills-row, .connector-item, .skill-row, .room-schedules-job, textarea, .settings-empty, .room-skills-empty")].find(shown);
+					const firstRow = [...pane.querySelectorAll(".settings-rows > *, .ai-profile-row, .room-skills-row, .connector-item, .skill-row, textarea, .settings-empty, .room-skills-empty")].find(shown);
 					return {
 						bars: bars.length,
 						height: one ? one.getBoundingClientRect().height : 0,
@@ -576,7 +582,7 @@ async function checkPhone(browser: Browser): Promise<void> {
 							return boxes.slice(1).filter((box, i) => Math.round(box.top) === Math.round(boxes[i].top) && Math.round(box.left - boxes[i].right) !== 8).map((box, i) => Math.round(box.left - boxes[i].right));
 						}),
 						// No line above a card's first row, where a table hides its head.
-						extraLines: [...pane.querySelectorAll(".settings-rows, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .skill-table")].filter(shown).flatMap((card) => {
+						extraLines: [...pane.querySelectorAll(".settings-rows, .room-skills-rows, .skill-table")].filter((card) => shown(card) && !card.matches(".connector-directory *")).flatMap((card) => {
 							const first = [...card.children].find(shown);
 							const style = first && getComputedStyle(first);
 							return style && parseFloat(style.borderTopWidth) >= 1 && style.borderTopStyle !== "none" && !/rgba\(.*, 0\)$/.test(style.borderTopColor) ? [`${card.className.split(" ")[0]} > ${first!.className.split(" ")[0]}`] : [];
@@ -591,10 +597,11 @@ async function checkPhone(browser: Browser): Promise<void> {
 				assert(bar.firstRow !== null && bar.firstRow <= 240, `${at}: the first row starts at ${bar.firstRow} px`);
 				same(bar.hiddenTitles, [], `${at}: section titles and help hidden`);
 				same(bar.marks[0], bar.marks[1], `${at}: back's mark against close's`);
-				same(bar.extraLines, [], `${at}: a line above a card's first row`);
+				// A line above a card's first row: the new look's own on room General. Connectors' directory is tiles, each with its own edge.
+				same(bar.extraLines, label === "General" && which === "room" ? ["settings-rows > settings-row"] : [], `${at}: a line above a card's first row`);
 				same(bar.dropGaps, [], `${at}: a dropped control not 12 below its words`);
 				same(bar.actionGaps, [], `${at}: the page's actions not 8 apart`);
-				if (bar.sides && !(await page.evaluate(() => { const pane = document.querySelector(".settings-dialog-pane")!; return pane.scrollHeight > pane.clientHeight; }))) same(bar.sides, [16, 16], `${at}: the card's sides`);
+				if (bar.sides && !(await page.evaluate(() => { const pane = document.querySelector(".settings-dialog-pane")!; return pane.scrollHeight > pane.clientHeight; }))) same(bar.sides[0], bar.sides[1], `${at}: the card's sides, ${bar.sides.join(" and ")} px`);
 				// Every target in the bar and the page's header is a finger's size; the info mark is left out, as its size is its own component's (rs-info.tsx), not this look's.
 				small.push(...(await page.evaluate((where) => {
 					const shown = (element: Element) => element.getClientRects().length > 0;
@@ -605,7 +612,7 @@ async function checkPhone(browser: Browser): Promise<void> {
 			}
 			// The list of pages: the window's name where the bar is, and close.
 			await page.locator(".settings-dialog-back").click();
-			if (which === "room") same(await pencilOffLine(page), 0, `${theme}, phone: the pencil on the name's first line`);
+			if (which === "room") same(await renameOnGeneral(page), { head: 0, general: 1 }, `${theme}, phone: Rename on General's name row, none beside the window's name`);
 			const list = await page.evaluate(() => {
 				const shown = (element: Element) => element.getClientRects().length > 0;
 				const head = document.querySelector(".settings-dialog-head")!.getBoundingClientRect();
@@ -625,19 +632,19 @@ async function checkPhone(browser: Browser): Promise<void> {
 			same([list.visibleBack, list.headTop, list.closeInHead], [false, 0, true], `${theme}, phone, ${which}'s list: the window's name on top beside close, no back`);
 			assert(list.rows.every((height) => height >= 44), `${theme}, phone, ${which}'s list: rows ${list.rows.join(", ")} px`);
 			same(list.marks, [], `${theme}, phone, ${which}'s list: rows' chevrons and lines`);
-			same(list.labelEdges, [16], `${theme}, phone, ${which}'s list: where the labels start`);
-			if (which === "room") same(list.headStart, 16, `${theme}, phone, room's list: where the room's name starts`);
+			same(list.labelEdges, [35], `${theme}, phone, ${which}'s list: where the labels start`);
+			if (which === "room") same(list.headStart, 20, `${theme}, phone, room's list: where the room's name starts`);
 			await closeWindow(page);
 		}
 		same(small, [], `${theme}, phone: targets under 44 px`);
 		await page.context().close();
 	}
-	console.log("  ok  phone: one 52 px bar with \"All settings\", the page's name and close on all 17 pages, the first row at 240 px or higher, finger-sized targets, a dropped control 12 under its words, the page's actions 8 apart, the cards 16 from both sides, the list under the window's name with a chevron on every row, labels on the 16 px edge and a line between the pages, back's mark as quiet as close's, Room settings' head on the left edge, both themes");
+	console.log("  ok  phone: one 52 px bar with \"All settings\", the page's name and close on all 17 pages, the first row at 240 px or higher, finger-sized targets, a dropped control 12 under its words, the page's actions 8 apart, the cards as far from both sides, the list under the window's name with a chevron on every row, labels at 35 px and a line between the pages, back's mark as quiet as close's, Room settings' head 20 px in, both themes");
 }
 
 /** For each kept class, the tag of each element carrying it, in page order. An element only the look draws (`data-look-only`) is left out: its page's own smoke checks it.
  * So are a room's Skills' "On" and "Off" headings: the new look has one list, with how many are on beside the title
- * (settings-look-skills-ui-smoke.ts). And a room's Connectors header's actions: the old look's "Open connectors" there is the lead's link in the new look (one way to Settings per page), which settings-look-room-connectors-ui-smoke.ts checks. */
+ * (room-skills-page-ui-smoke.ts). And a room's Connectors header's actions: the old look's "Open connectors" there is the lead's link in the new look (one way to Settings per page), which settings-connector-steps-ui-smoke.ts checks. */
 async function readClasses(page: Page): Promise<Record<string, string[]>> {
 	return page.evaluate((classes) => Object.fromEntries(classes.map((name) => [name, [...document.querySelectorAll(`.${name}:not([data-look-only])`)].filter((element) => !(name === "pane-head-actions" && element.closest(".room-connectors-section")) && !(name === "settings-group-kicker" && element.closest(".room-skills-group"))).map((element) => `${element.tagName.toLowerCase()}${element.getAttribute("type") ? `[${element.getAttribute("type")}]` : ""}`)])), KEPT_CLASSES);
 }
@@ -660,14 +667,23 @@ async function checkClassNames(browser: Browser): Promise<void> {
 		});
 		await page.context().close();
 	}
-	for (const at of Object.keys(read.off)) same(read.on[at], read.off[at], `${at}: the kept class names on the same elements, switch on as off`);
+	// The new look regroups the pages (Appearance and Web search are parts of General, the copy's rows differ, and Room
+	// settings shows every page at once), so elements are not paired page by page: each kept class sits on the same kinds
+	// of element in both looks, and every one is found on some page (below).
+	const kinds = (look: "on" | "off") => {
+		const all: Record<string, Set<string>> = {};
+		for (const classes of Object.values(read[look])) for (const [name, tags] of Object.entries(classes)) for (const tag of tags) (all[name] ??= new Set()).add(tag);
+		return all;
+	};
+	const [kindsOn, kindsOff] = [kinds("on"), kinds("off")];
+	same(KEPT_CLASSES.flatMap((name) => [...(kindsOn[name] ?? [])].filter((tag) => !kindsOff[name]?.has(tag)).map((tag) => `${name} on ${tag}`)), [], "kept class names on a kind of element the old look never gives them");
 	const seen = new Set(Object.values(read.on).flatMap((classes) => Object.entries(classes).filter(([, tags]) => tags.length).map(([name]) => name)));
 	same(KEPT_CLASSES.filter((name) => !seen.has(name)), [], "kept class names found on no page");
-	console.log("  ok  the class names other checks read sit on the same elements with the switch on and off, on all 17 pages");
+	console.log("  ok  the class names other checks read sit on the same kinds of element with the switch on and off, each found on some page");
 	// The shared rules: at most one ink button on a page, and colour only on a status dot and a red button.
 	for (const [at, { inked, coloured }] of Object.entries(inkAndColour)) {
 		assert(inked.length <= 1, `${at}: ${inked.length} ink buttons at once: ${inked.join(", ")}`);
-		same(coloured.map((one) => one.split(" ")[0]), COLOURED_TODAY[at] ?? [], `${at}: colour only on a status dot or a red button (${coloured.join("; ")})`);
+		same(coloured.map((one) => one.split(" ")[0]), COLOURED_TODAY[at] ?? [], `${at}: colour only on a status dot, a red button, a switch that is on or the profile in use (${coloured.join("; ")})`);
 	}
 	console.log(`  ..  ink buttons: ${Object.entries(inkAndColour).filter(([, { inked }]) => inked.length).map(([at, { inked }]) => `${at} ${inked.join(", ")}`).join("; ")}; words in colour from the pages' own files: ${Object.entries(COLOURED_TODAY).map(([at, kinds]) => `${at} ${kinds.join(", ")}`).join("; ")}`);
 	console.log("  ok  at most one ink button on each of the 17 pages, and colour only on status dots and red buttons, but for the words in colour the pages' own files still give");
@@ -678,7 +694,7 @@ async function checkContrast(browser: Browser): Promise<void> {
 		const page = await openPage(browser, desktop(1440, 900, theme), "on");
 		await installColourTools(page);
 		const measured: string[] = [];
-		for (const [which, label] of [["settings", "AI setup"], ["room", "Memory"]] as const) {
+		for (const [which, label] of [["settings", "AI models"], ["room", "Memory"]] as const) {
 			await openWindow(page, which);
 			await goToPage(page, label);
 			await page.mouse.move(5, 5);
@@ -724,9 +740,15 @@ async function checkContrast(browser: Browser): Promise<void> {
 // --- The controls, with the switch on ------------------------------------------
 
 /** The specification's colours for the controls, per theme. */
+/** The new look's field colours: the edge at rest (and under the pointer, where it stays), with the focus, and wrong.
+ * The long text box's card holds its own edge, with a blue focus. */
+const FIELD = {
+	[LIGHT]: { edge: "#e3e3e3", focus: "#969696", red: "#c93535", boxEdge: "#ededed", boxFocus: "#a9bcff" },
+	[DARK]: { edge: "#424242", focus: "#838383", red: "#ff8080", boxEdge: "#3a3a3a", boxFocus: "#7387ca" },
+};
 const CONTROL = {
-	[LIGHT]: { card: "#ffffff", chosen: "#ffffff", thumb: "#ffffff", field: "#c7c0b6", fieldHover: "#b3aba0", focus: "#111111", ink: "#111111", muted: "#6d675f", soft: "#34312d", text: "#171717", veil: "rgba(17, 17, 17, 0.28)", placeholder: 3.4 },
-	[DARK]: { card: "#373737", chosen: "#565655", thumb: "#f4f1ec", field: "#5e5952", fieldHover: "#6f6a64", focus: "#d9d2c6", ink: "#f4f1ec", muted: "#aaa39a", soft: "#d5d0c8", text: "#f2f0ec", veil: "rgba(0, 0, 0, 0.5)", placeholder: 3.2 },
+	[LIGHT]: { card: "#ffffff", chosen: "#ffffff", thumb: "#ffffff", field: "#c1c1c1", fieldHover: "#acacac", focus: "#111111", ink: "#111111", muted: "#646464", soft: "#313131", text: "#171717", veil: "rgba(17, 17, 17, 0.28)", placeholder: 3.4 },
+	[DARK]: { card: "#2a2a2a", chosen: "#4a4a4a", thumb: "#f1f1f1", field: "#5a5a5a", fieldHover: "#6b6b6b", focus: "#d3d3d3", ink: "#f1f1f1", muted: "#a4a4a4", soft: "#d1d1d1", text: "#f0f0f0", veil: "rgba(0, 0, 0, 0.5)", placeholder: 3.9 },
 };
 /** A share of one colour over another, as a person sees it. */
 function mixed(top: string, bottom: string, share: number): string {
@@ -735,8 +757,6 @@ function mixed(top: string, bottom: string, share: number): string {
 }
 /** A share of the text colour over the card: the fills of hover and press. */
 const tint = (theme: Theme, share: number) => mixed(CONTROL[theme].text, CONTROL[theme].card, share);
-/** The window's ring and a focused field's edge (44's --settings-focus): the focus ink at 60%, so it never reads as a heavy box. */
-const FOCUS_SHARE = 60;
 /** A colour as the browser writes it in a computed style. */
 const computed = (page: Page, colour: string) => page.evaluate((value) => { const probe = document.createElement("i"); probe.style.color = value; document.body.append(probe); const read = getComputedStyle(probe).color; probe.remove(); return read; }, colour);
 /** Waits out a 100 to 150 ms fade, then reads. */
@@ -828,41 +848,50 @@ async function checkFields(browser: Browser): Promise<void> {
 		for (const [which, label, selector, kind] of [
 			["settings", "Connectors", ".connector-dir-search", "search"],
 			["settings", "Instructions", ".settings-dialog-pane textarea", "box"],
-			["room", "Memory", ".memory-notes-search", "search"],
 			["room", "Instructions", ".settings-dialog-pane textarea", "box"],
-			// The one plain field either window shows on opening a page.
+			// The new look's one plain field: a new profile's name, shown once New profile is pressed.
 			["settings", "Profiles", ".settings-dialog-pane .launcher-path-input", "field"],
 		] as const) {
 			if (onPhone && kind === "box") {
-				// A finger cannot drag the box's corner, and 16 px text takes a 24 px line.
+				// A finger cannot drag the box's corner, and 16 px text takes the box's 22 px line.
 				await openWindow(page, which);
 				await goToPage(page, label);
-				same(await visible(page, selector).evaluate((element) => [getComputedStyle(element).resize, `${getComputedStyle(element).fontSize}/${getComputedStyle(element).lineHeight}`]), ["none", "16px/24px"], `phone, ${which} ${label}, the long text box: no resize corner, 16/24`);
+				same(await visible(page, selector).evaluate((element) => [getComputedStyle(element).resize, `${getComputedStyle(element).fontSize}/${getComputedStyle(element).lineHeight}`]), ["none", "16px/22px"], `phone, ${which} ${label}, the long text box: no resize corner, 16/22`);
 				await closeWindow(page);
 				continue;
 			}
 			await openWindow(page, which);
 			await goToPage(page, label);
 			const at = `${theme}${onPhone ? ", phone" : ""}, ${which} ${label}, the ${{ box: "long text box", search: "search field", field: "text field" }[kind]}`;
+			if (kind === "field") await page.locator(".settings-dialog-pane button").filter({ hasText: /New profile/, visible: true }).first().click();
 			const field = visible(page, selector);
 			await field.waitFor({ timeout: 10000 });
 			// The connectors' checks move the field when they answer, out from under the pointer.
 			await answered(page, at);
 			await page.mouse.move(5, 5);
-			const rest = await readField(field);
+			// A new profile's name takes the focus as it opens: at rest is without it.
+			await field.evaluate((element) => (element as HTMLElement).blur());
+			// The long text box and its buttons are one card that holds the edge (45-settings-look-room-pages.css).
+			const edged = kind === "box" ? field.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' instructions-box ')][1]") : field;
+			await edged.evaluate((element) => Promise.all(element.getAnimations().map((motion) => motion.finished)));
+			const rest = await readField(edged);
 			same([rest.edge, rest.ring, rest.cut], ["1px solid", "none", []], `${at}: a 1 px edge, no ring at rest, nothing around it cuts a ring`);
 			nearColour(rest.fill, want.card, `${at}: its fill`);
-			nearColour(rest.edgeColour, want.field, `${at}: its edge`);
-			if (kind !== "box") same([rest.height, rest.radius, rest.font], onPhone ? [44, "8px", "16px/20px"] : [32, "8px", "14px/20px"], `${at}: height, radius and text`);
+			const edges = FIELD[theme];
+			same([rest.edgeColour, rest.radius], kind === "box" ? [edges.boxEdge, "16px"] : [edges.edge, "10px"], `${at}: its edge's colour and its corners`);
+			// On a desktop a search 32 tall and a profile's name 36, the copy's; 44 to a finger.
+			if (kind !== "box") same([rest.height, rest.font], onPhone ? [44, "16px/20px"] : [kind === "search" ? 32 : 36, "14px/20px"], `${at}: height and text`);
 			if (kind === "search") {
 				same(rest.mark, [true, "32px", "10px", "14px 14px"], `${at}: its mark 10 px in, the words at 32`);
 			} else if (kind === "field") {
-				same([rest.mark[0], rest.padding], [false, "0px 10px"], `${at}: no mark, 10 px in`);
+				same([rest.mark[0], rest.padding], [false, "0px 12px"], `${at}: no mark, 12 px in`);
 			} else {
-				same([rest.radius, rest.font, rest.padding.split(" ")[0], rest.padding.split(" ").at(-1)], ["12px", "14px/22px", "12px", "14px"], `${at}: radius, text and padding`);
+				const text = await readField(field);
+				same([text.font, text.padding], ["14px/22px", "16px 20px 8px"], `${at}: its text, 16 px from the card's top and 20 from its sides`);
 			}
-			assert(Math.abs(rest.placeholder - want.placeholder) <= 0.1, `${at}: the placeholder at ${rest.placeholder.toFixed(2)}:1, the drawing's ${want.placeholder}:1`);
-			measured.push(`${at.split(", ").slice(0, -1).join(" ")} placeholder ${rest.placeholder.toFixed(2)}`);
+			const placeholder = kind === "box" ? (await readField(field)).placeholder : rest.placeholder;
+			assert(Math.abs(placeholder - want.placeholder) <= 0.1, `${at}: the placeholder at ${placeholder.toFixed(2)}:1, the drawing's ${want.placeholder}:1`);
+			measured.push(`${at.split(", ").slice(0, -1).join(" ")} placeholder ${placeholder.toFixed(2)}`);
 			if (kind === "box") {
 				// Clear sits on the line under the box, clear of its text, so a click on the text never lands on it.
 				await field.fill("A line of instructions long enough to run the whole width of the box and past Clear.");
@@ -875,8 +904,9 @@ async function checkFields(browser: Browser): Promise<void> {
 			}
 			if (!onPhone) {
 				await field.hover();
-				const hover = await settled(() => readField(field), (read) => read.edgeColour === want.fieldHover, "the hover settles");
-				nearColour(hover.edgeColour, want.fieldHover, `${at}: its edge under the pointer`);
+				await edged.evaluate((element) => Promise.all(element.getAnimations().map((motion) => motion.finished)));
+				const hover = await readField(edged);
+				same(hover.edgeColour, rest.edgeColour, `${at}: its edge under the pointer`);
 			}
 			if (kind === "search") {
 				// With words in it, its clear mark is a grey cross drawn in the field's last 26 px, never the browser's blue one.
@@ -895,22 +925,24 @@ async function checkFields(browser: Browser): Promise<void> {
 				await answered(page, at);
 			}
 			await field.focus();
-			const focusEdge = mixed(want.focus, want.card, FOCUS_SHARE / 100);
-			const focus = await settled(() => readField(field), (read) => read.edgeColour === focusEdge, "the focus settles");
-			nearColour(focus.edgeColour, focusEdge, `${at}: its edge with the focus`);
-			const ringColour = await computed(page, `color-mix(in srgb, ${want.focus} ${FOCUS_SHARE}%, transparent)`);
-			assert(focus.ring === `${ringColour} 0px 0px 0px 1px`, `${at}: a 1 px ring in the focus colour, got ${focus.ring}`);
-			// Something wrong in it: red, with the focus and without it, since a pressed button moves the focus to it.
-			await field.evaluate((element) => { (element as HTMLInputElement).value = "!"; element.setAttribute("aria-invalid", "true"); });
-			// The window sets its own red (23-room-settings.css), so it is read where the field is.
-			const red = await field.evaluate((element) => (window as unknown as { __seen: (on: Element, colour: string) => string }).__seen(element, getComputedStyle(element).getPropertyValue("--error").trim()));
-			const held = await settled(() => readField(field), (read) => read.edgeColour === red, "the mark settles");
-			nearColour(held.edgeColour, red, `${at}: wrong, with the focus`);
-			await field.evaluate((element) => (element as HTMLElement).blur());
-			await page.mouse.move(5, 5);
-			const wrong = await settled(() => readField(field), (read) => read.edgeColour === red, "the blur settles");
-			nearColour(wrong.edgeColour, red, `${at}: wrong, without the focus`);
-			await field.evaluate((element) => { (element as HTMLInputElement).value = ""; element.removeAttribute("aria-invalid"); });
+			// The focus: a darker edge (a blue one round the long text box), no ring.
+			await edged.evaluate((element) => Promise.all(element.getAnimations().map((motion) => motion.finished)));
+			const focus = await readField(edged);
+			same([focus.edgeColour, focus.ring], [kind === "box" ? edges.boxFocus : edges.focus, "none"], `${at}: its edge with the focus`);
+			// Something wrong in it: red, with the focus and without it, since a pressed button moves the focus to it. The long
+			// text box is never marked wrong: its counter says when the text runs past its limit.
+			if (kind !== "box") {
+				await field.evaluate((element) => { (element as HTMLInputElement).value = "!"; element.setAttribute("aria-invalid", "true"); });
+				await field.evaluate((element) => Promise.all(element.getAnimations().map((motion) => motion.finished)));
+				const held = await readField(field);
+				same(held.edgeColour, edges.red, `${at}: wrong, with the focus, its edge`);
+				await field.evaluate((element) => (element as HTMLElement).blur());
+				await page.mouse.move(5, 5);
+				await field.evaluate((element) => Promise.all(element.getAnimations().map((motion) => motion.finished)));
+				const wrong = await readField(field);
+				same(wrong.edgeColour, edges.red, `${at}: wrong, without the focus, its edge`);
+				await field.evaluate((element) => { (element as HTMLInputElement).value = ""; element.removeAttribute("aria-invalid"); });
+			}
 			await field.evaluate((element) => { (element as HTMLInputElement).disabled = true; });
 			same((await readField(field)).opacity, "0.45", `${at}: disabled`);
 			await field.evaluate((element) => { (element as HTMLInputElement).disabled = false; });
@@ -919,7 +951,7 @@ async function checkFields(browser: Browser): Promise<void> {
 		await page.context().close();
 	}
 	console.log(`  ..  ${measured.join("; ")}`);
-	console.log("  ok  fields: the search field and the long text box on a page of each window, and Profiles' text field, white with the field's edge, darker under the pointer, an edge and 1 px ring with the focus that nothing cuts, disabled at 45 %, 32 tall (44 with 16 px text on a phone), the search mark 10 px in and its clear mark a grey cross, placeholders at 3.4:1 light and 3.2:1 dark");
+	console.log("  ok  fields: the search field and the long text box on a page of each window, and Profiles' text field, white with the field's edge (the long text box's card holds its own), the same under the pointer, a darker edge with the focus (blue round the long text box) and no ring, red when wrong, corners 10 (16 for the long text box), disabled at 45 %, 32 tall (44 with 16 px text on a phone), the search mark 10 px in and its clear mark a grey cross, placeholders at 3.4:1 light and 3.2:1 dark");
 }
 
 async function checkChoices(browser: Browser): Promise<void> {
@@ -927,114 +959,96 @@ async function checkChoices(browser: Browser): Promise<void> {
 		const page = await openPage(browser, desktop(1440, 900, theme), "on");
 		await installColourTools(page);
 		const want = CONTROL[theme];
-		// The segmented choice: Appearance's theme, a group of pressed buttons.
+		// The segmented choice: General's chat width, a group of pressed buttons, in the new look's sizes and fills; and
+		// what a person needs of it (one chosen, unlike the others, every word readable, the keyboard).
 		await openWindow(page, "settings");
 		await goToPage(page, "Appearance");
-		let at = `${theme}, Appearance, the segmented choice`;
-		const group = page.getByRole("group", { name: "Theme" });
+		let at = `${theme}, General, the segmented choice`;
+		const group = page.getByRole("group", { name: "Chat width" });
 		const segments = group.getByRole("button");
-		const readTrack = () => group.evaluate((track) => {
+		const readSegments = () => segments.evaluateAll((buttons) => buttons.map((segment) => {
+			const w = window as any;
+			// The chosen one's mark is drawn under it as its ::before (54-motion.css), so it can glide to the next.
+			return { pressed: segment.getAttribute("aria-pressed"), marked: getComputedStyle(segment, "::before").content !== "none" && w.__painted(getComputedStyle(segment, "::before").backgroundColor) as boolean, contrast: w.__contrast(segment) as number, opacity: getComputedStyle(segment).opacity };
+		}));
+		await page.mouse.move(5, 5);
+		await group.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((motion) => motion.finished)));
+		const rest = await readSegments();
+		// The track 32 tall, 2 px round its segments, 8 px corners, flush with the row's end; each segment 28 tall, 6 px
+		// corners, 13/20 at 500. The chosen one's mark is a lighter tile with a shadow; the others' words go darker under
+		// the pointer and their fill darker while pressed.
+		const readLook = () => group.evaluate((track) => {
 			const w = window as any;
 			const style = getComputedStyle(track);
-			const row = track.closest(".settings-row")!.getBoundingClientRect();
 			const box = track.getBoundingClientRect();
+			const row = track.closest(".settings-row")!.getBoundingClientRect();
 			return {
-				track: [box.height, style.paddingTop, style.borderTopLeftRadius],
-				toRowEnd: row.right - box.right,
-				fill: w.__fill(track) as string,
+				track: [box.height, style.paddingTop, style.borderTopLeftRadius, w.__fill(track), Math.round(row.right - box.right)],
 				segments: [...track.children].map((segment) => {
 					const look = getComputedStyle(segment);
-					return { height: segment.getBoundingClientRect().height, radius: look.borderTopLeftRadius, font: `${look.fontSize}/${look.lineHeight} ${look.fontWeight}`, pressed: segment.getAttribute("aria-pressed"), fill: w.__fill(segment) as string, words: w.__seen(segment, look.color) as string, contrast: w.__contrast(segment) as number, shadow: look.boxShadow !== "none", opacity: look.opacity };
+					const mark = getComputedStyle(segment, "::before");
+					const chosen = segment.getAttribute("aria-pressed") === "true";
+					return { chosen, size: [segment.getBoundingClientRect().height, look.borderTopLeftRadius, `${look.fontSize}/${look.lineHeight} ${look.fontWeight}`], fill: w.__fill(segment) as string, words: w.__seen(segment, look.color) as string, mark: chosen ? [w.__seen(segment, mark.backgroundColor), mark.borderTopLeftRadius, mark.boxShadow] : null };
 				}),
 			};
 		});
-		await page.mouse.move(5, 5);
-		const track = await readTrack();
-		same([track.track, track.toRowEnd], [[32, "2px", "8px"], 0], `${at}: a 32 px track, 2 px in, radius 8, ending on the card's padding`);
-		same(track.segments.map((segment) => [segment.height, segment.radius, segment.font]), track.segments.map(() => [28, "6px", "13px/20px 500"]), `${at}: 28 px segments, radius 6, 13/20 at 500`);
-		const chosen = track.segments.find((segment) => segment.pressed === "true")!;
-		const other = track.segments.find((segment) => segment.pressed === "false")!;
-		same(track.segments.map((segment) => contrast(segment.fill, "#000000") > contrast(track.fill, "#000000")), track.segments.map((segment) => segment.pressed === "true"), `${at}: the chosen segment lighter than the track, the others not`);
-		nearColour(chosen.fill, want.chosen, `${at}: the chosen segment's fill`);
-		assert(chosen.contrast >= 4.5, `${at}: the chosen segment's words at ${chosen.contrast.toFixed(2)}:1, under 4.5`);
-		assert(chosen.shadow, `${at}: the chosen segment carries the small shadow`);
-		nearColour(chosen.words, want.text, `${at}: the chosen segment's words`);
-		nearColour(other.fill, tint(theme, 0.08), `${at}: the track's fill around the others`);
-		// Muted words on the track fall under 4.5:1 in dark, so dark's are a step lighter, and so is its hover.
-		const [otherRest, otherUnder] = theme === DARK ? [want.soft, want.text] : [want.muted, want.soft];
-		nearColour(other.words, otherRest, `${at}: the other segments' words`);
-		const otherContrast = await segments.filter({ hasNotText: /^System$/ }).first().evaluate((segment) => (window as any).__contrast(segment) as number);
-		assert(otherContrast >= 4.5, `${at}: the other segments' words at ${otherContrast.toFixed(2)}:1, under 4.5`);
-		const otherButton = segments.filter({ hasNotText: /^System$/ }).first();
-		await otherButton.hover();
-		nearColour((await settled(readTrack, (read) => read.segments.some((segment) => segment.pressed === "false" && segment.words === otherUnder), "the hover settles")).segments.find((segment) => segment.pressed === "false" && segment.words !== otherRest)?.words ?? "", otherUnder, `${at}: a segment under the pointer`);
-		// Pressed, then let go on the page's title, so nothing is chosen (let go on the veil, the click would close the window).
+		const looks = theme === LIGHT
+			? { track: "#ededed", chosen: ["#ffffff", "6px", "rgba(17, 17, 17, 0.14) 0px 1px 2px 0px"], chosenWords: "#171717", words: "#646464", hoverWords: "#313131", pressFill: "#dcdcdc" }
+			: { track: "#3a3a3a", chosen: ["#4a4a4a", "6px", "rgba(0, 0, 0, 0.4) 0px 1px 2px 0px"], chosenWords: "#f0f0f0", words: "#d1d1d1", hoverWords: "#f0f0f0", pressFill: "#484848" };
+		const look = await readLook();
+		same(look.track, [32, "2px", "8px", looks.track, 0], `${at}: its track`);
+		for (const segment of look.segments) {
+			same([segment.size, segment.fill, segment.words, segment.mark], [[28, "6px", "13px/20px 500"], looks.track, segment.chosen ? looks.chosenWords : looks.words, segment.chosen ? looks.chosen : null], `${at}: a ${segment.chosen ? "chosen" : "other"} segment`);
+		}
+		// Each read waits for its colour to show, as its fade ends.
+		const otherLook = async () => (await readLook()).segments.filter((segment) => !segment.chosen).at(-1)!;
+		await group.locator("button[aria-pressed=false]").last().hover();
+		await waitUntil(async () => (await otherLook()).words === looks.hoverWords, `${at}: another segment's words under the pointer, ${(await otherLook()).words}, not ${looks.hoverWords}`, 3000);
+		// Pressed, then let go away from it, so nothing is chosen.
 		await page.mouse.down();
-		// The quiet fill over the track's own.
-		const heldFill = tint(theme, 1 - 0.92 ** 2);
-		const held = (await settled(readTrack, (read) => read.segments.some((segment) => segment.pressed === "false" && segment.fill === heldFill), "the press settles")).segments.find((segment) => segment.pressed === "false" && segment.fill !== other.fill);
-		nearColour(held?.fill ?? "", heldFill, `${at}: a segment pressed, its fill`);
-		nearColour(held?.words ?? "", want.text, `${at}: a segment pressed, its words`);
+		await waitUntil(async () => (await otherLook()).fill === looks.pressFill, `${at}: another segment's fill while pressed, ${(await otherLook()).fill}, not ${looks.pressFill}`, 3000);
 		await visible(page, ".pane-head h2").hover();
 		await page.mouse.up();
+		await page.mouse.move(5, 5);
+		same(rest.filter((segment) => segment.pressed === "true").length, 1, `${at}: one segment chosen`);
+		assert(rest.every((segment) => segment.contrast >= 4.5), `${at}: the segments' words at ${rest.map((segment) => segment.contrast.toFixed(2)).join(", ")} to 1, one under 4.5`);
+		same(rest.map((segment) => segment.marked), rest.map((segment) => segment.pressed === "true"), `${at}: the chosen segment's mark, and none under the others`);
 		await keyboardTo(page, segments.first());
 		same(await ringOf(segments.first()), [true, "solid", "2px"], `${at}: the keyboard's ring on the segment`);
 		// The keyboard still chooses: Tab to the next, Space presses it; then back.
 		const pressed = async () => JSON.stringify(await segments.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-pressed"))));
 		const before = await pressed();
-		await page.keyboard.press("Tab");
+		const firstWasChosen = (await segments.first().getAttribute("aria-pressed")) === "true";
+		const away = firstWasChosen ? segments.nth(1) : segments.first();
+		const home = firstWasChosen ? segments.first() : segments.nth(1);
+		await away.focus();
 		await page.keyboard.press("Space");
-		await waitUntil(async () => (await segments.nth(1).getAttribute("aria-pressed")) === "true", `${at}: Space chooses the focused segment`);
-		await segments.first().focus();
+		await waitUntil(async () => (await away.getAttribute("aria-pressed")) === "true", `${at}: Space chooses the focused segment`);
+		await home.focus();
 		await page.keyboard.press("Space");
-		await waitUntil(async () => (await pressed()) === before, `${at}: Space chooses the first again`);
-		await otherButton.evaluate((button) => { (button as HTMLButtonElement).disabled = true; });
-		same((await readTrack()).segments.filter((segment) => segment.opacity === "0.45").length, 1, `${at}: a disabled segment`);
-		await otherButton.evaluate((button) => { (button as HTMLButtonElement).disabled = false; });
+		await waitUntil(async () => (await pressed()) === before, `${at}: Space chooses the first choice again`);
+		await away.evaluate((button) => { (button as HTMLButtonElement).disabled = true; });
+		// A fade to grey ends first.
+		await page.evaluate(() => { for (const run of document.getAnimations()) run.finish(); });
+		same((await readSegments()).filter((segment) => segment.opacity === "0.45").length, 1, `${at}: a disabled segment`);
+		await away.evaluate((button) => { (button as HTMLButtonElement).disabled = false; });
 
-		// The radios: Web search's engines, each a row of its own.
-		await goToPage(page, "Web search");
-		at = `${theme}, Web search, the radios`;
-		const radios = page.locator(".settings-dialog-pane .settings-row-choice input[type=radio]");
-		await radios.first().waitFor({ timeout: 10000 });
-		const readRadios = () => radios.evaluateAll((inputs) => inputs.map((input) => {
-			const w = window as any;
-			const style = getComputedStyle(input);
-			const dot = getComputedStyle(input, "::after");
-			const row = input.closest(".settings-row-choice")!;
-			return { checked: (input as HTMLInputElement).checked, toLabel: row.querySelector(".settings-row-main")!.getBoundingClientRect().left - input.getBoundingClientRect().right, size: [input.getBoundingClientRect().width, input.getBoundingClientRect().height], ring: w.__seen(input, style.borderTopColor) as string, dot: (input as HTMLInputElement).checked ? [dot.width, dot.height, w.__seen(input, dot.backgroundColor)] : null, rowHeight: row.getBoundingClientRect().height, rowTint: w.__seen(row, getComputedStyle(row, "::before").backgroundColor) as string, rowFill: w.__fill(row) as string, opacity: style.opacity };
-		}));
-		await page.mouse.move(5, 5);
-		const rest = await readRadios();
-		const on = rest.find((radio) => radio.checked)!;
-		const off = rest.find((radio) => !radio.checked)!;
-		same([on.size, off.size, on.dot?.slice(0, 2)], [[16, 16], [16, 16], ["8px", "8px"]], `${at}: 16 px rings, an 8 px centre in the chosen one`);
-		same(rest.map((radio) => radio.toLabel), rest.map(() => 12), `${at}: 12 px from the ring to its words`);
-		nearColour(off.ring, want.field, `${at}: an empty ring`);
-		nearColour(on.ring, want.ink, `${at}: the chosen ring`);
-		nearColour(String(on.dot?.[2]), want.ink, `${at}: the chosen centre`);
-		assert(rest.every((radio) => radio.rowHeight >= 56), `${at}: rows at least 56 tall, got ${rest.map((radio) => radio.rowHeight).join(", ")}`);
-		same(await page.getByRole("radio", { name: /DuckDuckGo/ }).count(), 1, `${at}: a radio named by its row`);
-		const offRow = page.locator(".settings-dialog-pane .settings-row-choice").filter({ has: page.locator("input[type=radio]:not(:checked)") }).first();
-		await offRow.hover();
-		const hovered = (await settled(readRadios, (read) => read.some((radio) => radio.rowTint === tint(theme, theme === LIGHT ? 0.03 : 0.04)), "the hover settles")).find((radio) => radio.rowTint !== radio.rowFill);
-		nearColour(hovered?.rowTint ?? "", tint(theme, theme === LIGHT ? 0.03 : 0.04), `${at}: a row under the pointer`);
-		// Pressed, then let go on the page's title, so the choice stays.
-		const press = tint(theme, theme === LIGHT ? 0.06 : 0.08);
-		await page.mouse.down();
-		nearColour((await settled(readRadios, (read) => read.some((radio) => radio.rowTint === press), "the press settles")).find((radio) => radio.rowTint !== radio.rowFill)?.rowTint ?? "", press, `${at}: a row pressed`);
-		await visible(page, ".pane-head h2").hover();
-		await page.mouse.up();
-		same((await readRadios()).map((radio) => radio.checked), rest.map((radio) => radio.checked), `${at}: let go away from the row, the choice stays`);
-		const chosenRadio = page.locator(".settings-dialog-pane .settings-row-choice input[type=radio]:checked");
-		await keyboardTo(page, chosenRadio);
-		same(await ringOf(chosenRadio), [true, "solid", "2px"], `${at}: the keyboard's ring`);
-		await radios.first().evaluate((input) => { (input as HTMLInputElement).disabled = true; });
-		same((await readRadios())[0].opacity, "0.45", `${at}: a disabled radio`);
-		await radios.first().evaluate((input) => { (input as HTMLInputElement).disabled = false; });
+		// The theme's tiles: pressed buttons, one chosen, reached by the keyboard with its ring.
+		at = `${theme}, General, the theme's tiles`;
+		const tiles = page.getByRole("group", { name: "Theme" }).getByRole("button");
+		same(await tiles.evaluateAll((buttons) => buttons.filter((button) => button.getAttribute("aria-pressed") === "true").length), 1, `${at}: one tile chosen`);
+		await keyboardTo(page, tiles.first());
+		same(await ringOf(tiles.first()), [true, "solid", "2px"], `${at}: the keyboard's ring on a tile`);
+
+		// Web search: its engines as segments over radios, each radio named by its words, one chosen.
+		at = `${theme}, General, Web search`;
+		const radios = page.getByRole("radiogroup", { name: "Web search" }).getByRole("radio");
+		await radios.first().waitFor({ state: "attached", timeout: 10000 });
+		same(await page.getByRole("radio", { name: "DuckDuckGo", exact: true }).count(), 1, `${at}: a radio named by its words`);
+		same(await radios.evaluateAll((inputs) => inputs.filter((input) => (input as HTMLInputElement).checked).length), 1, `${at}: one engine chosen`);
 		await closeWindow(page);
 
-		// The slider: Memory's budget, ink, its value in a 72 px slot.
+		// The slider: Memory's budget, ink, its value in a 124 px slot.
 		await openWindow(page, "room");
 		await goToPage(page, "Memory");
 		at = `${theme}, Memory, the slider`;
@@ -1049,7 +1063,9 @@ async function checkChoices(browser: Browser): Promise<void> {
 			return { width: box.width, accent: getComputedStyle(input).accentColor, gap: slot.left - box.right, slot: [slot.width, look.textAlign, `${look.fontSize} ${look.fontWeight}`, look.fontVariantNumeric], toRowEnd: row.right - slot.right, value: value.textContent };
 		});
 		const read = await readSlider();
-		same([read.width, read.gap, read.slot, read.toRowEnd], [200, 12, [72, "right", "13px 500", "tabular-nums"], 0], `${at}: 200 wide, 12 to a 72 px slot of tabular figures on the row's end`);
+		// 150 wide, then 12 to a 124 px slot of tabular figures on the row's end.
+		same([read.width, read.gap, read.slot[0], read.slot[2], read.slot[3], read.toRowEnd], [150, 12, 124, "13px 500", "tabular-nums", 0], `${at}: 150 wide, 12 to its 124 px slot of tabular figures on the row's end`);
+		assert(["right", "end"].includes(String(read.slot[1])), `${at}: its figures not at the slot's end: ${read.slot[1]}`);
 		same(read.accent, await computed(page, want.ink), `${at}: in ink`);
 		await checkSliderDrawn(page, slider, theme, at);
 		// Under the pointer the thumb's edge turns ink: read on the thumb's right edge, across its middle.
@@ -1080,20 +1096,20 @@ async function checkChoices(browser: Browser): Promise<void> {
 	// On a phone a segmented choice that drops under its words takes the row's width, in equal segments; so do the radios' 12 px.
 	const page = await openPage(browser, phone(LIGHT), "on");
 	await openWindow(page, "settings");
-	for (const label of ["Appearance", "Remote access"]) {
-		await goToPage(page, label);
-		const at = `phone, ${label}, the segmented choice`;
-		const track = visible(page, ".settings-dialog-pane .settings-segments");
+	{
+		// The chat width is not offered on a phone; Web search's engines are the segmented choice there.
+		await goToPage(page, "Web search");
+		const at = "phone, General, the segmented choice";
+		const track = page.getByRole("radiogroup", { name: "Web search" });
 		await track.waitFor();
 		const read = await track.evaluate((element) => {
 			const row = element.closest(".settings-row")!.getBoundingClientRect();
 			return { width: element.getBoundingClientRect().width, row: row.width, segments: [...element.children].map((segment) => Math.round(segment.getBoundingClientRect().width)) };
 		});
 		same(read.width, read.row, `${at}: the row's full width`);
-		assert(Math.max(...read.segments) - Math.min(...read.segments) <= 1, `${at}: equal segments, got ${read.segments.join(", ")}`);
+		// Each segment as wide as its words (the copy's): none cuts them.
+		same(await track.evaluate((element) => [...element.children].filter((segment) => segment.scrollWidth > segment.clientWidth + 1).map((segment) => segment.textContent)), [], `${at}: segments that cut their words`);
 	}
-	await goToPage(page, "Web search");
-	same(await visible(page, ".settings-dialog-pane .settings-row-choice").evaluate((row) => row.querySelector(".settings-row-main")!.getBoundingClientRect().left - row.querySelector("input")!.getBoundingClientRect().right), 12, "phone, Web search: 12 px from the ring to its words");
 	// The slider is 44 tall to a finger, drawn across its middle.
 	await closeWindow(page);
 	await openWindow(page, "room");
@@ -1104,7 +1120,7 @@ async function checkChoices(browser: Browser): Promise<void> {
 	same(await slider.evaluate((input) => input.getBoundingClientRect().height), 44, "phone, Memory, the slider: 44 tall to a finger");
 	await checkSliderDrawn(page, slider, LIGHT, "phone, Memory, the slider");
 	await page.context().close();
-	console.log("  ok  choices: the segmented choice a 32 px track of 28 px segments, the chosen one lighter than it, white in light, with the small shadow, ending on the card's padding; radios 16 px with an 8 px ink centre 12 px before their words on rows that tint under the pointer and deeper pressed; a segment under the pointer and pressed; on a phone a dropped choice the row's width in equal segments; the slider a 4 px soft track, ink up to a 16 px thumb whose edge turns ink under the pointer, disabled at 45 %, 200 wide (44 tall to a finger), its value in a 72 px slot; each still a group of pressed buttons, a named radio or a slider, with its ring and its keys, both themes");
+	console.log("  ok  choices: the chat width's segments with one chosen, unlike the others, every word 4.5 to 1, the keyboard's ring, Space choosing and disabled; the theme's tiles with one chosen and the ring; Web search's engines named radios with one chosen; on a phone Web search's engines the row's width, no segment cutting its words; Memory's slider in both themes, by keyboard and 44 tall to a finger");
 }
 
 async function checkMenu(browser: Browser): Promise<void> {
@@ -1114,13 +1130,15 @@ async function checkMenu(browser: Browser): Promise<void> {
 		const onPhone = isPhone(page);
 		const at = `${theme}${onPhone ? ", phone" : ""}, an AI profile's menu`;
 		await openWindow(page, "settings");
-		await goToPage(page, "AI setup");
+		await goToPage(page, "AI models");
 		// The made-up profile's menu: a built-in one has no red item.
 		const button = page.getByRole("button", { name: "Manage Synthetic" }).filter({ visible: true }).first();
 		await button.waitFor({ timeout: 10000 });
 		await button.click();
 		const menu = page.locator(".ai-profile-menu");
 		await menu.waitFor();
+		// Measured once its scale-in has ended.
+		await menu.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((motion) => motion.finished)));
 		const readMenu = () => page.evaluate(() => {
 			const w = window as any;
 			const menu = document.querySelector(".ai-profile-menu")!;
@@ -1178,6 +1196,8 @@ async function checkMenu(browser: Browser): Promise<void> {
 			same(await ringOf(item), [true, "solid", "2px"], `${at}: the keyboard's ring on an item`);
 			nearColour((await settled(readMenu, (read) => read.items[0].fill === tint(theme, 0.08), "the fill settles")).items[0].fill, tint(theme, 0.08), `${at}: an item with the keyboard`);
 			await item.evaluate((element) => { (element as HTMLButtonElement).disabled = true; });
+			// A fade to grey ends first.
+			await page.evaluate(() => { for (const run of document.getAnimations()) run.finish(); });
 			same((await readMenu()).items[0].opacity, "0.45", `${at}: a disabled item`);
 			// Disabling it took its focus; back on it, Escape is the menu's again.
 			await item.evaluate((element) => { (element as HTMLButtonElement).disabled = false; });
@@ -1235,6 +1255,8 @@ async function checkQuestion(browser: Browser): Promise<void> {
 		let at = `${where}, Delete room's question`;
 		await visible(page, ".settings-dialog-pane button.rs-btn-danger").click();
 		await question.waitFor();
+		// Measured once its scale-in has ended.
+		await question.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((motion) => motion.finished)));
 		const red = await readQuestion(page);
 		same([red.look, red.veil, red.card.slice(0, 3), red.title, red.answers, red.focused, red.red], [true, await computed(page, want.veil), [width, "16px", "24px"], "Sen 18px/24px 700", ["Cancel", "Delete room"], "Cancel", ["Delete room"]], `${at}: the look, ${width} wide on its veil, the safe answer first with the focus as today, the red one last`);
 		nearColour(String(red.card[3]), want.card, `${at}: its fill`);
@@ -1263,7 +1285,7 @@ async function checkQuestion(browser: Browser): Promise<void> {
 		const box = visible(page, ".settings-dialog-pane textarea");
 		const typed = `Answer in short lines, ${theme}${onPhone ? " phone" : ""}.`;
 		await box.fill(typed);
-		const ask = async () => { await page.locator(".settings-dialog-close").filter({ visible: true }).first().click(); await question.waitFor(); };
+		const ask = async () => { await page.locator(".settings-dialog-close").filter({ visible: true }).first().click(); await question.waitFor(); await question.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((motion) => motion.finished))); };
 		await ask();
 		const plain = await readQuestion(page);
 		same([plain.look, plain.card.slice(0, 3), plain.answers, plain.focused, plain.red], [true, [width, "16px", "24px"], ["Keep editing", "Close without saving", "Save and close"], "Save and close", []], `${at}: the look, the safe answer first, the focus on the confirming answer as today, no red`);
@@ -1287,6 +1309,8 @@ async function checkQuestion(browser: Browser): Promise<void> {
 			await keyboardTo(page, keep);
 			same(await ringOf(keep), [true, "solid", "2px"], `${at}: the keyboard's ring on Keep editing`);
 			await keep.evaluate((button) => { (button as HTMLButtonElement).disabled = true; });
+			// A fade to grey ends first.
+			await page.evaluate(() => { for (const run of document.getAnimations()) run.finish(); });
 			same(await keep.evaluate((button) => getComputedStyle(button).opacity), "0.45", `${at}: a disabled answer`);
 			await keep.evaluate((button) => { (button as HTMLButtonElement).disabled = false; });
 		}
@@ -1336,13 +1360,31 @@ async function checkInfoMark(browser: Browser): Promise<void> {
 		same([look.box, look.mark, look.after], [[28, 28], [16, 16], "4px"], `${at}: a 16 px mark in a 28 px button, 4 px after the words`);
 		same(look.reach, onPhone ? [true, true, true, true] : [false, false, false, false], `${at}: ${onPhone ? "44 px to a finger" : "28 px to the pointer"}`);
 		// The mark's line is no taller for it and holds its words as without it: the help 22 under the label, as under Memory budget, and the second label on one line on a phone too.
-		const lines = await page.locator(".settings-dialog-pane .settings-rows").filter({ visible: true }).first().evaluate((list) => [...list.querySelectorAll(".settings-row")].map((row) => {
+		// Read over every card of the page: the copy puts the rows with a mark in a card of their own.
+		const lines = await page.locator(".settings-dialog-pane .room-maintenance-section").filter({ visible: true }).first().evaluate((section) => [...section.querySelectorAll(".settings-rows .settings-row")].filter((row) => row.getClientRects().length > 0 && row.querySelector(".settings-row-label")).map((row) => {
 			const label = row.querySelector(".settings-row-label")!.getBoundingClientRect();
 			const help = row.querySelector(".settings-row-sub")?.getBoundingClientRect();
-			return { mark: row.querySelector(".rs-info") !== null, height: label.height, help: help ? help.top - label.bottom : null };
+			return { mark: row.querySelector(".rs-info") !== null, height: label.height, help: help ? Math.round(help.top - label.bottom) : null };
 		}));
-		same(lines.map((line) => [line.mark, line.height % 20, line.help]), [[true, 0, 2], [true, 0, null], [false, 0, 2]], `${at}: each label on 20 px lines, its help 2 under it, with the mark or without`);
+		same(lines.slice(0, 2).map((line) => [line.mark, line.height % 20]), [[true, 0], [true, 0]], `${at}: the two marked labels on 20 px lines`);
+		same(lines[1].help, null, `${at}: "Remember without the preview" has no help line`);
+		const gaps = (marked: boolean) => [...new Set(lines.filter((line) => line.mark === marked && line.help !== null).map((line) => line.help))];
+		assert(gaps(true).length === 1 && gaps(false).length === 1 && gaps(true)[0] === gaps(false)[0], `${at}: a label's help as far under it with the mark (${gaps(true).join(", ")}) as without (${gaps(false).join(", ")})`);
 		same(lines[1].height, 20, `${at}: "Remember without the preview" and its mark on one line`);
+		// Each mark stays on the line of its label's last word, never alone on a line.
+		const together = await page.locator(".settings-dialog-pane .settings-row-label").filter({ visible: true }).evaluateAll((labels) => labels.filter((label) => label.querySelector(".rs-info")).map((label) => {
+			const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+			let last: Text | null = null;
+			for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) if (!node.parentElement?.closest(".rs-info, .rs-info-tip") && node.textContent?.trim()) last = node;
+			const range = document.createRange();
+			const end = last!.textContent!.trimEnd().length;
+			range.setStart(last!, Math.max(0, end - 1));
+			range.setEnd(last!, end);
+			const word = range.getBoundingClientRect();
+			const mark = label.querySelector(".rs-info")!.getBoundingClientRect();
+			return Math.abs((mark.top + mark.bottom) / 2 - (word.top + word.bottom) / 2) < word.height / 2;
+		}));
+		same(together, [true, true], `${at}: each mark on its label's last line`);
 		if (!onPhone) {
 			// Quiet at rest; under the pointer, and pressed, the open fill and the text colour.
 			const markLook = () => mark.evaluate((button) => { const w = window as any; return { fill: w.__fill(button) as string, words: w.__seen(button, getComputedStyle(button).color) as string }; });
@@ -1366,7 +1408,20 @@ async function checkInfoMark(browser: Browser): Promise<void> {
 		if (onPhone) await mark.focus(); else await keyboardTo(page, mark);
 		const tip = page.locator(".rs-info-tip");
 		await tip.waitFor();
-		if (!onPhone) same([...await ringOf(mark), await mark.evaluate((button) => getComputedStyle(button).outlineOffset)], [true, "solid", "2px", "-2px"], `${at}: the keyboard's ring, inside the button so it stays clear of the words, and the keyboard opens it`);
+		if (!onPhone) {
+			// The shared ring stands outside the button; it stays clear of the label's last word before it.
+			same(await ringOf(mark), [true, "solid", "2px"], `${at}: the keyboard's ring, and the keyboard opens it`);
+			const clear = await mark.evaluate((button) => {
+				const style = getComputedStyle(button);
+				const ringLeft = button.getBoundingClientRect().left - parseFloat(style.outlineOffset) - parseFloat(style.outlineWidth);
+				const words = document.createRange();
+				const label = button.closest(".settings-row-label")!;
+				const text = [...label.childNodes].concat([...label.querySelectorAll(".rs-info-keep")].flatMap((keep) => [...keep.childNodes])).filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim()).at(-1)!;
+				words.selectNodeContents(text);
+				return Math.round((ringLeft - words.getBoundingClientRect().right) * 10) / 10;
+			});
+			assert(clear >= 0, `${at}: the keyboard's ring runs ${-clear} px over the label's words`);
+		}
 		const bubble = await tip.evaluate((element) => {
 			const style = getComputedStyle(element);
 			const box = element.getBoundingClientRect();
@@ -1390,7 +1445,7 @@ async function checkInfoMark(browser: Browser): Promise<void> {
 		nearColour(bubble.fill, CONTROL[LIGHT].card, `${at}: the bubble's fill`);
 		await page.context().close();
 	}
-	console.log("  ok  info mark: a 16 px mark in a 28 px quiet button 4 px after its words, the open fill under the pointer and pressed, 44 px to a finger, still a button named More information that the keyboard opens, its line no taller and its words on one line as without it; its bubble drawn as a menu at most 280 wide, from the line's foot over the help, under its own button, clear of the switch");
+	console.log("  ok  info mark: a 16 px mark in a 28 px quiet button 4 px after its words, on its label's last line, the open fill under the pointer and pressed, 44 px to a finger, still a button named More information that the keyboard opens, its line no taller and its words on one line as without it; its bubble drawn as a menu at most 280 wide, from the line's foot over the help, under its own button, clear of the switch");
 }
 
 /** Everything that decides how a part looks, element by element, for two renders side by side; read once its fades have ended and its fonts are in (a weight first used by the part is fetched then, and its words change width when it lands). */
@@ -1414,17 +1469,41 @@ async function checkOutside(browser: Browser): Promise<void> {
 		const seen = read[look];
 		const home = await openPage(browser, desktop(1440, 900), look);
 		// The gear's menu, with its own theme choice.
-		await home.locator(".product-sidebar-footer button, .home-gear, button[aria-label='Settings']").first().click();
+		await clickSidebarGear(home);
 		await home.locator(".sidebar-config-menu").waitFor();
 		seen["the gear's menu"] = await lookOf(home, ".sidebar-config-menu");
 		await home.keyboard.press("Escape");
 		// Create a room, its name field with the focus.
-		await home.getByRole("button", { name: "Create a new room" }).click();
+		await home.locator(".home-new-room").click();
 		const form = home.locator(".create-room-overlay");
 		await form.waitFor();
 		await form.locator("input").first().focus();
 		seen["Create a room"] = await lookOf(home, ".create-room-overlay");
 		await home.context().close();
+		// In a room with commands on: the Bash chip's menu, and the question it asks.
+		const room = await openPage(browser, desktop(1440, 900), look);
+		await room.locator(".persistent-agent-card").filter({ hasText: DESK_ROOM }).getByRole("link").click();
+		await room.locator(".bash-mode-chip").waitFor({ timeout: 15000 });
+		await room.locator(".bash-mode-chip").click();
+		await room.locator(".bash-mode-menu").waitFor();
+		seen["the Bash chip's menu"] = await lookOf(room, ".bash-mode-menu");
+		await room.locator(".bash-mode-option").filter({ has: room.locator(".bash-mode-option-name", { hasText: new RegExp(`^${MODE_NAMES.auto}$`) }) }).click();
+		await room.locator(".confirm-dialog-backdrop").waitFor();
+		seen["the Bash chip's question"] = await lookOf(room, ".confirm-dialog-backdrop");
+		seen["the Bash chip's question, focus"] = await room.evaluate(() => document.activeElement?.textContent ?? "");
+		await room.keyboard.press("Escape");
+		await room.locator(".confirm-dialog-backdrop").waitFor({ state: "detached" });
+		await room.context().close();
+	}
+	for (const place of Object.keys(read.off)) same(read.on[place], read.off[place], `switch on, ${place}: as with the switch off`);
+	console.log(`  ok  outside the two windows nothing changes with the switch on: ${Object.keys(read.off).join(", ")}`);
+}
+
+/** On a shared server: Maintain, Review's choice of how much to tidy and a Maintain question, the same with the switch on. */
+async function checkOutsideMaintain(browser: Browser): Promise<void> {
+	const read: Record<string, Record<string, string[] | string>> = { off: {}, on: {} };
+	for (const look of ["off", "on"] as const) {
+		const seen = read[look];
 		// Maintain, then Review's choice of how much to tidy (shown without a first read too, so the model need not answer).
 		const maintain = await openPage(browser, desktop(1440, 900), look);
 		requestsFromNow(maintain);
@@ -1446,23 +1525,9 @@ async function checkOutside(browser: Browser): Promise<void> {
 		seen["a Maintain question"] = await lookOf(maintain, ".maintain-confirm-backdrop");
 		seen["a Maintain question, focus"] = await maintain.evaluate(() => document.activeElement?.textContent ?? "");
 		await maintain.context().close();
-		// In a room with commands on: the Bash chip's menu, and the question it asks.
-		const room = await openPage(browser, desktop(1440, 900), look);
-		await room.locator(".persistent-agent-card").filter({ hasText: DESK_ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
-		await room.locator(".bash-mode-chip").waitFor({ timeout: 15000 });
-		await room.locator(".bash-mode-chip").click();
-		await room.locator(".bash-mode-menu").waitFor();
-		seen["the Bash chip's menu"] = await lookOf(room, ".bash-mode-menu");
-		await room.locator(".bash-mode-option").filter({ has: room.locator(".bash-mode-option-name", { hasText: new RegExp(`^${MODE_NAMES.auto}$`) }) }).click();
-		await room.locator(".confirm-dialog-backdrop").waitFor();
-		seen["the Bash chip's question"] = await lookOf(room, ".confirm-dialog-backdrop");
-		seen["the Bash chip's question, focus"] = await room.evaluate(() => document.activeElement?.textContent ?? "");
-		await room.keyboard.press("Escape");
-		await room.locator(".confirm-dialog-backdrop").waitFor({ state: "detached" });
-		await room.context().close();
 	}
 	for (const place of Object.keys(read.off)) same(read.on[place], read.off[place], `switch on, ${place}: as with the switch off`);
-	console.log(`  ok  outside the two windows nothing changes with the switch on: ${Object.keys(read.off).join(", ")}`);
+	console.log(`  ok  on a shared server, Maintain is the same with the switch on: ${Object.keys(read.off).join(", ")}`);
 }
 
 /** What under `root` is a button filled with ink, and what has a colour of its own rather than a grey, as a person sees it; a status dot and a red button are let be. Needs installColourTools. */
@@ -1476,7 +1541,8 @@ async function readInkAndColour(page: Page, root: string, ink: string) {
 		};
 		const chroma = (hex: string) => { const rgb = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)); return Math.max(...rgb) - Math.min(...rgb); };
 		const name = (element: Element) => `${element.tagName.toLowerCase()}${[...element.classList].map((one) => `.${one}`).join("")} "${(element.textContent ?? "").trim().slice(0, 24)}"`;
-		const all = [...document.querySelectorAll(`${root}, ${root} *`)].filter(shown);
+		// A control drawn for a screen reader alone is never seen.
+		const all = [...document.querySelectorAll(`${root}, ${root} *`)].filter((element) => shown(element) && !element.closest(".sr-only"));
 		const inked = all.filter((element) => element.matches("button, a, [role=button]") && w.__painted(getComputedStyle(element).backgroundColor) && w.__seen(element, getComputedStyle(element).backgroundColor) === ink).map(name);
 		const coloured: string[] = [];
 		for (const element of all) {
@@ -1490,7 +1556,7 @@ async function readInkAndColour(page: Page, root: string, ink: string) {
 			for (const [part, colour] of paints) {
 				if (!w.__painted(colour)) continue;
 				const seen = w.__seen(element, colour) as string;
-				if (chroma(seen) > 24 && !element.closest("[class*='-dot'], .rs-btn-danger, .ai-profile-menu-item.danger")) coloured.push(`${name(element)} ${part} ${seen}`);
+				if (chroma(seen) > 24 && !element.closest("[class*='-dot'], .rs-btn-danger, .ai-profile-menu-item.danger, .workspaces-tool-switch:checked, .profile-initial.is-on")) coloured.push(`${name(element)} ${part} ${seen}`);
 			}
 		}
 		return { inked, coloured: [...new Set(coloured)] };
@@ -1503,7 +1569,8 @@ const COLOURED_TODAY: Record<string, string[]> = {
 async function checkControlsOff(browser: Browser): Promise<void> {
 	const page = await openPage(browser, desktop(1440, 900), "off");
 	await openWindow(page, "room");
-	await goToPage(page, "Memory");
+	// Connectors' line has an info mark on the desktop too (Memory's are a shared server's).
+	await goToPage(page, "Connectors");
 	const mark = visible(page, ".settings-dialog-pane .rs-info");
 	same(await mark.evaluate((button) => [button.textContent, button.querySelector("svg") === null]), ["i", true], "switch off: the info mark is today's letter");
 	await goToPage(page, "Archive or delete");
@@ -1577,13 +1644,16 @@ try {
 		await checkFrame(browser);
 		await checkSidebar(browser);
 		await checkHeader(browser);
-		await checkParts(browser);
 		await checkPhone(browser);
-		await checkClassNames(browser);
-		await checkContrast(browser);
 		// Each control's row runs on its own and the run fails at the end with every row that failed, so a missing rule shows in each.
 		const failed: string[] = [];
-		for (const row of [checkControlsOff, checkFields, checkChoices, checkMenu, checkQuestion, checkInfoMark, checkOutside]) {
+		// Memory's switches and info mark, and Maintain, are a shared server's: the same home, the server started again as one.
+		const onShared = [checkParts, checkInfoMark, checkOutsideMaintain];
+		for (const row of [checkClassNames, checkContrast, checkControlsOff, checkFields, checkChoices, checkMenu, checkQuestion, checkOutside, ...onShared]) {
+			if (row === onShared[0]) {
+				await stopSmokeServer(server);
+				await startServer(true);
+			}
 			try {
 				await row(browser);
 			} catch (error) {

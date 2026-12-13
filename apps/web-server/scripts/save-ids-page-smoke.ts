@@ -11,10 +11,10 @@
 //   that message once, with no old partial answer;
 // - after a reconnect, the landed answer shows with a question card only
 //   this window held, also when the saved copy is longer than the page's;
-// - a message handed back to the box stays out of the conversation through
-//   a reload (a save that left before the hand-back arriving after it) and
-//   through a reconnect before the next save, for each way it is handed
-//   back, and the next save names it;
+// - a failed or refused message, held for its sender and shown not sent,
+//   stays out of the conversation through a reload (a save that left before
+//   it was taken out arriving after it) and through a reconnect before the
+//   next save, for each way it leaves, and the next save names it;
 // - a reload during a files-only answer shows its message once, with its
 //   file chips;
 // - Stop as the answer's message ends notes that answer, and an older save
@@ -43,6 +43,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page, type Route, type WebSocketRoute } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
@@ -76,19 +77,32 @@ async function row(name: string, run: () => Promise<RowResult> | RowResult): Pro
 // The removal list on its own: a save that left before a hand-back clears only what it named.
 await row("a save that started before a hand-back and answers after it clears nothing of it", () => {
 	const pending = new PendingRemovals();
-	const before = pending.forSave("room", "c1");
+	const before = pending.toSave("room", "c1").removed;
 	pending.add("room", "c1", ["q1"]);
 	pending.clear("room", "c1", before);
 	if (JSON.stringify(pending.all("room", "c1")) !== JSON.stringify(["q1"])) return `left ${JSON.stringify(pending.all("room", "c1"))}`;
-	const named = pending.forSave("room", "c1");
+	const named = pending.toSave("room", "c1").removed;
 	pending.add("room", "c1", ["q2"]);
 	pending.clear("room", "c1", named);
 	return JSON.stringify(pending.all("room", "c1")) === JSON.stringify(["q2"]) ? null : `left ${JSON.stringify(pending.all("room", "c1"))}`;
 });
+await row("a message shown not sent goes as not sent; the person's own removal of it outranks that, and a Try again from this page drops it", () => {
+	const pending = new PendingRemovals();
+	pending.add("room", "c1", ["q1", "q2", "q3"], true);
+	pending.add("room", "c1", ["q4"]);
+	const first = pending.toSave("room", "c1");
+	if (JSON.stringify(first) !== JSON.stringify({ removed: ["q4"], notSent: ["q1", "q2", "q3"] })) return `named ${JSON.stringify(first)}`;
+	// Removed by the person while that save was out: it stays for the next save, as removed.
+	pending.add("room", "c1", ["q2"]);
+	pending.sentAgain("room", "c1", "q3");
+	pending.clear("room", "c1", first.removed, first.notSent);
+	const next = pending.toSave("room", "c1");
+	return JSON.stringify(next) === JSON.stringify({ removed: ["q2"], notSent: [] }) ? null : `then named ${JSON.stringify(next)}`;
+});
 await row("one save names at most 200 removals, the oldest first; the rest wait for the next", () => {
 	const pending = new PendingRemovals();
 	pending.add("room", "c1", Array.from({ length: 250 }, (_, i) => `q${i}`));
-	const named = pending.forSave("room", "c1");
+	const named = pending.toSave("room", "c1").removed;
 	if (named.length !== 200 || named[0] !== "q0" || named[199] !== "q199") return `named ${named.length}, from ${named[0]} to ${named.at(-1)}`;
 	pending.clear("room", "c1", named);
 	const left = pending.all("room", "c1");
@@ -107,6 +121,9 @@ await row("one save names at most 200 removals, the oldest first; the rest wait 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
+const { serverLaunchArgs } = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "server-entry.cjs")) as {
+	serverLaunchArgs: (root: string, options?: { tsxLoader?: boolean; env?: NodeJS.ProcessEnv }) => string[];
+};
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -301,15 +318,16 @@ try {
 	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 50, provider: { maxRetries: 0 } } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { [KEY_PROVIDER]: { baseUrl: endpointUrl } } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ [KEY_PROVIDER]: { type: "api_key", key: "synthetic-anthropic-key" } }, null, 2), { mode: 0o600 });
-	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1000, provider: { maxRetries: 0 } } }, null, 2), { mode: 0o600 });
 	const agents = await import("../src/persistent-agents.js");
 	const ROOMS = ["Reload Room", "Card Room", "Longer Room", "Reload Back Room", "Drop Back Room", "Running Room", "Settings Room", "Moved Room", "Files Room", "Stop End Room", "Other Window Room", "Asked Again Room", "Transfer Room", "Used Room", "Asked Room", "Switch Room", "Other Room", "Lookup Room", "Retry Room", "Retry Away Room", "Retry Hold Room", "Retry Reuse Room"] as const;
 	const rooms = Object.fromEntries(ROOMS.map((displayName) => [displayName, agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId])) as Record<(typeof ROOMS)[number], string>;
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
+	const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv;
+	delete env.EXXPERTS_SERVER_BUNDLE;
+	// The spawned process is the server itself, not npx and tsx's CLI relaying to it.
+	server = spawn(process.execPath, serverLaunchArgs(repoRoot, { tsxLoader: true, env }), {
 		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
 		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
+		env,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -320,6 +338,9 @@ try {
 		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: ON_KEY }) });
 		assert(picked.ok, `the room picks the key's model, got ${picked.status}`);
 	}
+	// Seen once here, What's new never covers a room page, so no page load waits to find out whether it comes.
+	const whatsNewSeen = await authedFetch(`${baseUrl}/api/whats-new/seen`, { method: "POST" });
+	assert(whatsNewSeen.ok, `What's new is marked seen, got ${whatsNewSeen.status}`);
 
 	/** The room's open conversation as stored: its id, model, items and queue. */
 	const stored = async (room: (typeof ROOMS)[number]) => {
@@ -364,6 +385,8 @@ try {
 			prompts: () => any[];
 			/** Hands the page this frame from the server; the connection stays. */
 			inject: (frame: unknown) => void;
+			/** Sends the server this frame on the page's connection, as the page would. */
+			toServer: (frame: unknown) => void;
 			/** While set, the turn's end frame and every frame after it wait; letting go passes them on. */
 			holdTurnEnd: (hold: boolean) => void;
 			/** The page's requests go straight to the server from here: a request held by a route dies with a page that unloads, which a browser's own keepalive request does not. */
@@ -437,11 +460,8 @@ try {
 				upstream.onClose((code, reason) => ws.close({ code, reason }));
 				ws.onClose(() => upstream.close());
 			});
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > 0, "the room's connection is ready");
 			await page.waitForTimeout(500);
@@ -467,6 +487,9 @@ try {
 				inject: (frame) => {
 					for (const pair of live) pair.page.send(JSON.stringify(frame));
 				},
+				toServer: (frame) => {
+					for (const pair of live) pair.server.send(JSON.stringify(frame));
+				},
 				holdTurnEnd: (hold) => {
 					holdEnd = hold;
 					if (!hold) for (const next of heldEnds.splice(0)) next();
@@ -490,7 +513,11 @@ try {
 		};
 		const answers = (page: Page) => page.evaluate(() => [...document.querySelectorAll(".messages .assistant-markdown")].map((el) => el.textContent ?? ""));
 		const lineShown = async (page: Page, n: number) => (await answers(page)).some((text) => text.includes(`Line ${n}:`));
-		const bubbles = (page: Page, text: string) => page.locator(".bubble-row.user").filter({ hasText: text }).count();
+		// The conversation's own bubbles: a message held, not sent, shows apart, above the box.
+		const bubbles = (page: Page, text: string) => page.locator(".bubble-row.user:not(.queued)").filter({ hasText: text }).count();
+		const notSentShown = (page: Page, text: string) => page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: text }) }).count();
+		/** The id the page sent a message under. */
+		const promptIdOf = (room: RoomPage, text: string): string => String(room.prompts().find((frame) => String(frame?.shown?.text ?? frame?.text ?? "").includes(text))?.id ?? "");
 		const turnOver = (page: Page) => waitUntil(async () => (await page.locator(".stop-btn").count()) === 0, "the turn has ended on the page", 30_000);
 		/** The page's connection drops and comes back after `downMs`; resolves once the new connection is ready. */
 		const reconnect = async (room: RoomPage, downMs = 1500, whileDown?: () => Promise<void>) => {
@@ -508,7 +535,7 @@ try {
 		const toRooms = async (page: Page) => {
 			const back = page.getByRole("button", { name: "Back to rooms" });
 			if (await back.count()) await back.first().click();
-			else await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+			else await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15_000 });
 		};
 		const userItems = (items: Item[], text: string) => items.filter((item) => item.kind === "user" && String(item.text ?? "").includes(text));
@@ -551,7 +578,7 @@ try {
 				if (firsts.length !== 1) return `the first answer is saved ${firsts.length} times: ${JSON.stringify(items.map((item) => [item.kind, String(item.text ?? "").length]))}`;
 				return String(firsts[0]!.text).includes("Line 4:") ? null : "the saved first answer is a partial one";
 			});
-			await page.locator(".persistent-agent-card").filter({ hasText: "Reload Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Reload Room" }).getByRole("link").click();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await page.waitForTimeout(1000);
 			await row("case 18: opened again, the room shows that message once and the first answer whole, once", async () => {
@@ -623,7 +650,7 @@ try {
 			await page.context().close();
 		}
 
-		// Case 31: a message handed back to the box, a reload within 500 ms, and a save that left before the hand-back arriving after it.
+		// Case 31: a message refused, held and shown not sent, a reload within 500 ms, and a save that left before the refusal arriving after it.
 		if (wanted("31")) {
 			const back = await enter("Reload Back Room");
 			const { page } = back;
@@ -637,27 +664,28 @@ try {
 			const late = back.failedSaves().at(-1);
 			back.failSaves(null);
 			const settings = persistentRoomSettingsNotAppliedFrame(new Error("smoke"), false, false);
-			back.inject({ type: "error", ...settings });
-			await waitUntil(async () => (await bubbles(page, QUESTION)) === 0, "the message is back in the box");
+			back.inject({ type: "error", ...settings, id: promptIdOf(back, QUESTION) });
+			await waitUntil(async () => (await bubbles(page, QUESTION)) === 0 && (await notSentShown(page, QUESTION)) === 1, "the message leaves the conversation and shows not sent");
 			await back.stopRouting();
 			const before = back.readies();
 			await page.reload();
 			await waitUntil(() => back.readies() > before, "the reloaded room's connection is ready");
 			await page.waitForTimeout(800);
 			await saveFromElsewhere("Reload Back Room", late);
-			await row("case 31: after a hand-back and a reload, a save that left before it brings the message back neither to the file nor to the room", async () => {
+			await row("case 31: after a refusal and a reload, a save that left before it brings the message back neither to the file nor to the room, and it still shows not sent", async () => {
 				const saved = userItems((await stored("Reload Back Room")).items, QUESTION).length;
 				if (saved) return "the late save brought the message back into the saved conversation";
 				const reloads = back.readies();
 				await page.reload();
 				await waitUntil(() => back.readies() > reloads, "the room's connection is ready again");
 				await page.waitForTimeout(800);
-				return (await bubbles(page, QUESTION)) === 0 ? null : "the message shows in the room again";
+				if (await bubbles(page, QUESTION)) return "the message shows in the room again";
+				return (await notSentShown(page, QUESTION)) === 1 ? null : `the message shows not sent ${await notSentShown(page, QUESTION)} times`;
 			});
 			await page.context().close();
 		}
 
-		// Cases 32 and 37: a hand-back, then the connection drops and comes back before the next save.
+		// Cases 32 and 37: the message leaves the conversation (held, not sent), then the connection drops and comes back before the next save.
 		const handBackThenReconnect = async (room: (typeof ROOMS)[number], question: string, refusal: (room: RoomPage) => void) => {
 			const back = await enter(room);
 			const { page } = back;
@@ -665,7 +693,7 @@ try {
 			back.swallowPrompt(question);
 			await type(page, question);
 			await waitUntil(async () => userItems((await stored(room)).items, question).length > 0, "the message is saved");
-			// The hand-back's own save never gets out before the connection drops.
+			// The save that takes it out never gets out before the connection drops.
 			back.failSaves(() => true);
 			refusal(back);
 			await waitUntil(async () => (await bubbles(page, question)) === 0, "the message has left the room");
@@ -679,19 +707,27 @@ try {
 			});
 			const onScreen = await bubbles(page, question);
 			await page.waitForTimeout(1000);
+			const notSent = await notSentShown(page, question);
 			const file = (await stored(room)).items;
 			const inFile = userItems(file, question).length;
 			const notesKept = file.filter((item: any) => String(item?.id ?? "").startsWith(`other_note_${room.length}_`)).length;
 			await page.context().close();
 			if (onScreen) return "the message shows in the room again";
 			if (inFile) return "the message is back in the saved conversation";
+			if (notSent !== 1) return `the message shows not sent ${notSent} times after the reconnect`;
 			return notesKept === 3 ? null : `the saved conversation keeps ${notesKept} of the other window's 3 notes`;
 		};
-		if (wanted("32")) await row("case 32: a message the server handed back stays out of the room and the file through a reconnect before the save, and the other window's notes stay", () => handBackThenReconnect("Drop Back Room", "Handed back by the server.", (back) => back.inject({ type: "prompt_returned", text: "Handed back by the server.", id: "step_back_smoke", failure: "other", model: ON_KEY })));
-		if (wanted("37")) await row("case 37: a message the running answer turned back stays out of the room and the file through a reconnect before the save, and the other window's notes stay", () => handBackThenReconnect("Running Room", "Sent while another answer ran.", (back) => back.inject({ type: "error", code: "turn_running", message: "The room is still answering." })));
-		if (wanted("37")) await row("case 37: a message refused before its turn began stays out of the room and the file through a reconnect before the save, and the other window's notes stay", () => handBackThenReconnect("Settings Room", "Refused before it began.", (back) => back.inject({ type: "error", ...persistentRoomSettingsNotAppliedFrame(new Error("smoke"), false, false) })));
+		// As the server gives a failed message back: its words held for the sender under an id of their own, then the room's word that it took the message out.
+		const givenBack = (back: RoomPage, text: string) => {
+			const id = promptIdOf(back, text);
+			back.toServer({ type: "hold", messages: [{ id: "h_step_back_smoke", text, notSent: true }] });
+			back.inject({ type: "returned_prompt_outcome", kept: false, held: true, id });
+		};
+		if (wanted("32")) await row("case 32: a message the server gave back stays out of the room and the file through a reconnect before the save, shown not sent, and the other window's notes stay", () => handBackThenReconnect("Drop Back Room", "Handed back by the server.", (back) => givenBack(back, "Handed back by the server.")));
+		if (wanted("37")) await row("case 37: a message the running answer turned back stays out of the room and the file through a reconnect before the save, shown not sent, and the other window's notes stay", () => handBackThenReconnect("Running Room", "Sent while another answer ran.", (back) => back.inject({ type: "error", code: "turn_running", message: "The room is still answering.", id: promptIdOf(back, "Sent while another answer ran.") })));
+		if (wanted("37")) await row("case 37: a message refused before its turn began stays out of the room and the file through a reconnect before the save, shown not sent, and the other window's notes stay", () => handBackThenReconnect("Settings Room", "Refused before it began.", (back) => back.inject({ type: "error", ...persistentRoomSettingsNotAppliedFrame(new Error("smoke"), false, false), id: promptIdOf(back, "Refused before it began.") })));
 
-		// Case 39: the conversation moved on, so the message goes back into the box: the next save names it.
+		// Case 39: the conversation moved on, so the message is not sent and leaves the conversation: the next save names it.
 		if (wanted("39")) {
 			const moved = await enter("Moved Room");
 			const { page } = moved;
@@ -702,10 +738,11 @@ try {
 			await waitUntil(() => moved.saves().some((body) => userItems(body?.items ?? [], QUESTION).length > 0), "a save holds the message");
 			const questionId = userItems(moved.saves().find((body) => userItems(body?.items ?? [], QUESTION).length > 0).items, QUESTION)[0]!.id;
 			const savesBefore = moved.saves().length;
-			moved.inject({ type: "error", code: "conversation_moved", message: "This conversation moved on in another window." });
-			await row("case 39: after a conversation_moved refusal the next save names the message as removed", async () => {
-				const named = await reached(() => moved.saves().slice(savesBefore).some((body) => Array.isArray(body?.removed) && body.removed.includes(questionId)), 5000);
-				return named ? null : `the saves after it: ${JSON.stringify(moved.saves().slice(savesBefore).map((body) => body?.removed ?? null))}`;
+			moved.inject({ type: "error", code: "conversation_moved", message: "This conversation moved on in another window.", id: questionId });
+			// Refused, it shows not sent: the save names it so, never as the person's own removal.
+			await row("case 39: after a conversation_moved refusal the next save names the message as not sent", async () => {
+				const named = await reached(() => moved.saves().slice(savesBefore).some((body) => Array.isArray(body?.notSent) && body.notSent.includes(questionId) && !(body?.removed ?? []).includes(questionId)), 5000);
+				return named ? null : `the saves after it: ${JSON.stringify(moved.saves().slice(savesBefore).map((body) => ({ removed: body?.removed ?? null, notSent: body?.notSent ?? null })))}`;
 			});
 			await page.context().close();
 		}
@@ -974,16 +1011,13 @@ try {
 			await page.context().close();
 		}
 
-		// The handoff queue: an answer transferred from another room.
+		// The handoff queue: an answer from another room, which the server joins into the conversation on the desktop.
 		const transferHere = async (room: RoomPage, question: string) => {
 			const { page } = room;
 			const composer = page.locator("textarea").first();
 			await composer.fill(`@${rooms["Asked Room"]} ${question}`);
 			await sendFromBox(page);
-			const add = page.getByRole("button", { name: "Add to this conversation" });
-			await add.first().waitFor({ timeout: 30_000 });
-			await add.first().click();
-			await waitUntil(async () => (await page.locator(".messages").getByText(question).count()) > 0, "the transferred answer's card shows");
+			await waitUntil(async () => (await page.locator(".messages").getByText(question).count()) > 0 && (await page.locator(".asked-room button", { hasText: "Stop" }).count()) === 0, "the joined answer shows", 30_000);
 		};
 		if (wanted("transfer")) {
 			const transfer = await enter("Transfer Room");
@@ -1024,11 +1058,11 @@ try {
 				});
 				used.failSaves(null);
 			});
-			await row("reconnect: a queue another window used stays used", async () => {
-				// The reconnect's save has answered (it comes before the ready); a later save must not bring the entry back either.
+			await row("reconnect: a save that names no waiting answer leaves the queue as the server keeps it, for the next message", async () => {
+				// The reconnect's save has answered (it comes before the ready); only a message takes an answer from the queue.
 				await page.waitForTimeout(500);
 				const left = (await stored("Used Room")).pendingHandoffs.length;
-				return left === 0 ? null : `the saved queue holds ${left} entries again`;
+				return left === 1 ? null : `the saved queue holds ${left} entries`;
 			});
 			await page.context().close();
 		}
@@ -1048,7 +1082,7 @@ try {
 			await waitUntil(() => switching.savesHeld() > 0, "the reconnect's save is on its way", 40_000);
 			await toRooms(page);
 			const before = switching.readies();
-			await page.locator(".persistent-agent-card").filter({ hasText: "Other Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Other Room" }).getByRole("link").click();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => switching.readies() > before, "the other room's connection is ready");
 			const readiesInOther = switching.readies();

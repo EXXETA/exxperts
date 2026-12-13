@@ -3,8 +3,8 @@
 // server sends them:
 //
 // - where it sits: right above the box at 1280 and 390 px, light and dark, never
-//   past half the window, its answers stacked at phone width; the steps keep a
-//   quiet row and a head with no amber;
+//   past half the window, its answers stacked at phone width; the steps have no
+//   row for it and no amber;
 // - it takes no focus, is a named region, says each new question politely, and
 //   comes before the box in tab order;
 // - its main answer ignores a click and the chord for its pause (when it
@@ -26,8 +26,8 @@
 //   both answers fold it at once with no reply from the server, the steps keep their
 //   lines, the box's hint is the panel's, a long command scrolls in a panel that keeps
 //   to half the window, Run once wakes after its delay with nothing scrolled and stays
-//   awake where scrollbars take space, and Running now shows only a command begun and
-//   not waiting for its own question;
+//   awake with scrollbars drawn as the system draws them, and Running now shows only a
+//   command begun and not waiting for its own question;
 // - "Run this command?" on Ask: its title, the command whole in its box and the folder under
 //   Runs in, Not now and Run once, no card with Deny or Allow in the steps; plain Enter never
 //   gives Run once and Cmd+Enter does only with the box empty, nothing queued and the pause over;
@@ -36,6 +36,13 @@
 //   once runs the command, Not now, Escape and a message leave it not run with the model reading
 //   today's no, and the steps keep one row for the command and none for the question;
 // - a reload draws no panel from a saved question;
+// - how long a card has waited, by the time the server sends with it: no age for its first minute, then under its
+//   title in the panel and on its row in the steps, for a site card and a connector card, after leaving and coming
+//   back with Resume and after a reload;
+// - on a device that can only view, the cards show in the steps with no answers, with its line and how long they
+//   waited, no panel, and nothing pressed reaches the server, so they keep waiting;
+// - after exxperts closed while cards waited, their steps read the quit's line, never the model's words for it,
+//   and a command the stop answered before it asked keeps its own row;
 // - a connector's form: one card in the question's place at 1280 and 390 px,
 //   light and dark, with nothing to scroll sideways: the connector's message
 //   under From, each field with its own label, Required, Send and Not now; Tab
@@ -59,11 +66,13 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, putRunWithoutAsking } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { holdClock } from "./settings-look-smoke-parts.js";
 import { CONNECTOR_CHOICE_WORDS, connectorApprovalTitle, connectorChangeLine, connectorRiskLine, PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "../src/room-approval-titles.js";
 import { connectorAskFrame, connectorFormFrame } from "../src/web-ui-context.js";
 import { checkConnectorForm, connectorFormFrom, connectorFormGaveUpLine, connectorFormGoesTo, connectorFormTitle, FORM_FIELD_LINES, FORM_PICK_PROMPT, FORM_REQUIRED, FORM_SEND, FORM_SENT, readConnectorFormValues, type ConnectorFormParams } from "../src/connector-form-ask.js";
 import { COMMAND_DECLINED } from "../src/persistent-room-bash-approval.js";
-import { ALLOW_FOR_ROOM_PICK, ALLOW_THIS_TIME_PICK, ASK_PANEL_NAME, ASKED_FOR_FOLDER, CHOOSE_ANOTHER_FOLDER, CHOOSE_FOLDER, CHANGE_SAVE_FAILED, CHOOSING, FILE_LABEL, FOLDER_CARD_WINDOW_CLOSED, FOLDER_PICK_REFUSED_IN_PANEL, COMMANDS_ASK_LINES, COMMANDS_ASK_TITLE, folderAskLine, folderAskTitle, FOLDER_PANE_TITLE, FOLDER_PANEL_PRESSES, moreQuestionsLine, NOT_NOW, OUTSIDE_CARD_LINE, OUTSIDE_RUN_DELAY_MS, OUTSIDE_RUN_ONCE, roomNeedsAnswer, RUNNING_NOW, RUNS_IN, SENDING_COUNTS_AS_NOT_NOW, siteCardQuestion, SITE_ALLOW_ONCE, TURN_ON_ANYWAY, TURN_ON_COMMANDS, WAITING_AT_COMPUTER, WAITING_FOR_OK } from "../src/room-box/card-text.js";
+import { STOP_QUESTIONS_SENTENCE } from "../src/server-stop.js";
+import { ALLOW_FOR_ROOM_PICK, ALLOW_THIS_TIME_PICK, ASK_FOR_COMMANDS_TOOL_NAME, ASK_FOR_FOLDER_TOOL_NAME, ASK_OUTCOME, ASK_PANEL_NAME, askedAgo, ASKED_FOR_FOLDER, CANT_ANSWER_ON_DEVICE, CLOSED_WHILE_WAITING, CHOOSE_ANOTHER_FOLDER, CHOOSE_FOLDER, CHANGE_SAVE_FAILED, CHOOSING, FILE_LABEL, FOLDER_CARD_WINDOW_CLOSED, FOLDER_PICK_REFUSED_IN_PANEL, COMMANDS_ASK_LINES, COMMANDS_ASK_TITLE, folderAskLine, folderAskTitle, FOLDER_PANE_TITLE, FOLDER_PANEL_PRESSES, moreQuestionsLine, NOT_NOW, OUTSIDE_CARD_LINE, OUTSIDE_RUN_DELAY_MS, OUTSIDE_RUN_ONCE, pageCardQuestion, roomNeedsAnswer, RUN_OUTSIDE_BOX_TOOL_NAME, RUNNING_NOW, RUNS_IN, SENDING_COUNTS_AS_NOT_NOW, siteCardQuestion, SITE_ALLOW_ONCE, TURN_ON_ANYWAY, TURN_ON_COMMANDS, WAITING_AT_COMPUTER, WAITING_FOR_OK } from "../src/room-box/card-text.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -97,6 +106,8 @@ const ON_KEY = { provider: KEY_PROVIDER, model: "claude-sonnet-5-5" };
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const waitUntil = waitEvery(50, 20_000);
+/** The panel's pause, ask-panel.tsx's PAUSE_MS: the smoke moves the page's clock by it, and nothing shortens it. */
+const PAUSE_MS = 1_000;
 
 function sse(res: http.ServerResponse, event: string, payload: unknown): void {
 	if (!res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
@@ -114,7 +125,8 @@ const RUN_THE_COMMAND = "Run the command: ";
 const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.map((part: any) => (part?.type === "text" ? String(part.text ?? "") : "")).join("\n") : "");
 
 // Every answer writes a little and then holds, as a turn does while a step waits on a question, until the page cuts it.
-const endpointState = { open: 0, folderAskDescription: "", commandResults: [] as Array<{ command: string; text: string; isError: boolean }> };
+// `begun` counts those answers, so a row can wait until the room's next answer is under way.
+const endpointState = { open: 0, begun: 0, folderAskDescription: "", commandResults: [] as Array<{ command: string; text: string; isError: boolean }> };
 const endpoint = http.createServer((req, res) => {
 	let raw = "";
 	req.on("data", (chunk) => { raw += chunk; });
@@ -157,6 +169,7 @@ const endpoint = http.createServer((req, res) => {
 		}
 		sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
 		endpointState.open += 1;
+		endpointState.begun += 1;
 		let index = 0;
 		const holdUntil = Date.now() + 120_000;
 		const timer = setInterval(() => {
@@ -239,10 +252,18 @@ const PICK_FORM: ConnectorFormParams = {
 };
 const WHEN_FORM: ConnectorFormParams = { message: "When do you arrive?", requestedSchema: { type: "object", properties: { when: { type: "string", format: "date-time", title: "Arrival" } }, required: ["when"] } };
 
-/** `phone`: the page as a phone sees it, through a stand-in of its client context. */
-async function openRoom(browser: Browser, options: BrowserContextOptions, roomName: string, phone = false) {
+/** `device`: the page as a phone, or as a device that can only view, sees it, through a stand-in of its client context. */
+async function openRoom(browser: Browser, options: BrowserContextOptions, roomName: string, device: "computer" | "phone" | "view-only" = "computer") {
 	const context = await browser.newContext(options);
-	if (phone) await context.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
+	// The page's clock runs with the wall's until a row moves it or holds it still.
+	await context.clock.install();
+	// What's new already seen, so nothing opens over Home's cards.
+	const whatsNew = String((await (await authedFetch(`${baseUrl}/api/whats-new`)).json()).version ?? "");
+	assert(whatsNew, "the server names its version for What's new");
+	await context.addInitScript((version) => {
+		try { localStorage.setItem("exxperts.whats-new-seen", version); } catch {}
+	}, whatsNew);
+	if (device !== "computer") await context.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability: device === "phone" ? "full" : "read-only", sharedServer: false }) }));
 	const page: Page = await context.newPage();
 	let pageSocket: { send(message: string): void } | undefined;
 	const socket = { readies: 0, responses: [] as any[], sent: [] as any[] };
@@ -273,11 +294,19 @@ async function openRoom(browser: Browser, options: BrowserContextOptions, roomNa
 		upstream.onClose((code, reason) => ws.close({ code, reason }));
 		ws.onClose(() => upstream.close());
 	});
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
-	await page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+	const door = page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("link");
+	if (device === "view-only") {
+		// A device that may only look can't start a conversation: the door opens the room's notes to read, over All
+		// rooms, and the device goes into the room, which has one, by its address.
+		await door.click();
+		const notes = page.locator(".memory-panel-alone");
+		await notes.waitFor({ timeout: 15000 });
+		expect(new URL(page.url()).hash === "#/rooms" && await page.locator(".composer-box textarea").count() === 0, `view only: the door opens the room's notes over All rooms, not the room (${page.url()})`);
+		await notes.getByRole("button", { name: "Close memory" }).click();
+		await notes.waitFor({ state: "detached", timeout: 5000 });
+		await page.goto(new URL((await door.getAttribute("href")) ?? "", page.url()).href);
+	} else await door.click();
 	await page.locator(".composer-box textarea").waitFor({ timeout: 15000 });
 	await waitUntil(() => socket.readies > 0, "the room's connection is ready");
 	const composer = page.locator(".composer-box textarea");
@@ -295,10 +324,33 @@ async function openRoom(browser: Browser, options: BrowserContextOptions, roomNa
 	};
 	const responses = (id: string) => socket.responses.filter((frame) => frame.id === id);
 	const response = (id: string) => socket.responses.find((frame) => frame.id === id);
-	// Awake and taking a press: a card whose yes waits for the app's reply is neither.
-	const awake = () => panel.locator('.rs-btn-primary[data-awake="1"]:not([aria-disabled="true"])').waitFor();
+	// The page's clock held still, so a press made now lands inside a pause however slow the machine is; `awake` moves
+	// it on.
+	let still = false;
+	const stillClock = async () => {
+		await holdClock(page);
+		still = true;
+	};
+	// The page's clock moved by `ms`, the pause by default, or not at all for 0; then the main answer awake and taking a
+	// press (a card whose yes waits for the app's reply is neither). A held clock stays held until then, so the card can't
+	// wake on the wall's time.
+	const awake = async (ms = PAUSE_MS) => {
+		if (ms) await page.clock.runFor(ms);
+		await panel.locator('.rs-btn-primary[data-awake="1"]:not([aria-disabled="true"])').waitFor();
+		await letClockRun();
+	};
+	const letClockRun = async () => {
+		if (still) await page.clock.resume();
+		still = false;
+	};
 	const asleep = async () => (await main.getAttribute("data-awake")) === "0";
-	return { context, page, composer, panel, main, socket, answer, send, response, responses, awake, asleep, hold: (id: string) => held.add(id), reply };
+	// With the clock held from before the pause began: the page's clock moved to the pause's last millisecond, and the main
+	// answer still asleep there. `awake(1)` then wakes it.
+	const asleepAtPauseEnd = async () => {
+		await page.clock.runFor(PAUSE_MS - 1);
+		return asleep();
+	};
+	return { context, page, composer, panel, main, socket, answer, send, response, responses, awake, asleep, stillClock, letClockRun, asleepAtPauseEnd, hold: (id: string) => held.add(id), reply };
 }
 
 try {
@@ -319,7 +371,7 @@ try {
 	agents.createPersistentAgentFromScaffoldInput({ displayName: "Form Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
 	// The run-outside question gets a room of its own, so each of its lines in the steps is the only one.
 	const outsideId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Outside Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
-	// The run-outside question in a browser whose scrollbars take space, as on a computer set to show them always.
+	// The run-outside question in a browser that draws scrollbars as the system does, taking space or floating.
 	const outsideBarsId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Outside Bars Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	// "Run this command?", handed to the page; and asked by the model in a room with protection turned off and in one with it left on.
 	const runId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Run Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
@@ -327,6 +379,11 @@ try {
 	const askGuardedId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Ask Guarded Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	// A real folder question, asked by the model, for leaving the room and coming back while it waits.
 	const returnId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Return Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
+	// A card that waited a while, and the same card on a device that can only view: rooms of their own, so each card is the only one in its steps.
+	const askedId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Asked Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
+	const viewId = agents.createPersistentAgentFromScaffoldInput({ displayName: "View Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
+	// A conversation as exxperts leaves it when it closes while cards wait.
+	const quitId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Quit Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	server = spawn("npx", ["tsx", "src/index.ts"], {
 		shell: process.platform === "win32",
 		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
@@ -337,7 +394,7 @@ try {
 	server.stderr.resume();
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready", 60_000);
 	assert((await putJson("/api/persistent-agent-ai-profiles/custom", { providerId: KEY_PROVIDER, label: "Claude API key", roomModels: [ON_KEY.model], learnModel: ON_KEY.model })).ok, "the key's model is approved");
-	for (const id of [roomId, savedId, windowsId, replyId, returnId, outsideId, outsideBarsId, runId, askOpenId, askGuardedId]) assert((await putJson(`/api/persistent-agents/${id}/models`, { conversation: ON_KEY })).ok, "the room picks the key's model");
+	for (const id of [roomId, savedId, windowsId, replyId, returnId, outsideId, outsideBarsId, runId, askOpenId, askGuardedId, askedId, viewId, quitId]) assert((await putJson(`/api/persistent-agents/${id}/models`, { conversation: ON_KEY })).ok, "the room picks the key's model");
 	for (const id of [roomId, savedId, windowsId, replyId, returnId, outsideId, outsideBarsId, runId]) assert((await putJson(`/api/persistent-agents/${id}/workspace-default`, { root: roomFolder, displayLabel: "Room Folder", workspaceAccessMode: "localFiles", bashEnabled: true })).ok, "the room's folder is set");
 	// Each room the model runs commands in has a folder of its own, so what each command left is its own.
 	const askFolders = new Map<string, string>();
@@ -361,10 +418,30 @@ try {
 		{ kind: "approval", id: "q-saved", requestId: "saved-site", uiKind: "site", title: siteCardQuestion("pypi.org"), lasting: true },
 	] });
 	assert(seeded.ok, `Saved Room's question is seeded (${seeded.status} ${await seeded.clone().text()})`);
+	// Exxperts closed while a page's card, a connector's card, a run-outside card and the room's folder and commands asks waited, each shown on a page that saved
+	// it: the stop answered each with its words for the model. A command the stop answered before it could ask has no card,
+	// and keeps today's row; so does one whose card came up while no page was open, which no page could save.
+	const quitAsked = Date.now() - 2 * 3_600_000;
+	const quitSeeded = await putJson(`/api/persistent-agents/${quitId}/threads/c_quit_0001`, { state: "active", origin: "home", items: [
+		{ kind: "user", id: "u-quit", text: "Check the prices and add a task." },
+		{ kind: "tool", id: "t-quit-page", name: "fetch_url", callId: "call_quit_page", args: { url: "https://example.com/prices" }, status: "error", result: STOP_QUESTIONS_SENTENCE },
+		{ kind: "approval", id: "q-quit-page", requestId: "quit-page", uiKind: "site", title: pageCardQuestion("example.com"), address: "https://example.com/prices", lasting: true, askedAt: quitAsked },
+		{ kind: "tool", id: "t-quit-connector", name: "mcp", callId: "call_quit_connector", args: { tool: "asana_create_task", args: { project: "Q3" } }, details: { connectorId: "asana", connector: "Asana", server: "asana" }, status: "error", result: `${STOP_QUESTIONS_SENTENCE} Nothing was sent to Asana. Leave this undone and say so.` },
+		{ kind: "approval", id: "q-quit-connector", requestId: "quit-connector", uiKind: "connector", title: connectorApprovalTitle("Create task", "Asana"), connector: "Asana", sent: `{"project":"Q3"}`, lasting: true, toolCallId: "call_quit_connector", askedAt: quitAsked },
+		{ kind: "tool", id: "t-quit-outside", name: RUN_OUTSIDE_BOX_TOOL_NAME, callId: "call_quit_outside", args: { command: "git push origin main", reason: "It needs your SSH key." }, status: "error", result: STOP_QUESTIONS_SENTENCE },
+		{ kind: "approval", id: "q-quit-outside", requestId: "quit-outside", uiKind: "outside", title: OUTSIDE_TITLE, command: "git push origin main", reason: "It needs your SSH key.", askedAt: quitAsked },
+		{ kind: "tool", id: "t-quit-folder", name: ASK_FOR_FOLDER_TOOL_NAME, callId: "call_quit_folder", args: { access: "read", reason: "The sales figures are in Finance." }, status: "done", result: STOP_QUESTIONS_SENTENCE, details: { [ASK_OUTCOME]: "not-asked" } },
+		{ kind: "approval", id: "q-quit-folder", requestId: "quit-folder", uiKind: "folder", title: folderAskTitle(true), access: "read", reason: "The sales figures are in Finance.", roomHasFolder: true, canChoose: true, askedAt: quitAsked },
+		{ kind: "tool", id: "t-quit-commands", name: ASK_FOR_COMMANDS_TOOL_NAME, callId: "call_quit_commands", args: { reason: "It needs to run a script." }, status: "done", result: STOP_QUESTIONS_SENTENCE, details: { [ASK_OUTCOME]: "not-asked" } },
+		{ kind: "approval", id: "q-quit-commands", requestId: "quit-commands", uiKind: "commands", title: COMMANDS_ASK_TITLE, reason: "It needs to run a script.", line: "in-box", askedAt: quitAsked },
+		{ kind: "tool", id: "t-quit-command", name: "bash", callId: "call_quit_command", args: { command: "rm report-old.txt" }, status: "error", result: STOP_QUESTIONS_SENTENCE },
+		{ kind: "assistant", id: "a-quit", text: "Nothing was done: exxperts closed before you answered." },
+	] });
+	assert(quitSeeded.ok, `Quit Room's conversation is seeded (${quitSeeded.status} ${await quitSeeded.clone().text()})`);
 
 	const browser = await chromium.launch();
 	try {
-		// Where it sits, at both widths and in both themes, with the steps' quiet row beside it.
+		// Where it sits, at both widths and in both themes, with no row for it in the steps.
 		for (const [width, height, colorScheme] of [[1280, 900, "light"], [1280, 900, "dark"], [390, 844, "light"], [390, 844, "dark"]] as const) {
 			const room = await openRoom(browser, { viewport: { width, height }, userAgent: MAC, colorScheme }, "Panel Room");
 			const at = `${width} ${colorScheme}`;
@@ -379,8 +456,7 @@ try {
 				expect(await room.page.locator(".above-composer-dock > .ask-panel:last-child").count() === 1, `${at}: the panel is the dock's last part, closest to the box`);
 				const [panelFill, pageFill] = await Promise.all([room.panel.evaluate((element) => getComputedStyle(element).backgroundColor), room.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--panel").trim())]);
 				expect(panelFill !== "rgba(0, 0, 0, 0)" && pageFill !== "", `${at}: the panel stands on the app's raised surface (${panelFill})`);
-				const row = room.page.locator('.wk-row[data-s="waiting"]');
-				expect(await row.count() === 1 && await row.locator("button").count() === 0 && (await row.innerText()).includes(siteCardQuestion("pypi.org")), `${at}: the steps keep one quiet row for it, with no answers`);
+				expect(await room.page.locator('.wk-row[data-s="waiting"]').count() === 0 && !(await room.page.locator(".messages").innerText()).includes(siteCardQuestion("pypi.org")), `${at}: the panel alone asks, with no row for it in the steps`);
 				expect(await room.page.locator(".wk-card.waiting").count() === 0 && await room.page.locator(".wk-ask").count() === 0, `${at}: no amber card or amber head in the steps`);
 				if (width === 390) {
 					const stacked = await room.panel.locator(".rs-btn").evaluateAll((buttons) => buttons.map((button) => ({ text: (button as HTMLElement).innerText, top: button.getBoundingClientRect().top, width: button.getBoundingClientRect().width })));
@@ -399,7 +475,7 @@ try {
 				const title = connectorApprovalTitle("Delete project", "Asana");
 				for (const lasting of [true, false]) {
 					const id = `connector-${lasting}`;
-					room.send({ type: "ui_request", kind: "connector", id, title, connector: "Asana", sent: `{"project":"Q3"}`, cut: 0, lasting });
+					room.send({ type: "ui_request", kind: "connector", id, title, connector: "Asana", sent: `{"project":"Q3"}`, lasting });
 					await room.panel.locator(".ask-actions").waitFor();
 					const counts = await Promise.all([SITE_ALLOW_ONCE, CONNECTOR_CHOICE_WORDS.allow, NOT_NOW].map((name) => room.panel.getByRole("button", { name }).count()));
 					const words = await room.panel.innerText();
@@ -413,7 +489,7 @@ try {
 				for (const [label, marks, lead] of [["read-only", { readOnly: true }, null], ["not destructive", { destructive: false }, connectorChangeLine("Asana")], ["no marks", {}, connectorRiskLine("Asana")]] as const) {
 					const id = `connector-marks-${label}`;
 					// The frame as the server builds it from the gate's card.
-					room.send({ type: "ui_request", id, ...connectorAskFrame({ title, connector: "Asana", sent: `{"project":"Q3"}`, cut: 0, lasting: false, ...marks }) });
+					room.send({ type: "ui_request", id, ...connectorAskFrame({ title, connector: "Asana", sent: `{"project":"Q3"}`, lasting: false, ...marks }) });
 					await room.panel.locator(".ask-actions").waitFor();
 					const words = await room.panel.innerText();
 					const others = [connectorRiskLine("Asana"), connectorChangeLine("Asana")].filter((line) => line !== lead);
@@ -421,21 +497,23 @@ try {
 					room.send({ type: "ui_request_closed", id, reason: "unanswered" });
 					await room.panel.waitFor({ state: "detached" });
 				}
-				// What the room would send, up to 20,000 characters, shows whole in its scroll box, with the answers in view.
+				// What the room would send shows whole however long, in its scroll box, with all three answers in view, and what
+				// Always allow reaches whole just above them: the text's box is the one that scrolls, never the words around it.
 				for (const [width, height] of [[1280, 900], [390, 844]] as const) {
 					await room.page.setViewportSize({ width, height });
 					const id = `connector-long-${width}`;
-					const sent = JSON.stringify({ text: "x".repeat(19_989) });
-					room.send({ type: "ui_request", kind: "connector", id, title, connector: "Asana", sent, cut: 0, lasting: false });
+					const sent = JSON.stringify({ text: "x".repeat(69_989) });
+					room.send({ type: "ui_request", kind: "connector", id, title, connector: "Asana", sent, lasting: true });
 					await room.panel.locator(".ask-actions").waitFor();
 					const shown = await room.panel.evaluate((panel) => {
 						const code = panel.querySelector(".ask-facts code") as HTMLElement;
 						const words = panel.querySelector(".ask-panel-in") as HTMLElement;
-						const allow = panel.querySelector(".ask-actions .rs-btn") as HTMLElement;
-						const box = allow.getBoundingClientRect();
-						return { length: code.textContent?.length ?? 0, scrolls: words.scrollHeight > words.clientHeight || code.scrollHeight > code.clientHeight, answersInView: box.top >= 0 && box.bottom <= window.innerHeight, panelHeight: panel.getBoundingClientRect().height };
+						const answers = [...panel.querySelectorAll(".ask-actions .rs-btn")].map((button) => button.getBoundingClientRect());
+						const always = [...panel.querySelectorAll("p")].find((line) => line.textContent?.startsWith("Always allow lets"))?.getBoundingClientRect();
+						const box = panel.getBoundingClientRect();
+						return { text: code.textContent ?? "", codeScrolls: code.scrollHeight > code.clientHeight, wordsScroll: words.scrollHeight > words.clientHeight + 1, panelScrolls: panel.scrollHeight > panel.clientHeight + 1, answers: answers.length, answersInView: answers.every((box) => box.top >= 0 && box.bottom <= window.innerHeight), alwaysWhole: !!always && always.top >= box.top && always.bottom <= Math.min(...answers.map((answer) => answer.top)), panelHeight: box.height, wording: panel.textContent ?? "" };
 					});
-					expect(sent.length === 20_000 && shown.length === 20_000 && shown.scrolls && shown.answersInView && shown.panelHeight <= height / 2 + 1, `connector at ${width}: 20,000 characters whole, in a box that scrolls, the answers in view (${JSON.stringify(shown)})`);
+					expect(sent.length === 70_000 && shown.text === sent && !/Cut here|characters cut/.test(shown.wording) && shown.codeScrolls && !shown.wordsScroll && !shown.panelScrolls && shown.answers === 3 && shown.answersInView && shown.alwaysWhole && shown.panelHeight <= height / 2 + 1, `connector at ${width}: 70,000 characters whole, in a box that scrolls on its own, all three answers in view and what Always allow reaches whole above them (${JSON.stringify({ ...shown, text: shown.text.length, wording: undefined })})`);
 					room.send({ type: "ui_request_closed", id, reason: "unanswered" });
 					await room.panel.waitFor({ state: "detached" });
 				}
@@ -462,8 +540,7 @@ try {
 				expect(sideways.page <= 0 && sideways.panel <= 0, `${at}: nothing scrolls sideways (${JSON.stringify(sideways)})`);
 				const panelBox = await room.panel.boundingBox();
 				expect(panelBox && panelBox.height <= height / 2 + 1, `${at}: the card takes at most half the window, its fields scrolling (${panelBox?.height})`);
-				const row = room.page.locator('.wk-row[data-s="waiting"]');
-				expect(await row.count() === 1 && (await row.innerText()).includes(connectorFormTitle("Toy space")), `${at}: the steps keep one quiet row for it`);
+				expect(await room.page.locator('.wk-row[data-s="waiting"]').count() === 0, `${at}: no row for it in the steps`);
 			} finally {
 				await room.context.close();
 			}
@@ -606,7 +683,9 @@ try {
 				await page.locator('[aria-live="polite"]').filter({ hasText: `${roomNeedsAnswer("Panel Room")}: ${siteCardQuestion("pypi.org")}` }).waitFor();
 				expect(true, "a new question is said politely, in the notification's words");
 				expect(await composer.getAttribute("placeholder") === SENDING_COUNTS_AS_NOT_NOW, `the box says sending counts as Not now (${await composer.getAttribute("placeholder")})`);
-				// The checks above take time: the window coming to the front starts the pause again, so the presses below land inside it.
+				// The checks above take time: the window coming to the front starts the pause again, with the page's clock held,
+				// so the presses below land inside it.
+				await room.stillClock();
 				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 				// The look once the family's hover transition has run out, so a rested button is compared with a rested one.
 				const look = () => main.evaluate(async (button) => {
@@ -621,9 +700,9 @@ try {
 				await main.click({ force: true });
 				await composer.focus();
 				await page.keyboard.press("Meta+Enter");
-				inside = inside && await asleep();
-				expect(inside && !response("pause"), `pause: a click and the chord during the pause answer nothing (${inside})`);
-				await awake();
+				inside = inside && await asleep() && await room.asleepAtPauseEnd();
+				expect(inside && !response("pause"), `pause: a click and the chord during the pause answer nothing, and it lasts until the page's ${PAUSE_MS} ms (${inside})`);
+				await awake(1);
 				// The forced click left the pointer on it: move it off, so hover doesn't count as a change.
 				await page.mouse.move(0, 0);
 				const woke = { look: await look(), left: await lastingLeft() };
@@ -642,12 +721,13 @@ try {
 				await composer.fill("");
 				expect(typed.look === woke.look && typed.left === woke.left, `the answers don't move when the box fills (${JSON.stringify([woke, typed])})`);
 				// The window comes to the front: the pause starts again.
+				await room.stillClock();
 				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 				inside = await asleep();
 				await main.click({ force: true });
-				inside = inside && await asleep();
-				expect(inside && !response("pause"), "pause: when the window comes to the front, a click waits again");
-				await awake();
+				inside = inside && await asleep() && await room.asleepAtPauseEnd();
+				expect(inside && !response("pause"), `pause: when the window comes to the front, a click waits again until the page's ${PAUSE_MS} ms`);
+				await awake(1);
 				await main.click();
 				await waitUntil(() => !!response("pause"), "a click after the pause answers");
 				expect(response("pause").value === "once", `pause: after it, a click is Allow this time (${response("pause").value})`);
@@ -664,17 +744,18 @@ try {
 				expect((await panel.locator(".ask-title").innerText()) === siteCardQuestion("pypi.org"), "several: a third arrival changes only the count");
 				// The chord gives the first its Allow this time; the next shows asleep, so a second press lands on nothing.
 				expect((await main.innerText()).includes("⌘↵"), "chord: with the box empty and nothing queued, Allow this time shows ⌘↵");
+				await room.stillClock();
 				await page.keyboard.press("Meta+Enter");
 				await waitUntil(() => !!response("first"), "the chord answers the first question");
 				expect(response("first").value === "once", `chord: Cmd+Enter is Allow this time (${response("first").value})`);
 				await panel.filter({ hasText: folderAskTitle(true) }).waitFor();
 				inside = await asleep();
 				await page.keyboard.press("Meta+Enter");
-				inside = inside && await asleep();
-				expect(inside && !response("second"), "several: the next question comes paused, so a second chord takes no answer meant for the first");
+				inside = inside && await asleep() && await room.asleepAtPauseEnd();
+				expect(inside && !response("second"), `several: the next question comes paused until the page's ${PAUSE_MS} ms, so a second chord takes no answer meant for the first`);
 				expect(await panel.locator(".ask-more").innerText() === moreQuestionsLine(1), "several: the count goes down");
 				// Escape in the empty box is the folder question's Not now, not Stop.
-				await awake();
+				await awake(1);
 				await composer.focus();
 				await page.keyboard.press("Escape");
 				await waitUntil(() => !!response("second"), "Escape answers the folder question");
@@ -745,15 +826,17 @@ try {
 				});
 				await page.frameLocator(".smoke-frame").getByRole("button").focus();
 				await waitUntil(() => page.evaluate(() => document.activeElement?.className === "smoke-frame"), "the focus is in the frame");
+				await room.stillClock();
 				await main.click({ force: true });
-				let fromFrame = (await panel.count()) > 0 && await asleep() && !response("frame");
+				let fromFrame = (await panel.count()) > 0 && await asleep() && !response("frame") && await room.asleepAtPauseEnd();
 				if (fromFrame) {
-					await awake();
+					await awake(1);
 					await main.click();
 				}
+				await room.letClockRun();
 				await waitUntil(() => !!response("frame"), "the frame's question is answered");
 				fromFrame = fromFrame && response("frame").value === "once";
-				expect(fromFrame, `pause: a click back from a frame on the page waits out the pause, and the next one answers (${response("frame").value})`);
+				expect(fromFrame, `pause: a click back from a frame on the page waits out the pause, the page's ${PAUSE_MS} ms, and the next one answers (${response("frame").value})`);
 				await page.evaluate(() => document.querySelector(".smoke-frame")?.remove());
 
 				// Plain Enter is never a yes: from the box, from the page, from the focused button. A click is.
@@ -870,7 +953,7 @@ try {
 		// the folder window closes or the same question is sent again. A yes waits each time.
 		{
 			const room = await openRoom(browser, { viewport: { width: 1280, height: 900 }, userAgent: MAC }, "Panel Room");
-			const { page, composer, panel, main, send, response, responses, awake } = room;
+			const { page, composer, panel, main, send, response, responses, awake, stillClock, letClockRun, asleepAtPauseEnd } = room;
 			try {
 				const noButton = panel.getByRole("button", { name: NOT_NOW });
 				// Whether the yes still waits, read at once: a question an answer closed has no yes left to read.
@@ -903,13 +986,15 @@ try {
 						const label = `Not now by ${how === "click" ? "a click" : "Escape"}, right after ${trigger.name}`;
 						send(trigger.frame(id));
 						await awake();
+						// Inside the trigger's pause, the page's clock held: the yes is still asleep after its press, and the no comes right after.
+						await stillClock();
 						await trigger.fire(id);
-						// Inside the trigger's pause: the yes is still asleep after its press, and the no comes right after.
 						let inside = await asleep();
 						await main.click({ force: true });
 						inside = inside && await asleep();
 						await no(how);
 						const took = await answered(id);
+						await letClockRun();
 						const sent = responses(id).map((frame) => frame.value);
 						const declined = trigger.frame === folder ? false : "decline";
 						expect(inside && took && JSON.stringify(sent) === JSON.stringify([declined]), `${label}: answers at once, while a yes pressed then still waits (${JSON.stringify({ inside, sent })})`);
@@ -921,17 +1006,18 @@ try {
 					send(site(first));
 					send(site(next));
 					await awake();
+					await stillClock();
 					await no(how);
 					await waitUntil(() => !!response(first), "the first question is answered");
 					let inside = await asleep();
 					await main.click({ force: true });
 					await no(how);
-					inside = inside && await asleep();
+					inside = inside && await asleep() && await asleepAtPauseEnd();
 					const tookInside = !!response(next);
-					await awake();
+					await awake(1);
 					await no(how);
 					const took = await answered(next);
-					expect(inside && !tookInside && took && JSON.stringify(responses(next).map((frame) => frame.value)) === JSON.stringify(["decline"]), `Not now by ${how === "click" ? "a click" : "Escape"}, as the next question takes an answered one's place: answers nothing within its pause, a yes neither, and answers after it (${JSON.stringify({ inside, tookInside, took })})`);
+					expect(inside && !tookInside && took && JSON.stringify(responses(next).map((frame) => frame.value)) === JSON.stringify(["decline"]), `Not now by ${how === "click" ? "a click" : "Escape"}, as the next question takes an answered one's place: answers nothing within its pause, the page's ${PAUSE_MS} ms, a yes neither, and answers after it (${JSON.stringify({ inside, tookInside, took })})`);
 					await panel.waitFor({ state: "detached" });
 				}
 			} finally {
@@ -1029,6 +1115,7 @@ try {
 				// The window opened from Choose another folder, beside a folder Allow this time would give.
 				send({ ...folder("choosing"), choosing: FOLDER_PANEL_PRESSES.choose, suggested: { name: "Invoices", path: "~/Documents/Invoices", once: true }, again: true });
 				await panel.waitFor();
+				await page.clock.runFor(PAUSE_MS);
 				await waitUntil(async () => await main.getAttribute("data-awake") === "1", "the folder card wakes");
 				const windowButton = panel.getByRole("button", { name: CHOOSING });
 				expect(await windowButton.getAttribute("aria-disabled") === "true" && await main.getAttribute("aria-disabled") === "true" && await opacity(windowButton) < 1 && await opacity(main) < 1 && await opacity(lasting) < 1 && !(await hint.isVisible()) && await opacity(notNow) === 1, "choosing: while the folder window is open, Choosing, Allow for this room and Allow this time look off and take no press, and Not now looks as it was");
@@ -1347,7 +1434,11 @@ try {
 				// A yes gives the folder named here, so the line says this folder, not one to choose.
 				expect(await panel.getByText(folderAskLine("read", "named"), { exact: true }).count() === 1 && await panel.getByText(folderAskLine("read"), { exact: true }).count() === 0, `${at}: with one click, the line says this folder`);
 				// Choose another folder is quiet: no fill at rest; under the name on a narrow panel its words keep the name's edge, and at the row's end on a wide one its box ends where the answers end (the row scrolls, so nothing hangs past it).
-				const link = await row.getByRole("button", { name: CHOOSE_ANOTHER_FOLDER }).evaluate((button) => {
+				// At rest means away from the pointer, which the door's click can leave where the button now stands, and after the hover fill's fade has ended; a fill that never clears fails the row below with what it read.
+				const chooseAnother = row.getByRole("button", { name: CHOOSE_ANOTHER_FOLDER });
+				await room.page.mouse.move(0, 0);
+				await room.page.waitForFunction((button) => getComputedStyle(button!).backgroundColor === "rgba(0, 0, 0, 0)", await chooseAnother.elementHandle(), { timeout: 20_000 }).catch(() => {});
+				const link = await chooseAnother.evaluate((button) => {
 					const box = button.getBoundingClientRect();
 					const style = getComputedStyle(button);
 					const words = document.createRange();
@@ -1600,7 +1691,7 @@ try {
 			}
 		}
 
-		// Leaving a room while its folder question waits, and coming back with Resume: the steps keep one row for it, the question's own.
+		// Leaving a room while its folder question waits, and coming back with Resume: the panel asks it again, and once answered the steps have one row for it.
 		{
 			const room = await openRoom(browser, { viewport: { width: 1280, height: 900 }, userAgent: MAC }, "Return Room");
 			try {
@@ -1613,19 +1704,32 @@ try {
 				const asking = endpointState.folderAskDescription;
 				expect(asking.includes("The app shows them your reason.") && !/\bcards?\b/i.test(asking), `the folder question's description as the model reads it says no card (${asking})`);
 				const before = await rows();
-				expect(before.length === 1, `leave and Resume: before leaving, one ${ASKED_FOR_FOLDER} row (${JSON.stringify(before)})`);
+				expect(before.length === 0, `leave and Resume: while it waits, no ${ASKED_FOR_FOLDER} row (${JSON.stringify(before)})`);
 				await room.page.locator(".sidebar-home-btn").click();
 				const card = room.page.locator(".persistent-agent-card").filter({ hasText: "Return Room" });
-				await card.getByRole("button", { name: "Resume" }).click();
+				await card.getByRole("link").click();
 				await room.panel.waitFor({ timeout: 15000 });
-				await waitUntil(async () => (await asked.count()) > 0, "the steps show the folder question again");
 				// The replay and the question sent again have both landed once the panel shows; two painted frames let any late row draw.
 				await painted(room.page);
 				const after = await rows();
-				expect(after.length === 1, `leave and Resume: after coming back, still one ${ASKED_FOR_FOLDER} row (${JSON.stringify(after)})`);
+				expect(after.length === 0 && await room.panel.count() === 1, `leave and Resume: after coming back, the panel alone asks (${JSON.stringify(after)})`);
+				// How long it has waited, by the server's own time for it: no age in its first minute, then under its title, and again once the page is reloaded and the server sends it again.
+				const panelAsked = room.panel.locator(".ask-asked");
+				expect(await panelAsked.count() === 0, "leave and Resume: in its first minute the question shows no age");
+				await room.page.clock.runFor(61_000);
+				await panelAsked.waitFor();
+				const minute = askedAgo("1 minute ago");
+				expect(await panelAsked.innerText() === minute && !!(await panelAsked.getAttribute("title")), `leave and Resume: after a minute the panel reads "${minute}", the date and time on hover (${await panelAsked.innerText()})`);
+				await room.page.reload();
+				const resume = room.page.locator(".persistent-agent-card").filter({ hasText: "Return Room" }).getByRole("link");
+				await waitUntil(async () => (await room.panel.count()) > 0 || (await resume.count()) > 0, "the reloaded page shows the room or its card");
+				if (await room.panel.count() === 0) await resume.click();
+				await panelAsked.waitFor({ timeout: 15000 });
+				expect(await panelAsked.innerText() === minute, `reload: the question sent again still reads "${minute}" (${await panelAsked.innerText()})`);
 				await room.awake();
 				await room.panel.getByRole("button", { name: NOT_NOW }).click();
 				await room.panel.waitFor({ state: "detached" });
+				await waitUntil(async () => (await rows()).length === 1, `once answered, the steps have one ${ASKED_FOR_FOLDER} row`);
 			} finally {
 				await room.context.close();
 			}
@@ -1653,11 +1757,11 @@ try {
 				await page.keyboard.press("Escape");
 				await painted(page);
 				expect(responses("o-keys").length === 0 && await outsidePanel.count() === 1, `outside: Escape in its first second answers nothing (${JSON.stringify(responses("o-keys"))})`);
-				// The box's hint is the panel's, and the steps keep a quiet row with no answers.
+				// The box's hint is the panel's, and the steps have no row for it.
 				expect(await composer.getAttribute("placeholder") === SENDING_COUNTS_AS_NOT_NOW, `outside: the box's hint is the panel's (${await composer.getAttribute("placeholder")})`);
-				const quiet = page.locator('.wk-row[data-s="waiting"]').filter({ hasText: OUTSIDE_TITLE });
-				expect(await quiet.count() === 1 && await quiet.getByRole("button").count() === 0 && await page.locator(".wk-row.wk-ask").count() === 0, `outside: the steps keep a quiet row while it waits (${(await page.locator(".wk-card").allInnerTexts()).join(" | ")})`);
+				expect(await page.locator(".wk-row").filter({ hasText: OUTSIDE_TITLE }).count() === 0, `outside: the steps have no row for it while it waits (${(await page.locator(".wk-card").allInnerTexts()).join(" | ")})`);
 				// After the pause Escape is the no.
+				await page.clock.runFor(PAUSE_MS);
 				await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 				await page.keyboard.press("Escape");
 				await waitUntil(() => response("o-keys") !== undefined, "Escape answers the outside question");
@@ -1687,6 +1791,7 @@ try {
 				await outsidePanel.waitFor();
 				send(site("o-site-next"));
 				await panel.getByText(moreQuestionsLine(1)).waitFor();
+				await page.clock.runFor(OUTSIDE_RUN_DELAY_MS);
 				await waitUntil(() => run.isEnabled(), "Run once wakes");
 				await run.click();
 				await waitUntil(() => response("o-yes") !== undefined, "Run once answers");
@@ -1710,6 +1815,7 @@ try {
 						return { panel: document.querySelector(".ask-panel")!.getBoundingClientRect().height, window: window.innerHeight, scroll: box.scrollHeight, client: box.clientHeight };
 					});
 					expect(sizes.panel <= sizes.window / 2 + 1 && sizes.scroll > sizes.client, `outside: at ${width}px a long command scrolls in its box and the panel keeps to half the window (${JSON.stringify(sizes)})`);
+					await page.clock.runFor(PAUSE_MS);
 					await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 					await notNow.click();
 					await outsidePanel.waitFor({ state: "detached" });
@@ -1718,6 +1824,7 @@ try {
 				// A long reason never pushes what the yes gives out of view: with Run once ready, that line is on screen.
 				send(outside("o-reason", long, "One line of the model's reason.\n".repeat(40)));
 				await outsidePanel.locator("pre").waitFor();
+				await page.clock.runFor(OUTSIDE_RUN_DELAY_MS);
 				await waitUntil(() => run.isEnabled(), "Run once wakes with a long reason");
 				const riskShows = await outsidePanel.getByText(OUTSIDE_CARD_LINE).evaluate((line) => {
 					const box = line.getBoundingClientRect();
@@ -1769,6 +1876,7 @@ try {
 				await page.keyboard.press("Escape");
 				await waitUntil(() => response("o-running") !== undefined, "the site question is answered");
 				await outsidePanel.waitFor();
+				await page.clock.runFor(PAUSE_MS);
 				await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 				await notNow.click();
 				await outsidePanel.waitFor({ state: "detached" });
@@ -1805,21 +1913,19 @@ try {
 				expect(look.title === RUN_TITLE && look.command === "rm -r build" && JSON.stringify(look.facts) === JSON.stringify([[RUNS_IN, "/Users/ana/Sales"]]), `run: the panel shows the title, the command in its box and the folder under Runs in (${JSON.stringify(look)})`);
 				expect(look.answers.length === 2 && look.answers[0][0].startsWith(NOT_NOW) && look.answers[1][0] === `${OUTSIDE_RUN_ONCE}⌘↵` && look.answers[0][1] < look.answers[1][1], `run: Not now on the left, Run once on the right with its chord (${JSON.stringify(look.answers)})`);
 				expect(await page.getByRole("button", { name: /^(Deny|Allow)\b/ }).count() === 0 && await page.locator(".wk-ask").count() === 0, `run: no card with Deny or Allow in the steps (${await steps()})`);
-				const quiet = page.locator('.wk-row[data-s="waiting"]').filter({ hasText: RUN_TITLE });
-				expect(await quiet.count() === 1 && await quiet.getByRole("button").count() === 0 && await page.locator(".wk-card.waiting").count() === 0 && (await steps()).includes(WAITING_FOR_OK), `run: the steps keep one quiet row and say ${WAITING_FOR_OK}, with no amber (${await steps()})`);
-				const glyphs = await Promise.all([quiet.locator(".wk-row-ic svg"), panel.locator(".ask-title svg")].map((icon) => icon.innerHTML()));
-				expect(glyphs[0] === glyphs[1], "run: the step's quiet row shows the glyph of the panel's title");
+				expect(await page.locator(".wk-row").filter({ hasText: RUN_TITLE }).count() === 0 && await page.locator(".wk-card.waiting").count() === 0, `run: the steps have no row for it and no amber (${await steps()})`);
 				expect(await composer.getAttribute("placeholder") === SENDING_COUNTS_AS_NOT_NOW, `run: the box says sending counts as Not now (${await composer.getAttribute("placeholder")})`);
 
 				// The pause: the chord and a click give nothing.
+				await room.stillClock();
 				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 				let inside = await asleep();
 				await page.keyboard.press("Meta+Enter");
 				await main.click({ force: true });
-				inside = inside && await asleep();
-				expect(inside && responses("run-look").length === 0, `run: in the panel's pause the chord and a click give nothing (${JSON.stringify(answerOf("run-look"))})`);
+				inside = inside && await asleep() && await room.asleepAtPauseEnd();
+				expect(inside && responses("run-look").length === 0, `run: in the panel's pause, the page's ${PAUSE_MS} ms, the chord and a click give nothing (${JSON.stringify(answerOf("run-look"))})`);
 				// Plain Enter never: from the empty box, from the page, from Run once itself.
-				await awake();
+				await awake(1);
 				await composer.focus();
 				await page.keyboard.press("Enter");
 				await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -1841,12 +1947,14 @@ try {
 				await page.keyboard.press("Escape");
 				await painted(page);
 				expect(responses("run-esc").length === 0, "run: Escape in the question's first second gives nothing");
+				await page.clock.runFor(PAUSE_MS);
 				await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 				await page.keyboard.press("Escape");
 				await waitUntil(() => responses("run-esc").length > 0, "Escape answers");
 				expect(JSON.stringify(answerOf("run-esc")) === "[false]", `run: Escape after the pause is Not now (${JSON.stringify(answerOf("run-esc"))})`);
 				send(runAsk("run-no"));
 				await runPanel.waitFor();
+				await page.clock.runFor(PAUSE_MS);
 				await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 				await notNow.click();
 				await waitUntil(() => responses("run-no").length > 0, "Not now answers");
@@ -1863,6 +1971,7 @@ try {
 				await waitUntil(() => responses("run-first").length > 0, "the first is answered");
 				await runPanel.filter({ hasText: "ls second" }).waitFor();
 				expect(await panel.locator(".ask-more").count() === 0 && responses("run-second").length === 0, "run: then the second shows, with no count");
+				await page.clock.runFor(PAUSE_MS);
 				await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 				await notNow.click();
 				await runPanel.waitFor({ state: "detached", timeout: 2_000 });
@@ -1912,6 +2021,7 @@ try {
 					expect(tall.wordsScroll <= 1, `run: at ${width}px with a long command only the command's box scrolls: the panel's words have no scroll of their own (${JSON.stringify(tall)})`);
 					expect(Math.abs(tall.gap - short.gap) <= 1, `run: at ${width}px with a long command the space above the answers is the short command's (${JSON.stringify({ tall: tall.gap, short: short.gap })})`);
 					expect(Math.abs(tall.labelTop - tall.folderTop) <= 1 && (width > 400 || tall.folderLines >= 2), `run: at ${width}px with a long command, Runs in lines up with the folder's first line (${JSON.stringify(tall)})`);
+					await page.clock.runFor(PAUSE_MS);
 					await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 					await notNow.click();
 					await runPanel.waitFor({ state: "detached", timeout: 2_000 });
@@ -1925,12 +2035,16 @@ try {
 				await composer.fill("A word");
 				expect(!(await main.innerText()).includes("⌘↵"), "run: with words in the box, Run once shows no ⌘↵");
 				const sentBefore = steers().length;
+				const answersBefore = endpointState.begun;
 				await composer.focus();
 				await page.keyboard.press("Meta+Enter");
 				await waitUntil(() => steers().length > sentBefore, "the chord sends the box's words");
 				expect(yeses("run-words").length === 0, `run: with words in the box the chord sends them and gives no Run once (${JSON.stringify(answerOf("run-words"))})`);
 				send({ type: "ui_request_closed", id: "run-words", reason: "declined" });
 				await runPanel.waitFor({ state: "detached" });
+				// The chord cut the answer and its words begin a new one. A message sent before the server runs that answer finds
+				// none to go into and waits for its end, and so does every message after it.
+				await waitUntil(() => endpointState.begun > answersBefore, "the answer to the chord's words is under way");
 
 				// A message begun before the question leaves it waiting; one begun after declines it.
 				await composer.fill("Written before the question");
@@ -1966,7 +2080,7 @@ try {
 
 		// "Run this command?" on a phone: both answers show, and its Run once is sent.
 		{
-			const room = await openRoom(browser, { viewport: { width: 390, height: 844 }, userAgent: MAC, isMobile: true, hasTouch: true }, "Run Room", true);
+			const room = await openRoom(browser, { viewport: { width: 390, height: 844 }, userAgent: MAC, isMobile: true, hasTouch: true }, "Run Room", "phone");
 			const { panel, send, responses, awake } = room;
 			try {
 				await room.answer("A slow answer, please.");
@@ -2026,7 +2140,9 @@ try {
 				expect(shown.command === first && shown.dt === RUNS_IN && shown.folder === folder && shown.answers.length === 2 && shown.answers[0].startsWith(NOT_NOW) && shown.answers[1].startsWith(OUTSIDE_RUN_ONCE), `${at}: the panel shows the command, Runs in with the room's folder, Not now and Run once (${JSON.stringify(shown)})`);
 				expect(await page.getByRole("button", { name: /^(Deny|Allow)\b/ }).count() === 0 && await page.locator(".wk-ask").count() === 0, `${at}: no card with Deny or Allow in the steps`);
 				expect(paused && answersSent() === 0, `${at}: in the pause the chord and plain Enter give nothing`);
-				await awake();
+				// The pause runs on the wall's time here: the server holds back a yes that comes before its own floor, which the
+				// page's clock does not move.
+				await awake(0);
 				await page.keyboard.press("Enter");
 				await main.focus();
 				await page.keyboard.press("Enter");
@@ -2042,6 +2158,7 @@ try {
 				// Not now, Escape, and a message begun after the question: each leaves the command not run, and the model reads today's no.
 				const DECLINED = `${COMMAND_DECLINED} Do not run it or retry variants of it unless the user asks.`;
 				const second = await ask("second");
+				await page.clock.runFor(PAUSE_MS);
 				await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 				await notNow.click();
 				await ended(second);
@@ -2051,6 +2168,7 @@ try {
 				const rows = await page.locator(".wk-card").last().locator(".wk-row").allInnerTexts();
 				expect(rows.length === 1 && rows[0].includes("you said no") && rows[0].includes("ran-second") && !(await card()).includes(RUN_TITLE), `${at}: after Not now the steps keep one row for the command, saying you said no, and none for the question (${JSON.stringify(rows)})`);
 				const third = await ask("third");
+				await page.clock.runFor(PAUSE_MS);
 				await waitUntil(async () => (await notNow.getAttribute("aria-disabled")) === "false", "Not now wakes");
 				await composer.focus();
 				await page.keyboard.press("Escape");
@@ -2067,8 +2185,9 @@ try {
 			}
 		}
 
-		// Run once wakes after its delay with nothing scrolled, and stays awake, where scrollbars take space: in an ordinary window, and in
-		// one where the panel's words have a scrollbar of their own and a long command read to its end changes nothing.
+		// Run once wakes after its delay with nothing scrolled, and stays awake, with scrollbars drawn as the system draws them, taking
+		// space or floating: in an ordinary window, and in one where the panel's words scroll on their own and a long command read to its
+		// end changes nothing.
 		{
 			const barsBrowser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
 			const room = await openRoom(barsBrowser, { viewport: { width: 1280, height: 900 }, userAgent: MAC }, "Outside Bars Room");
@@ -2078,7 +2197,7 @@ try {
 				const outsidePanel = panel.filter({ hasText: OUTSIDE_TITLE });
 				const run = outsidePanel.getByRole("button", { name: OUTSIDE_RUN_ONCE });
 				const long = Array.from({ length: 40 }, (_, at) => `rsync -av ./build/part-${at}/ deploy@host:/srv/app/part-${at}/`).join("\n");
-				// Six lines of reason: the panel's words then need a scrollbar of their own at 1034 px.
+				// Six lines of reason: the panel's words then scroll on their own at 1034 px.
 				const reason = "The model's reason line.\n".repeat(6);
 				// From the moment Run once shows: when it first takes a click, how often it turned on or off, and whether it holds for 2 s after.
 				const watchRunOnce = () => page.evaluate(async (label) => {
@@ -2115,8 +2234,9 @@ try {
 					await page.setViewportSize({ width, height });
 					send(outside(id, long, reason));
 					const watched = await watchRunOnce();
-					const words = await page.evaluate(() => { const box = document.querySelector(".ask-panel .ask-panel-in") as HTMLElement; return { bar: box.offsetWidth - box.clientWidth, scroll: box.scrollHeight, client: box.clientHeight }; });
-					if (id === "o-bars") expect(words.bar > 0 && words.scroll > words.client, `outside: at ${width}x${height} the panel's words have a scrollbar of their own (${JSON.stringify(words)})`);
+					// Where scrollbars float, a bar takes no width, so the row asks whether the box scrolls, not how wide its bar is.
+					const words = await page.evaluate(() => { const box = document.querySelector(".ask-panel .ask-panel-in") as HTMLElement; return { overflowY: getComputedStyle(box).overflowY, scroll: box.scrollHeight, client: box.clientHeight }; });
+					if (id === "o-bars") expect(["auto", "scroll"].includes(words.overflowY) && words.scroll > words.client, `outside: at ${width}x${height} the panel's words scroll on their own (${JSON.stringify(words)})`);
 					expect(watched.readyAfter !== null && watched.readyAfter >= OUTSIDE_RUN_DELAY_MS - 50 && watched.turns === 1 && watched.on, `outside: at ${width}x${height}, with nothing scrolled, Run once wakes after its delay and stays awake (${JSON.stringify(watched)})`);
 					await runOnce(id);
 				}
@@ -2139,6 +2259,100 @@ try {
 			}
 		}
 
+		// How long a card has waited, from the time the server sends with it: none for a card asked just now, then once it has
+		// waited a minute, under its title in the panel.
+		{
+			const room = await openRoom(browser, { viewport: { width: 1280, height: 900 }, userAgent: MAC }, "Asked Room");
+			try {
+				await room.answer("Check the prices.");
+				const now = await room.page.evaluate(() => Date.now());
+				const panelAsked = room.panel.locator(".ask-asked");
+				room.send({ ...site("asked-now"), askedAt: now });
+				await room.panel.waitFor();
+				await painted(room.page);
+				expect(await panelAsked.count() === 0, "asked: a card asked just now shows no age");
+				room.send({ type: "ui_request_closed", id: "asked-now", reason: "unanswered" });
+				await room.panel.waitFor({ state: "detached" });
+				room.send({ ...site("asked-hours"), askedAt: now - 3 * 3_600_000 });
+				await panelAsked.waitFor();
+				const hours = askedAgo("3 hours ago");
+				expect(await panelAsked.innerText() === hours, `asked: a site card asked three hours ago reads "${hours}" in the panel (${await panelAsked.innerText()})`);
+				// The next card comes while the panel shows this one, so the panel keeps its place; with the page's clock held, nothing
+				// draws again but the frames, and the panel reads its own age.
+				await room.stillClock();
+				const later = await room.page.evaluate(() => Date.now());
+				room.send({ type: "ui_request", id: "asked-connector", ...connectorAskFrame({ title: connectorApprovalTitle("Create task", "Asana"), connector: "Asana", sent: `{"project":"Q3"}`, lasting: true }), askedAt: later - 50 * 60_000 });
+				room.send({ type: "ui_request_closed", id: "asked-hours", reason: "unanswered" });
+				await room.panel.locator(".ask-title").filter({ hasText: connectorApprovalTitle("Create task", "Asana") }).waitFor();
+				expect(await panelAsked.innerText() === askedAgo("50 minutes ago"), `asked: a connector card asked 50 minutes ago says so in the panel (${await panelAsked.innerText()})`);
+				await room.letClockRun();
+				await room.awake();
+				expect(await room.panel.getByRole("button", { name: SITE_ALLOW_ONCE }).count() === 1, "asked: at the computer the card keeps its answers");
+			} finally {
+				await room.context.close();
+			}
+		}
+
+		// A device that can only view: the cards show in the steps with no answers and its line, how long they waited
+		// included; no panel; nothing it presses goes to the server, so each card keeps waiting.
+		{
+			const room = await openRoom(browser, { viewport: { width: 1280, height: 900 }, userAgent: MAC }, "View Room", "view-only");
+			try {
+				await room.answer("Check the prices.");
+				const now = await room.page.evaluate(() => Date.now());
+				room.send({ ...site("view-site", false), askedAt: now - 3 * 3_600_000 });
+				room.send({ type: "ui_request", id: "view-connector", ...connectorAskFrame({ title: connectorApprovalTitle("Create task", "Asana"), connector: "Asana", sent: `{"project":"Q3"}`, lasting: false }), askedAt: now - 3 * 3_600_000 });
+				const waiting = room.page.locator(".messages .ask-waiting");
+				await waitUntil(async () => (await waiting.count()) === 2, "both cards show waiting in the steps");
+				await painted(room.page);
+				const shown = (await waiting.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+				const hours = askedAgo("3 hours ago");
+				expect(shown.every((text) => text.includes(CANT_ANSWER_ON_DEVICE) && text.includes(hours)) && shown[0].includes(siteCardQuestion("pypi.org")) && shown[1].includes(`{"project":"Q3"}`), `view only: each card shows what it asks, "${hours}" and "${CANT_ANSWER_ON_DEVICE}" (${JSON.stringify(shown)})`);
+				expect(await room.panel.count() === 0 && await waiting.locator("button").count() === 0, "view only: no panel above the box, and no answers on the cards");
+				await room.page.keyboard.press("Escape");
+				await room.page.keyboard.press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
+				await painted(room.page);
+				expect(room.responses("view-site").length === 0 && room.responses("view-connector").length === 0 && await waiting.count() === 2, "view only: Escape and the chord send no answer, and both cards keep waiting");
+			} finally {
+				await room.context.close();
+			}
+		}
+
+		// Exxperts closed while a page's, a connector's, a run-outside, a folder and a commands card waited: each step keeps its row, stopped, with the
+		// quit's line under it, and nothing shows the model's words for it, even opened. A command the stop answered before it asked has no such line.
+		{
+			const room = await openRoom(browser, { viewport: { width: 1280, height: 900 }, userAgent: MAC }, "Quit Room");
+			try {
+				await room.page.getByText("Nothing was done: exxperts closed before you answered.").waitFor();
+				// The answer's text came after the steps, so their card starts folded: its head counts what the rows will say.
+				const head = room.page.locator(".wk-card .wk-head").first();
+				const headWords = await head.innerText();
+				expect(headWords.includes("6 steps stopped"), `quit: the folded head counts the six stopped steps (${headWords})`);
+				if (await head.getAttribute("aria-expanded") === "false") await head.click();
+				// The card's rows draw together: once one shows, every one has.
+				await room.page.locator(".wk-row").first().waitFor();
+				await painted(room.page);
+				const lines = room.page.locator(".wk-line").filter({ hasText: CLOSED_WHILE_WAITING });
+				const rows = await room.page.locator(".wk-row").allInnerTexts();
+				expect(await lines.count() === 5 && await room.page.getByText("Not answered").count() === 0, `quit: the five steps whose cards waited have "${CLOSED_WHILE_WAITING}" under them, with no row of their own for the cards (${await lines.count()})`);
+				expect(rows.length === 6 && rows.every((row) => row.startsWith("Stopped · ") && !row.includes(CLOSED_WHILE_WAITING)), `quit: every step's row says what it was, stopped (${rows.join(" | ")})`);
+				expect(await room.page.locator('.wk-row:has-text("Stopped · Running rm") + .wk-line').count() === 0, "quit: the command the stop answered before it asked has no quit line");
+				// Each row that opens, opened one at a time: what it shows under it is what a person reads there.
+				for (const row of await room.page.locator(".wk-row").all()) {
+					const opens = row.locator('.wk-open[aria-expanded="false"]');
+					if (await opens.count()) {
+						await opens.click();
+						await row.locator('.wk-open[aria-expanded="true"]').waitFor();
+					}
+				}
+				await painted(room.page);
+				const words = await room.page.locator(".messages").innerText();
+				expect(!words.includes(STOP_QUESTIONS_SENTENCE.slice(0, 40)), `quit: the model's words for the stop show nowhere, every step opened (${words})`);
+			} finally {
+				await room.context.close();
+			}
+		}
+
 		// A reload: the saved question shows in the steps as not answered, and no panel is drawn from it.
 		{
 			const room = await openRoom(browser, { viewport: { width: 1280, height: 900 }, userAgent: MAC }, "Saved Room");
@@ -2149,7 +2363,7 @@ try {
 				await room.context.close();
 			}
 		}
-		expect(ASKED_FOR_FOLDER === "Asked for a folder", "words: the folder question's quiet row reads Asked for a folder");
+		expect(ASKED_FOR_FOLDER === "Asked for a folder", "words: the folder question's row reads Asked for a folder");
 		assert(failures.length === 0, `the room's question:\n  ${failures.join("\n  ")}`);
 	} finally {
 		await browser.close();

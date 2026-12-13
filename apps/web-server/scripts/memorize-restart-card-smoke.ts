@@ -1,16 +1,18 @@
-// A Memorize cut by a restart, in the browser: Maintain opens the kept card at
+// A Memorize cut by a second restart, in the browser, on a shared server (the desktop has no Maintain): Maintain opens the kept card at
 // once (not the plain chooser), and the card offers Continue, not Choose
 // another model, since the model was answering. A run cut before any conversation
 // was read shows Review's paused card with Memorize's name, and its Cancel asks
 // nothing. Offline: the run is journaled
 // by the real run code in this process, then the server starts and revives it.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -89,12 +91,16 @@ try {
 	const unreadJournal = path.join(agentsRoot, unreadId, "runtime", "memorize-run.json");
 	await waitUntil(() => run.getAbsorbRun(unreadId, unread.runId).sessions.some((session) => session.outcome === "folding") && fs.existsSync(unreadJournal) && fs.readFileSync(unreadJournal, "utf-8").includes('"folding"'), "the unread room's first page is in flight and journaled");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	// Each run was continued once after an earlier restart: this start is the second cut, which leaves the stopped card
+	// rather than continuing again (a first cut continues by itself, memory-apply-hard-line-smoke.ts H1 to H13).
+	for (const file of [path.join(agentsRoot, agentId, "runtime", "memorize-run.json"), unreadJournal]) {
+		const journal = JSON.parse(fs.readFileSync(file, "utf-8"));
+		journal.slot.continuedAfterRestart = true;
+		fs.writeFileSync(file, JSON.stringify(journal), { mode: 0o600 });
+	}
+
+	// A shared server, the one place Maintain and its cards stay: the entry that registers the hooks goes before the server's own.
+	server = startSmokeServer({ env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv }, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
@@ -103,10 +109,7 @@ try {
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const ui = await ctx.newPage();
-		await ui.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await ui.waitForLoadState("networkidle");
-		const dismiss = ui.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(ui, baseUrl);
 		await ui.locator(".persistent-agent-card").filter({ hasText: "Restart Room" }).getByRole("button", { name: "Maintain", exact: true }).click();
 		const card = ui.locator('[aria-label="Memory absorption workflow"]');
 		await card.getByText("The app restarted.").waitFor({ timeout: 15000 });
@@ -116,9 +119,7 @@ try {
 
 		const unreadCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const unreadUi = await unreadCtx.newPage();
-		await unreadUi.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await unreadUi.waitForLoadState("networkidle");
-		if (await unreadUi.locator(".whats-new-close").count()) await unreadUi.locator(".whats-new-close").click();
+		await openAppHome(unreadUi, baseUrl);
 		await unreadUi.locator(".persistent-agent-card").filter({ hasText: "Unread Room" }).getByRole("button", { name: "Maintain", exact: true }).click();
 		const unreadCard = unreadUi.locator('[aria-label="Memory absorption workflow"]');
 		await unreadCard.getByText("The app restarted.").waitFor({ timeout: 15000 });

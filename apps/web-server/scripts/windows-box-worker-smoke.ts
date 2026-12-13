@@ -8,8 +8,9 @@
 // command's output by its id, its exit code, Stop and the time limit; the
 // request rebuilt at each command from the room's folder, its list and the
 // answer's own folders; the turn's temp and the room's caches in the one box
-// folder; no telemetry asked for; a room whose folder the folder judge
-// refuses, acting as Windows, at each command; the refusal line after a
+// folder; no telemetry asked for; the app's own Python in a command's grants,
+// PATH and environment; a room whose folder the folder judge refuses, acting
+// as Windows, at each command; the refusal line after a
 // command that may have been refused; and the turn's temp as the place a
 // long output lands.
 import fs from "node:fs";
@@ -33,6 +34,7 @@ import { WindowsRoomBox, type WindowsRoomBoxOptions, windowsSkillFolder } from "
 import { disablePersistentRoomSkill, enablePersistentRoomSkill } from "../src/persistent-room-skill-settings.js";
 import { roomSkillFolders } from "../src/skills-executable.js";
 import { agentSkillsDir, sha256, writeSkillProvenance } from "../src/skills-store.js";
+import type { PythonForCommand } from "../src/room-python/room-python.js";
 // @ts-expect-error: plain JavaScript, loaded as the kit in the worker and for its path helpers here.
 import { nativePath, requestPath } from "./windows-box-stand-in.mjs";
 
@@ -796,6 +798,9 @@ await row("places: a room's caches whose real path can't be read, as Windows giv
 	const data = folderAt("unreadable-caches-room-data");
 	const caches = path.join(await placeOf(data), "caches");
 	// Node on Windows reads such a junction as a plain folder and fails to resolve it: here the folder is plain and its real path fails, once.
+	// Emptied first, as removing a junction takes it whatever its target holds; the first answer made the program folders in it.
+	fs.rmSync(caches, { recursive: true });
+	fs.mkdirSync(caches);
 	const native = fs.realpathSync.native;
 	let failed = 0;
 	fs.realpathSync.native = ((place: fs.PathLike, ...more: unknown[]) => {
@@ -1050,6 +1055,35 @@ await row("requests: acting as Windows, a room whose own folder the folder judge
 	assert((await exec(box, "Write-Output again")).output === "again\n", "the same turn, the folder a plain one again");
 	await box.endTurn();
 	delete process.env.EXXPERTS_TEST_SHELL_PLATFORM;
+});
+
+await row("requests: the app's Python: its build and stand-ins read, never written; the stand-ins just before Windows' own once a try failed, first while Python is set up; the room's setup first once made, named by VIRTUAL_ENV only then", async () => {
+	const build = folderAt(path.join("store", "builds", "python-3.14.10"));
+	const standIns = folderAt(path.join("store", "stand-ins", "offline"));
+	const windowsApps = String.raw`C:\Users\Ana\AppData\Local\Microsoft\WindowsApps`;
+	const machine = { ...answer.box.machine, pathFolders: [String.raw`C:\Windows\System32`, windowsApps], environment: { ...answer.box.machine.environment, PATH: `${String.raw`C:\Windows\System32`};${windowsApps}` } };
+	let python: PythonForCommand = { readable: [build, standIns], setUp: false, namesSetup: false, standIns: { folder: standIns, first: false } };
+	const box = engine({ python: () => python }, Promise.resolve({ ...answer, box: { ...answer.box, machine } }));
+	const sent = async (command: string): Promise<WindowsBoxRequest> => {
+		const ran = await exec(box, command);
+		assert(ran.exitCode === 0, show(ran));
+		return ready.calls("spawn").at(-1)!.request!;
+	};
+	const folders = (request: WindowsBoxRequest) => request.environment.PATH.split(";");
+	const failed = await sent("Write-Output failed");
+	assert([build, standIns].every((place) => failed.filesystem.readonlyPaths.includes(requestPath(place))) && !failed.filesystem.readwritePaths.some((grant) => atOrInside(requestPath(build), grant) || atOrInside(requestPath(standIns), grant)), show(failed.filesystem));
+	const at = folders(failed).indexOf(requestPath(standIns));
+	assert(at > 0 && folders(failed)[at + 1] === windowsApps && failed.environment.VIRTUAL_ENV === undefined, show(failed.environment));
+	python = { ...python, standIns: { folder: standIns, first: true } };
+	const preparing = await sent("Write-Output preparing");
+	assert(folders(preparing)[0] === requestPath(standIns) && preparing.environment.VIRTUAL_ENV === undefined, show(preparing.environment));
+	python = { readable: [build], setUp: true, namesSetup: true, standIns: null };
+	const made = await sent("Write-Output made");
+	const caches = made.filesystem.readwritePaths.find((grant) => grant.endsWith("\\caches"));
+	const setup = `${caches}\\python-env`;
+	assert(caches && folders(made)[0] === `${setup}\\Scripts` && made.environment.VIRTUAL_ENV === setup && made.environment.PIP_DISABLE_PIP_VERSION_CHECK === "1", show(made.environment));
+	assert(!folders(made).includes(requestPath(standIns)) && !made.filesystem.readonlyPaths.includes(requestPath(standIns)), "the stand-ins outlived the setup");
+	await box.endTurn();
 });
 
 fs.rmSync(work, { recursive: true, force: true });

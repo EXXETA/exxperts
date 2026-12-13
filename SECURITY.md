@@ -18,7 +18,7 @@ What that means concretely:
 A room's model can be steered by what it reads, such as a web page, a file or a connector's answer. So on a Mac, and on Windows 11 on an x64 PC where Windows makes its sandbox available (build 26100 or later; on build 26200, 26200.9278 or later), a room's commands run inside the operating system's sandbox, which the app calls the room's protection:
 
 - A command changes files only in the room's folder and the folders the person allowed it to change, and can't read the person's other files, their keys or the app's data.
-- It reaches a website only after the person's yes, or when the site is on the room's list, or, in a room the person put on Auto at the computer, any public website without asking. This computer's own addresses (such as localhost), link-local addresses and raw IP addresses are never reached. A name on the local network needs the person's yes like any other site, and in a room on Auto it is never reached: the address is checked where the connection is made.
+- It reaches a website only after the person's yes, or when the site is on the room's list, or, in a room the person put on Auto at the computer, any public website without asking. One site needs no yes: Python's package site (`pypi.org` and `files.pythonhosted.org`), where `pip install` downloads libraries. This computer's own addresses (such as localhost), link-local addresses and raw IP addresses are never reached. A name on the local network needs the person's yes like any other site, and in a room on Auto it is never reached: the address is checked where the connection is made.
 - It starts with a short, fixed set of environment variables, without the app's sign-in token. When the room finishes answering, whatever a command left running is stopped and its network closes.
 - If the protection doesn't start or doesn't hold, the command doesn't run. It never falls back to running unprotected.
 
@@ -45,7 +45,7 @@ A hosted or multi-user exxperts would need client authentication, TLS, a real mu
 
 ## Remote mode
 
-Remote mode is the explicit opt-in for reaching your own exxperts from your own phone or laptop. It is off by default and stays off until you turn it on in the app on the computer (Settings, Remote access); turning it off there instantly restores the loopback-only behavior above, and with it off the server behaves byte-identically to a build without the feature.
+Remote mode is the explicit opt-in for reaching your own exxperts from your own phone or laptop. It is off by default and stays off until you turn it on in the app on the computer (Settings, Phone access); turning it off there instantly restores the loopback-only behavior above, and with it off the server behaves byte-identically to a build without the feature.
 
 What it is: the server additionally listens on the machine's own private-tunnel address (Tailscale or a compatible mesh; you install and sign in to the tunnel yourself, on both devices). It never binds a LAN or public interface, never uses a relay URL, and never puts a proxy in front of the app: the request guard above runs unchanged on the tunnel listener, including the refusal of proxied requests, so tunnel products that rewrite traffic are refused rather than trusted.
 
@@ -62,7 +62,7 @@ Operational notes, stated plainly:
 - The default tailnet access policy allows every device on your tailnet to reach every other; the app's per-device keys are what keep a merely-enrolled device from being a paired one. Narrowing the tailnet policy to your own devices is recommended defense in depth.
 - Security-relevant remote events (pairing attempts, failed device authentication, revocations) are appended to a redacted audit log at `~/.exxperts/app/remote-auth-audit.jsonl`; it never contains key material, pairing codes, or typed device names.
 - In this release the tunnel listener serves plain http; the bytes are protected by the tunnel's encryption, not by TLS. A TLS stage using tunnel-issued certificates is planned.
-- Remote mode is meant for a personal computer. On a company-managed computer, leave it off unless your IT team allows it; the Remote access page tells you to check your company's policy before you turn it on.
+- Remote mode is meant for a personal computer. On a company-managed computer, leave it off unless your IT team allows it; the Phone access page tells you to check your company's policy before you turn it on.
 
 Findings about remote mode's boundaries are welcome under the reporting process below, especially anywhere the OFF state is observably different from a build without the feature, anywhere the master token can be induced to appear on the tunnel listener, or anywhere a remote device can widen its own access.
 

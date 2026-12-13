@@ -21,7 +21,7 @@
  */
 
 import { effectivePort, FOLLOWS_OTHER_HOSTS, refusedWithoutLookup, withoutFragment } from "../../../pi-package/extensions/fetch_url/index.js";
-import { withoutAnswerNote } from "./cut-answer-note.js";
+import { withoutAnswerNote, withoutMemoryChanged, withoutRoomNotes } from "./cut-answer-note.js";
 import { isAppPromptMark, withoutEditNote } from "./edit-last-message.js";
 import { userAuthoredPromptText } from "./persistent-room-delegate-tool.js";
 import { RESTORED_CONTEXT_CLOSE, RESTORED_CONTEXT_OPEN } from "./persistent-room-resume-context.js";
@@ -70,7 +70,7 @@ export function personsOwnText(wire: string): string {
 		const close = text.lastIndexOf(`\n${RESTORED_CONTEXT_CLOSE}`);
 		text = close < 0 ? "" : text.slice(close + RESTORED_CONTEXT_CLOSE.length + 1);
 	}
-	return userAuthoredPromptText(withoutEditNote(withoutAnswerNote(text.trimStart())));
+	return userAuthoredPromptText(withoutEditNote(withoutAnswerNote(withoutRoomNotes(withoutMemoryChanged(text.trimStart())))));
 }
 
 // A run of characters an address can hold, from its scheme on: an apostrophe or a bracket can be part of it. What follows it in a sentence is cut below.
@@ -237,7 +237,8 @@ export function judgeWebAddress(raw: string, branch: readonly BranchEntry[], roo
 
 /** The slice of the room's question bridge the web reader asks with. */
 export interface WebReaderQuestions {
-	watcher(): BoxWatcher;
+	/** Whether a question gets a card: while someone watches, and while the person is away, when it waits for them. Left out, it always does. */
+	canAsk?(): boolean;
 	/** `apply` stores a yes before the card says so; the answer still decides on its own whether the page opens. */
 	askSite(card: { host: string; port: number; lasting: boolean; address: string }, apply: SiteApply): Promise<{ choice: SiteChoice; answeredBy: BoxWatcher }>;
 }
@@ -250,7 +251,7 @@ interface WebReaderExtensionApi {
 /**
  * The hook on `fetch_url` calls, as the command card hooks `bash`: it runs
  * before the tool's own code, so the judgement comes before any name lookup.
- * `questions` is null where nobody can be asked, as in a scheduled run.
+ * `questions` is null where nobody can be asked.
  * `answer` is the running answer's sites, which its commands' yeses fill too;
  * without it, each run of the model keeps its own. `free`: the room is on Auto
  * (`roomReachesFreely`, or `unprotectedRoomOnAuto` without protection), read at
@@ -291,16 +292,16 @@ export function createRoomWebReaderExtension(options: { roomId: string; question
 			// Free by its site, and never followed to another site; an address she declined in this answer stays declined, whatever its site was given since.
 			if (verdict.kind === "free" || (!shared && answer.pagesReach(verdict))) return answer.pageDeclined(verdict.address) ? declined : undefined;
 			const { questions } = options;
-			const watcher = questions?.watcher() ?? "none";
-			if (!questions || watcher === "none") return { block: true, reason: NOBODY_TO_OPEN_PAGE };
+			if (!questions || questions.canAsk?.() === false) return { block: true, reason: NOBODY_TO_OPEN_PAGE };
 			if (answer.pageDeclined(verdict.address)) return declined;
 			if (!cardsThisTurn.has(verdict.address) && cardsThisTurn.size >= SITE_REQUESTS_PER_TURN) {
 				return { block: true, reason: "Too many addresses were asked for in this turn, so this one was not opened. The person can send it in a message." };
 			}
 			cardsThisTurn.add(verdict.address);
-			// A Stop, a person who left or the turn's end rejects the card; the runtime gives that sentence as the call's error.
-			// Only the computer changes the room's list; a phone's yes covers the site's pages for this answer. On a shared
-			// server the card offers no room yes, and any yes that arrives opens this call alone and stores nothing.
+			// A Stop, the turn's end, or nobody left who can answer rejects the card; a person who left finds it waiting. the runtime gives that sentence as the call's error.
+			// Only the computer changes the room's list; a phone's yes covers the site's pages for this answer. The device that
+			// shows the card decides whether it offers a room yes. On a shared server it offers none, and any yes that
+			// arrives opens this call alone and stores nothing.
 			const apply: SiteApply = (choice, answeredBy) => {
 				if (choice !== "room" || answeredBy !== "computer" || noStoredSites) {
 					if (!shared) answer.give(verdict, "pages");
@@ -309,8 +310,8 @@ export function createRoomWebReaderExtension(options: { roomId: string; question
 				addAlsoAllowedSite(options.roomId, verdict.host, verdict.port);
 				return "room";
 			};
-			const { choice } = await questions.askSite({ host: verdict.host, port: verdict.port, lasting: watcher === "computer" && !noStoredSites, address: verdict.address }, apply).catch((error: unknown) => {
-				// A message sent instead of an answer is her no to this address; a Stop or a person who left is not.
+			const { choice } = await questions.askSite({ host: verdict.host, port: verdict.port, lasting: !noStoredSites, address: verdict.address }, apply).catch((error: unknown) => {
+				// A message sent instead of an answer is her no to this address; a Stop or nobody left who can answer is not.
 				if (error instanceof QuestionDeclined) answer.declinePage(verdict.address);
 				throw error;
 			});

@@ -1,4 +1,7 @@
 import fs from "node:fs";
+import { clearedScreenPath } from "./cleared-screen.js";
+import { oneChatSwitchPath } from "./one-chat-switch.js";
+import { segmentsDir } from "./room-segments.js";
 import { persistentRoomScheduleStorePath } from "../../../pi-package/extensions/schedule-prompt/index.js";
 import { createPersistentAgentInstance, getPersistentAgentActiveTurnState, getPersistentAgentRuntimeState, readJson, type PersistentAgentInstance } from "./persistent-agent-store.js";
 import type { PersistentAgentListRow } from "./persistent-agent-status.js";
@@ -43,7 +46,8 @@ function stampOf(file: string): Stamp {
  * derived paths come from the room's small files as they stand now: the
  * L1 files' from agent.json, the active conversation's record and transcript
  * from state.json, and a scheduled answer's own conversation from the
- * unseen-answer marker. What the last-used time is read from (the stamp, else
+ * unseen-answer marker; the one-chat switch, and the active conversation's
+ * segment folder. What the last-used time is read from (the stamp, else
  * the conversations the estimate reads) is not here: that part is read again
  * on every hit. Null when a path cannot be worked out or stamped: no entry then.
  */
@@ -63,6 +67,11 @@ function fingerprintOf(instance: PersistentAgentInstance): Fingerprint | null {
 		const marker = stamp(instance.runtimeUnseenLandedAnswerPath());
 		stamp(persistentRoomMaintenanceSettingsPath(instance.agentId));
 		stamp(persistentRoomScheduleStorePath(instance.agentId));
+		// Every conversation's record is read through the one-chat switch, which decides how many of its items it keeps.
+		stamp(oneChatSwitchPath(instance.agentId));
+		stamp(clearedScreenPath(instance.agentId));
+		// The row's last save is also a learn's newest record: a new one changes the folder.
+		stamp(instance.chatLearnEventDir());
 		const meta = readJson(instance.agentJsonPath());
 		const l1b = instance.l1bCurrentPath(meta);
 		for (const file of [instance.l1aPath(meta), l1b, instance.sectionRegistryPath(meta)]) stamp(file);
@@ -70,6 +79,9 @@ function fingerprintOf(instance: PersistentAgentInstance): Fingerprint | null {
 		let transcript: string | null = null;
 		if (activeThreadId) {
 			stamp(instance.runtimeThreadPath(activeThreadId));
+			// Its closed parts count as turns it has had, so a close changes the row.
+			const segments = segmentsDir(instance.rootDir, activeThreadId);
+			if (segments) stamp(segments);
 			transcript = instance.runtimePiSessionPath(activeThreadId);
 			stamp(transcript);
 		}

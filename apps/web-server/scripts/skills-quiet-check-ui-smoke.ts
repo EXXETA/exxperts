@@ -6,7 +6,9 @@
 // answer says nothing on the list and its skill's page names the host. Beside
 // it the person's Check now: with one of three repositories down, what the two
 // gave and the third named; the internet only when nothing answered. Update in
-// one press once the version is no longer held. The page's top with Add skill
+// one press once the version is no longer held; with one update, the line's
+// Update <name> stops at hidden characters as the row's does, and otherwise
+// updates from the list. The page's top with Add skill
 // alone, Browse featured in its menu and on the empty page. From a phone and on
 // a shared server: no check at all.
 // The repositories are served by git's own http-backend on this machine;
@@ -14,14 +16,16 @@
 //
 // Run: node scripts/run-smokes.mjs skills-quiet-check-ui
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Locator, type Page, type Request } from "playwright";
-import { ADD_SKILL_WAYS, CHECK_NOW, CHECKING_NOW, UPDATE_ALL, UPDATE_SKILL } from "../../web-ui/src/skill-source-copy.js";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { ADD_SKILL_WAYS, CHECK_NOW, CHECKING_NOW, UPDATE_ALL, UPDATE_SKILL, UPDATE_SKILL_ANYWAY } from "../../web-ui/src/skill-source-copy.js";
+import { authedFetch, freePort, smokeHomeEnv, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { clickSidebarGear, openAppHome, openRoomSettings } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { gitServesHttp, startStandInGitServer, writeSkill, type StandInRepo } from "./stand-in-git-server.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -55,10 +59,7 @@ const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 let server: ChildProcessWithoutNullStreams | null = null;
 async function startServer(): Promise<void> {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(home, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;
@@ -108,7 +109,6 @@ interface App { page: Page; checks: any[]; pending: Set<Request> }
 /** A signed-in page, and the bodies of the checks it asked for. `probe` stands in for a phone's or a shared server's client-context answer. */
 async function openApp(browser: Browser, options: { probe?: Record<string, unknown>; clock?: boolean; phoneWidth?: boolean } = {}): Promise<App> {
 	const context = await browser.newContext(options.phoneWidth ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 } });
-	await context.addInitScript(() => localStorage.setItem("exxperts.first-run-guide-seen", "1"));
 	const page = await context.newPage();
 	if (options.clock) await page.clock.install();
 	const checks: any[] = [];
@@ -122,18 +122,15 @@ async function openApp(browser: Browser, options: { probe?: Record<string, unkno
 	if (options.probe) await page.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(options.probe) }));
 	// Never a real source: Browse featured's answer is this one.
 	await page.route("**/api/skills/featured", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ sources: [] }) }));
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
+	await openAppHome(page, baseUrl);
 	return { page, checks, pending };
 }
 async function showSkills(page: Page): Promise<void> {
-	await page.locator(".product-sidebar-footer button").first().click();
+	await clickSidebarGear(page);
 	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 	await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 	await page.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();
-	await page.locator(".skills-page :is(.skill-table, .settings-empty)").first().waitFor({ timeout: 10_000 });
+	await page.locator(".skills-page :is(.skill-table, .settings-nothing)").first().waitFor({ timeout: 10_000 });
 }
 async function closeSettings(page: Page): Promise<void> {
 	await page.keyboard.press("Escape");
@@ -199,24 +196,21 @@ try {
 		return app;
 	};
 
-	await row("1 the empty page: Browse featured on it and in the Add skill menu, Add skill alone in the top, no check", async () => {
+	await row("1 the empty page: each way to add a skill, Browse featured last and opening its page, no check", async () => {
 		const { page, checks } = await open();
 		try {
-			const empty = page.locator(".settings-empty");
-			const featured = empty.getByRole("button", { name: "browse featured skills", exact: true });
+			const empty = page.locator(".settings-nothing");
+			const featured = empty.getByRole("button", { name: ADD_SKILL_WAYS.featured });
 			await featured.waitFor();
-			assert((await empty.innerText()).trim() === "No skills yet. Use Add skill to write, upload, or import one, or browse featured skills.", `the empty page's line, got ${JSON.stringify(await empty.innerText())}`);
+			assert((await empty.locator("p").innerText()).trim() === "A skill shows your rooms how you do something, like your monthly report", `the empty page's line, got ${JSON.stringify(await empty.innerText())}`);
+			const ways = await empty.locator("button strong").allInnerTexts();
+			assert(JSON.stringify(ways) === JSON.stringify([ADD_SKILL_WAYS.write, ADD_SKILL_WAYS.upload, ADD_SKILL_WAYS.repository, ADD_SKILL_WAYS.featured]), `each way to add one, Browse featured last, got ${JSON.stringify(ways)}`);
+			assert((await page.locator(".pane-head-actions button").count()) === 0, "no Add skill in the top while the page offers each way");
 			assert((await page.locator(CHECKED).count()) === 0, "nothing to check, so no line");
 			await featured.click();
 			await page.locator(".skill-browse-directory").waitFor({ state: "attached", timeout: 10_000 });
 			await page.locator(".pane-head-back").click();
-			const top = page.locator(".pane-head-actions button");
-			await top.first().waitFor();
-			assert((await top.count()) === 1 && (await top.innerText()).trim().startsWith("Add skill"), `only Add skill in the top, got ${JSON.stringify(await top.allInnerTexts())}`);
-			await top.click();
-			assert(JSON.stringify(await menuItems(page)) === JSON.stringify([ADD_SKILL_WAYS.write, ADD_SKILL_WAYS.upload, ADD_SKILL_WAYS.repository, ADD_SKILL_WAYS.featured]), `the menu, Browse featured last, got ${JSON.stringify(await menuItems(page))}`);
-			await page.getByRole("menuitem", { name: ADD_SKILL_WAYS.featured, exact: true }).click();
-			await page.locator(".skill-browse-directory").waitFor({ state: "attached", timeout: 10_000 });
+			await featured.waitFor();
 			assert(checks.length === 0, "nothing to check, so no check");
 		} finally {
 			await page.context().close();
@@ -315,7 +309,7 @@ try {
 		const app = await openApp(browser!);
 		const { page, checks } = app;
 		try {
-			await page.locator(".persistent-agent-card").filter({ hasText: "Quiet Room" }).locator(".card-gear-btn").click();
+			await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: "Quiet Room" }));
 			await page.locator(".rs-shell").waitFor({ timeout: 10_000 });
 			await page.locator(".rs-shell .settings-dialog-nav button").filter({ hasText: /^Skills/ }).first().click();
 			await page.locator(".room-skill-open").filter({ hasText: /^scans/ }).click();
@@ -488,6 +482,39 @@ try {
 			assert((await rowUpdate(page, "beta").count()) === 1, "beta keeps its Update");
 		} finally {
 			standIn.signedOut.delete("beta");
+			await page.context().close();
+		}
+	});
+
+	await row("9b with one update, the line's Update <name> stops at hidden characters as the row's does, and otherwise updates it from the list", async () => {
+		const app = await open();
+		const { page } = app;
+		const sent: string[] = [];
+		page.on("request", (request) => { if (/^\/api\/skills\/[^/]+\/update$/.test(new URL(request.url()).pathname)) sent.push(new URL(request.url()).pathname); });
+		const lineUpdate = page.locator(".skill-updates-line").getByRole("button", { name: `${UPDATE_SKILL} beta`, exact: true });
+		const checked = async () => {
+			await answered(app);
+			await checkNow(page).click();
+			await page.locator(`${CHECKED} [aria-busy=false]`).waitFor({ timeout: 30_000 });
+			await answered(app);
+		};
+		try {
+			newVersion("beta", "The beta instructions,\u200b third.");
+			await checked();
+			await lineUpdate.click();
+			await page.locator(".skill-detail").getByRole("button", { name: UPDATE_SKILL_ANYWAY, exact: true }).waitFor({ timeout: 10_000 });
+			assert(JSON.stringify(sent) === "[]", `hidden characters: nothing is updated before the person decides, got ${JSON.stringify(sent)}`);
+			assert(!fs.readFileSync(path.join(store, "beta", "SKILL.md"), "utf-8").includes("third"), "beta keeps its version");
+			await page.locator(".pane-head-back").click();
+			await page.locator(".skills-page .skill-table").waitFor();
+			newVersion("beta", "The beta instructions, fourth.");
+			await checked();
+			await lineUpdate.click();
+			await page.locator("p[role=status]:not(:has(button))").filter({ hasText: "beta" }).waitFor({ timeout: 30_000 });
+			await waitUntil(() => fs.readFileSync(path.join(store, "beta", "SKILL.md"), "utf-8").includes("fourth"), "beta has the clean version");
+			assert(JSON.stringify(sent) === JSON.stringify(["/api/skills/beta/update"]), `the line's Update sends beta's update once, got ${JSON.stringify(sent)}`);
+			assert((await page.locator(".skill-detail").count()) === 0, "updating from the line opens nothing");
+		} finally {
 			await page.context().close();
 		}
 	});

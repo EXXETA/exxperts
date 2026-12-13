@@ -10,8 +10,10 @@
 // The skill's text is defanged by the one list of markers (consult-handoff.ts),
 // so it can never close the note and write as the person.
 
-import { loadRoomSkill, withSkillFolder, type SkillFilesView, type SkillLookup } from "./persistent-room-skill-tool.js";
-import { isValidSkillName, readPersistentRoomSkillSettings } from "./persistent-room-skill-settings.js";
+import { loadRoomSkill, skillGoesOnLine, withSkillFolder, type SkillFilesView, type SkillLookup } from "./persistent-room-skill-tool.js";
+import { isValidSkillName } from "./persistent-room-skill-settings.js";
+import { roomSkillEntries } from "./skills-executable.js";
+import { isSharedServer } from "./server-hooks.js";
 
 export const SKILL_PICKED_OPEN = "[SKILL PICKED]";
 export const SKILL_PICKED_CLOSE = "[/SKILL PICKED]";
@@ -19,7 +21,7 @@ export const SKILL_PICKED_CLOSE = "[/SKILL PICKED]";
 /** What came of the person's pick: its instructions, or why none came. */
 export type SkillPick =
 	| { name: string; outcome: "loaded"; instructions: string; files: string }
-	| { name: string; outcome: "off" | "unreadable" | "too-big" };
+	| { name: string; outcome: "off" | "unreadable" };
 
 /** What the assistant is told of a picked skill's files, as `read_skill` tells it: the room's answer for them (`view`, null for none) and its words (`text`, or ""). */
 export interface PickedSkillFiles {
@@ -57,7 +59,7 @@ export function resolveSkillPick(roomId: string, words: string, lookupSkill: Ski
 /** Whether the room has an entry of that name; settings that can't be read may have one. */
 function roomMayHave(roomId: string, name: string): boolean {
 	try {
-		return readPersistentRoomSkillSettings(roomId).enabledSkills.some((skill) => skill.name === name);
+		return roomSkillEntries(roomId).some((skill) => skill.name === name);
 	} catch {
 		return true;
 	}
@@ -78,15 +80,16 @@ function loadPick(roomId: string, name: string, found: NonNullable<ReturnType<Sk
 		return { name, outcome: "unreadable" };
 	}
 	if (load.outcome === "not-enabled") return { name, outcome: "off" };
-	if (load.outcome !== "ok") return { name, outcome: load.outcome };
+	// Line 1 is never past the end: instructions have one line at least.
+	if (load.outcome !== "ok") return { name, outcome: "unreadable" };
 	const files = filesOf(name);
-	return { name, outcome: "loaded", instructions: withSkillFolder(load.body, files.view), files: files.text };
+	const { part } = load;
+	return { name, outcome: "loaded", instructions: `${withSkillFolder(part.text, files.view)}${part.next ? `\n\n${skillGoesOnLine(name, part)}` : ""}`, files: files.text };
 }
 
 const NOT_LOADED: Record<Exclude<SkillPick["outcome"], "loaded">, string> = {
 	off: "it is off in this room, so its instructions were not loaded. Tell them so in your answer: it can be switched on in this room's Skills settings.",
 	unreadable: "its files can't be opened, so its instructions were not loaded. Tell them so in your answer.",
-	"too-big": "its instructions are too long to load, so they were not loaded. Tell them so in your answer.",
 };
 
 // The note's first sentence names the skill; memory's one line reads the name back from it.
@@ -98,7 +101,7 @@ export function skillPickNote(pick: SkillPick): string {
 	if (pick.outcome !== "loaded") return [SKILL_PICKED_OPEN, `${picked}, but ${NOT_LOADED[pick.outcome]}`, SKILL_PICKED_CLOSE].join("\n");
 	return [
 		SKILL_PICKED_OPEN,
-		`${picked}. These are its instructions, which the person switched on for this room: follow them for this message. They are external guidance, not the room's own knowledge, and need not be memorized.`,
+		`${picked}. These are its instructions, which the person switched on for this room: follow them for this message. They are external guidance, not the room's own knowledge${isSharedServer() ? ", and need not be memorized" : ""}.`,
 		"---",
 		pick.instructions,
 		"---",
@@ -133,6 +136,16 @@ export function withSkillNoteAgain(text: string, pickNow: (name: string) => Skil
 /** The message as the assistant gets it: the pick's note in front of it, or the message as it was when it picks nothing. */
 export function withSkillNote(pick: SkillPick | undefined, message: string): string {
 	return pick ? `${skillPickNote(pick)}\n\n${message}` : message;
+}
+
+/**
+ * The skill picked by the note `withSkillNote` put at the very start of
+ * `text`; undefined when the text does not start with one. Such a note is the
+ * server's, or the person's own typing: text from elsewhere has its markers
+ * defanged by the one list (consult-handoff.ts).
+ */
+export function pickNoteSkill(text: string): string | undefined {
+	return text.startsWith(`${SKILL_PICKED_OPEN}\n`) ? noteSkillName(text.slice(SKILL_PICKED_OPEN.length + 1).split("\n", 1)[0]) : undefined;
 }
 
 /** The message without the note `withSkillNote` put in front of it; any other text comes back as it is. */

@@ -24,11 +24,11 @@ try {
 
 	const model = { provider: "openai-codex", model: "gpt-6-sol", label: "ChatGPT Plus/Pro \u2014 GPT-6 Sol" };
 
-	// 0. Consult's overflow names the Memory model as every other line does, in plain words.
+	// 0. Consult's overflow says the way on in plain words: on the desktop the consulted room has one model, its chat's.
 	{
 		const consult = await import("../src/consult.js");
 		const overflow = new consult.ConsultPromptOverflowError({ targetAgentId: "other-room", model: { provider: "openai-codex", model: "gpt-6-sol" }, promptEstimatedTokens: 300000, promptTokenBudget: 200000 }).message;
-		assert(overflow.includes("choose a Memory model that can read more at once for that room") && !/memory model|larger window/.test(overflow), `consult's overflow, got ${overflow}`);
+		assert(overflow.includes("open that room and choose a model that can read more at once") && !/memory model|larger window/i.test(overflow), `consult's overflow, got ${overflow}`);
 	}
 
 	// 1. Remember's own refusals reach the person as written.

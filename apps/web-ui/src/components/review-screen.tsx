@@ -7,11 +7,13 @@
  * is.
  */
 import { MemoryWaysOnButtons, modelWaitLine, retryCanHelp, useMemoryWaysOn } from "./model-notice";
-import { ABSORB_CHOOSE_MODEL_LABEL, ABSORB_TRY_AGAIN_LABEL, plainFirstReadLine, reviewRunPausedSentence } from "../memory-v2-copy";
+import { ABSORB_CHOOSE_MODEL_LABEL, ABSORB_TRY_AGAIN_LABEL, HELD_DELETED_SIDE, HELD_KEEP_YOURS_LABEL, HELD_DONE_KICKER, heldDoneHeadline, HELD_KEPT_YOURS_SENTENCE, heldOnlyHeadline, HELD_ONLY_KICKER, heldOnlySentence, heldWaitingSentence, HELD_YOURS_LABEL, heldChangeLine, heldRunSideLabel, heldRunTakesOutSide, HELD_TAKEN_OUT_LABEL, heldTogetherLine, heldUsedRunSentence, heldUseRunLabel, plainFirstReadLine, reviewRunPausedSentence, type HeldRunName } from "../memory-v2-copy";
+import { answerHeldChange } from "../memory-entries-api";
 import { modelDisplayName } from "../model-names";
 import { useState } from "react";
-import type { ArchivedEntryCard, ArchiveRow, ReviewAssessmentFields, ReviewAvailability, ReviewDepth, ReviewRun } from "../types";
+import type { ArchivedEntryCard, ArchiveRow, HeldChange, PersistentAgentId, ReviewAssessmentFields, ReviewAvailability, ReviewDepth, ReviewRun } from "../types";
 import { MarkdownRenderer } from "./Markdown";
+import { undoLeftLines, undoneSavedSentence, type MemoryUndoLeftNote } from "../memory-surface-copy";
 import { ArchiveSection, NoteEditor, type NoteEdit } from "./absorb-run-screen";
 import {
 	archivedDuplicateReason,
@@ -419,10 +421,116 @@ export interface ReviewUndoState {
 	error: string | null;
 	/** The undone save had raised the limit and the undo put it back to this. */
 	limitLoweredTo?: number;
+	/** The save's notes that changed again since, which the undo left as they are. */
+	left?: MemoryUndoLeftNote[];
 }
 
-export function ReviewSavedScreen({ roomName, counts, topicsLeft = [], percent, over, archivedEntries, archivedForBudget, limitRaised = false, openConversationKeepsMemory = false, rebasedOnto, warnings, undo, onUndo, onTryAgain, onChooseModel, stop, onReturn, returnLabel }: {
+/** Under a saved screen's "Undone.": the notes the undo left as they are, quoted. */
+export function UndoLeftList({ undo }: { undo: ReviewUndoState | undefined }) {
+	if (!undo?.done || !undo.left?.length) return null;
+	return <ul className="saved-undo-left">{undoLeftLines(undo.left).map((words, at) => <li key={at}>{words}</li>)}</ul>;
+}
+
+/** Where her pick for one held change stands. */
+type HeldPick = { state: "open" } | { state: "sending"; pick: "hers" | "run" } | { state: "answered"; pick: "hers" | "run" } | { state: "failed"; message: string };
+
+/** Her picks on a saved screen, by held change id: the heading and the list read the same picks. */
+export interface HeldPicks {
+	picks: Readonly<Record<string, HeldPick>>;
+	pick: (agentId: PersistentAgentId, change: HeldChange, choice: "hers" | "run", siblings?: readonly string[]) => Promise<void>;
+}
+
+export function useHeldPicks(): HeldPicks {
+	const [picks, setPicks] = useState<Record<string, HeldPick>>({});
+	/** `siblings`: the held changes of the same merge, which the server answers with this one. */
+	async function pick(agentId: PersistentAgentId, change: HeldChange, choice: "hers" | "run", siblings: readonly string[] = []): Promise<void> {
+		setPicks((current) => ({ ...current, [change.id]: { state: "sending", pick: choice } }));
+		try {
+			await answerHeldChange(agentId, change.id, choice);
+			setPicks((current) => ({ ...current, ...Object.fromEntries([change.id, ...siblings].map((id) => [id, { state: "answered" as const, pick: choice }])) }));
+		} catch (error) {
+			setPicks((current) => ({ ...current, [change.id]: { state: "failed", message: (error as Error).message } }));
+		}
+	}
+	return { picks, pick };
+}
+
+/** The held changes still without her pick. */
+export function heldStillOpen(held: readonly HeldChange[], picks: HeldPicks["picks"]): number {
+	return held.filter((change) => picks[change.id]?.state !== "answered").length;
+}
+
+/**
+ * The run's changes that met a note she changed while it ran: her version first and chosen, the run's beside it, and
+ * a pick for each, sent at once. Her note stays as she left it until she picks the run's.
+ */
+export function HeldChangeList({ agentId, held, run, heldPicks }: { agentId: PersistentAgentId; held: readonly HeldChange[]; run: HeldRunName; heldPicks: HeldPicks }) {
+	const { picks, pick } = heldPicks;
+	if (held.length === 0) return null;
+	return (
+		<ul className="absorb-run-entries held-changes">
+			{held.map((change) => {
+				const now = picks[change.id] ?? { state: "open" };
+				const lineId = `held-line-${change.id}`;
+				const together = (change.together ?? []).filter((other) => other.run || other.hers);
+				const siblings = held.filter((other) => other.id !== change.id && together.some((note) => note.noteId === other.noteId)).map((other) => other.id);
+				return (
+					<li key={change.id} className="absorb-run-change held-change">
+						<div className="absorb-run-change-beside">
+							<p className="absorb-run-change-beside-line" id={lineId}>{heldChangeLine(run, change.hers === null)}</p>
+							<div className="absorb-run-change-diff">
+								<div className={`absorb-run-change-side${now.state === "answered" && now.pick === "run" ? " held-change-set-aside" : ""}`}>
+									<span className="absorb-run-change-side-label">{HELD_YOURS_LABEL}</span>
+									{change.hers ? <MarkdownRenderer>{change.hers.entry.text}</MarkdownRenderer> : <p>{HELD_DELETED_SIDE}</p>}
+									{now.state === "answered" && now.pick === "hers" && <p className="absorb-run-change-beside-line" role="status">{HELD_KEPT_YOURS_SENTENCE}</p>}
+								</div>
+								<div className={`absorb-run-change-side${now.state === "answered" && now.pick === "hers" ? " held-change-set-aside" : ""}`}>
+									<span className="absorb-run-change-side-label">{heldRunSideLabel(run)}</span>
+									{change.run ? <MarkdownRenderer>{change.run.entry.text}</MarkdownRenderer> : <p>{heldRunTakesOutSide(run)}</p>}
+									{together.length > 0 && (
+										<div className="held-change-together">
+											<p>{heldTogetherLine(run, together.length)}</p>
+											{together.map((note) => (note.run ? <MarkdownRenderer key={note.noteId}>{note.run.entry.text}</MarkdownRenderer> : <div key={note.noteId}><p>{HELD_TAKEN_OUT_LABEL}</p><MarkdownRenderer>{note.hers!.entry.text}</MarkdownRenderer></div>))}
+										</div>
+									)}
+									{now.state === "answered" && now.pick === "run" && <p className="absorb-run-change-beside-line" role="status">{heldUsedRunSentence(run)}</p>}
+								</div>
+							</div>
+							{/* The picks act at once, so they are buttons like the card's others; hers is the one already in place. */}
+							{now.state !== "answered" && (
+								<div className="held-change-actions" role="group" aria-label={`${HELD_KEEP_YOURS_LABEL} or ${heldUseRunLabel(run)}`}>
+									<button type="button" className="rs-btn" aria-pressed={!(now.state === "sending" && now.pick === "run")} aria-describedby={lineId} disabled={now.state === "sending"} onClick={() => void pick(agentId, change, "hers", siblings)}>{HELD_KEEP_YOURS_LABEL}</button>
+									<button type="button" className="rs-btn" aria-pressed={now.state === "sending" && now.pick === "run"} aria-describedby={lineId} disabled={now.state === "sending"} onClick={() => void pick(agentId, change, "run", siblings)}>{heldUseRunLabel(run)}</button>
+								</div>
+							)}
+							{now.state === "failed" && <p className="checkpoint-proposal-error" role="alert">{now.message}</p>}
+						</div>
+					</li>
+				);
+			})}
+		</ul>
+	);
+}
+
+/** The saved screen's heading when every change met a note of hers, or null for a save that landed; once each has her pick, the heading is what memory holds now, with no sentence under it. */
+export function heldOnlyHeading(heldOnly: boolean | undefined, run: HeldRunName, held: readonly HeldChange[], picks: HeldPicks["picks"]): { kicker: string; headline: string; sentence: string | null } | null {
+	if (!heldOnly) return null;
+	// A save told again once none wait has no held list left: done too.
+	if (heldStillOpen(held, picks) === 0) {
+		const usedRun = held.filter((change) => { const now = picks[change.id]; return now?.state === "answered" && now.pick === "run"; }).length;
+		return { kicker: HELD_DONE_KICKER, headline: heldDoneHeadline(run, usedRun, held.length), sentence: null };
+	}
+	return { kicker: HELD_ONLY_KICKER, headline: heldOnlyHeadline(held.length, run), sentence: heldOnlySentence(held.length, run) };
+}
+
+export function ReviewSavedScreen({ roomName, agentId, held = [], heldOnly = false, heldPicks, counts, topicsLeft = [], percent, over, archivedEntries, archivedForBudget, limitRaised = false, openConversationKeepsMemory = false, rebasedOnto, warnings, undo, onUndo, onTryAgain, onChooseModel, stop, onReturn, returnLabel }: {
 	roomName: string;
+	agentId: PersistentAgentId;
+	/** The tidy's changes that met a note she changed while it ran. */
+	held?: readonly HeldChange[];
+	/** Every change met a note of hers: nothing was saved. */
+	heldOnly?: boolean;
+	heldPicks: HeldPicks;
 	counts: ReviewChangeCounts;
 	/** The topics the saved tidy left as they were. */
 	topicsLeft?: string[];
@@ -458,19 +566,24 @@ export function ReviewSavedScreen({ roomName, counts, topicsLeft = [], percent, 
 	// The save worked when it changed notes, so Done stays the main button.
 	const tryAgainFirst = Boolean(tryAgain) && counts.notes === 0 && !chooseLeads;
 	const meanwhileLine = rememberedMeanwhileSentence(rebasedOnto);
+	const onlyHeld = heldOnlyHeading(heldOnly, "Review", held, heldPicks.picks);
+	const stillOpen = heldOnly ? 0 : heldStillOpen(held, heldPicks.picks);
 	return (
 		<div className="checkpoint-proposal-page checkpoint-saved-page absorb-saved-state review-saved">
 			<div className="checkpoint-input-heading">
-				<p className="card-kicker">{undo.done ? "Undone" : "Saved"}</p>
-				<h2>{undo.done ? "Undone." : reviewSavedHeadline(roomName, counts, topicsLeft, archivedForBudget)}</h2>
-				<p>{undo.done ? `${roomName}'s memory is as it was before this tidy.` : reviewSavedSentence(counts, percent, over, topicsLeft, archivedForBudget, Boolean(tryAgain))}</p>
+				{/* Only held: the title's line already says so. */}
+				{(undo.done || !onlyHeld) && <p className="card-kicker">{undo.done ? "Undone" : "Saved"}</p>}
+				<h2>{undo.done ? "Undone." : onlyHeld ? onlyHeld.headline : reviewSavedHeadline(roomName, counts, topicsLeft, archivedForBudget)}</h2>
+				{(undo.done || !onlyHeld || onlyHeld.sentence) && <p>{undo.done ? undoneSavedSentence(roomName, "tidy", undo.left?.length ?? 0) : onlyHeld ? onlyHeld.sentence : reviewSavedSentence(counts, percent, over, topicsLeft, archivedForBudget, Boolean(tryAgain))}</p>}
+				<UndoLeftList undo={undo} />
 				{undo.done && undo.limitLoweredTo !== undefined && <p>{LIMIT_LOWERED_ON_UNDO_SENTENCE(undo.limitLoweredTo)}</p>}
+				{!undo.done && stillOpen > 0 && <p>{heldWaitingSentence(stillOpen)}</p>}
 				{!undo.done && budgetLine && <p>{budgetLine}</p>}
 				{!undo.done && limitRaised && <p>{LIMIT_RAISED_ON_SAVE_SENTENCE}</p>}
 				{!undo.done && meanwhileLine && <p>{meanwhileLine}</p>}
 				{!undo.done && openConversationKeepsMemory && <p className="saved-open-conversation-line">{OPEN_CONVERSATION_KEEPS_MEMORY_SENTENCE}</p>}
 			</div>
-			{!undo.done && (
+			{!undo.done && !heldOnly && (
 				<div className="absorb-review-strip">
 					<div className="absorb-review-status"><span>Topics</span><strong>{counts.topics} tidied</strong></div>
 					<div className="absorb-review-status"><span>Notes</span><strong>{counts.notes} changed</strong></div>
@@ -478,11 +591,12 @@ export function ReviewSavedScreen({ roomName, counts, topicsLeft = [], percent, 
 					<div className="absorb-review-status"><span>Memory</span><strong>{percent}% full</strong></div>
 				</div>
 			)}
+			{!undo.done && <HeldChangeList agentId={agentId} held={held} run="Review" heldPicks={heldPicks} />}
 			{over && !undo.done && <div className="memory-action-note memory-budget-nudge" role="status">Memory is still above its budget. Running Review again tidies more, and the budget can be raised in Room settings.</div>}
 			{undo.error && <div className="checkpoint-proposal-error" role="alert">{undo.error}</div>}
 			{warnings.length > 0 && <div className="checkpoint-proposal-warnings">{warnings.map((warning) => <div key={warning}>{warning}</div>)}</div>}
 			<div className="checkpoint-preview-actions">
-				{!undo.done && (counts.notes > 0 || archivedEntries > 0) && <button className="rs-btn" disabled={undo.busy} title={`Put ${roomName}'s memory back as it was before this tidy`} onClick={onUndo}>{undo.busy ? "Undoing…" : "Undo"}</button>}
+				{!undo.done && !heldOnly && (counts.notes > 0 || archivedEntries > 0) && <button className="rs-btn" disabled={undo.busy} title={`Undo what this tidy changed in ${roomName}'s memory`} onClick={onUndo}>{undo.busy ? "Undoing…" : "Undo"}</button>}
 				<button className={`rs-btn${tryAgainFirst || chooseLeads ? "" : " rs-btn-primary"}`} onClick={onReturn}>{returnLabel}</button>
 				{chooseModel && <button className={`rs-btn${chooseLeads ? " rs-btn-primary" : ""}`} disabled={undo.busy} onClick={chooseModel}>{ABSORB_CHOOSE_MODEL_LABEL}</button>}
 				{tryAgain && <button className={`rs-btn${tryAgainFirst ? " rs-btn-primary" : ""}`} disabled={undo.busy} onClick={tryAgain}>{ABSORB_TRY_AGAIN_LABEL}</button>}

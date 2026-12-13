@@ -26,9 +26,16 @@ export function withoutSignInTokens(text: string): string {
 // folder from EXXPERTS_DATA_DIR and EXXPERTS_STATE_HOME ahead of the home, so
 // a developer who has either exported would otherwise have the smoke write
 // into their real data folder. Both are dropped here, along with the agent dir
-// the supervisors derive from them.
+// the supervisors derive from them, and so is an inherited EXXPERTS_REAL_HOME,
+// the folder a server moves the data out of (`extra` may still name one). And
+// a server writes a data folder move, and reads which data folder to open, in
+// its login home, which is the account's own home whatever HOME says unless
+// EXXPERTS_LOGIN_HOME names one: there the person's installed app would carry
+// the smoke's move out.
 export function smokeHomeEnv(tempHome: string, extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
-	const env: Record<string, string | undefined> = { ...process.env, HOME: tempHome, USERPROFILE: tempHome, ...extra };
+	const env: Record<string, string | undefined> = { ...process.env, HOME: tempHome, USERPROFILE: tempHome, EXXPERTS_LOGIN_HOME: tempHome };
+	delete env.EXXPERTS_REAL_HOME;
+	Object.assign(env, extra);
 	delete env.EXXPERTS_DATA_DIR;
 	delete env.EXXPERTS_STATE_HOME;
 	delete env.EXXPERTS_CODING_AGENT_DIR;
@@ -141,6 +148,19 @@ export function authedFetch(url: string | URL, init: AuthedFetchInit = {}): Prom
 export async function putRunWithoutAsking(url: string, autoApprove: boolean): Promise<Response> {
 	const { protection } = (await (await authedFetch(url)).json()) as { protection?: unknown };
 	return authedFetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ autoApprove, protection }) });
+}
+
+// Forget as the page sends it (apps/web-ui/src/forget-clears.ts): its question first, then the yes with the key of
+// what the question counted, which the server checks again. On the desktop that is the chat's earlier chats and saved
+// summaries, so a Forget without it is refused once earlier chats are in view; on a shared server, the notes it clears.
+// `url` is the room's memento address. Gives the yes, for the smoke to send when it chooses; a key the question did not
+// give is sent as none, as the page sends it.
+export async function askForget(url: string, conversationId: string): Promise<() => Promise<Response>> {
+	const post = (body: Record<string, unknown>) => authedFetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+	const asked = await post({ conversationId, preview: true });
+	const counted = (asked.ok ? await asked.json() : {}) as { questionKey?: unknown; clears?: { key?: unknown } | null };
+	const key = typeof counted.questionKey === "string" ? counted.questionKey : typeof counted.clears?.key === "string" ? counted.clears.key : null;
+	return () => post({ conversationId, clears: key });
 }
 
 // Wait until the smoke's server answers /healthz, asking every 150 ms. A

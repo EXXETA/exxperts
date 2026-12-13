@@ -19,6 +19,23 @@ export function waitEvery(pollMs: number, defaultTimeoutMs = 25_000): WaitUntil 
 	};
 }
 
+// A wait for something that may never come, such as a window some runs show
+// and others do not: `wait` is the wait itself (a locator's `waitFor` or
+// `click`, with its timeout). It answers whether the thing came, and when it
+// did not it prints how long it waited, so a run shows which of these cost
+// their whole time. Where one never comes on any run, wait instead on what
+// decides it.
+export async function ifItComes(label: string, wait: () => Promise<unknown>): Promise<boolean> {
+	const startedAt = Date.now();
+	try {
+		await wait();
+		return true;
+	} catch (error) {
+		console.log(`  ..  not there after ${((Date.now() - startedAt) / 1000).toFixed(1)}s, going on: ${label} (${String((error as Error).message).split("\n")[0]})`);
+		return false;
+	}
+}
+
 // Sends what is in the box the way a person does: Enter, once Send is lit.
 // Enter does nothing while Send is grey, and only Send knows: a room's first
 // socket can be ready and replaced, and a model switch can still be settling,
@@ -27,4 +44,26 @@ export function waitEvery(pollMs: number, defaultTimeoutMs = 25_000): WaitUntil 
 export async function sendFromBox(page: Page): Promise<void> {
 	await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15000 });
 	await page.locator("textarea").first().press("Enter");
+}
+
+/**
+ * Before the page loads: notes when a room's ready frame reaches it. On the desktop the message box is right from the
+ * room's first moment, so nothing on screen changes with that frame.
+ */
+export async function watchRoomReady(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data")!;
+		Object.defineProperty(MessageEvent.prototype, "data", {
+			...data,
+			get() {
+				const value = data.get!.call(this);
+				if (typeof value === "string" && value.includes('"type":"ready"')) (window as { roomReady?: boolean }).roomReady = true;
+				return value;
+			},
+		});
+	});
+}
+
+export async function roomReady(page: Page): Promise<void> {
+	await page.waitForFunction(() => (window as { roomReady?: boolean }).roomReady === true, undefined, { timeout: 15000 });
 }

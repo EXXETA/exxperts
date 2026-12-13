@@ -71,6 +71,23 @@ export function isSpecialistHandoffBlock(block: string): boolean {
 	return String(block ?? "").startsWith("[SPECIALIST RESULT");
 }
 
+/** The task-result blocks in a text, each from its opening line to its closing one; one left open ends the search. */
+export function specialistHandoffBlocksIn(text: string): string[] {
+	const lines = String(text ?? "").split("\n");
+	const bare = (line: string) => line.replace(/\r$/, "");
+	const blocks: string[] = [];
+	for (let at = 0; at < lines.length; at++) {
+		const open = /^\[SPECIALIST RESULT: ([^\]\n]+)\]$/.exec(bare(lines[at]));
+		if (!open) continue;
+		const close = `[/SPECIALIST RESULT: ${open[1]}]`;
+		const end = lines.findIndex((line, index) => index > at && bare(line) === close);
+		if (end < 0) break;
+		blocks.push(lines.slice(at, end + 1).join("\n"));
+		at = end;
+	}
+	return blocks;
+}
+
 export interface SpecialistHandoffInput {
 	/** The specialist template id, e.g. "deck" / "diagram-svg" — trusted (registry slug), on both fences. */
 	templateId: string;
@@ -138,7 +155,7 @@ export function buildSpecialistHandoffBlock(input: SpecialistHandoffInput): stri
 		`Task: ${task}`,
 		`Template: ${templateId} v${version} · ran ${ranAt} · ${count} file${count === 1 ? "" : "s"}`,
 		`Source: ephemeral specialist session, no memory access; this room only knows this`,
-		`distilled result; the room's current files are listed in the 'Attachments in this room' list.`,
+		`distilled result; the room's current files are listed in the 'Files in this room' list.`,
 	];
 	const closing = `[/SPECIALIST RESULT: ${templateId}]`;
 

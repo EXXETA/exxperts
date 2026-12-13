@@ -246,22 +246,20 @@ async function freshConversation(options: SweepOptions, roomId: string, model: s
 	return RoomSocket.open(options.base, options.token, roomId, conversationId, options.provider, model);
 }
 
-function turnCost(agentEnd: Frame): number {
-	return (agentEnd.event?.messages ?? []).filter((message: any) => message?.role === "assistant").reduce((sum: number, message: any) => sum + (Number(message?.usage?.cost?.total) || 0), 0);
+/** Every assistant message the room sent whole: each answer, and each failed attempt the room asks again. */
+function assistantMessages(frames: Frame[]): any[] {
+	return frames.filter((frame) => frame.type === "event" && frame.event?.type === "message_end" && frame.event.message?.role === "assistant").map((frame) => frame.event.message);
 }
 
-// Every attempt's and answer's cost: a failed attempt the room retries ends
-// with its own agent_end (marked retrying), and so does each prompt the room
-// sends within the turn.
+// Every attempt's and answer's cost.
 function framesCost(frames: Frame[]): number {
-	return frames.filter((frame) => frame.type === "event" && frame.event?.type === "agent_end").reduce((sum, frame) => sum + turnCost(frame), 0);
+	return assistantMessages(frames).reduce((sum: number, message: any) => sum + (Number(message?.usage?.cost?.total) || 0), 0);
 }
 
 function turnError(frames: Frame[]): string | undefined {
 	const error = frames.find((frame) => frame.type === "error");
 	if (error) return String(error.message ?? error.code ?? "error").slice(0, 300);
-	const lastEnd = frames.filter((frame) => frame.type === "event" && frame.event?.type === "agent_end").at(-1);
-	const last = [...(lastEnd?.event?.messages ?? [])].reverse().find((message: any) => message?.role === "assistant");
+	const last = assistantMessages(frames).at(-1);
 	return last?.stopReason === "error" ? String(last.errorMessage ?? "error").slice(0, 300) : undefined;
 }
 

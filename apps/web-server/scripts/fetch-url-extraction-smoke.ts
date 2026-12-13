@@ -63,6 +63,7 @@ const ARTICLE_HTML = `<!doctype html><html><head><title>Widget Guide</title></he
 // A client-rendered shell: no readable body text, content is injected by JS at
 // runtime. The injected markup lives inside a <script> string, which the Markdown
 // converter ignores — so the static extraction must come back below threshold.
+// The rendered text passes the 500 characters at which the tool takes a page as ready.
 const SPA_HTML = `<!doctype html><html><head><title>SPA Shell</title></head>
 <body>
   <div id="root"></div>
@@ -70,7 +71,7 @@ const SPA_HTML = `<!doctype html><html><head><title>SPA Shell</title></head>
     document.getElementById("root").innerHTML =
       "<article><h1>Rendered Heading</h1><p>UNIQUEHYDRATEDWORD only appears after the "
       + "page's JavaScript runs, so a plain download cannot see it but a real browser can. "
-      + "This sentence is long enough to clear the thin-content threshold once hydrated.</p></article>";
+      + "This sentence is long enough to clear the thin-content threshold once hydrated.</p><p>" + "More text of the rendered page. ".repeat(20) + "</p></article>";
   </script>
 </body></html>`;
 
@@ -107,7 +108,7 @@ const REDIRECT_PROBE_HTML = `<!doctype html><html><head><title>Redirect Guard</t
       "<article><h1>Redirect Probe</h1><p>cross:" + cross + " same:" + same +
       " — padding so the rendered page clears the thin-content threshold and the tool " +
       "accepts it as meaningful readable article content instead of retrying or bailing. " +
-      "Additional filler text keeps this comfortably above every length heuristic.</p></article>";
+      "Additional filler text keeps this comfortably above every length heuristic.</p><p>" + "More text of the rendered page. ".repeat(20) + "</p></article>";
   });
 </script></body></html>`;
 

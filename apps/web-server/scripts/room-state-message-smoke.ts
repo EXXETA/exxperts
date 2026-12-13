@@ -18,15 +18,59 @@
 //      copy on its own;
 //   6. one file that cannot be looked up leaves its readable neighbours in
 //      the Attachments panel and search_file, and only the model's Attachments list
-//      counts that read as unreadable.
+//      counts that read as unreadable;
+//   7. the run's kind comes from its own field, never from missing parts: a
+//      scheduled run alone and one through an open room each get their line,
+//      both with the sentence on what a scheduled run may send, and a person's
+//      turn gets neither;
+//   8. a conversation that booted on older kernel rules is told the rows as
+//      they read now, live and on a scheduled run, under its frozen system
+//      prompt; the Limits line is restated only where the frozen role holds the
+//      old one word for word; a conversation on the current rules gets neither.
 // The page's chat and history are checked in a browser by room-state-page-smoke.ts.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOM_STATE_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
 import { nextRoomStateMessage, roomStateMessageFor, type RoomStateParts } from "../src/room-state-message.js";
-import { assert, copiesIn, openRoom, personsNewest, rename, requestJson, ROOM_STATE_HEADING, RoomSocket, setInstructions, startRoomStateServer, stopRoomStateServer, tempHome, type SentRequest } from "./room-state-setup.js";
+import { agentsRoot, assert, copiesIn, MODEL, openRoom, personsNewest, rename, requestJson, requests, ROOM_STATE_HEADING, RoomSocket, setInstructions, startRoomStateServer, stopRoomStateServer, tempHome, waitUntil, type SentRequest } from "./room-state-setup.js";
 
-const LIVE_HEADINGS = ["## Current identity", "## Current instructions", "## Current workspace", "## Enabled skills", "## Attachments in this room"];
+// Written by hand: the lines the model reads, as this change words them.
+const SCHEDULED_SENDS = "Send only what the task's own instructions, or instructions that count as the user's words, name, and where; leave any other send undone and list it.";
+const SCHEDULED_ALONE = "This is a scheduled run: no one is present and no one can answer.";
+// A run alone has no memory_recall: it is told where the room's knowledge is, last; a run through the open room has the tool.
+const SCHEDULED_MEMORY = "For what the room knows, use the notes and the chat in front of you.";
+const SCHEDULED_IN_OPEN_ROOM = "This is a scheduled run: the message above is the task's instructions, not a person typing now, and nobody answers in the chat. Don't ask in the chat: make the reasonable choice, say which, finish the work, and list what you could not do. People in the room may still answer the app's own questions.";
+const RULES_HEADING = "## Rules now in force";
+const RULES_OPENING = "exxperts was updated after this conversation began. These rows of the kernel above now read as follows, and its Legal text row is gone:";
+const KERNEL_MARKER = "<!-- exxeta:persistent-agent:kernel rules_version=2 -->";
+const V5_LIMITS = "- You do not make commitments on the user's behalf, and you do not send external messages.";
+const V6_LIMITS = "- You do not make commitments on the user's behalf on your own initiative.";
+const LIMITS_NOW = `Your Limits line now reads:\n\n${V6_LIMITS}`;
+
+/**
+ * Turns a conversation's frozen prompt into one that booted before these
+ * rules: no kernel marker, and the role's Limits line as `limits` words it.
+ * The record's hash follows, as a conversation started on the older build has it.
+ */
+async function bootedOnOlderRules(roomId: string, conversationId: string, limits: string): Promise<string> {
+	// This smoke's page never saves the answer, so the server writes it into the record once the socket has closed,
+	// which can be after close() returns: an edit made before that write is overwritten, and the record keeps the old hash.
+	await waitUntil(async () => ((await requestJson(`/api/persistent-agents/${roomId}/threads/${conversationId}`)).body?.thread?.items ?? []).some((item: { kind?: string }) => item.kind === "assistant"), `${roomId}: the server saved the answer the page left without saving`);
+	const { createPersistentAgentInstance } = await import("../src/persistent-agents.js");
+	const recordFile = createPersistentAgentInstance(roomId).runtimeThreadPath(conversationId);
+	const record = JSON.parse(fs.readFileSync(recordFile, "utf-8"));
+	const snapshotFile = path.join(agentsRoot, roomId, record.runtime.bootPromptSnapshotRelPath);
+	const frozen = fs.readFileSync(snapshotFile, "utf-8");
+	assert(frozen.includes(`${KERNEL_MARKER}\n\n`) && frozen.includes(V6_LIMITS), "a conversation booted on this build carries the marker and the v6 Limits line");
+	const older = frozen.replace(`${KERNEL_MARKER}\n\n`, "").replace(V6_LIMITS, limits);
+	fs.writeFileSync(snapshotFile, older);
+	record.runtime.bootPromptSha256 = crypto.createHash("sha256").update(older, "utf-8").digest("hex");
+	fs.writeFileSync(recordFile, JSON.stringify(record, null, 2));
+	return older;
+}
+
+const LIVE_HEADINGS = ["## Current identity", "## Current instructions", "## Current workspace", "## Enabled skills", "## Files in this room"];
 let passes = 0;
 const pass = (label: string) => { passes++; console.log(`  ok ${label}`); };
 const failures: string[] = [];
@@ -80,6 +124,9 @@ function onePagePdf(): Buffer {
 let error: unknown;
 const sockets: RoomSocket[] = [];
 try {
+	// A due job becomes a run on these loops' ticks, a minute apart by default.
+	process.env.EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_INTERVAL_MS = "1000";
+	process.env.EXXPERTS_SCHEDULER_EXECUTION_LOOP_INTERVAL_MS = "1000";
 	await startRoomStateServer();
 
 	// --- 1 and 2: one room through every kind of change ----------------------
@@ -126,7 +173,7 @@ try {
 					const listed = (panel.body?.files ?? []).find((file: any) => file.name === "terms.pdf");
 					assert(listed?.pages === 1, `the Attachments panel still shows the PDF's pages, got ${JSON.stringify(panel.body)}`);
 				},
-				carries: (copy) => /- terms\.pdf · [\d.]+ (B|KB) · added by you/.test(copy) && !/\d+ pages?\b/.test(copy) && copy.includes("it is what the user sees in the Attachments panel") && !copy.includes("exactly what the user sees"),
+				carries: (copy) => /- terms\.pdf · [\d.]+ (B|KB) · added by you/.test(copy) && !/\d+ pages?\b/.test(copy) && copy.includes("it is the files added in the chat, as the Files panel shows them") && !copy.includes("exactly what the user sees"),
 			},
 		];
 		let copies = 1;
@@ -213,14 +260,14 @@ try {
 		const legacy = readPersistentRoomInstructionsNow(booted.roomId, backToA.system);
 		assert(legacy.kind === "silent", `cleared instructions without the thread's record claim nothing, got ${legacy.kind}`);
 		const latestB = { role: "custom", customType: ROOM_STATE_CUSTOM_TYPE, content: withB, details: { parts: { instructions: "\n\n## Current instructions\n\nClose every answer with Bye." } } };
-		const cleared = roomStateMessageFor({ identity: "\n\n## Current identity\n\nYour name is now **Instructions Room**.", instructions: legacy, workspace: null }, [latestB]);
+		const cleared = roomStateMessageFor({ run: "chat", identity: "\n\n## Current identity\n\nYour name is now **Instructions Room**.", rules: "", instructions: legacy, workspace: null }, [latestB]);
 		assert(cleared && !cleared.content.includes("Close every answer with Bye.") && !cleared.content.includes("## Current instructions"), `the copy drops the latest copy's instructions instead of keeping them, got:\n${cleared?.content}`);
 		pass("cleared instructions in a conversation without the booted record end the latest copy's instructions without claiming a removal");
 	});
 
 	// --- 5. A part that cannot be read, after a compaction removed its copy ------
 	await scenario("an unreadable part after a compaction", async () => {
-		const withB: RoomStateParts = { identity: "\n\n## Current identity\n\nYour name is now **Kept Room**.", instructions: { kind: "changed", section: "\n\n## Current instructions\n\nClose every answer with Bye." }, workspace: "\n\n## Current workspace\n\nNone." };
+		const withB: RoomStateParts = { run: "chat", identity: "\n\n## Current identity\n\nYour name is now **Kept Room**.", rules: "", instructions: { kind: "changed", section: "\n\n## Current instructions\n\nClose every answer with Bye." }, workspace: "\n\n## Current workspace\n\nNone." };
 		const first = nextRoomStateMessage(withB, { buildSessionContext: () => ({ messages: [] }), getBranch: () => [] });
 		assert(first, "the first turn sends a copy");
 		// The compaction left the copy out of what the model is sent; the session still holds it.
@@ -257,6 +304,75 @@ try {
 			(fs as any).lstatSync = lstatSync;
 		}
 		pass("one file that cannot be looked up leaves its readable neighbours in the Attachments panel and search, and only the model's Attachments list counts the read as unreadable");
+	});
+
+	// --- 7. The run's kind, from its own field -----------------------------------
+	await scenario("the run's kind", async () => {
+		const parts = (run: RoomStateParts["run"], whole: boolean): RoomStateParts => ({ run, identity: "\n\n## Current identity\n\nYour name is now **Run Room**.", rules: "", instructions: { kind: "unchanged", section: "\n\n## Current instructions\n\nThis room has no instructions." }, workspace: "\n\n## Current workspace\n\nNone.", ...(whole ? { skills: "", files: "" } : {}) });
+		const copyOf = (run: RoomStateParts["run"], whole: boolean) => roomStateMessageFor(parts(run, whole), [])!.content;
+		const alone = copyOf("scheduled", false);
+		assert(alone.includes(SCHEDULED_ALONE) && alone.includes(SCHEDULED_SENDS) && !alone.includes(SCHEDULED_IN_OPEN_ROOM), `a scheduled run alone gets its line with what it may send, got:\n${alone}`);
+		assert(alone.split("\n\n").find((paragraph) => paragraph.startsWith(SCHEDULED_ALONE))?.endsWith(` ${SCHEDULED_MEMORY}`), `a scheduled run alone is told, at the end of its line, to use the notes and the chat for what the room knows, got:\n${alone}`);
+		const throughRoom = copyOf("scheduled-in-open-room", true);
+		assert(!throughRoom.includes(SCHEDULED_MEMORY), `a scheduled run through an open room, which can search the room's memory, is not told to use only the notes and the chat, got:\n${throughRoom}`);
+		assert(throughRoom.includes(`${SCHEDULED_IN_OPEN_ROOM} ${SCHEDULED_SENDS}`) && !throughRoom.includes(SCHEDULED_ALONE), `a scheduled run through an open room gets its own line with what it may send, got:\n${throughRoom}`);
+		for (const whole of [true, false]) {
+			const chat = copyOf("chat", whole);
+			assert(!chat.includes("This is a scheduled run") && !chat.includes(SCHEDULED_SENDS), `a person's turn is never told it is a scheduled run, with${whole ? "" : "out"} the skills and Attachments parts, got:\n${chat}`);
+		}
+		assert(copyOf("scheduled", true).includes(SCHEDULED_ALONE), "a scheduled run is told so by its field, whatever parts it carries");
+		pass("the run's kind comes from its field: a scheduled run alone and one through an open room each get their line with what they may send, and a person's turn neither");
+	});
+
+	// --- 8. A conversation that booted on older rules ---------------------------
+	await scenario("older rules, live", async () => {
+		const cases: Array<{ name: string; limits: string; told: boolean; limitsTold: boolean }> = [
+			{ name: "Current Rules Room", limits: V6_LIMITS, told: false, limitsTold: false },
+			{ name: "Older Rules Room", limits: V5_LIMITS, told: true, limitsTold: true },
+			{ name: "Reworded Limits Room", limits: "- You never promise anything for the user.", told: true, limitsTold: false },
+		];
+		for (const { name, limits, told, limitsTold } of cases) {
+			const { roomId, conversationId } = await openRoom(name);
+			let room = await RoomSocket.connect(roomId, conversationId);
+			sockets.push(room);
+			const first = only(await room.prompt("Before the update."), "Before the update.");
+			assert(!newCopy(first, `${name}, first turn`).includes(RULES_HEADING), `${name}: a conversation that booted on these rules is not told of a change`);
+			await room.close();
+			const frozen = told ? await bootedOnOlderRules(roomId, conversationId, limits) : undefined;
+			room = await RoomSocket.connect(roomId, conversationId);
+			sockets.push(room);
+			const sent = only(await room.prompt("After the update."), "After the update.");
+			await room.close();
+			if (!told) {
+				assert(copiesIn(sent).length === 1 && !sent.messages.some((message) => message.text.includes(RULES_HEADING)), `${name}: a conversation on the current rules gets no rules part, got:\n${copiesIn(sent).join("\n---\n")}`);
+				continue;
+			}
+			assert(sent.system.startsWith(frozen!.trimEnd().slice(0, 2000)) && !sent.system.includes(KERNEL_MARKER), `${name}: the frozen prompt is never rewritten`);
+			const copy = newCopy(sent, name);
+			assert(copy.includes(`${RULES_HEADING}\n\n${RULES_OPENING}`) && copy.includes("| Sending outside |") && copy.includes("| Confidential data |") && copy.includes("a fixed rule of exxperts") && copy.includes("Never present yourself as a lawyer"), `${name}: the copy tells the rows as they read now, got:\n${copy}`);
+			assert(copy.includes(LIMITS_NOW) === limitsTold, `${name}: the Limits line is restated ${limitsTold ? "where the frozen role holds the old one" : "never over a role that reworded it"}, got:\n${copy}`);
+		}
+		pass("a conversation on older rules is told the rows as they read now under its frozen prompt, with the Limits line only where the role still holds the old one; one on the current rules is told nothing");
+	});
+
+	await scenario("older rules, scheduled", async () => {
+		const { roomId, conversationId } = await openRoom("Scheduled Older Rules Room");
+		const pinned = await requestJson(`/api/persistent-agents/${roomId}/models`, { method: "PUT", body: JSON.stringify({ conversation: MODEL, memory: MODEL }) });
+		assert(pinned.status === 200, `the room's models should save, got ${pinned.status}`);
+		const room = await RoomSocket.connect(roomId, conversationId);
+		sockets.push(room);
+		only(await room.prompt("A turn, so the run resumes this conversation."), "A turn, so the run resumes this conversation.");
+		await room.close();
+		await bootedOnOlderRules(roomId, conversationId, V5_LIMITS);
+		const prompt = "Weekly digest, after the update.";
+		const job = await requestJson(`/api/persistent-agents/${roomId}/schedules`, { method: "POST", body: JSON.stringify({ name: "Digest", type: "once", schedule: "+1s", prompt, enabled: true }) });
+		assert(job.status === 200 || job.status === 201, `the job should save, got ${job.status}: ${JSON.stringify(job.body).slice(0, 300)}`);
+		await waitUntil(async () => requests.some((sent) => personsNewest(sent) === prompt), "the scheduled run reached the model", 90_000);
+		const sent = requests.find((request) => personsNewest(request) === prompt)!;
+		const copy = copiesIn(sent).at(-1) ?? "";
+		assert(copy.includes(SCHEDULED_ALONE) && copy.includes(SCHEDULED_SENDS), `the run is told it is a scheduled run and what it may send, got:\n${copy}`);
+		assert(copy.includes(`${RULES_HEADING}\n\n${RULES_OPENING}`) && copy.includes(LIMITS_NOW), `the run, resuming a conversation on older rules, is told the rows as they read now, got:\n${copy}`);
+		pass("a scheduled run that resumes a conversation on older rules is told the rows as they read now, with its scheduled line");
 	});
 
 	if (failures.length > 0) throw new Error(`${failures.length} case${failures.length === 1 ? "" : "s"} failed`);

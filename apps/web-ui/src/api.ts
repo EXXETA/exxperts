@@ -25,6 +25,11 @@ export function holdSignInRedirect(): void {
 	signInRedirectHeld = true;
 }
 
+/** Whether the page's own Sign out was pressed: what the page leaves behind for a reload goes with the sign-in. */
+export function signOutPressed(): boolean {
+	return signInRedirectHeld;
+}
+
 // For call sites that inspect the raw Response instead of using fetchJson:
 // same fetch, plus the stale-session redirect above and one plain sentence
 // when no answer came. Every direct API call in the UI goes through this or

@@ -25,13 +25,15 @@
 //   suggests its own default;
 // - in the page, AI setup's Copilot sign-in sends the typed address and shows
 //   the failure's line beside the field.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, freePort, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { waitEvery } from "./smoke-wait.js";
 import { COMPANY_ADDRESS_REFUSED, COMPANY_SIGN_IN_FAILED, COPILOT_ACCOUNT_MODELS_NOTE } from "../src/provider-auth.js";
@@ -47,7 +49,6 @@ function pass(label: string): void {
 }
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const webServerDir = path.resolve(scriptDir, "..");
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-copilot-company-address-"));
 const tempHome = path.join(tempRoot, "home");
 const agentDir = path.join(tempHome, ".exxperts", "agent");
@@ -116,10 +117,7 @@ const listed = (body: any): string[] => body.models.map((model: { id: string }) 
 const RUNTIME_WORDS = /fetch failed|404|403|Not Found|Forbidden|access_denied|Device flow|Invalid GitHub Enterprise/;
 
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, {
 			PORT: String(port),
 			...SMOKE_SERVER_AUTH_ENV,
@@ -282,6 +280,7 @@ try {
 		// Still signed in at ok.ghe.com: each list below is the account's whole list.
 		for (const [list, expected] of [
 			[["claude-haiku-4.5", "claude-opus-5.5", "gpt-6.1-sol"], "claude-opus-5.5"],
+			[["claude-haiku-4.5", "gpt-6.1-sol", "gpt-6.2-sol"], "gpt-6.2-sol"],
 			[["claude-haiku-4.5", "gpt-6-sol", "gpt-6.1-sol"], "gpt-6.1-sol"],
 			[["claude-haiku-4.5", "gpt-5.4", "gpt-6-sol"], "claude-haiku-4.5"],
 		] as const) {
@@ -293,14 +292,14 @@ try {
 		fs.rmSync(listFile);
 		await signOut();
 	}
-	pass("without Claude Sonnet 5.5, Copilot suggests Claude Opus 5.5, then GPT-6.1 Sol, then the list's first");
+	pass("without Claude Sonnet 5.5, Copilot suggests Claude Opus 5.5, then GPT-6.2 Sol, then GPT-6.1 Sol, then the list's first");
 
-	{
-		const response = await authedFetch(`${baseUrl}/api/persistent-agent-ai-profiles/model-catalog?provider=openai`);
+	for (const [provider, expected] of [["openai", "gpt-6.2-sol"], ["google", "gemini-4-hydrogen"], ["mistral", "devstral-medium-latest"]] as const) {
+		const response = await authedFetch(`${baseUrl}/api/persistent-agent-ai-profiles/model-catalog?provider=${provider}`);
 		const body = await response.json();
-		assert(response.status === 200 && body.suggested === "gpt-5.4", `OpenAI still suggests its own default, got ${response.status} ${body.suggested}`);
+		assert(response.status === 200 && body.suggested === expected, `${provider} suggests ${expected}, got ${response.status} ${body.suggested}`);
 	}
-	pass("another provider still suggests its own default");
+	pass("OpenAI and Google suggest a newest model, and another provider still suggests its own default");
 
 	{
 		fs.writeFileSync(personalFile, "");
@@ -335,24 +334,15 @@ try {
 	// --- the page ---------------------------------------------------------------------
 	const chromiumPath = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
 	if (!chromiumPath || !fs.existsSync(chromiumPath)) {
-		console.log("  skip AI setup's Copilot sign-in in the page (Chromium not installed)");
+		console.log("  skip AI models' Copilot sign-in in the page (Chromium not installed)");
 	} else {
 		browser = await chromium.launch();
 		const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
-		// With no room yet the page opens on its first-run guide, over the sidebar.
-		const guide = page.getByRole("dialog", { name: "How exxperts works" });
-		if (await guide.count()) {
-			await guide.getByRole("button", { name: "Close" }).click();
-			await guide.waitFor({ state: "detached" });
-		}
+		await openAppHome(page, baseUrl);
 		await page.locator(".product-sidebar-footer button").first().click();
 		await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 		await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
-		await page.locator(".settings-dialog-nav button").filter({ hasText: "AI setup" }).first().click();
+		await page.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 		await page.locator(".add-provider-toggle").click();
 		const row = page.locator(".add-provider-row-group").filter({ has: page.locator(".settings-row-label", { hasText: /^GitHub Copilot$/ }) });
 		await row.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -399,33 +389,26 @@ try {
 			};
 			assert((await memoryModel()) === "gpt-5.4", "the earlier profile's Memory model is gpt-5.4");
 			const edit = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-			await edit.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await edit.waitForLoadState("networkidle");
-			const whatsNew = edit.locator(".whats-new-close");
-			if (await whatsNew.count()) await whatsNew.click();
-			const firstRun = edit.getByRole("dialog", { name: "How exxperts works" });
-			if (await firstRun.count()) {
-				await firstRun.getByRole("button", { name: "Close" }).click();
-				await firstRun.waitFor({ state: "detached" });
-			}
+			await openAppHome(edit, baseUrl);
 			await edit.locator(".product-sidebar-footer button").first().click();
 			await edit.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 			await edit.waitForSelector(".settings-overlay", { timeout: 10_000 });
-			await edit.locator(".settings-dialog-nav button").filter({ hasText: "AI setup" }).first().click();
+			await edit.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 			await edit.locator(".ai-profile-menu-btn[aria-label^='Manage github-copilot']").first().click();
-			await edit.getByRole("menuitem", { name: "Approve models" }).click();
-			const dialog = edit.getByRole("dialog", { name: /^Configure .* models$/ });
-			const memory = dialog.getByLabel("Memory model", { exact: true });
-			await memory.waitFor({ timeout: 20_000 });
-			const shown = await memory.inputValue();
-			assert(shown === "claude-sonnet-5.5", `the Memory model shown is the suggested Claude Sonnet 5.5, got ${JSON.stringify(shown)}`);
-			await dialog.getByRole("group", { name: "Room models" }).getByRole("checkbox").first().check();
-			await dialog.getByRole("button", { name: "Save profile" }).click();
+			await edit.getByRole("menuitem", { name: "Models", exact: true }).click();
+			// This computer's Models window has no Memory model field: Save keeps the suggested one, never the one the account can't use.
+			const dialog = edit.getByRole("dialog", { name: /^Models from / });
+			const ticks = dialog.getByRole("group", { name: "Models" }).getByRole("checkbox");
+			await ticks.first().waitFor({ timeout: 20_000 });
+			await ticks.last().check();
+			assert(await dialog.getByLabel("Memory model", { exact: true }).count() === 0, "the desktop's Models window offers no Memory model");
+			await dialog.locator(".provider-window-foot").getByRole("button", { name: "Save", exact: true }).click();
 			await dialog.waitFor({ state: "detached", timeout: 10_000 });
-			assert((await memoryModel()) === shown, `the Memory model saved is the one shown, ${shown}, got ${await memoryModel()}`);
+			const shown = "claude-sonnet-5.5";
+			assert((await memoryModel()) === shown, `the Memory model saved is the suggested ${shown}, got ${await memoryModel()}`);
 			await edit.context().close();
 		}
-		pass("in the page, editing a profile whose Memory model the account can't use saves the one shown");
+		pass("in the page, editing a profile whose Memory model the account can't use saves the suggested one");
 	}
 
 	console.log("copilot company address smoke passed");

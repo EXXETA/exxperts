@@ -24,7 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Page, type Route } from "playwright";
 import { agentDir, assert, baseUrl, personsNewest, requestJson, requests, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
-import { SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
 import { sha256, writeSkillProvenance } from "../src/skills-store.js";
 import { SKILL_PICKED_OPEN } from "../src/skill-pick.js";
 import { SKILL_BY_HAND_TAG, SKILL_PICK_HEADING } from "../../web-ui/src/skill-source-copy.js";
@@ -77,11 +77,11 @@ async function selected(page: Page): Promise<string> {
 	return (await list(page).locator('[role="option"][aria-selected="true"] .skill-pick-name').innerText()).trim();
 }
 async function enterRoom(page: Page, room: string): Promise<void> {
-	await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 	await box(page).waitFor({ timeout: 15_000 });
 }
 async function goHome(page: Page): Promise<void> {
-	await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+	await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
 	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 10_000 });
 }
 /** Clears the box and types `text` key by key, as a person does. */
@@ -186,9 +186,7 @@ try {
 	browser = await chromium.launch();
 	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 	const page = await context.newPage();
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	if (await page.locator(".whats-new-close").count()) await page.locator(".whats-new-close").click();
+	await openAppHome(page, baseUrl);
 	await enterRoom(page, PICK);
 
 	// 1. "/" opens the skills on in this room: heading, one line each, the tag on the by-hand one; none off, none unreadable.
@@ -401,9 +399,7 @@ try {
 		await closeContext(context);
 		const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
 		const tap = await phone.newPage();
-		await tap.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await tap.waitForLoadState("networkidle");
-		if (await tap.locator(".whats-new-close").count()) await tap.locator(".whats-new-close").click();
+		await openAppHome(tap, baseUrl);
 		await enterRoom(tap, PICK);
 		await box(tap).tap();
 		await box(tap).pressSequentially("/");

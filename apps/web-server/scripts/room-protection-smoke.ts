@@ -440,11 +440,11 @@ try {
 		const browser = await chromium.launch();
 		try {
 			const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.waitForLoadState("networkidle");
 			const dismiss = page.locator(".whats-new-close");
 			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: "Page Chip Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Page Chip Room" }).getByRole("link").click();
 			/** A mode's item in the selector, found by its name as the page shows it. */
 			const option = (mode: keyof typeof cards.MODE_NAMES) => page.locator(".bash-mode-option").filter({ has: page.locator(".bash-mode-option-name", { hasText: new RegExp(`^${cards.MODE_NAMES[mode]}$`) }) });
 			const pick = async (mode: keyof typeof cards.MODE_NAMES): Promise<any> => {
@@ -524,12 +524,12 @@ try {
 					window.addEventListener("focus", count);
 					document.addEventListener("visibilitychange", count);
 				});
-				await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+				await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 				await page.waitForLoadState("networkidle");
 				const dismiss = page.locator(".whats-new-close");
 				if (await dismiss.count()) await dismiss.click();
 				const folderRead = page.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith(roomPath(id, "/workspace-default")), { timeout: 15_000 });
-				await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+				await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 				const read = await folderRead;
 				assert((await read.json())?.policy?.bashEnabled === false, `${name}: commands are on before the card, so this row proves nothing`);
 				assert(await page.locator(".bash-mode-chip").count() === 0, `${name}: the chip shows while commands are off`);
@@ -781,8 +781,35 @@ try {
 		const ran = await away(room.id, "away-off.txt");
 		assert(ran.includes("ran") && fs.existsSync(path.join(room.folder, "away-off.txt")), `off, on Auto, with nobody there, the command didn't run: ${ran}`);
 		assert((await chip(room.id, false)).status === 200 && !(await runsWithoutAsking(room.id)), "off: Ask");
-		const refused = await away(room.id, "away-ask.txt");
-		assert(refused.startsWith("The user left the room") && !fs.existsSync(path.join(room.folder, "away-ask.txt")), `off, on Ask, with nobody there, the command ran: ${refused}`);
+		// Off, on Ask, with nobody there: the command's card waits for the person and nothing runs; back in the room, their Not now refuses it.
+		const asking = await openWindow(room.id);
+		let releaseAsk = () => {};
+		gatewayHold = new Promise<void>((resolve) => { releaseAsk = resolve; });
+		gatewayHeld = false;
+		try {
+			asking.send([[bash("touch away-ask.txt && echo ran")]], { answerCards: false });
+			await waitUntil(() => gatewayHeld, "the model's call waits");
+			asking.close();
+			await waitUntil(() => detachedCookingRooms.has(room.id), "the turn goes on with nobody there");
+		} finally {
+			gatewayHold = null;
+			releaseAsk();
+		}
+		await waitUntil(async () => (await json(roomPath(room.id, "/status"))).body?.waitsForYou === true, "the card waits for the person");
+		assert(toolResults.length === 0 && !fs.existsSync(path.join(room.folder, "away-ask.txt")), `off, on Ask, with nobody there, the command ran: ${JSON.stringify(toolResults)}`);
+		const back = new WebSocketImpl(`ws://127.0.0.1:${port}/ws?persistentAgentId=${room.id}&conversationId=${asking.conversation}&modelProvider=${MODEL.provider}&model=${MODEL.model}&reattach=1`, { headers: { ...SMOKE_AUTH_HEADERS } });
+		const backFrames: any[] = [];
+		back.addEventListener("message", (event: any) => { try { backFrames.push(JSON.parse(String(event.data))); } catch {} });
+		await new Promise<void>((resolve, reject) => { back.addEventListener("open", () => resolve()); back.addEventListener("error", () => reject(new Error("websocket failed to connect"))); });
+		await waitUntil(() => backFrames.some((frame) => frame.type === "turn_reattach_replay_done"), "the person comes back to the answer");
+		const replayed = backFrames.findIndex((frame) => frame.type === "turn_reattach_replay_done");
+		await waitUntil(() => backFrames.some((frame, index) => index > replayed && frame.type === "ui_request" && frame.kind === "run"), "the card is shown again");
+		const waiting = backFrames.find((frame, index) => index > replayed && frame.type === "ui_request" && frame.kind === "run");
+		back.send(JSON.stringify({ type: "ui_response", id: waiting.id, value: false }));
+		await waitUntil(() => toolResults.length > 0, "the command answered");
+		back.close();
+		await waitForTurnSettled(json, room.id, "the away turn has settled");
+		assert(toolResults[0]!.startsWith("The user declined this command.") && !fs.existsSync(path.join(room.folder, "away-ask.txt")), `off, on Ask, the person's Not now on return ran the command: ${toolResults[0]}`);
 		// The neighbour: a protected room's yes holds with nobody there, since its command runs in the box.
 		const boxed = await newRoom("Away On Room");
 		const asks = asksOf(boxed.id);
@@ -959,7 +986,9 @@ try {
 				gatewayHold = new Promise<void>((resolve) => { releaseHung = resolve; });
 				gatewayHeld = false;
 				releaseFirst();
-				await waitUntil(() => gatewayHeld, "the model's call after the command waits");
+				// On Ask the command's card waits for the person, shown to a phone that can't answer it, so the model isn't asked again.
+				if (mode === "ask" && !toAuto) await waitUntil(async () => (await json(roomPath(room.id, "/status"))).body?.waitsForYou === true, "the command's card waits for the person");
+				else await waitUntil(() => gatewayHeld, "the model's call after the command waits");
 				return { room, conversation: window.conversation, phone, computer, releaseHung };
 			} catch (error) {
 				releaseFirst();
@@ -970,17 +999,27 @@ try {
 			}
 		};
 		const status = async (roomId: string) => (await json(roomPath(roomId, "/status"))).body?.activeThread;
-		for (const back of [false, true]) {
-			const auto = await takenOver("auto", back);
-			const how = back ? "after the computer stepped back in" : "from nobody";
-			try {
-				assert(fs.existsSync(path.join(auto.room.folder, "viewed.txt")), `on Auto, with only the phone watching ${how}, the command didn't run`);
-				await waitForTurnSettled(json, auto.room.id, `the away limit ends the answer the phone took over ${how}`, AWAY_SILENCE_MS * 4);
-				assert((await status(auto.room.id))?.activeTurn?.lastTerminalReason === "failed", `on Auto, ${how}, the answer ended: ${JSON.stringify((await status(auto.room.id))?.activeTurn)}`);
-			} finally {
-				auto.releaseHung();
-				auto.phone.close();
-				auto.computer?.close();
+		// Each room's answer runs out the silence limit at the same time as the others'.
+		const silent: Array<{ what: string; taken: Awaited<ReturnType<typeof takenOver>> }> = [];
+		try {
+			for (const [what, mode, back, toAuto] of [
+				["with only the phone watching from nobody", "auto", false, false],
+				["with only the phone watching after the computer stepped back in", "auto", true, false],
+				["since the phone took over on Ask", "ask", false, true],
+			] as const) {
+				const taken = await takenOver(mode, back, toAuto);
+				silent.push({ what, taken });
+				assert(fs.existsSync(path.join(taken.room.folder, "viewed.txt")), `on Auto, ${what}, the command didn't run`);
+			}
+			for (const { what, taken } of silent) {
+				await waitForTurnSettled(json, taken.room.id, `the away limit ends the answer on Auto, ${what}`, AWAY_SILENCE_MS * 4);
+				assert((await status(taken.room.id))?.activeTurn?.lastTerminalReason === "failed", `on Auto, ${what}, the answer ended: ${JSON.stringify((await status(taken.room.id))?.activeTurn)}`);
+			}
+		} finally {
+			for (const { taken } of silent) {
+				taken.releaseHung();
+				taken.phone.close();
+				taken.computer?.close();
 			}
 		}
 		// The phone comes and goes more often than the silence limit: the limits keep counting from the person's own leave.
@@ -1005,15 +1044,9 @@ try {
 			visited.releaseHung();
 			visitingPhone?.close();
 		}
-		const toAuto = await takenOver("ask", false, true);
-		try {
-			assert(fs.existsSync(path.join(toAuto.room.folder, "viewed.txt")), "on Auto since the phone took over on Ask, the command didn't run");
-			await waitForTurnSettled(json, toAuto.room.id, "the away limit ends the answer that went on Auto under the phone", AWAY_SILENCE_MS * 4);
-			assert((await status(toAuto.room.id))?.activeTurn?.lastTerminalReason === "failed", `on Auto since the phone took over on Ask, the answer ended: ${JSON.stringify((await status(toAuto.room.id))?.activeTurn)}`);
-		} finally {
-			toAuto.releaseHung();
-			toAuto.phone.close();
-		}
+		// Its limit would run out beside the next rooms' answers, and it is read after them.
+		const ask = await takenOver("ask");
+		const askSince = Date.now();
 		// The same order with a page on this computer the prompt doesn't name in place of the command: it opens without asking, and the limits end the answer.
 		let pagesAsked = 0;
 		const pagesOpened = () => pagesAsked;
@@ -1061,17 +1094,21 @@ try {
 			delete process.env.EXXETA_FETCH_URL_ALLOW_PRIVATE;
 			pages.close();
 		}
-		const ask = await takenOver("ask");
 		try {
 			assert(!fs.existsSync(path.join(ask.room.folder, "viewed.txt")), "on Ask, with only the phone watching, the command ran");
 			// Past the silence limit and then some: the answer still runs.
-			await new Promise((resolve) => setTimeout(resolve, AWAY_SILENCE_MS * 2));
+			await new Promise((resolve) => setTimeout(resolve, Math.max(0, askSince + AWAY_SILENCE_MS * 2 - Date.now())));
 			assert((await status(ask.room.id))?.inFlight === true, `on Ask, the away limit ended the answer the phone took over: ${JSON.stringify(await status(ask.room.id))}`);
 		} finally {
 			ask.releaseHung();
 			ask.phone.close();
 		}
-		await waitForTurnSettled(json, ask.room.id, "the answer ends once the model answers");
+		// Its card still waits: the person, back at the computer, stops the answer, and the card ends with it.
+		const stopper = await watchingWindow(ask.room.id, ask.conversation, "computer");
+		stopper.send(JSON.stringify({ type: "abort" }));
+		await waitForTurnSettled(json, ask.room.id, "the answer ends at the person's Stop");
+		stopper.close();
+		assert(!fs.existsSync(path.join(ask.room.folder, "viewed.txt")), "on Ask, the stopped answer's command ran");
 	});
 
 	// Last: once a process is a shared server it stays one.

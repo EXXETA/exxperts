@@ -5,6 +5,7 @@ import type { HomeRoomOrder } from "../home-room-order";
 import type { HomeRoomOrderFailedSave } from "../use-home-room-order";
 import { ROOM_ARRANGE_DONE_FAILED, ROOM_ARRANGE_FAILED_AWAY, ROOM_ARRANGE_HINT_POINTER, ROOM_ARRANGE_HINT_TOUCH } from "../home-room-arrange";
 import { isTouchScreen } from "../platform";
+import { SortIcon } from "./icons";
 
 /** What each order is called, in the control and in its menu. Total over the modes: a new mode does not compile without its name. */
 export const ROOM_ORDER_LABELS: Record<RoomOrderMode, string> = {
@@ -45,12 +46,10 @@ export const ROOM_SORT_MIN_ROOMS = 2;
  * A read-only device sees the order as plain text: the save would be refused,
  * and a menu that can only fail is not offered.
  *
- * The menu holds the four orders and nothing else. Arrange mode is entered
- * from beside the control, by an "Arrange" link drawn only while the order
- * on screen is Custom: it edits that order, so it sits next to it, never in
- * the list of orders. The first time, with nothing arranged yet, choosing
- * Custom opens arrange mode itself (the home screen decides that), so the
- * link is never needed before there is something to change.
+ * The menu holds the four orders, and on a touch screen Arrange… under them:
+ * with a mouse a door is dragged, or moved by Alt and an arrow
+ * (use-room-drag.ts). The first time, with nothing arranged yet, choosing
+ * Custom opens arrange mode itself (the home screen decides that).
  *
  * While the rooms are being arranged (`arranging`), the control is the
  * arrange line instead: what to do (where a pointer hovers, a drag or the
@@ -70,6 +69,24 @@ export const ROOM_SORT_MIN_ROOMS = 2;
  * no try again can succeed before that. Not while arranging, where its "shown
  * A to Z" is untrue of the cards being moved.
  */
+/**
+ * The one line the order's controls say, at rest: a failed save's sentence (the
+ * newest news; `failed`) or else the problem with the saved order, or null.
+ * The Rooms page's control and the sidebar's menu both draw it.
+ */
+export function roomOrderLine(order: HomeRoomOrder, failedSave: HomeRoomOrderFailedSave | null, readOnly: boolean): { line: string | null; failed: boolean } {
+	const { unreadable, saveBlocked, loadFailed } = order;
+	const wayOut = readOnly ? "" : saveBlocked ? " Remove that folder, then choose an order." : " Choosing an order saves a new one.";
+	const problem: string | null = unreadable
+		? `The saved order could not be used (${unreadable}), so your rooms are shown A to Z.${wayOut}`
+		: loadFailed
+			? "The saved order could not be loaded, so your rooms are shown A to Z."
+			: null;
+	const folderInTheWay = saveBlocked && problem !== null;
+	const failedLine = !failedSave || readOnly || folderInTheWay ? null : failedSave.kind === "arrangement" ? ROOM_ARRANGE_FAILED_AWAY : failedSave.sentence;
+	return { line: failedLine ?? problem, failed: failedLine !== null };
+}
+
 export interface RoomSortArranging {
 	onDone: () => void;
 	/** This arranging's Done failed, and no Done or Arrange has started since. */
@@ -82,11 +99,11 @@ export function RoomSortControl({ order, saving, failedSave, onChoose, onArrange
 	failedSave: HomeRoomOrderFailedSave | null;
 	/** Resolves true when what was chosen is what is saved (or, for Custom with nothing arranged yet, when arrange mode opened). */
 	onChoose: (mode: RoomOrderMode) => Promise<boolean>;
-	/** The "Arrange" link beside the control (Custom only): arrange mode opens on the order on screen. */
+	/** Arrange… in the menu, on a touch screen: arrange mode opens on the order on screen. */
 	onArrange: () => void;
 	arranging: RoomSortArranging | null;
 }) {
-	const { mode, unreadable, saveBlocked, loadFailed } = order;
+	const { mode } = order;
 	const [open, setOpen] = useState(false);
 	// What `select` reads after its await: whether the menu it was started from
 	// is still open. State captured before the await would always say yes.
@@ -96,15 +113,8 @@ export function RoomSortControl({ order, saving, failedSave, onChoose, onArrange
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
 	const remoteClient = useRemoteClientContext();
 	const readOnly = remoteClient.remote && remoteClient.capability === "read-only";
-	const wayOut = readOnly ? "" : saveBlocked ? " Remove that folder, then choose an order." : " Choosing an order saves a new one.";
-	const problem: string | null = unreadable
-		? `The saved order could not be used (${unreadable}), so your rooms are shown A to Z.${wayOut}`
-		: loadFailed
-			? "The saved order could not be loaded, so your rooms are shown A to Z."
-			: null;
-	const folderInTheWay = saveBlocked && problem !== null;
-	const failedLine = !failedSave || readOnly || folderInTheWay ? null : failedSave.kind === "arrangement" ? ROOM_ARRANGE_FAILED_AWAY : failedSave.sentence;
-	const line = failedLine ?? problem;
+	const { line, failed } = roomOrderLine(order, failedSave, readOnly);
+	const failedLine = failed ? line : null;
 
 	useEffect(() => {
 		if (!open) return;
@@ -154,17 +164,15 @@ export function RoomSortControl({ order, saving, failedSave, onChoose, onArrange
 					<button
 						type="button"
 						ref={buttonRef}
-						className="rs-btn rs-btn-quiet rs-btn-sm room-sort-btn"
+						className="rs-btn rs-btn-icon room-sort-btn"
 						aria-haspopup="menu"
 						aria-expanded={open}
+						aria-label="Order of your rooms"
 						title="Choose the order of your rooms"
 						onClick={() => setOpen((value) => !value)}
 					>
-						Sort: {ROOM_ORDER_LABELS[mode]} <span className="room-sort-caret" aria-hidden="true">▾</span>
+						<SortIcon />
 					</button>
-				)}
-				{mode === "custom" && !readOnly && (
-					<button type="button" className="rs-btn rs-btn-quiet rs-btn-sm room-sort-btn room-sort-arrange" disabled={saving} title="Move your rooms into the order you want" onClick={onArrange}>Arrange</button>
 				)}
 			</div>
 			{open && !readOnly && (
@@ -180,6 +188,8 @@ export function RoomSortControl({ order, saving, failedSave, onChoose, onArrange
 							onClick={() => void select(option)}
 						>{ROOM_ORDER_LABELS[option]}</button>
 					))}
+					{/* As in the sidebar's menu: with a mouse a door is dragged, so only a touch screen needs it. */}
+					{isTouchScreen() && <button type="button" role="menuitem" className="room-sort-option room-menu-apart" disabled={saving} onClick={() => { setOpen(false); onArrange(); }}>Arrange…</button>}
 					{line && <p className={`room-sort-menu-error${failedLine ? "" : " is-note"}`} role={failedLine ? "alert" : "status"}>{line}</p>}
 				</div>
 			)}

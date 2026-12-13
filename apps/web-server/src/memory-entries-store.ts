@@ -8,6 +8,7 @@ import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import {
 	appendToArchive,
 	cloneDocument,
+	entryBaseId,
 	highestEntryNumber,
 	isMigratedMemoryDocument,
 	MEMORY_ARCHIVE_ENTRIES_FILE,
@@ -26,7 +27,10 @@ import {
 } from "./memory-entries.js";
 import { createPersistentAgentInstance, getPersistentAgentStatus, reviewTargetEstimatedTokensFromL1b, updateChronosForMemoryEdit, type PersistentAgentInstance } from "./persistent-agents.js";
 import { readJson } from "./persistent-agent-store.js";
+import { refuseContentWriteOf } from "./room-content-source.js";
 import { clearCommitIntent, readCommitIntent, registerCommitSettler, writeCommitIntent } from "./memory-commit.js";
+import { isSharedServer } from "./server-hooks.js";
+import { ARCHIVE_DELETE_KEEP_CHARS, changeLogPath, changeRowsOf, comparableNoteText, nextWriteOrder, wordingKeyOf, writeChangeLog, type ChangeLogFile, type MemoryChangeRow } from "./memory-changes.js";
 import { MEMORY_BUDGET_DEFAULT_TOKENS, MEMORY_BUDGET_MAX_TOKENS, MEMORY_BUDGET_MIN_TOKENS, readPersistentRoomMaintenanceSettings, writePersistentRoomMaintenanceSettings } from "./persistent-room-maintenance-settings.js";
 
 export { MEMORY_ARCHIVE_ENTRIES_FILE };
@@ -38,19 +42,19 @@ export interface BudgetState {
 	overBudget: boolean;
 }
 
-/** "absorb" and "review" go through this one write but record under their own folders (the `eventRecord` option); "undo" puts an earlier file back byte for byte (restoreMemoryFile). */
-export type MemoryEditKind = "migrate" | "user_edit" | "absorb" | "review" | "undo";
+/** "absorb", "review" and "chat-learn" (a learn's save, memory-learn.ts) go through this one write but record under their own folders (the `eventRecord` option); "undo" puts notes back as a save found them; "rename" writes the room's new name into its notes (restoreMemoryFile); "forget" is a note erase's row (forget-note.ts), which names ids only. */
+export type MemoryEditKind = "migrate" | "user_edit" | "absorb" | "review" | "chat-learn" | "undo" | "rename" | "forget";
 
-/** The operation a `user_edit` record carries; "archive_delete" alone never touches the notes file (deleteArchivedEntry). */
-export type MemoryEditOperation = "add" | "edit" | "pin" | "unpin" | "move" | "status" | "delete" | "restore" | "archive_delete";
+/** The operation a `user_edit` record carries; "archive_delete" of one archived note never touches the notes file (deleteArchivedEntry), and of several takes ticked items out of it (notesDeletedForGood). */
+export type MemoryEditOperation = "add" | "edit" | "pin" | "unpin" | "move" | "status" | "delete" | "restore" | "archive_delete" | "forget" | "shorten";
 
-/** What an archive delete keeps of the note it removed, so the history can say what went. */
+/** What an archive delete keeps of the note it removed, so the history can say what went: where it was, never its words. */
 export interface MemoryArchiveDeleteEdit {
 	op: "archive_delete";
 	id: string;
 	topic: string;
 	section: MemorySection;
-	/** The note's first 200 characters. */
+	/** The note's first 200 characters, on records written before the field went; nothing reads it. */
 	text?: string;
 }
 
@@ -64,6 +68,8 @@ export interface MemoryArchiveAppend {
 	archived?: string;
 	/** YYYY-MM-DD the text stopped holding: the day the text that replaced it was learned. */
 	until?: string;
+	/** The conversation and step that took it out at the person's ask (ArchivedEntry.askedIn). */
+	askedIn?: string;
 }
 
 export interface MemoryWriteOptions {
@@ -73,12 +79,26 @@ export interface MemoryWriteOptions {
 	archiveAppend?: MemoryArchiveAppend[];
 	/** Entries coming back out of the archive in this same write (a restore). */
 	archiveRemoveIds?: string[];
+	/** Archived entries deleted for good in this same write, each with its row as Delete for good writes it (Forget's take-back). */
+	archiveDeleteIds?: string[];
+	/**
+	 * Notes this write takes out of the notes and deletes for good, never kept in the archive (ticked items deleted
+	 * together with archived notes): each gets the row Delete for good writes and no row of a note taken out, so no Undo
+	 * of this save or of an earlier one's row brings it back.
+	 */
+	notesDeletedForGood?: Array<{ entry: MemoryEntry; topic: string; section: MemorySection }>;
 	/** The entry this write was about, and what was done to it — the history row's detail. */
 	entryId?: string;
 	operation?: MemoryEditOperation;
+	/** The notes this write made, by id, kept in its record (a shortening, or an Undo in the chat). */
+	made?: string[];
 	/** The page's id for this request: an add sent again after its answer was lost finds it here and adds nothing. */
 	requestId?: string;
+	/** On a shared server, who made the edit, kept with it so a second send can say who it was. */
+	by?: { readonly person: string; readonly space: string };
 	entriesAssigned?: number;
+	/** The notes the save read, with the ids it gave them in memory (a first Memorize or Review): its rows pair against them. */
+	notesBefore?: MemoryDocument;
 	/** How the write stamps Chronos: the memory-edit stamp by default; Memorize and Review pass their own. */
 	stampChronos?: (l1b: string, now: Date, writeId: string) => string;
 	/** Builds the event record instead of the default memory-edit one. It only builds: the write keeps it in its intent and writes it after the core, so it lands with the memory or not at all. */
@@ -92,11 +112,38 @@ export interface MemoryWriteOptions {
 		updatedL1bPath: string;
 		budgetBefore: BudgetState;
 		budgetAfter: BudgetState;
+		/** The record this write makes when no eventRecord is given, for a caller that only wraps it. */
+		memoryEditPlan: () => MemoryEventRecordPlan;
 	}) => MemoryEventRecordPlan;
 	/** The room's memory limit this write sets (a limit the card raised): it lands with the core file or not at all, and the budget after is measured against it. */
 	limitTo?: number;
+	/** Fields the default memory-edit record carries besides its own: what an undo took back. */
+	undo?: MemoryUndoFields;
+	/** An undo's notes left as they were, with their words then: kept with the rows, never in the record. */
+	leftNow?: ChangeLogFile["leftNow"];
+	/** Lands while the room answers, where the answer keeps the memory it started with: a learn's save (memory-apply.ts), a person's note change on the desktop (memory-entries-api.ts), and the answer's own removal of notes the person asked it to forget (persistent-room-forget-tool.ts). */
+	duringTurn?: true;
 	now?: Date;
 }
+
+/** What an undo's record says it took back, so a second send finds it and History marks the rows. */
+export interface MemoryUndoFields {
+	undoneSaveId: string;
+	undoneKind: UndoneSaveKind;
+	/** The undone save's own `approvedAt`. */
+	undoneAt: string;
+	/** Present when one note's row was undone; absent when the whole save was. */
+	undoneNote?: string;
+	/** Every row this undo put back, by its save and note. */
+	undid: Array<{ saveId: string; note: string }>;
+	/** The save's notes that had changed again since, so they stayed, each with the later change's time. Their words then are kept with the rows (leftNow). */
+	left?: Array<{ note: string; laterAt: string | null; laterDeletedForGood?: true }>;
+	/** The undone save had raised the room's limit, and this undo put it back to this value. */
+	limitLoweredTo?: number;
+}
+
+/** The writer of the save an undo took back, as the history names it. */
+export type UndoneSaveKind = "memorize" | "review" | "chat-learn" | "edit" | "remember" | "rename" | "undo" | "migrate";
 
 /** An event record a write will put down after its core file, and where. */
 export interface MemoryEventRecordPlan {
@@ -116,18 +163,35 @@ export interface MemoryEditEventRecord {
 	entryOperation?: MemoryEditOperation;
 	/** The page's id for the request that made this edit (an add), kept so a second send adds nothing. */
 	requestId?: string;
+	/** Who made the edit, on a shared server when the caller says. */
+	by?: { readonly person: string; readonly space: string };
 	entriesAssigned?: number;
 	archived?: Array<{ id: string; why: ArchiveReason; topic: string; section: MemorySection }>;
 	restored?: string[];
 	/** entryOperation "archive_delete": the archived note that was deleted for good. */
 	edit?: MemoryArchiveDeleteEdit;
+	/** kind "forget": the notes and waiting conversations' pages erased, by id. */
+	forgotten?: { notes: string[]; pages: string[] };
+	/**
+	 * entryOperation "shorten": the notes this save made, by id, which Undo takes out, never another note with their words.
+	 * entryOperation "restore": the notes it brought back, which a learn never changes on the ask of that forget.
+	 */
+	made?: string[];
 	/** kind "undo": the save this write put back, named so the history can show that save as undone. */
 	undoneSaveId?: string;
-	undoneKind?: "memorize" | "review";
+	undoneKind?: UndoneSaveKind;
 	/** The undone save's own `approvedAt`, so the row can say which save was taken back without reading its record. */
 	undoneAt?: string;
+	/** kind "undo": one note's row was undone, this one; absent when the whole save was. */
+	undoneNote?: string;
+	/** kind "undo": every row it put back. Absent on an undo from before the change log, which put the whole file back. */
+	undid?: MemoryUndoFields["undid"];
+	/** kind "undo": the notes it left, which had changed again since. */
+	left?: MemoryUndoFields["left"];
 	/** kind "undo": the undone save had raised the room's limit, and this undo put it back to this value. */
 	limitLoweredTo?: number;
+	/** The file holding every note and page this write changed, with their words (memory-changes.ts). */
+	changesRelPath?: string;
 	paths: {
 		/** Absent on an archive delete: the notes file did not change, so there is nothing to snapshot. */
 		archivedL1bRelPath?: string;
@@ -172,6 +236,8 @@ export interface LoadMemoryDocumentOptions {
 	 * write; `false` leaves it alone, for readers that never write; `"in-memory"` migrates and writes nothing (pendingMigration), as the pane's reads do.
 	 */
 	migrate?: boolean | "in-memory";
+	/** The migration's write may land while the room answers, as the caller's own write after it does (MemoryWriteOptions.duringTurn). */
+	duringTurn?: true;
 	now?: Date;
 }
 
@@ -213,11 +279,13 @@ function ensureDir(dir: string): void {
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-function slugTimestamp(date: Date): string {
+/** A save's time as its ids and file names spell it: 20261202T183333Z. */
+export function slugTimestamp(date: Date): string {
 	return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
 
-function shortRandomId(): string {
+/** The short random tail a save's id ends with. */
+export function shortRandomId(): string {
 	return Math.random().toString(36).slice(2, 8);
 }
 
@@ -260,6 +328,19 @@ function readArchiveText(files: RoomFiles): string {
 	}
 }
 
+/**
+ * The archive as a save that rewrites it reads it: only a missing file is empty. Any other failed read refuses the save
+ * before anything lands, so an archive that can't be read is never written over with the new rows alone.
+ */
+function readArchiveTextToRewrite(files: RoomFiles): string {
+	try {
+		return fs.readFileSync(files.archiveEntriesPath, "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
+		throw productError("The archive can't be read, so nothing was changed.", "memory_archive_unreadable", 500);
+	}
+}
+
 /** The guard every write passes: activeThread.inFlight, as the background-run classifier reads it, never the room lock, which the open pane holds. */
 export function memoryRoomBusy(agentIdRaw: string): boolean {
 	try {
@@ -275,6 +356,7 @@ export async function waitForMemoryRoomTurn(agentIdRaw: string, limitMs = 120_00
 }
 
 export function assertMemoryWriteAllowed(agentIdRaw: string): void {
+	refuseContentWriteOf(String(agentIdRaw ?? "").trim());
 	if (memoryRoomBusy(agentIdRaw)) throw memoryRoomBusyError();
 }
 
@@ -329,11 +411,16 @@ export function readArchive(agentIdRaw: string): ArchivedEntry[] {
 	return parseArchive(readArchiveText(roomFiles(agentIdRaw)));
 }
 
+/** The archive as a delete that picks its rows reads it: one that can't be read refuses, never reads as empty (readArchiveTextToRewrite). */
+export function readArchiveToRewrite(agentIdRaw: string): ArchivedEntry[] {
+	return parseArchive(readArchiveTextToRewrite(roomFiles(agentIdRaw)));
+}
+
 export function appendArchive(agentIdRaw: string, appends: MemoryArchiveAppend[], now = new Date()): ArchivedEntry[] {
 	const files = roomFiles(agentIdRaw);
 	assertMemoryWriteAllowed(files.agentId);
 	if (appends.length === 0) return [];
-	const { text, archived } = archiveTextWith(readArchiveText(files), appends, [], now);
+	const { text, archived } = archiveTextWith(readArchiveTextToRewrite(files), appends, [], now);
 	ensureDir(files.archiveDir);
 	writeFileAtomic(files.archiveEntriesPath, text);
 	return archived;
@@ -350,7 +437,7 @@ function archiveTextWith(current: string, appends: MemoryArchiveAppend[], remove
 	}
 	const day = isoDay(now);
 	const entries = appends.map((append) => append.entry);
-	const meta = appends.map((append) => ({ archived: append.archived ?? day, why: append.why, ...(append.until ? { until: append.until } : {}), topic: append.topic, section: append.section }));
+	const meta = appends.map((append) => ({ archived: append.archived ?? day, why: append.why, ...(append.until ? { until: append.until } : {}), topic: append.topic, section: append.section, ...(append.askedIn ? { askedIn: append.askedIn } : {}) }));
 	if (entries.length > 0) text = appendToArchive(text, entries, meta);
 	const archived: ArchivedEntry[] = entries.map((entry, i) => ({ ...entry, ...meta[i] }));
 	return { text, archived, restored };
@@ -365,9 +452,24 @@ export interface MemoryArchiveDeleteResult {
 	eventRelPath: string;
 }
 
-const ARCHIVE_DELETE_TEXT_KEEP_CHARS = 200;
+const keptOfArchiveDelete = (deleted: ArchivedEntry) => (deleted.text ? deleted.text.slice(0, ARCHIVE_DELETE_KEEP_CHARS) : "");
 
-/** Deletes one archived note for good, the only write here that destroys anything. The notes file is untouched, so no snapshot; the record keeps the note's topic for the history, and its first characters. */
+/**
+ * The change row of an archived note deleted for good: its topic and first characters, for the history, and on the
+ * desktop the key of its whole words for an erase. A shared server, where no erase reads it, writes no key: it would let
+ * a deleted tail be checked by guessing.
+ */
+function archiveDeleteRow(deleted: ArchivedEntry): MemoryChangeRow {
+	const kept = keptOfArchiveDelete(deleted);
+	return { what: "archive", id: deleted.id, change: "deleted", note: { topic: deleted.topic, section: deleted.section, entry: { id: deleted.id, kind: deleted.kind, saved: deleted.saved, pinned: deleted.pinned, text: kept } }, ...(kept.length < (deleted.text?.length ?? 0) ? { cut: true as const } : {}), ...(deleted.text && !isSharedServer() ? { wordsKey: wordingKeyOf(deleted.text) } : {}) };
+}
+
+/**
+ * Deletes one archived note for good; the other writes here that destroy anything are a save's `archiveDeleteIds`
+ * (Forget's take-back) and `notesDeletedForGood`, which write the same row (archiveDeleteRow). The notes file is untouched, so no
+ * snapshot; the record keeps the note's topic for the history, never its words, and its row keeps its first
+ * characters. It goes through the memory commit with the core unchanged, so the row and the removal land together.
+ */
 export function deleteArchivedEntry(agentIdRaw: string, entryId: string, now = new Date()): MemoryArchiveDeleteResult {
 	const files = roomFiles(agentIdRaw);
 	assertMemoryWriteAllowed(files.agentId);
@@ -378,10 +480,8 @@ export function deleteArchivedEntry(agentIdRaw: string, entryId: string, now = n
 	const stamp = slugTimestamp(now);
 	const memoryEditId = `edit_${stamp}_${shortRandomId()}`;
 	const eventRecordPath = files.instance.memoryEditEventRecordPath(memoryEditId);
-	const budget = memoryBudgetState(files.agentId, parseMemoryDocument(readL1bOrThrow(files)));
-
-	ensureDir(files.archiveDir);
-	writeFileAtomic(files.archiveEntriesPath, removal.text);
+	const currentL1b = readL1bOrThrow(files);
+	const budget = memoryBudgetState(files.agentId, parseMemoryDocument(currentL1b));
 
 	const record: MemoryEditEventRecord = {
 		schemaVersion: 1,
@@ -397,7 +497,6 @@ export function deleteArchivedEntry(agentIdRaw: string, entryId: string, now = n
 			id: deleted.id,
 			topic: deleted.topic,
 			section: deleted.section,
-			...(deleted.text ? { text: deleted.text.slice(0, ARCHIVE_DELETE_TEXT_KEEP_CHARS) } : {}),
 		},
 		paths: {
 			updatedL1bRelPath: files.instance.rootRelativePath(files.l1bPath),
@@ -411,8 +510,8 @@ export function deleteArchivedEntry(agentIdRaw: string, entryId: string, now = n
 			overBudgetAfter: budget.overBudget,
 		},
 	};
-	ensureDir(path.dirname(eventRecordPath));
-	writeFileAtomic(eventRecordPath, JSON.stringify(record, null, 2) + "\n");
+	const changes: MemoryChangeRow[] = [archiveDeleteRow(deleted)];
+	commitMemoryWrite(files, { writeId: memoryEditId, currentL1b, nextL1b: currentL1b, archivedL1bPath: null, archiveRemoveIds: [entryId], plan: { eventRecordPath, record }, changes });
 
 	return {
 		agentId: files.agentId,
@@ -424,10 +523,10 @@ export function deleteArchivedEntry(agentIdRaw: string, entryId: string, now = n
 	};
 }
 
-/** The context render with archive pointers and pair days; a never-migrated file comes back verbatim. Never writes or migrates. */
+/** The memory as the room reads it, with archive pointers; a never-migrated file comes back verbatim. Never writes or migrates. */
 export function contextRender(agentIdRaw: string): string {
 	const files = roomFiles(agentIdRaw);
-	return renderMemoryContext(readL1bOrThrow(files), readArchiveText(files), { pairDays: true });
+	return renderMemoryContext(readL1bOrThrow(files), readArchiveText(files), { asRead: true });
 }
 
 /** Migration's fallback saved-on date: the file's last checkpoint day, else its last consolidation day, each a day this memory demonstrably changed; today when there is neither. */
@@ -439,11 +538,82 @@ function fallbackSavedDate(doc: MemoryDocument, now: Date): string {
 	return isoDay(now);
 }
 
-/** The parsed document with its counter never below one past the archive's highest number: an id minted below it would duplicate an archived row the day it is restored. */
-function parseWithCounterAboveArchive(l1b: string, archive: ArchivedEntry[]): MemoryDocument {
+/** The parsed document with its counter never below one past the highest number the archive holds or a Forget erased: an id minted below it would duplicate an archived row the day it is restored, or give a forgotten note's id out again. */
+function parseWithCounterAboveArchive(l1b: string, archive: ArchivedEntry[], forgotten: readonly string[]): MemoryDocument {
 	const doc = parseMemoryDocument(l1b);
-	doc.nextEntryNumber = Math.max(doc.nextEntryNumber, highestEntryNumber(archive.map((entry) => entry.id)) + 1);
+	doc.nextEntryNumber = Math.max(doc.nextEntryNumber, highestEntryNumber([...archive.map((entry) => entry.id), ...forgotten]) + 1);
 	return doc;
+}
+
+/**
+ * The file a whole save's Undo puts back, its id counter never below today's: the next note would take an undone note's
+ * id, and Forget would leave the undone words with it. Byte for byte but for that number, and as given while its notes'
+ * own ids already reach that counter. A file from before ids has no counter: its notes go back with the ids they have
+ * now, or the save's own for a note it changed, and any other with an id never given out, so none takes the id of a
+ * note in the archive or one the save added.
+ */
+export function memoryFileKeepingCounter(agentIdRaw: string, fileBefore: string, rows: readonly MemoryChangeRow[], now: Date): string {
+	const parsed = parseMemoryDocument(fileBefore);
+	const current = readMemoryDocument(agentIdRaw);
+	// Its own ids reach today's counter: no id was given out past them, and it goes back as it was.
+	if (migrateMemoryDocument(parsed, { fallbackSaved: fallbackSavedDate(parsed, now) }).doc.nextEntryNumber >= current.nextEntryNumber) return fileBefore;
+	const counted = fileBefore.replace(/^([ \t]*<!--\s*entries:\s*next=)\d+/m, `$1${current.nextEntryNumber}`);
+	if (counted !== fileBefore) return counted;
+	const had = new Set(parsed.topics.flatMap((topic) => topic.entries.map((entry) => entry.id)).filter(Boolean));
+	const { doc } = migrateMemoryDocument({ ...parsed, nextEntryNumber: Math.max(parsed.nextEntryNumber, current.nextEntryNumber) }, { fallbackSaved: fallbackSavedDate(parsed, now) });
+	const saved = new Set(rows.map((row) => entryBaseId(row.id)));
+	const known = [
+		...rows.flatMap((row) => (row.what === "note" && row.id && row.before ? [{ id: row.id, topic: row.before.topic, text: comparableNoteText(row.before.entry.text) }] : [])),
+		...current.topics.flatMap((topic) => topic.entries.filter((entry) => entry.id && !saved.has(entryBaseId(entry.id))).map((entry) => ({ id: entry.id, topic: topic.title, text: comparableNoteText(entry.text) }))),
+	];
+	const taken = new Set(had);
+	for (const topic of doc.topics) for (const entry of topic.entries) {
+		if (had.has(entry.id)) continue;
+		const text = comparableNoteText(entry.text);
+		const match = known.find((candidate) => !taken.has(candidate.id) && candidate.topic === topic.title && candidate.text === text);
+		if (!match) continue;
+		taken.add(match.id);
+		entry.id = match.id;
+	}
+	return renderMemoryDocument(doc, "storage");
+}
+
+// --- the erased ids ---------------------------------------------------------------------
+
+/** An id a Forget erased, with when: ids only, never words, so the id is never given out again and Undo can say when it went. */
+export interface ForgottenNote {
+	id: string;
+	at: string;
+}
+
+function forgottenNotesFile(files: RoomFiles): string {
+	return path.join(files.archiveDir, "forgotten-notes.json");
+}
+
+function readForgottenNotesIn(files: RoomFiles): ForgottenNote[] {
+	const list = (readJson(forgottenNotesFile(files)) as { notes?: unknown } | null)?.notes;
+	return Array.isArray(list) ? list.filter((row): row is ForgottenNote => typeof row?.id === "string" && typeof row?.at === "string") : [];
+}
+
+export function readForgottenNotes(agentIdRaw: string): ForgottenNote[] {
+	return readForgottenNotesIn(roomFiles(agentIdRaw));
+}
+
+/** Locked. Adds the ids not on the list yet; an id already there keeps its first time. */
+export function recordForgottenNotesLocked(agentIdRaw: string, ids: readonly string[], at: string): void {
+	const files = roomFiles(agentIdRaw);
+	const known = readForgottenNotesIn(files);
+	const have = new Set(known.map((row) => row.id));
+	const added = [...new Set(ids)].filter((id) => !have.has(id)).map((id) => ({ id, at }));
+	if (added.length === 0) return;
+	ensureDir(files.archiveDir);
+	writeFileAtomic(forgottenNotesFile(files), JSON.stringify({ schemaVersion: 1, notes: [...known, ...added] }, null, 2) + "\n");
+}
+
+/** The memory as the file holds it, parsed and never migrated or written: what a read inside another save's span uses. */
+export function readMemoryDocument(agentIdRaw: string): MemoryDocument {
+	const files = roomFiles(agentIdRaw);
+	return parseWithCounterAboveArchive(readL1bOrThrow(files), parseArchive(readArchiveText(files)), readForgottenNotesIn(files).map((row) => row.id));
 }
 
 export function loadMemoryDocument(agentIdRaw: string, options: LoadMemoryDocumentOptions = {}): MemoryDocumentLoad {
@@ -451,7 +621,8 @@ export function loadMemoryDocument(agentIdRaw: string, options: LoadMemoryDocume
 	const now = options.now ?? new Date();
 	const raw = readL1bOrThrow(files);
 	const archive = parseArchive(readArchiveText(files));
-	const parsed = parseWithCounterAboveArchive(raw, archive);
+	const forgotten = readForgottenNotesIn(files).map((row) => row.id);
+	const parsed = parseWithCounterAboveArchive(raw, archive, forgotten);
 	// A marked file can still hold a note without its marker (the scaffold's
 	// starter goal): it is marked like a file nobody has migrated yet.
 	const unmarked = parsed.topics.some((topic) => topic.entries.some((entry) => !entry.id));
@@ -473,9 +644,10 @@ export function loadMemoryDocument(agentIdRaw: string, options: LoadMemoryDocume
 		snapshotLabel: "migrate",
 		entriesAssigned: migrated.assigned,
 		now,
+		...(options.duringTurn ? { duringTurn: true as const } : {}),
 	});
 	// Re-read what landed: the caller's document must be the one on disk, stamped Chronos included, or its next write would revert it.
-	const doc = parseWithCounterAboveArchive(fs.readFileSync(files.l1bPath, "utf-8"), archive);
+	const doc = parseWithCounterAboveArchive(fs.readFileSync(files.l1bPath, "utf-8"), archive, forgotten);
 	return { doc, archive, budget: migration.budget, migrated: true, migration };
 }
 
@@ -498,12 +670,33 @@ export function findMemoryEditRecord(agentIdRaw: string, matches: (record: Memor
 		return null;
 	}
 	for (const file of files) {
-		try {
-			const record = JSON.parse(fs.readFileSync(path.join(dir, file), "utf-8")) as MemoryEditEventRecord;
-			if (matches(record)) return record;
-		} catch { /* an unreadable record matches nothing */ }
+		const record = readEditRecord(dir, file);
+		if (record && matches(record)) return record;
 	}
 	return null;
+}
+
+/** Every edit record of the room that matches, however many saves came since: for what must hold as long as the chat does. */
+export function memoryEditRecordsWhere(agentIdRaw: string, matches: (record: MemoryEditEventRecord) => boolean): MemoryEditEventRecord[] {
+	const dir = roomFiles(agentIdRaw).instance.memoryEditEventDir();
+	let files: string[];
+	try {
+		files = fs.readdirSync(dir).filter((file) => file.endsWith(".json"));
+	} catch (error) {
+		// A room with no edit yet has no folder; any other failure is not "none".
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+	return files.map((file) => readEditRecord(dir, file)).filter((record): record is MemoryEditEventRecord => !!record && matches(record));
+}
+
+/** One edit record, or null when it can't be read: an unreadable record matches nothing. */
+function readEditRecord(dir: string, file: string): MemoryEditEventRecord | null {
+	try {
+		return JSON.parse(fs.readFileSync(path.join(dir, file), "utf-8")) as MemoryEditEventRecord;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -513,7 +706,22 @@ export function findMemoryEditRecord(agentIdRaw: string, matches: (record: Memor
  */
 export function writeMemoryDocument(agentIdRaw: string, doc: MemoryDocument, options: MemoryWriteOptions): MemoryWriteResult {
 	const files = roomFiles(agentIdRaw);
-	assertMemoryWriteAllowed(files.agentId);
+	if (options.duringTurn) refuseContentWriteOf(files.agentId);
+	else assertMemoryWriteAllowed(files.agentId);
+	return writeMemoryDocumentNow(files, doc, options);
+}
+
+/**
+ * The same write from inside another save's span, Forget's, whose caller holds the room quiet under the lock: no turn
+ * check, since it reads the room's status, which would settle that very save again (room-settle.ts).
+ */
+export function writeMemoryDocumentInSave(agentIdRaw: string, doc: MemoryDocument, options: Omit<MemoryWriteOptions, "duringTurn">, span: { withinForget?: true } = {}): MemoryWriteResult {
+	const files = roomFiles(agentIdRaw);
+	refuseContentWriteOf(files.agentId);
+	return writeMemoryDocumentNow(files, doc, options, span);
+}
+
+function writeMemoryDocumentNow(files: RoomFiles, doc: MemoryDocument, options: MemoryWriteOptions, span: { withinForget?: true } = {}): MemoryWriteResult {
 	const now = options.now ?? new Date();
 	const currentL1b = readL1bOrThrow(files);
 	const before = memoryBudgetState(files.agentId, parseMemoryDocument(currentL1b));
@@ -523,8 +731,16 @@ export function writeMemoryDocument(agentIdRaw: string, doc: MemoryDocument, opt
 	const archivedL1bPath = path.join(files.archiveDir, `${stamp}-before-${memoryEditId}.md`);
 	const stampChronos = options.stampChronos ?? ((l1b: string, at: Date) => updateChronosForMemoryEdit(l1b, at));
 	const nextL1b = stampChronos(renderMemoryDocument(cloneDocument(doc), "storage"), now, memoryEditId);
-	const archiveBefore = readArchiveText(files);
-	const archiveUpdate = archiveTextWith(archiveBefore, options.archiveAppend ?? [], options.archiveRemoveIds ?? [], now);
+	const deleteIds = options.archiveDeleteIds ?? [];
+	const rewritesArchive = (options.archiveAppend?.length ?? 0) > 0 || (options.archiveRemoveIds?.length ?? 0) > 0 || deleteIds.length > 0;
+	const archiveBefore = rewritesArchive ? readArchiveTextToRewrite(files) : readArchiveText(files);
+	const archiveUpdate = archiveTextWith(archiveBefore, options.archiveAppend ?? [], [...(options.archiveRemoveIds ?? []), ...deleteIds], now);
+	const goneForGood = options.notesDeletedForGood ?? [];
+	const goneIds = new Set(goneForGood.map((gone) => gone.entry.id));
+	const deletedRows = [
+		...archiveUpdate.restored.filter((entry) => deleteIds.includes(entry.id)),
+		...goneForGood.map((gone): ArchivedEntry => ({ ...gone.entry, archived: isoDay(now), why: "user", topic: gone.topic, section: gone.section })),
+	].map(archiveDeleteRow);
 
 	const after = memoryBudgetState(files.agentId, parseMemoryDocument(nextL1b), options.limitTo);
 	const plan = options.eventRecord
@@ -538,17 +754,23 @@ export function writeMemoryDocument(agentIdRaw: string, doc: MemoryDocument, opt
 			updatedL1bPath: files.l1bPath,
 			budgetBefore: before,
 			budgetAfter: after,
+			memoryEditPlan: () => memoryEditRecordPlan(files, memoryEditId, now, archivedL1bPath, before, after, options),
 		})
 		: memoryEditRecordPlan(files, memoryEditId, now, archivedL1bPath, before, after, options);
+	const noteRows = changeRowsOf(currentL1b, nextL1b, { archiveAppend: options.archiveAppend, archiveRemoveIds: options.archiveRemoveIds, notesBefore: options.notesBefore });
+	const changes = [...noteRows.filter((row) => !(row.what === "note" && goneIds.has(row.id))), ...deletedRows];
 	commitMemoryWrite(files, {
 		writeId: memoryEditId,
 		currentL1b,
 		nextL1b,
 		archivedL1bPath,
+		...(span.withinForget ? { withinForget: true as const } : {}),
 		...(options.archiveAppend?.length ? { archiveAppend: options.archiveAppend.map((append) => ({ ...append, archived: append.archived ?? isoDay(now) })) } : {}),
-		...(options.archiveRemoveIds?.length ? { archiveRemoveIds: [...options.archiveRemoveIds] } : {}),
+		...(options.archiveRemoveIds?.length || deleteIds.length ? { archiveRemoveIds: [...(options.archiveRemoveIds ?? []), ...deleteIds] } : {}),
 		...(options.limitTo !== undefined ? { limitTo: options.limitTo } : {}),
 		plan,
+		changes,
+		...(options.leftNow?.length ? { leftNow: options.leftNow } : {}),
 	});
 	return {
 		agentId: files.agentId,
@@ -559,7 +781,7 @@ export function writeMemoryDocument(agentIdRaw: string, doc: MemoryDocument, opt
 		eventRelPath: files.instance.rootRelativePath(plan.eventRecordPath),
 		budget: after,
 		archived: archiveUpdate.archived,
-		restored: archiveUpdate.restored,
+		restored: archiveUpdate.restored.filter((entry) => !deleteIds.includes(entry.id)),
 	};
 }
 
@@ -575,9 +797,12 @@ function memoryEditRecordPlan(files: RoomFiles, memoryEditId: string, now: Date,
 		...(options.entryId ? { entryId: options.entryId } : {}),
 		...(options.operation ? { entryOperation: options.operation } : {}),
 		...(options.requestId ? { requestId: options.requestId } : {}),
+		...(options.made?.length ? { made: [...options.made] } : {}),
+		...(options.by ? { by: { person: options.by.person, space: options.by.space } } : {}),
 		...(options.entriesAssigned !== undefined ? { entriesAssigned: options.entriesAssigned } : {}),
 		...(options.archiveAppend?.length ? { archived: options.archiveAppend.map((append) => ({ id: append.entry.id, why: append.why, topic: append.topic, section: append.section })) } : {}),
 		...(options.archiveRemoveIds?.length ? { restored: [...options.archiveRemoveIds] } : {}),
+		...(options.undo ?? {}),
 		paths: {
 			archivedL1bRelPath: files.instance.rootRelativePath(archivedL1bPath),
 			updatedL1bRelPath: files.instance.rootRelativePath(files.l1bPath),
@@ -598,7 +823,8 @@ function memoryEditRecordPlan(files: RoomFiles, memoryEditId: string, now: Date,
 interface MemoryCommitIntent {
 	writeId: string;
 	l1bSha256: string;
-	archivedL1bRelPath: string;
+	/** Absent on a write that leaves the core as it is (a delete for good): no copy, and the core is not written. */
+	archivedL1bRelPath?: string;
 	limitTo?: number;
 	/** Archive rows that join the archive after the core landed, each with its own day. */
 	archiveAppend?: MemoryArchiveAppend[];
@@ -606,6 +832,8 @@ interface MemoryCommitIntent {
 	archiveRemoveIds?: string[];
 	eventRecordRelPath: string;
 	record: unknown;
+	/** The write's rows and the file they go to, written before the record, which names it. */
+	changeLog?: { relPath: string; log: ChangeLogFile };
 	/** An earlier save whose rest could not be finished yet: finished first, never written over. */
 	earlier?: MemoryCommitIntent;
 }
@@ -618,17 +846,22 @@ function sha256(text: string): string {
  * The intent, the snapshot, the core (the commit point), then the rest. A failure after the core
  * keeps its intent for the next request to finish, so the caller hears that the save landed, which is true.
  */
-function commitMemoryWrite(files: RoomFiles, input: { writeId: string; currentL1b: string; nextL1b: string; archivedL1bPath: string; archiveAppend?: MemoryArchiveAppend[]; archiveRemoveIds?: string[]; limitTo?: number; plan: MemoryEventRecordPlan }): void {
+function commitMemoryWrite(files: RoomFiles, input: { writeId: string; currentL1b: string; nextL1b: string; archivedL1bPath: string | null; archiveAppend?: MemoryArchiveAppend[]; archiveRemoveIds?: string[]; limitTo?: number; plan: MemoryEventRecordPlan; changes: MemoryChangeRow[]; leftNow?: ChangeLogFile["leftNow"]; withinForget?: true }): void {
 	const rootDir = files.instance.rootDir;
+	// The rows hold the notes' words, so they go to their own file and the record, whichever writer built it, only names it.
+	// Its write order tells two saves of one millisecond apart (memory-changes.ts, writtenOrder).
+	const changesRelPath = files.instance.rootRelativePath(changeLogPath(files.archiveDir, input.writeId));
+	const record = input.plan.record !== null && typeof input.plan.record === "object" ? { ...input.plan.record, changesRelPath, writeOrder: nextWriteOrder() } : input.plan.record;
 	const intent: MemoryCommitIntent = {
 		writeId: input.writeId,
 		l1bSha256: sha256(input.nextL1b),
-		archivedL1bRelPath: files.instance.rootRelativePath(input.archivedL1bPath),
+		...(input.archivedL1bPath ? { archivedL1bRelPath: files.instance.rootRelativePath(input.archivedL1bPath) } : {}),
 		...(input.limitTo !== undefined ? { limitTo: input.limitTo } : {}),
 		...(input.archiveAppend?.length ? { archiveAppend: input.archiveAppend } : {}),
 		...(input.archiveRemoveIds?.length ? { archiveRemoveIds: input.archiveRemoveIds } : {}),
 		eventRecordRelPath: files.instance.rootRelativePath(input.plan.eventRecordPath),
-		record: input.plan.record,
+		record,
+		changeLog: { relPath: changesRelPath, log: { saveId: input.writeId, changes: input.changes, ...(input.leftNow?.length ? { leftNow: input.leftNow } : {}) } },
 	};
 	// A pending save rides along only when its core is the one on disk now; one
 	// whose core never landed is settled here, so nothing of it is finished.
@@ -642,10 +875,12 @@ function commitMemoryWrite(files: RoomFiles, input: { writeId: string; currentL1
 		}
 	}
 	// Synchronous from the intent to its clear: the settle runs outside the save lock, so an await here would let a status request finish or drop this save mid-flight.
-	writeCommitIntent(rootDir, "memory", intent);
-	ensureDir(files.archiveDir);
-	writeFileAtomic(input.archivedL1bPath, input.currentL1b);
-	writeFileAtomic(files.l1bPath, input.nextL1b);
+	writeCommitIntent(rootDir, "memory", intent, input.withinForget ? { withinForget: true } : {});
+	if (input.archivedL1bPath) {
+		ensureDir(files.archiveDir);
+		writeFileAtomic(input.archivedL1bPath, input.currentL1b);
+		writeFileAtomic(files.l1bPath, input.nextL1b);
+	}
 	try {
 		finishMemoryCommit(files.agentId, rootDir, intent);
 		clearCommitIntent(rootDir, "memory");
@@ -658,7 +893,7 @@ function commitMemoryWrite(files: RoomFiles, input: { writeId: string; currentL1
 function applyArchiveRows(agentId: string, appends: MemoryArchiveAppend[], removeIds: string[]): void {
 	if (appends.length === 0 && removeIds.length === 0) return;
 	const files = roomFiles(agentId);
-	const before = readArchiveText(files);
+	const before = readArchiveTextToRewrite(files);
 	const held = parseArchive(before);
 	// A row already in: this step ran before.
 	const missing = appends.filter((append) => !held.some((row) => row.id === append.entry.id && row.archived === append.archived && row.why === append.why));
@@ -677,6 +912,8 @@ function finishMemoryCommit(agentId: string, rootDir: string, intent: MemoryComm
 	if (intent.limitTo !== undefined && readPersistentRoomMaintenanceSettings(agentId).memoryBudgetTokens !== intent.limitTo) {
 		writePersistentRoomMaintenanceSettings(agentId, { memoryBudgetTokens: intent.limitTo });
 	}
+	// The rows before the record that names them, so a record on disk always has its rows.
+	if (intent.changeLog) writeChangeLog(path.join(rootDir, intent.changeLog.relPath), intent.changeLog.log);
 	const eventRecordPath = path.join(rootDir, intent.eventRecordRelPath);
 	// A record a kill cut short before this write was atomic reads as none, and is written whole.
 	if (!readJson(eventRecordPath)) {
@@ -696,9 +933,11 @@ registerCommitSettler("memory", (agentId, rootDir, intent: MemoryCommitIntent) =
 /** The newest core that landed is finished with every earlier save it carries; any other leaves its earlier saves to be settled on their own. */
 function settleMemoryIntent(agentId: string, rootDir: string, core: string, intent: MemoryCommitIntent): void {
 	if (sha256(core) === intent.l1bSha256) return finishMemoryCommit(agentId, rootDir, intent);
-	const snapshot = path.join(rootDir, intent.archivedL1bRelPath);
-	if (fs.existsSync(snapshot) && fs.readFileSync(snapshot, "utf-8") !== core) settleRowByRow(agentId, core, intent);
-	fs.rmSync(snapshot, { force: true });
+	if (intent.archivedL1bRelPath) {
+		const snapshot = path.join(rootDir, intent.archivedL1bRelPath);
+		if (fs.existsSync(snapshot) && fs.readFileSync(snapshot, "utf-8") !== core) settleRowByRow(agentId, core, intent);
+		fs.rmSync(snapshot, { force: true });
+	}
 	if (intent.earlier) settleMemoryIntent(agentId, rootDir, core, intent.earlier);
 }
 
@@ -714,12 +953,14 @@ function settleRowByRow(agentId: string, core: string, intent: MemoryCommitInten
 }
 
 export interface MemoryRestoreOptions {
-	/** The bytes to put back as `current.md` — an earlier snapshot of this room, verbatim. */
+	/** The bytes to write as `current.md`, verbatim: a rename's text, or an earlier copy of this room. */
 	restoredL1b: string;
-	/** The `<event>` half of the snapshot name and the write id's prefix ("undo"). */
+	/** The `<event>` half of the snapshot name and the write id's prefix ("rename"). */
 	snapshotLabel: string;
-	/** Archive rows the undone save appended, taken back out with it. */
+	/** Archive rows taken out with the file. */
 	archiveRemoveIds?: string[];
+	/** The written file's notes with the ids an earlier save gave them (an undo putting back a file from before ids): its rows pair against them. */
+	notesAfter?: MemoryDocument;
 	/** This write's event record and where it lands, built before the core is written. Same seam Memorize uses. */
 	eventRecord(input: {
 		agentId: string;
@@ -732,8 +973,10 @@ export interface MemoryRestoreOptions {
 		budgetBefore: BudgetState;
 		budgetAfter: BudgetState;
 	}): MemoryEventRecordPlan;
-	/** The room's memory limit this restore puts back with the file (an undo of a raise). */
+	/** The room's memory limit this write sets with the file. */
 	limitTo?: number;
+	/** A rename writes during a turn, as it always has: the turn check is the other writers'. */
+	duringTurn?: true;
 	now?: Date;
 }
 
@@ -750,12 +993,12 @@ export interface MemoryRestoreResult {
 }
 
 /**
- * The other write: an earlier file put back byte for byte, never re-rendered through writeMemoryDocument, in the same
- * order as every write here. Chronos is not stamped: the restored file carries the Chronos of the state it puts back.
+ * The other write: a whole file as given, byte for byte, never re-rendered through writeMemoryDocument, in the same
+ * order as every write here, with its rows. Chronos is not stamped: the file carries its own.
  */
 export function restoreMemoryFile(agentIdRaw: string, options: MemoryRestoreOptions): MemoryRestoreResult {
 	const files = roomFiles(agentIdRaw);
-	assertMemoryWriteAllowed(files.agentId);
+	if (!options.duringTurn) assertMemoryWriteAllowed(files.agentId);
 	const now = options.now ?? new Date();
 	const currentL1b = readL1bOrThrow(files);
 	const before = memoryBudgetState(files.agentId, parseMemoryDocument(currentL1b));
@@ -794,6 +1037,7 @@ export function restoreMemoryFile(agentIdRaw: string, options: MemoryRestoreOpti
 		...(removedArchiveIds.length > 0 ? { archiveRemoveIds: removedArchiveIds } : {}),
 		...(options.limitTo !== undefined ? { limitTo: options.limitTo } : {}),
 		plan,
+		changes: changeRowsOf(currentL1b, options.restoredL1b, { archiveRemoveIds: removedArchiveIds, ...(options.notesAfter ? { notesAfter: options.notesAfter } : {}) }),
 	});
 	return {
 		agentId: files.agentId,

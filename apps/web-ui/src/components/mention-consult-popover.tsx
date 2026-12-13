@@ -1,5 +1,5 @@
-import type { MentionCandidateRoom } from "../mention-popover";
-import { memoryFreshnessHint, mentionHighlightLength } from "../mention-popover";
+import type { MentionCandidateRoom, MentionPerson } from "../mention-popover";
+import { mentionHighlightLength } from "../mention-popover";
 
 // The prop bundle the composer receives to power the @-mention consult flow.
 // Absent (undefined) outside a live room and in fixtures, so composer behaviour
@@ -26,7 +26,13 @@ export interface MentionSupport {
 	// consult, so while a card is docked the composer must reject it VISIBLY (the
 	// card is the place to follow up) and keep the draft. Null → no gate.
 	activeConsultDisplayName?: string | null;
+
+	// Why no room can be asked from here now, whichever room is on the label, as the box's line says it; null when one can.
+	refusedLine?: string | null;
 }
+
+/** People in the room the @ list offers after its rooms, where a shared room's box gives notes: the people, their part's name, the line under everyone, and the pick. */
+export type MentionPeopleRows = { people: MentionPerson[]; heading: string; everyone: string; onSelect: (person: MentionPerson) => void };
 
 export function MentionConsultPopover({
 	matches,
@@ -34,22 +40,27 @@ export function MentionConsultPopover({
 	activeIndex,
 	onHover,
 	onSelect,
+	people,
 }: {
 	matches: MentionCandidateRoom[];
 	query: string;
 	activeIndex: number;
 	onHover: (index: number) => void;
 	onSelect: (room: MentionCandidateRoom) => void;
+	/** Rows for people, numbered after the rooms' (activeIndex counts both). */
+	people?: MentionPeopleRows;
 }) {
+	const peopleRows = people && people.people.length > 0 ? people : null;
+	// The memory line belongs to the rooms: with people under them it closes the rooms' part, else it ends the list.
+	const memoryLine = matches.length > 0 ? "The room's memory is read, never changed" : null;
 	return (
-		<div className="mention-pop" role="listbox" aria-label="Consult a room">
-			<div className="pop-kicker">Consult a room: answers from its memory</div>
-			{/* The row list scrolls past ~5 rooms (kicker + teaching footer stay
-			    pinned); arrow navigation keeps the selection in view. */}
+		<div className="mention-pop" role="listbox" aria-label={matches.length === 0 && peopleRows ? peopleRows.heading : "Consult a room"}>
+			{matches.length > 0 && <div className="pop-kicker">Ask another room</div>}
+			{/* The row list scrolls past some rooms (the heading and the line at the
+			    foot stay pinned); arrow navigation keeps the selection in view. */}
 			<div className="mention-rows">
 				{matches.map((room, index) => {
 					const highlight = mentionHighlightLength(room.displayName, query);
-					const fresh = memoryFreshnessHint(room.lastCheckpointAt);
 					return (
 						<div
 							key={room.id}
@@ -61,7 +72,7 @@ export function MentionConsultPopover({
 							onMouseDown={(e) => { e.preventDefault(); onSelect(room); }}
 							onMouseEnter={() => onHover(index)}
 						>
-							{/* The full name first, never cut; when the room last remembered goes on a line of its own under it. */}
+							{/* The full name, never cut. */}
 							<span className="m-lines">
 								<span className="m-name">
 									{highlight > 0 ? (
@@ -73,17 +84,33 @@ export function MentionConsultPopover({
 										room.displayName
 									)}
 								</span>
-								{fresh && <span className="m-fresh">{fresh}</span>}
+							</span>
+						</div>
+					);
+				})}
+				{peopleRows && memoryLine && <div className="pop-memory-line" role="presentation">{memoryLine}</div>}
+				{peopleRows && <div className="pop-kicker mention-people-kicker" role="presentation">{peopleRows.heading}</div>}
+				{peopleRows?.people.map((person, at) => {
+					const index = matches.length + at;
+					return (
+						<div
+							key={person.id}
+							role="option"
+							aria-selected={index === activeIndex}
+							className={`mention-row mention-person${index === activeIndex ? " sel" : ""}`}
+							ref={index === activeIndex ? (node) => node?.scrollIntoView({ block: "nearest" }) : undefined}
+							onMouseDown={(e) => { e.preventDefault(); peopleRows.onSelect(person); }}
+							onMouseEnter={() => onHover(index)}
+						>
+							<span className="m-lines">
+								<span className="m-name">{person.name}</span>
+								{person.everyone ? <span className="m-fresh">{peopleRows.everyone}</span> : person.email && <span className="m-fresh">{person.email}</span>}
 							</span>
 						</div>
 					);
 				})}
 			</div>
-			{/* The keys part hides on touch screens (16-composer.css); the memory line shows everywhere. */}
-			<div className="pop-foot">
-				<span className="pop-keys">↑↓ choose · Enter select · Esc dismiss</span>
-				The room's memory is read, never changed
-			</div>
+			{memoryLine && !peopleRows && <div className="pop-foot">{memoryLine}</div>}
 		</div>
 	);
 }
@@ -93,7 +120,7 @@ export function MentionConsultPopover({
 export function MentionConsultPopoverBusy({ title }: { title: string }) {
 	return (
 		<div className="mention-pop mention-pop-disabled" title={title} aria-disabled="true">
-			<div className="pop-kicker">Consult a room: answers from its memory</div>
+			<div className="pop-kicker">Ask another room</div>
 			<div className="pop-foot">{title}</div>
 		</div>
 	);

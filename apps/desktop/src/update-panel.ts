@@ -9,7 +9,7 @@
 // the parsed version triple and the numbers electron-updater reports, never
 // from feed text. Cancel is the page's own window.close(), which Electron
 // honours for a BrowserWindow (verified in a dev run); the caller treats the
-// window closing during the download as the cancel, as before. Once the
+// window closing while checking or downloading as the cancel. Once the
 // download is complete the window keeps the user out but lets the quit
 // through: both install paths quit the app by closing every window through
 // the normal close event, and a window that refused that close would leave

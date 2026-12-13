@@ -88,7 +88,7 @@ assert(okText.includes("Always cite sources."), "the actual instruction text mus
 assert(!UNTRUE.test(okText), `the served text must say nothing of approval or review, got ${okText.slice(0, 400)}`);
 // The room's index names a skill by the version read_skill gives, so an updated skill's line changes.
 const servedVersion = okText.match(/\(version ([0-9a-f]{12}),/)?.[1];
-const indexed = buildEnabledSkillsIndexSection([{ name: "cite-sources", description: "cite before answering", manifest: library.get("cite-sources")!.manifest }]);
+const indexed = buildEnabledSkillsIndexSection([{ name: "cite-sources", description: "cite before answering", version: sha256(library.get("cite-sources")!.manifest) }]);
 assert(servedVersion && indexed.includes(`- cite-sources \u2014 cite before answering (version ${servedVersion})`), `the index names the version read_skill gave (${servedVersion}), got ${indexed}`);
 
 // Not enabled: refusal, no body.
@@ -233,7 +233,7 @@ const readWith = async (view: FilesView | null): Promise<string> => {
 for (const reach of ["run", "read"] as const) {
 	const text = await readWith({ kind: "open", reach, skillDir, files: ["scripts/run.sh"] });
 	check(text.includes(filled(skillDir)) && text.includes(`This skill's bundled files live at:\n${skillDir}\n`), `open to ${reach}: the placeholder reads as the folder the files section names, got ${text}`);
-	check(text.includes(`(version ${skillVersionMark(library.get("dir-skill")!.manifest)},`), `open to ${reach}: the version is the stored SKILL.md's, got ${text.slice(0, 200)}`);
+	check(text.includes(`(version ${skillVersionMark(sha256(library.get("dir-skill")!.manifest))},`), `open to ${reach}: the version is the stored SKILL.md's, got ${text.slice(0, 200)}`);
 }
 const inRoomPlace = path.join(tempHome, "room-folder", "skills", "dir-skill");
 const inRoomText = await readWith({ kind: "in-room", reach: "run", place: inRoomPlace });

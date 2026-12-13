@@ -62,7 +62,7 @@ const NARRATION_PARAGRAPH = `Use what you remember the way a colleague recalls s
 const NOT_HELD_SENTENCE = "If you do not hold it, say plainly that you do not know it, in one sentence, without describing the search, rather than filling it with a guess.";
 
 /** The recall tool's Room tools line, word for word. */
-const MEMORY_RECALL_SNIPPET = "Search this room's memory, notes, archive and remembered conversations, by words, names or dates before saying you do not know";
+const MEMORY_RECALL_SNIPPET = "Search this room's memory, notes, archive and earlier chat, by words, names or dates before saying you do not know";
 
 const EM_DASH = "\u2014";
 
@@ -158,20 +158,24 @@ try {
 	const current = fs.readFileSync(path.join(agentRoot, "L1a.md"), "utf-8");
 
 	const marker = parsePersistentAgentL1aMarker(current);
-	assert(marker.templateVersion === 5, `a scaffolded room should carry template v5 (got v${marker.templateVersion})`);
+	assert(marker.templateVersion === 6, `a scaffolded room should carry template v6 (got v${marker.templateVersion})`);
 	assert(parsePersistentAgentL1aMarker(V2_CONSTITUTION).templateVersion === 2, "the frozen baseline should be the version-2 wording");
 
 	// The growth has to be attributable: everything outside the Memory section
 	// must still read word for word as it did in 0.12.1, the version marker
-	// and the two Limits lines version 5 reworded aside (written by hand here).
+	// and the Limits lines versions 5 and 6 reworded aside (written by hand here).
 	// Otherwise the number below measures a rename or a mode edit too.
 	const before = splitConstitution(V2_CONSTITUTION);
 	const after = splitConstitution(current);
 	const V5_LIMITS: Array<[string, string]> = [
 		["only when the user approves it in Memory, never silently.", "only through the product's approved memory workflows (checkpoint, absorb, prune) \u2014 never silently."],
 		["when the user approved nothing; ordinary chat becomes durable memory only that way.", "when no approved workflow ran; ordinary chat becomes durable memory only through those workflows."],
+		["- You do not make commitments on the user's behalf on your own initiative.", "- You do not make commitments on the user's behalf, and you do not send external messages."],
 	];
-	const headAsV2 = V5_LIMITS.reduce((head, [v5, v2]) => head.replace(v5, v2), after.head.replace("template_version=5", "template_version=2"));
+	const headAsV2 = V5_LIMITS.reduce((head, [v5, v2]) => head.replace(v5, v2), after.head.replace("template_version=6", "template_version=2"));
+	// Version 6: when a room may send is the kernel's rule; the Limits keep only commitments.
+	const limits = after.head.slice(after.head.indexOf("## Limits"));
+	assert(limits.includes("on your own initiative") && !/send/i.test(limits), "the Limits must keep only commitments and say nothing about sending");
 	assert(headAsV2 === before.head, "everything above the Memory section must be unchanged from version 2");
 	assert(after.tail === before.tail, "everything below the Memory section must be unchanged from version 2");
 

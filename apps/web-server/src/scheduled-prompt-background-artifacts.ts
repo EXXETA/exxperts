@@ -7,7 +7,9 @@ import {
 	type BackgroundRunArtifacts,
 	type BackgroundRunRecord,
 } from "./background-runs.js";
+import { createPersistentAgentInstance } from "./persistent-agent-store.js";
 import { getPersistentAgentThread } from "./persistent-agents.js";
+import { ownClosedSegmentFiles, readClosedSegment } from "./room-segments.js";
 import {
 	scheduledAnswerKey,
 	scheduledPromptBackgroundAssistantItemId,
@@ -29,6 +31,8 @@ export interface WriteScheduledPromptBackgroundRunInputArtifactInput {
 export interface WriteScheduledPromptBackgroundRunOutputArtifactInput {
 	run: BackgroundRunRecord;
 	assistantText: string;
+	/** The run had nothing new to tell: the answer is here and nowhere else. */
+	nothingNew?: boolean;
 	completedAt?: Date;
 }
 
@@ -138,7 +142,9 @@ function inputArtifactMarkdown(run: BackgroundRunRecord, prompt: string, snapsho
 	].join("\n");
 }
 
-function outputArtifactMarkdown(run: BackgroundRunRecord, assistantText: string, completedAt: Date): string {
+const NOTHING_NEW_LINE = "nothingNew: true";
+
+function outputArtifactMarkdown(run: BackgroundRunRecord, assistantText: string, completedAt: Date, nothingNew = false): string {
 	return [
 		"---",
 		`runId: ${quoted(run.runId)}`,
@@ -146,6 +152,7 @@ function outputArtifactMarkdown(run: BackgroundRunRecord, assistantText: string,
 		`scheduleId: ${quoted(run.source.schedulerJobId ?? "")}`,
 		`dueAt: ${quoted(run.source.dueAt ?? "")}`,
 		`completedAt: ${quoted(completedAt.toISOString())}`,
+		...(nothingNew ? [NOTHING_NEW_LINE] : []),
 		"---",
 		"",
 		assistantText,
@@ -179,7 +186,7 @@ export function writeScheduledPromptBackgroundRunOutputArtifact(input: WriteSche
 	const paths = scheduledPromptBackgroundRunArtifactPaths(input.run.runId);
 	atomicWritePrivateText(
 		resolveArtifactPath(paths.outputRelPath),
-		outputArtifactMarkdown(input.run, assistantText, normalizeDate(input.completedAt)),
+		outputArtifactMarkdown(input.run, assistantText, normalizeDate(input.completedAt), input.nothingNew),
 	);
 	return mergeScheduledPromptBackgroundRunArtifacts(currentArtifactPaths(input.run), { outputRelPath: paths.outputRelPath });
 }
@@ -192,6 +199,19 @@ export function scheduledPromptBackgroundRunHasInputArtifact(run: BackgroundRunR
 export function scheduledPromptBackgroundRunHasOutputArtifact(run: BackgroundRunRecord): boolean {
 	const relPath = run.artifacts?.outputRelPath ?? scheduledPromptBackgroundRunArtifactPaths(run.runId).outputRelPath;
 	return artifactExists(relPath);
+}
+
+/** A finished run's answer as its output file keeps it; null when there is none to read. */
+export function readScheduledPromptBackgroundRunAnswer(run: Pick<BackgroundRunRecord, "runId" | "artifacts">): { text: string; nothingNew: boolean } | null {
+	let file: string;
+	try {
+		file = fs.readFileSync(resolveArtifactPath(run.artifacts?.outputRelPath ?? scheduledPromptBackgroundRunArtifactPaths(run.runId).outputRelPath), "utf-8");
+	} catch {
+		return null;
+	}
+	const end = file.indexOf("\n---\n");
+	if (!file.startsWith("---\n") || end < 0) return null;
+	return { text: file.slice(end + 5).trim(), nothingNew: file.slice(0, end).split("\n").includes(NOTHING_NEW_LINE) };
 }
 
 function itemExists(items: unknown[], itemId: string | ((id: string) => boolean), kind: "user" | "assistant"): boolean {
@@ -223,8 +243,24 @@ export function inspectScheduledPromptBackgroundRunIdempotency(input: { run: Bac
 	const hasInputArtifact = scheduledPromptBackgroundRunHasInputArtifact(input.run);
 	const hasOutputArtifact = scheduledPromptBackgroundRunHasOutputArtifact(input.run);
 	const key = scheduledAnswerKey(runId);
-	const hasUserItem = itemExists(items, userItemId, "user") || itemExists(items, key, "user");
-	const hasAssistantItem = itemExists(items, assistantItemId, "assistant") || itemExists(items, keyedAnswerPart(key), "assistant");
+	const hasUser = (from: unknown[]) => itemExists(from, userItemId, "user") || itemExists(from, key, "user");
+	const hasAssistant = (from: unknown[]) => itemExists(from, assistantItemId, "assistant") || itemExists(from, keyedAnswerPart(key), "assistant");
+	let hasUserItem = hasUser(items);
+	let hasAssistantItem = hasAssistant(items);
+	// A close at the run's end may have set its items aside in a closed part of this conversation (room-segment-close.ts).
+	if (roomId && targetThreadId && !(hasUserItem && hasAssistantItem)) {
+		let files: ReturnType<typeof ownClosedSegmentFiles> = [];
+		try {
+			files = ownClosedSegmentFiles(createPersistentAgentInstance(roomId).rootDir, targetThreadId);
+		} catch {}
+		for (const file of files.reverse()) {
+			const segment = readClosedSegment(file);
+			if (!segment || segment.adopted) continue;
+			hasUserItem ||= hasUser(segment.items);
+			hasAssistantItem ||= hasAssistant(segment.items);
+			if (hasUserItem && hasAssistantItem) break;
+		}
+	}
 	return {
 		runId,
 		...(roomId ? { roomId } : {}),
@@ -235,6 +271,6 @@ export function inspectScheduledPromptBackgroundRunIdempotency(input: { run: Bac
 		hasOutputArtifact,
 		hasUserItem,
 		hasAssistantItem,
-		alreadyCompleted: hasOutputArtifact && hasAssistantItem,
+		alreadyCompleted: hasOutputArtifact && (hasAssistantItem || readScheduledPromptBackgroundRunAnswer(input.run)?.nothingNew === true),
 	};
 }

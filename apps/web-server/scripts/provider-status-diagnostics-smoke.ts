@@ -1,5 +1,6 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -136,10 +137,7 @@ try {
 	fs.writeFileSync(path.join(agentDir, "models.json"), "{ invalid synthetic models json", "utf-8");
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "anthropic" }, null, 2), "utf-8");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeEnv(),
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

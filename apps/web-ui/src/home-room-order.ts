@@ -1,20 +1,28 @@
-import { ROOM_ORDER_DEFAULT_MODE, roomLastUsedTimes, type RoomLastUsedTimes, type RoomOrderChoice, type RoomOrderMode } from "../../web-server/src/room-order";
+import { ROOM_ORDER_FALLBACK_MODE, orderRooms, roomLastUsedTimes, type RoomLastUsedTimes, type RoomOrderable, type RoomOrderChoice, type RoomOrderMode } from "../../web-server/src/room-order";
+import { isSharedWithYou, type RoomSharing } from "../../web-server/src/shared-room-label";
 import { ROOM_ORDER_SAVE_FALLBACK, type RoomOrderResponse } from "./room-order-api";
 
 /**
- * The home screen's order, owned in ONE place: what is drawn, what was last
- * known, whether a save is in flight, what a failed save has to say, and the
- * sequencing between reads and saves. No React in here, so the smoke holds
- * every rule below against this module itself; `use-home-room-order.ts` is
- * the thin hook around it, and the sort control only draws what it is given.
+ * The order of the person's rooms, owned in ONE place for the two views that
+ * draw it, the Rooms page's grid and the sidebar's list: what is drawn, what
+ * was last known, whether a save is in flight, what a failed save has to say,
+ * and the sequencing between reads and saves. No React in here, so the smoke
+ * holds every rule below against this module itself; `use-home-room-order.ts`
+ * is the thin hook around it, and the sort controls only draw what they are
+ * given. An arrival is any change of screen (the sidebar is on every one); the
+ * home screen is the Rooms page.
  *
  * The rules:
  *
- * 1. Every arrival at the home screen withholds the order (`order` is null:
- *    no card, no control) until that arrival's own read has settled. Rooms
- *    are never drawn in an order a read still in flight could change.
- * 2. Reads and saves never overlap. While a read is in flight there is no
- *    control, so no save can start; an arrival that finds a save still in
+ * 1. Every arrival withholds the order (`order` is null: on the Rooms page no
+ *    card, no control) until that arrival's own read has settled. Rooms are
+ *    never drawn in a grid a read still in flight could change. The sidebar
+ *    draws `listed` instead: null only until the first read has settled, then
+ *    the last order drawn, kept while a later read runs, so its list never
+ *    blinks out on a change of screen.
+ * 2. Reads and saves never overlap. While a read is in flight no choice is
+ *    taken (`choose` answers false, and the sidebar's menu has its orders
+ *    greyed), so no save can start; an arrival that finds a save still in
  *    flight (started on an earlier visit) waits for it to settle and reads
  *    after. A read therefore always tells the state after the save, and no
  *    read can overwrite a choice.
@@ -44,15 +52,22 @@ import { ROOM_ORDER_SAVE_FALLBACK, type RoomOrderResponse } from "./room-order-a
  *    Every arrival starts its own refresh of the rooms beside its read; when
  *    the order to draw is "recently used", the arrival also waits for that
  *    refresh, so the room just left leads at once instead of jumping there
- *    a moment later. A name order never waits for the refresh. The times
+ *    a moment later. The one exception is the room the arrival opens
+ *    (`arrive`'s held room): it keeps the time frozen before, so the row just
+ *    clicked does not move under the pointer; it moves up at the next change
+ *    of screen. With no time frozen before (a first load on its address, a
+ *    room just made), or one frozen before another order was drawn (a
+ *    pass through All rooms that drew nothing doesn't count), it is drawn
+ *    where its fetched time puts it. A name order never waits for the
+ *    refresh. The times
  *    frozen are, room by room, the newer of what the visit's refresh fetched
- *    and what the home screen has in hand: a time of use only ever moves
+ *    and what the app has in hand: a time of use only ever moves
  *    forward, so the newer one is the true one whichever source is behind.
  *    A refresh that fails leaves the times in hand, silently, like a read
  *    that fails. Choosing "recently used" during a visit freezes the times
  *    the same way when the answer is drawn. A room that is not in the times
  *    (created during the visit) counts as never used until the next arrival.
- *    No wait outlives its visit: leaving the home screen ends the wait for
+ *    No wait outlives its visit: leaving the screen ends the wait for
  *    the refresh, so a choice whose answer was waiting to be drawn settles
  *    (undrawn, `saving` cleared) and the next arrival is not held by it. An
  *    arrival waits for a save in flight only until the server has answered,
@@ -75,10 +90,33 @@ export interface HomeRoomOrder {
 export interface HomeRoomOrderView {
 	/** Null while withheld: draw no card and no control. */
 	order: HomeRoomOrder | null;
+	/** The last order drawn, kept across arrivals: what the sidebar lists. Null until the first read has settled. */
+	listed: HomeRoomOrder | null;
 	saving: boolean;
 	saveError: string | null;
 	/** The rooms' last-used times as this visit froze them; only "recently used" reads them. The same map until the next arrival or choice. */
 	lastUsed: RoomLastUsedTimes;
+}
+
+/**
+ * Custom chosen with nothing arranged yet opens the Rooms page's arrange mode
+ * on the order drawn and writes nothing: Done is the first write, and Escape
+ * leaves the saved order as it was. With an arrangement saved, Custom is a
+ * choice like any other. The same from the Rooms page and from the sidebar.
+ */
+export function customOpensArranging(order: HomeRoomOrder | null, mode: RoomOrderMode): boolean {
+	return mode === "custom" && order !== null && order.mode !== "custom" && order.customOrder.length === 0;
+}
+
+/**
+ * The rooms as both views list them: the person's own in the order drawn, and
+ * on a shared server the rooms others shared with them in a group of their
+ * own, A to Z. Nothing is listed while the order is withheld (null).
+ */
+export function roomGroups<T extends RoomOrderable & { readonly sharing?: RoomSharing }>(rooms: readonly T[], order: HomeRoomOrder | null, lastUsed: RoomLastUsedTimes, sharedServer: boolean): { yours: T[]; sharedWithMe: T[] } {
+	const ordered = order ? orderRooms(rooms, order, lastUsed) : [];
+	const sharedWithMe = sharedServer ? orderRooms(ordered.filter(isSharedWithYou), { mode: "name-asc" }) : [];
+	return { yours: sharedWithMe.length > 0 ? ordered.filter((room) => !isSharedWithYou(room)) : ordered, sharedWithMe };
 }
 
 export interface HomeRoomOrderTransport {
@@ -114,9 +152,9 @@ export function lastUsedRefreshFrom(refresh: RefreshRooms): () => Promise<RoomLa
 export interface HomeRoomOrderController {
 	getView: () => HomeRoomOrderView;
 	subscribe: (listener: () => void) => () => void;
-	/** The home screen is shown (again). */
-	arrive: () => void;
-	/** The home screen is left. */
+	/** A screen is shown (again); `heldRoom` is the room it opens, whose last-used time stays as frozen before (rule 5). */
+	arrive: (heldRoom?: string | null) => void;
+	/** The screen is left. */
 	leave: () => void;
 	/**
 	 * Resolves true when what was chosen is what is saved (the control closes
@@ -146,6 +184,8 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 	let visit = 0;
 	let shown = false;
 	let order: HomeRoomOrder | null = null;
+	let listed: HomeRoomOrder | null = null;
+	let heldRoom: string | null = null;
 	let lastKnown: HomeRoomOrder | null = null;
 	let saving = false;
 	let saveError: string | null = null;
@@ -153,12 +193,14 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 	/** Settles when the server has answered the save in flight; never rejects. */
 	let saveSettled: Promise<void> = Promise.resolve();
 	let lastUsed: RoomLastUsedTimes = NO_TIMES;
+	// Whether `lastUsed` is the order last drawn: no other order drawn since it was frozen.
+	let lastUsedDrawn = false;
 	/** This visit's refresh of the rooms; never rejects. */
 	let visitRefresh: Promise<RoomLastUsedTimes | null> = Promise.resolve(null);
 	/** Resolves when the visit ends (the home screen is left, or a new arrival supersedes it): the end of every wait made for it. */
 	let visitEnded: Promise<void> = Promise.resolve();
 	let endVisit: () => void = () => {};
-	let view: HomeRoomOrderView = { order, saving, saveError, lastUsed };
+	let view: HomeRoomOrderView = { order, listed, saving, saveError, lastUsed };
 	const listeners = new Set<() => void>();
 
 	function forgetFailedSave(): void {
@@ -172,7 +214,7 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 	}
 
 	function emit(): void {
-		view = { order, saving, saveError, lastUsed };
+		view = { order, listed, saving, saveError, lastUsed };
 		for (const listener of listeners) listener();
 	}
 
@@ -187,15 +229,23 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 		if (next.mode === "recent") {
 			const fetched = await Promise.race([visitRefresh, visitEnded.then(() => null)]);
 			if (!current()) return;
-			lastUsed = newerTimes(fetched, transport.lastUsedInHand());
-		}
+			const times = new Map(newerTimes(fetched, transport.lastUsedInHand()));
+			// A room with no time frozen before (a first load on its address, a room just made), or one frozen before
+			// another order was drawn, is drawn where its time puts it: that place was not under the pointer.
+			const before = heldRoom === null || !lastUsedDrawn ? undefined : lastUsed.get(heldRoom);
+			if (heldRoom !== null && before !== undefined) times.set(heldRoom, before);
+			lastUsed = times;
+			lastUsedDrawn = true;
+		} else lastUsedDrawn = false;
 		order = next;
+		listed = next;
 	}
 
-	function arrive(): void {
+	function arrive(held: string | null = null): void {
 		endVisit();
 		visit += 1;
 		shown = true;
+		heldRoom = held;
 		order = null;
 		emit();
 		const mine = visit;
@@ -214,7 +264,7 @@ export function createHomeRoomOrderController(transport: HomeRoomOrderTransport)
 				},
 				async () => {
 					if (!current()) return;
-					await draw(lastKnown ?? { mode: ROOM_ORDER_DEFAULT_MODE, customOrder: [], unreadable: null, saveBlocked: false, loadFailed: true }, mine);
+					await draw(lastKnown ?? { mode: ROOM_ORDER_FALLBACK_MODE, customOrder: [], unreadable: null, saveBlocked: false, loadFailed: true }, mine);
 					if (current()) emit();
 				},
 			);

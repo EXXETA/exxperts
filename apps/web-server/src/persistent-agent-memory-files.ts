@@ -6,7 +6,8 @@ import { countRecentContextEntries } from "./recent-context-entries.js";
 import path from "node:path";
 import { CHECKPOINT_PAGE_MAX_CHARS } from "./checkpoint-compression.js";
 import { rememberLocalDay } from "./remember-two-stage.js";
-import { type CheckpointDensity, fingerprintL1bSource, type NormalizedPersistentAgentScaffoldInput, type PersistentAgentId, type PersistentAgentMemoryStatusLevel, type PersistentAgentPromptBudgetState, type PersistentAgentStatus, STABLE_DURABLE_L1B_SECTIONS, type StableDurableL1bSection } from "./persistent-agent-types.js";
+import { formatPageParts } from "./note-provenance.js";
+import { type CheckpointDensity, fingerprintL1bSource, type RememberReadPart, type NormalizedPersistentAgentScaffoldInput, type PersistentAgentId, type PersistentAgentMemoryStatusLevel, type PersistentAgentPromptBudgetState, type PersistentAgentStatus, STABLE_DURABLE_L1B_SECTIONS, type StableDurableL1bSection } from "./persistent-agent-types.js";
 import type { CheckpointApprovalAcceptedRequest, CheckpointEventRecord, L1bEventSectionMetric, L1bEventStateMetrics, L1bMutationEventPaths, L1bMutationSectionDelta, SanitizedUsageMetrics, StableMemoryEventMetrics } from "./persistent-agent-memory-types.js";
 import { type AgentJson, agentRootRelativePath, createPersistentAgentInstance, type PersistentAgentPathContext, RECENT_CONTEXT_HARD_CAP, RECENT_CONTEXT_SOFT_CAP, validatePersistentAgentId } from "./persistent-agent-store.js";
 
@@ -300,7 +301,7 @@ export function updateChronosForMemoryEdit(l1b: string, now: Date): string {
 	return `${l1b.slice(0, start)}\n\n${chronosBody.trim()}\n\n${l1b.slice(end).replace(/^\n+/, "")}`;
 }
 
-function stableRecentContextEntry(approvedMarkdown: string, rcId: string, checkpointId: string, sessionId: string, request: CheckpointApprovalAcceptedRequest, now: Date): string {
+function stableRecentContextEntry(approvedMarkdown: string, rcId: string, checkpointId: string, sessionId: string, request: CheckpointApprovalAcceptedRequest, now: Date, readParts?: readonly RememberReadPart[]): string {
 	const trimmed = approvedMarkdown.trim();
 	const lines = trimmed.split(/\r?\n/);
 	const heading = lines.shift() ?? "";
@@ -313,7 +314,7 @@ function stableRecentContextEntry(approvedMarkdown: string, rcId: string, checkp
 	const body = lines.join("\n").trim();
 	return [
 		`### ${rcId} | ${status} | ${rememberLocalDay(now)} | ${title}`,
-		`<!-- rc_metadata: checkpoint_id=${checkpointId}; session_id=${sessionId}; conversation_id=${request.conversationId}; density=${request.density}; model=${request.model.provider}/${request.model.model}; approved_at=${now.toISOString()} -->`,
+		`<!-- rc_metadata: checkpoint_id=${checkpointId}; session_id=${sessionId}; conversation_id=${request.conversationId}; density=${request.density}; model=${request.model.provider}/${request.model.model}; approved_at=${now.toISOString()}${readParts?.length ? `; parts=${formatPageParts(readParts)}` : ""} -->`,
 		body,
 	].join("\n\n") + "\n";
 }

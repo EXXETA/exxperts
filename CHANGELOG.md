@@ -2,6 +2,53 @@
 
 User-visible changes per release. Historical private/internal development notes are not part of this public-facing changelog.
 
+## 0.17.0 (2026-12-13)
+
+- Memory: Each room now learns by itself from the chat, with no button to press. A few minutes after
+  an answer it saves short notes, on the room's own model, and a line in the chat shows what changed:
+  press it to see the notes, with Undo. With Learning off, the switch under the message box, nothing
+  said becomes a note, and the room still reads the notes it has.
+- Memory: The first time you write in a room with Learning on after this update, it turns its saved
+  summaries and open items into notes and rewrites its older notes shorter, on the room's model. Its
+  earlier conversations stay above your newest messages as one chat the room can look up. With a very
+  large memory the rewrite can take several minutes, while you keep working.
+- Memory: A Memory tab beside the chat shows every note a room keeps, by topic, with where each came
+  from. Ask in the chat to forget something and the room deletes that note at once, with Undo under its
+  answer, also while Learning is off. In the tab you search, add, edit, pin or archive notes, and History
+  lists every change, with Undo on all but deleted notes.
+- Look: The app now opens on Home: the rooms waiting for you, one box to ask across your rooms, your open
+  items and what's coming up. All rooms, Scheduled and Usage, which was the Wallet, sit above your rooms
+  in the sidebar, and the app has calmer screens and colours of its own.
+- Conversations: Delete conversation, in the room's ⋯ menu, replaces Forget: every message in the room is
+  deleted for good, and the notes in Memory and the room's files stay. Under a message of yours, Delete
+  takes it and its answer; what the room learned from them stays in Memory. Clear screen, in the same ⋯
+  menu, empties the view without deleting anything.
+- Rooms: A room you ask with @ now also reads the newest part of this chat, which goes to that room's
+  model, even at another provider, and its answer joins the chat by itself. In the room's ⋯ menu, New
+  room from this room… starts a room with the chat's files, notes, instructions, skills and connectors
+  you pick.
+- Sending: When your words say what to send and where, the assistant can now send it without asking you
+  again; your instructions for a room or in Settings and a scheduled task's count as your words, also
+  while you're away. A tool set to Ask first still asks.
+- Files: Click a file in the chat and it opens beside it as it looks (suggested in pull request #87).
+  Word (.docx) and PDF show page by page, Excel (.xlsx) sheet by sheet and PowerPoint (.pptx) slide by
+  slide, and the room now reads .pptx files too. At the computer, Files also lists the room's folder,
+  whose files open the same way or in their own program.
+- Scheduled tasks: Scheduled, in the sidebar, shows your week with every task, and one window makes or
+  changes a task. Switch on Only tell me when there's something new, and a run with nothing new leaves
+  nothing in the chat; each task also has its own Learning switch.
+- Commands: In the desktop app on a Mac with Apple silicon or 64-bit Windows, rooms with commands now have
+  Python, which the app downloads in the background without asking the first time such a room answers. It
+  comes with libraries for spreadsheets, Word, PowerPoint, PDF and charts. On a Mac and on Windows,
+  protected commands now reach Python's package site without asking.
+- Models: GPT-6.3 Astra is new in the model list, with ChatGPT, an OpenAI key or GitHub Copilot. A Claude
+  chat you come back to within the hour often costs less with an Anthropic API key, in rooms with Learning
+  on. A message Claude declines is left out of what it reads next, so the rest of the chat can go on.
+- Fixed: The app's engine, now Electron 45, its built-in Node and several libraries are updated for
+  published security fixes. Usage now counts a Claude Haiku 5.5 request on Anthropic's own API whose
+  prompt is over 100,000 tokens at the higher price it has. A skill can now be up to 200 MB, where 8 MB
+  was the limit, and the file you upload it in up to 50 MB.
+
 ## 0.16.2 (2026-11-26)
 
 - Folders: On a Mac, a room can now use a folder in OneDrive, Google Drive or Dropbox, which some Macs

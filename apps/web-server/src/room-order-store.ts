@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
-import { ROOM_ORDER_DEFAULT_MODE, ROOM_ORDER_MODES, isRoomOrderMode, mergeRoomOrderCustomOrder, sanitizeRoomOrderCustomOrder, validateRoomOrderCustomOrder, validateRoomOrderMode, type RoomOrderPreference } from "./room-order.js";
+import { ROOM_ORDER_DEFAULT_MODE, ROOM_ORDER_FALLBACK_MODE, ROOM_ORDER_MODES, isRoomOrderMode, mergeRoomOrderCustomOrder, sanitizeRoomOrderCustomOrder, validateRoomOrderCustomOrder, validateRoomOrderMode, type RoomOrderMode, type RoomOrderPreference } from "./room-order.js";
 
 /**
  * The saved order of the home screen, one small file under the app's state
@@ -9,8 +9,8 @@ import { ROOM_ORDER_DEFAULT_MODE, ROOM_ORDER_MODES, isRoomOrderMode, mergeRoomOr
  * the browser so that every door (the desktop app, a terminal install, another
  * browser, the phone) shows the same order, and a data profile carries its own.
  *
- * Reading never fails the home screen. No file is the order the home screen
- * always had; a file this build cannot understand is a third state,
+ * Reading never fails the home screen. No file is the default order (Last
+ * used on this computer, A to Z on a shared server: roomOrderNoFileMode); a file this build cannot understand is a third state,
  * `unreadable`, said in words without a path, and the rooms show A to Z.
  */
 
@@ -19,6 +19,8 @@ export const ROOM_ORDER_FILENAME = "room-order.json";
 export interface RoomOrderStorageOptions {
 	/** Where the app's state files live; the product state root when omitted. Smokes point it at a temp folder. */
 	appStateRoot?: string;
+	/** What a read with no file gives (roomOrderNoFileMode, room-order.ts); ROOM_ORDER_DEFAULT_MODE when omitted. */
+	noFileMode?: RoomOrderMode;
 }
 
 export interface StoredRoomOrder {
@@ -54,9 +56,10 @@ function folderSitsAt(file: string): boolean {
 	}
 }
 
-function nothingSaved(unreadable?: string, file?: string): StoredRoomOrder {
+function nothingSaved(unreadable?: string, file?: string, noFileMode: RoomOrderMode = ROOM_ORDER_DEFAULT_MODE): StoredRoomOrder {
 	return {
-		preference: { mode: ROOM_ORDER_DEFAULT_MODE, customOrder: [] },
+		// No file is the edition's default (roomOrderNoFileMode); a file that can't be used shows A to Z, as its line says.
+		preference: { mode: unreadable ? ROOM_ORDER_FALLBACK_MODE : noFileMode, customOrder: [] },
 		updatedAt: null,
 		...(unreadable ? { unreadable } : {}),
 		...(unreadable && file && folderSitsAt(file) ? { saveBlocked: true as const } : {}),
@@ -103,7 +106,7 @@ export function readRoomOrder(options: RoomOrderStorageOptions = {}): StoredRoom
 			raw = fs.readFileSync(file, "utf-8");
 		} catch (error) {
 			const code = errorCode(error);
-			if ((code === "ENOENT" || code === "ENOTDIR") && !somethingSitsAt(file)) return nothingSaved();
+			if ((code === "ENOENT" || code === "ENOTDIR") && !somethingSitsAt(file)) return nothingSaved(undefined, undefined, options.noFileMode);
 			return nothingSaved(describeReadProblem(error));
 		}
 		let parsed: unknown;
@@ -116,7 +119,7 @@ export function readRoomOrder(options: RoomOrderStorageOptions = {}): StoredRoom
 		const document = parsed as { mode?: unknown; customOrder?: unknown; updatedAt?: unknown };
 		return {
 			preference: {
-				mode: isRoomOrderMode(document.mode) ? document.mode : ROOM_ORDER_DEFAULT_MODE,
+				mode: isRoomOrderMode(document.mode) ? document.mode : ROOM_ORDER_FALLBACK_MODE,
 				customOrder: sanitizeRoomOrderCustomOrder(document.customOrder),
 			},
 			updatedAt: typeof document.updatedAt === "string" && !Number.isNaN(Date.parse(document.updatedAt)) ? document.updatedAt : null,

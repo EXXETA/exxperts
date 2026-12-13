@@ -186,212 +186,6 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 	min-width: 0;
 }
 
-/* Memory: 32 px between sections; a section's action on its title's line,
-   its middle on that line. */
-.settings-dialog.settings-look-next .room-memory-entries,
-.settings-dialog.settings-look-next .room-memory-entries .memory-archive-head,
-.settings-dialog.settings-look-next .room-memory-history {
-	margin-top: 20px;
-}
-.settings-dialog.settings-look-next .room-maintenance-section .group-head > .pane-head-actions {
-	align-self: flex-start;
-	margin-top: -4px;
-}
-@media (hover: none), (max-width: 760px) {
-	.settings-dialog.settings-look-next .room-maintenance-section .group-head > .pane-head-actions {
-		margin-top: -12px;
-	}
-}
-/* "Show" and "Hide" are quiet: their words end on the text edge, the fill
-   hanging past it, never so far that the pane cuts the focus ring. */
-.settings-dialog.settings-look-next .memory-archive-head .pane-head-actions:has(> .rs-btn-quiet) {
-	margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 12px));
-}
-/* Where a button is a finger's size, its words sit 12 inside it, the most
-   the pane leaves its focus ring, so every quiet button's words on Memory
-   keep the text edge. */
-@media (hover: none), (max-width: 760px) {
-	.settings-dialog.settings-look-next .room-maintenance-section {
-		--exx-btn-inset-sm: 12px;
-	}
-}
-/* A closed archive ends the notes' column on its help, with no card under
-   it, so its head keeps no room below: History sits 32 under it, as Archive
-   sits under the topics. */
-.settings-dialog.settings-look-next .room-memory-entries > .memory-archive-head:last-child .group-head {
-	margin-bottom: 0;
-}
-/* An empty archive's holder, left without "Show". */
-.settings-dialog.settings-look-next .memory-archive-head .pane-head-actions:empty {
-	display: none;
-}
-/* The search: full width, 8 under the section's help and 8 above the topics;
-   under the note form, a line or an error, the column's own 12. */
-.settings-dialog.settings-look-next .memory-notes-search {
-	margin: 0 0 -4px;
-}
-.settings-dialog.settings-look-next .room-memory-entries > .group-head + .memory-notes-search,
-.settings-dialog.settings-look-next .memory-archive-head + .memory-archive-entries {
-	margin-top: -12px;
-}
-/* Topics, the archive and the history: each a card of rows. A topic is a
-   one-line row, 48 tall: the chevron at the left turning as it opens, the
-   name, the count in the value's 128 px column. */
-.settings-dialog.settings-look-next :is(.memory-topics, .memory-archive-entries, .memory-history-rows:not(:empty)) {
-	padding: 0 16px;
-	overflow: hidden;
-	border: 1px solid var(--exx-border-card);
-	border-radius: 12px;
-	background: var(--exx-surface-card);
-}
-.settings-dialog.settings-look-next .memory-topic + .memory-topic {
-	border-top-color: var(--exx-hairline);
-}
-.settings-dialog.settings-look-next .memory-topic-head {
-	box-sizing: border-box;
-	align-items: center;
-	gap: 12px;
-	width: calc(100% + 32px);
-	min-height: 48px;
-	margin: 0 -16px;
-	padding: 0 16px;
-	color: var(--fg);
-	font-size: 14px;
-	line-height: 20px;
-	transition: background-color 100ms ease;
-}
-@media (hover: hover) {
-	.settings-dialog.settings-look-next .memory-topic-head:hover {
-		background: var(--exx-row-hover);
-	}
-}
-.settings-dialog.settings-look-next .memory-topic-head:active {
-	background: var(--exx-row-press);
-}
-.settings-dialog.settings-look-next .memory-topic-head:focus-visible {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: -2px;
-	border-radius: 8px;
-}
-/* The chevron in the muted grey: the quiet icon's grey falls under a
-   graphic's 3:1 on the dark card. */
-.settings-dialog.settings-look-next .memory-topic-head > .disclosure-chevron {
-	width: 16px;
-	height: 16px;
-	background-color: var(--muted);
-	transition: transform 150ms ease;
-}
-@media (prefers-reduced-motion: reduce) {
-	.settings-dialog.settings-look-next .memory-topic-head > .disclosure-chevron {
-		transition: none;
-	}
-}
-.settings-dialog.settings-look-next .memory-topic-title {
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	font-weight: 500;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-/* The count in soft words: the muted grey falls under 4.5:1 on the dark
-   card under the row's tint. It ends on the row's text edge, as a switch or
-   a value does. */
-.settings-dialog.settings-look-next .memory-topic-head .memory-topic-count {
-	flex: 0 0 128px;
-	margin-left: 0;
-	color: var(--fg-soft);
-	text-align: right;
-	font-size: 13px;
-	line-height: 18px;
-}
-/* On a phone the count's column narrows to its longest words, so a topic's
-   name keeps the room. */
-@media (max-width: 760px) {
-	.settings-dialog.settings-look-next .memory-topic-head .memory-topic-count {
-		flex-basis: 72px;
-	}
-}
-.settings-dialog.settings-look-next .memory-topic .memory-entries {
-	padding-left: 28px;
-}
-.settings-dialog.settings-look-next .memory-topic .memory-entry {
-	border-top-color: var(--exx-hairline);
-}
-.settings-dialog.settings-look-next .memory-archive-entries > .memory-entry:first-child {
-	border-top: 0;
-}
-.settings-dialog.settings-look-next .memory-archive-entries > .memory-entry + .memory-entry {
-	border-top-color: var(--exx-hairline);
-}
-/* History: one-line rows, at least 48 tall, the moment in a fixed column. */
-.settings-dialog.settings-look-next .memory-history-rows {
-	gap: 0;
-}
-.settings-dialog.settings-look-next .memory-history-row {
-	align-items: center;
-	min-height: 48px;
-	box-sizing: border-box;
-	padding: 6px 0;
-	font-size: 13px;
-	line-height: 18px;
-}
-.settings-dialog.settings-look-next .memory-history-row + .memory-history-row {
-	border-top-color: var(--exx-hairline);
-}
-.settings-dialog.settings-look-next .memory-history-what {
-	color: var(--fg);
-	font-size: 13px;
-	line-height: 18px;
-}
-.settings-dialog.settings-look-next .memory-history-undone {
-	font-size: 12px;
-	line-height: 16px;
-}
-/* What changed: a long label after a note wraps in its own part of the line, and a long topic name under itself. */
-.settings-dialog.settings-look-next .mem-diff-label {
-	max-width: 40%;
-	white-space: normal;
-	overflow-wrap: anywhere;
-}
-.settings-dialog.settings-look-next .mem-diff-sec {
-	flex-wrap: wrap;
-}
-.settings-dialog.settings-look-next .mem-diff-sec > span:first-child {
-	max-width: 100%;
-	overflow-wrap: anywhere;
-}
-/* On a phone the moment takes its own line above the words, so the words
-   keep one line beside the row's buttons; that line is a button's height
-   whether the row has one or not, so every row is as tall. The row's room
-   sits above the moment, as much as the button's line leaves under the
-   words, and under an open "What changed". */
-@media (max-width: 760px) {
-	.settings-dialog.settings-look-next .memory-history-row {
-		row-gap: 0;
-		padding: 14px 0 0;
-	}
-	.settings-dialog.settings-look-next .memory-history-change {
-		margin-bottom: 14px;
-	}
-	.settings-dialog.settings-look-next .memory-history-when {
-		flex-basis: 100%;
-	}
-	.settings-dialog.settings-look-next .memory-history-what {
-		display: flex;
-		align-items: center;
-		min-height: var(--exx-btn-h);
-	}
-}
-
-/* Both Instructions pages: the long box, 320 tall at rest, 24 under the card
-   above it; 12 under it one line: Save, Discard, Clear and the save state from
-   the box's left edge, and the counter on its right edge, or under them where
-   they leave it no room. */
-.settings-dialog.settings-look-next .room-instructions-textarea {
-	min-height: 320px;
-	padding-right: 14px;
-}
 .settings-dialog.settings-look-next .room-instructions-global:not(:has(button, pre)) {
 	display: none;
 }
@@ -400,9 +194,6 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 }
 .settings-dialog.settings-look-next .room-instructions-section > :is(.settings-rows, .room-instructions-global) ~ .room-instructions-textarea {
 	margin-top: 12px;
-}
-.settings-dialog.settings-look-next .room-instructions-foot {
-	gap: 12px;
 }
 .settings-dialog.settings-look-next .room-instructions-count {
 	order: 1;
@@ -419,15 +210,6 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 	flex: 1 1 240px;
 	margin: 0;
 }
-.settings-dialog.settings-look-next .room-instructions-foot .rs-pane-actions {
-	align-items: center;
-	justify-content: flex-start;
-	gap: 8px;
-	margin-left: 0;
-}
-.settings-dialog.settings-look-next .room-instructions-foot .rs-pane-actions:empty {
-	display: none;
-}
 /* Discard and Clear are quiet. Once saved, Clear starts the line: its word
    on the box's left edge, the fill hanging past it. The state line stands
    as far from the last word as those words from each other. On a phone a
@@ -436,18 +218,55 @@ body:has(.settings-dialog.settings-look-next) > .room-model-menu .room-model-men
 .settings-dialog.settings-look-next .room-instructions-foot .rs-pane-actions > .rs-btn-quiet:first-child {
 	margin-left: calc(-1 * var(--exx-btn-inset));
 }
-.settings-dialog.settings-look-next .room-instructions-foot .room-instructions-state {
-	margin-left: var(--exx-btn-inset);
-}
 @media (max-width: 760px) {
 	.settings-dialog.settings-look-next .room-instructions-foot .rs-btn-quiet {
 		--exx-btn-inset: 12px;
-	}
-	.settings-dialog.settings-look-next .room-instructions-foot .room-instructions-state {
-		margin-left: 12px;
 	}
 }
 .settings-dialog.settings-look-next .room-instructions-state {
 	font-size: 13px;
 	line-height: 18px;
+}
+
+:root:root .settings-dialog.settings-look-next {
+	/* Instructions: the box and its buttons are one card that grows with the text. */
+	& .instructions-box { border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); transition: border-color 120ms ease; }
+	& .instructions-box:focus-within { border-color: color-mix(in srgb, var(--exx-plan-shape) 75%, transparent); }
+	& .instructions-box .room-instructions-textarea {
+		display: block; width: 100%; height: auto; min-height: 104px; max-height: 420px; margin: 0; padding: 16px 20px 8px;
+		border: 0; border-radius: 16px; background: none; box-shadow: none; outline: 0; resize: none; field-sizing: content; font-size: 14px; line-height: 22px;
+	}
+	& .instructions-box .room-instructions-foot { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; padding: 4px 12px 10px 14px; }
+	& .instructions-box .room-instructions-foot .rs-pane-actions { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 8px; margin: 0; }
+	& .instructions-box .room-instructions-state { margin: 0 auto 0 0; padding-left: 6px; color: var(--exx-text-muted); }
+	& .instructions-box .room-instructions-count.is-far { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	& .instructions-box .room-instructions-controls { margin: 0; padding: 0 20px 14px; }
+	&.settings-overlay .instructions-box .room-instructions-textarea { min-height: 160px; }
+
+	/* A room's name, and its form. */
+	& .room-name-row .settings-row-value { display: flex; align-items: center; gap: 14px; min-width: 0; }
+	& .room-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--exx-text-muted); font-size: 14px; }
+	& .room-name-row { flex-wrap: wrap; gap: 6px 24px; }
+	& .room-name-row > .settings-row-main { flex: 0 0 auto; }
+	& .room-name-row > .settings-row-value { flex: 1; justify-content: flex-end; }
+	& .room-name-row .room-settings-rename-form { display: flex; flex: 1 1 260px; flex-wrap: nowrap; align-items: center; gap: 8px; max-width: none; margin: 0; }
+	& .room-name-row .room-settings-rename-input { flex: 1; width: auto; min-width: 0; max-width: none; height: 36px; margin: 0; padding: 0 12px; border-radius: 10px; font-size: 14px; }
+	& .room-name-row .room-settings-rename-hint { flex: 1 0 100%; margin: 0; text-align: end; }
+	& .settings-joined .settings-dialog-head-note { position: static; width: auto; margin: 0; padding: 0 0 14px; border: 0; background: none; box-shadow: none; }
+
+	& .room-maintenance-section:has(> .pane-top:last-child) + .settings-rows { margin-top: 10px; }
+	/* Too narrow for its words beside the slider, Memory size puts the slider on its own line. */
+	& .memory-budget-row { flex-wrap: wrap; }
+	& .memory-budget-row > .settings-row-main { flex: 1 1 180px; }
+	& .memory-budget-slider { width: 150px; }
+	& .memory-budget-value { min-width: 124px; text-align: end; white-space: nowrap; }
+}
+:root:root:root .settings-dialog.settings-look-next {
+	/* The room's model couldn't be read: a row of the card it stands in. */
+	& .settings-joined .room-model-error {
+		display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0; padding: 0; border-top: 1px solid var(--exx-settings-hair); color: var(--exx-text); font-size: 13.5px; line-height: 20px;
+		&::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--exx-danger); }
+		& > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+		& > .rs-btn { flex: none; --btn-h: 30px; --btn-pad: 12px; --btn-radius: 8px; --btn-font: 13px; margin: 0 0 0 auto; }
+	}
 }

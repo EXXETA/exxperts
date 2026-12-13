@@ -72,7 +72,10 @@ setAbsorbFoldRetryPauseForTests(0);
 setAbsorbFoldRateLimitPauseForTests(0);
 const { beginPersistentAgentTurn, buildPersistentAgentCheckpointTranscriptSource, createPersistentAgentFromScaffoldInput, createPersistentAgentPiSessionJsonlThreadRuntime, finishPersistentAgentTurn, parseCheckpointApprovalRequest, reviewTargetEstimatedTokensFromL1b, writeApprovedCheckpoint, writePersistentAgentThread } = await import("../src/persistent-agents.js");
 const { IsolatedPersistentAgentWorkerTurnError } = await import("../src/persistent-agent-worker-runtime.js");
-const { appendArchive, readArchive } = await import("../src/memory-entries-store.js");
+const { appendArchive, loadMemoryDocument, readArchive, writeMemoryDocument } = await import("../src/memory-entries-store.js");
+const { applyUserEdit } = await import("../src/memory-entries.js");
+const { addMemoryEntry } = await import("../src/memory-entries-api.js");
+const { registerServerHooks } = await import("../src/server-hooks.js");
 const { readMemoryEventDiff } = await import("../src/memory-api.js");
 const { undoMemorySave } = await import("../src/memory-undo.js");
 const { extractRecentContextForAbsorb, recentContextSessions } = await import("../src/absorb-consolidation.js");
@@ -1338,22 +1341,64 @@ try {
 
 	// --- 32. Undo puts back the file the save replaced, byte for byte -------------
 	const undoneK = undoMemorySave(roomK.agentId, approvalK.saveId, new Date(`${RUN_DAY}T09:06:00.000Z`));
-	assert(fs.readFileSync(roomK.l1bPath, "utf-8") === l1bAfterRememberK, "undo restores the file as it stood after the Remember and before the save, byte for byte");
+	const counterK = /(?<=entries: next=)\d+/.exec(writtenK)![0];
+	assert(fs.readFileSync(roomK.l1bPath, "utf-8") === l1bAfterRememberK.replace(/(?<=entries: next=)\d+/, counterK), "undo restores the file as it stood after the Remember and before the save, byte for byte, the id counter as the save left it");
 	assert(undoneK.recentContextCount === 2, `both conversations are back, got ${undoneK.recentContextCount}`);
 	resetAbsorbRunsForTests();
 
-	// --- 33. Any other change keeps the honest refusal ---------------------------
+	// --- 33. A hand edit and a Remember on top, under a second run: the save over them is 33a's and 42's ---
 	const startedK2 = startAbsorbRun({ agentId: roomK.agentId, assessmentMarkdown: ASSESSMENT, model: MODEL, generate: scriptedGenerate(scriptsK, []), now: RUN_CLOCK });
 	const readyK2 = await settle(roomK.agentId, startedK2.runId, "the eleventh room's second run");
 	assert(readyK2.state === "ready" && readyK2.sessions.length === 2, `the second run folds both conversations, got "${readyK2.state}" over ${readyK2.sessions.length} session(s)`);
 	const editedK = fs.readFileSync(roomK.l1bPath, "utf-8").replace("Confirm the invoicing day with finance", "Confirm the invoicing day with legal");
 	assert(editedK !== fs.readFileSync(roomK.l1bPath, "utf-8"), "the hand edit changes an entry");
 	fs.writeFileSync(roomK.l1bPath, editedK);
-	expectThrows(() => approveAbsorbRun(roomK.agentId, startedK2.runId, APPROVED_AT), /stale/i, "approving over an entry edited by hand");
 	const rememberedAgainK = rememberMeanwhile(roomK.agentId, "FOLD-REMEMBERED-AGAIN", new Date(`${RUN_DAY}T09:07:00.000Z`));
-	expectThrows(() => approveAbsorbRun(roomK.agentId, startedK2.runId, APPROVED_AT), /stale/i, "approving over an entry edited by hand, with a Remember on top");
-	assert(getAbsorbRun(roomK.agentId, startedK2.runId).state === "ready" && fs.readdirSync(path.join(root, roomK.agentId, "events", "absorb")).length === 1, "a refused approval writes nothing and leaves the run ready");
 	cancelAbsorbRun(roomK.agentId, startedK2.runId, new Date(`${RUN_DAY}T09:08:00.000Z`));
+	resetAbsorbRunsForTests();
+
+	// --- 33a. A change the run made to a note she edited after it read memory waits for her; the rest saves ---
+	const HER_EDIT_M = "HER-EDIT-WHILE-MEMORIZE-RAN";
+	const roomM2 = createRoom("Absorb Run Held Smoke Room", (agentId) => memoryFixture({ agentId, fillerCount: 6, markedEntries: true, sessions: sessionsE }));
+	const scriptsM2: Record<string, Script> = {
+		"RC-0001": ({ areas }) => reply("The window moved, and one thing is new.", [
+			{ op: "update", id: addressOf(areas, SUPERSEDE_TARGET), text: foldText("FOLD-HELD-RUN-VERSION") },
+			{ op: "add", topic: "Commercial terms", kind: "fact", text: foldText("FOLD-HELD-ADDED") },
+		]),
+	};
+	const startedM2 = startAbsorbRun({ agentId: roomM2.agentId, assessmentMarkdown: ASSESSMENT, model: MODEL, generate: scriptedGenerate(scriptsM2, []), now: RUN_CLOCK });
+	const readyM2 = await settle(roomM2.agentId, startedM2.runId, "the held room's run");
+	assert(readyM2.state === "ready", `the held room's run ends ready, got "${readyM2.state}"`);
+	// She edits the note the run rewrote, as the Memory pane saves it.
+	const loadM2 = loadMemoryDocument(roomM2.agentId);
+	writeMemoryDocument(roomM2.agentId, applyUserEdit(loadM2.doc, { op: "edit", id: entryId(102), text: `- ${HER_EDIT_M} The window is five weeks now.` }).doc, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: entryId(102) });
+	const approvalM2 = approveAbsorbRun(roomM2.agentId, startedM2.runId, APPROVED_AT);
+	const writtenM2 = fs.readFileSync(roomM2.l1bPath, "utf-8");
+	assert(approvalM2.held?.length === 1 && approvalM2.held[0].noteId === entryId(102) && approvalM2.held[0].why === "changed-since", `the run's change to her note is held, got ${JSON.stringify(approvalM2.held?.map((change) => [change.noteId, change.why]))}`);
+	assert(approvalM2.held[0].hers?.entry.text.includes(HER_EDIT_M) && approvalM2.held[0].run?.entry.text.includes("FOLD-HELD-RUN-VERSION"), "the held change carries both versions");
+	assert(writtenM2.includes(HER_EDIT_M) && !writtenM2.includes("FOLD-HELD-RUN-VERSION"), "her note keeps her words");
+	assert(writtenM2.includes("FOLD-HELD-ADDED") && !/^###\s+RC-0001\s*\|/m.test(writtenM2), "everything else saves: the added note, and the folded conversation leaves");
+	assert(approvalM2.saveId && !approvalM2.heldOnly && getAbsorbRun(roomM2.agentId, startedM2.runId).state === "saved", "the save has its id, for Undo, and the run reads as saved");
+	const againM2 = approveAbsorbRun(roomM2.agentId, startedM2.runId, APPROVED_AT);
+	assert(againM2.alreadySaved && againM2.held?.length === 1 && fs.readdirSync(path.join(root, roomM2.agentId, "events", "absorb")).length === 1, "a Save sent again writes nothing and names the change still waiting");
+	resetAbsorbRunsForTests();
+
+	// --- 33c. A note the run added under an id she took meanwhile is saved under a new id, and the run's rows name it ---
+	const roomM3 = createRoom("Absorb Run Renamed Smoke Room", (agentId) => memoryFixture({ agentId, fillerCount: 6, markedEntries: true, sessions: sessionsE }));
+	const scriptsM3: Record<string, Script> = {
+		"RC-0001": () => reply("One thing is new.", [{ op: "add", topic: "Commercial terms", kind: "fact", text: foldText("FOLD-RENAMED-ADDED") }]),
+	};
+	const startedM3 = startAbsorbRun({ agentId: roomM3.agentId, assessmentMarkdown: ASSESSMENT, model: MODEL, generate: scriptedGenerate(scriptsM3, []), now: RUN_CLOCK });
+	const readyM3 = await settle(roomM3.agentId, startedM3.runId, "the renamed room's run");
+	const addedM3 = () => [...getAbsorbRun(roomM3.agentId, startedM3.runId).sessions, ...getAbsorbRun(roomM3.agentId, startedM3.runId).rereads].flatMap((session) => session.changes ?? []).filter((change) => change.kind === "added");
+	assert(readyM3.state === "ready" && addedM3().length === 1, `the renamed room's run ends ready with one added note, got "${readyM3.state}"`);
+	// She adds a note from another window: the room's counter gives it the id the run's note has.
+	const hersM3 = addMemoryEntry(roomM3.agentId, { kind: "fact", topic: "Commercial terms", text: "- HER-ADD-WHILE-MEMORIZE-RAN" });
+	assert(hersM3.entry?.id === addedM3()[0].id, `her note takes the id of the run's, got ${hersM3.entry?.id} and ${addedM3()[0].id}`);
+	approveAbsorbRun(roomM3.agentId, startedM3.runId, APPROVED_AT);
+	const savedIdM3 = addedM3()[0].id;
+	const savedNoteM3 = loadMemoryDocument(roomM3.agentId, { migrate: false }).doc.topics.flatMap((topic) => topic.entries).find((entry) => entry.id === savedIdM3);
+	assert(savedIdM3 !== hersM3.entry?.id && savedNoteM3?.text.includes("FOLD-RENAMED-ADDED"), `the run's added row names the note the run saved, not hers: ${savedIdM3} reads ${JSON.stringify(savedNoteM3?.text)}`);
 	resetAbsorbRunsForTests();
 
 	// --- 33b. The record names the conversation of every entry it folded or dropped ---
@@ -1548,6 +1593,18 @@ try {
 	const doneU = await settle(roomU.agentId, firstU.runId, "the Continue after the turn");
 	assert(doneU.state === "ready" && doneU.progress.folded === 5 && callsU >= 2, `once the turn has ended the same Continue reads the rest, got ${JSON.stringify({ state: doneU.state, folded: doneU.progress.folded, calls: callsU })}`);
 
+	resetAbsorbRunsForTests();
+
+	// --- 42. On a shared server a save over a note edited since keeps the refusal (last: the hooks stay registered) ---
+	const roomV = createRoom("Absorb Run Shared Server Smoke Room", (agentId) => memoryFixture({ agentId, fillerCount: 6, markedEntries: true, sessions: sessionsE }));
+	const startedV = startAbsorbRun({ agentId: roomV.agentId, assessmentMarkdown: ASSESSMENT, model: MODEL, generate: scriptedGenerate(scriptsM2, []), now: RUN_CLOCK });
+	assert((await settle(roomV.agentId, startedV.runId, "the shared server room's run")).state === "ready", "the shared server room's run ends ready");
+	const loadV = loadMemoryDocument(roomV.agentId);
+	writeMemoryDocument(roomV.agentId, applyUserEdit(loadV.doc, { op: "edit", id: entryId(102), text: "- Her edit on a shared server." }).doc, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: entryId(102) });
+	const memoryV = fs.readFileSync(roomV.l1bPath, "utf-8");
+	registerServerHooks({});
+	expectThrows(() => approveAbsorbRun(roomV.agentId, startedV.runId, APPROVED_AT), /stale/i, "a save over a note edited since, on a shared server");
+	assert(fs.readFileSync(roomV.l1bPath, "utf-8") === memoryV && fs.readdirSync(path.join(root, roomV.agentId, "events", "absorb")).length === 0 && getAbsorbRun(roomV.agentId, startedV.runId).state === "ready", "the refused save writes nothing and leaves the run ready");
 	resetAbsorbRunsForTests();
 	console.log("absorb-run-smoke: OK");
 } catch (error) {

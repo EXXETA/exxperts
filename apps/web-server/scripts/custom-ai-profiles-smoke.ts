@@ -79,11 +79,11 @@ try {
 	assert(rejected, "built-in provider anthropic should be rejected on write");
 	const curated = profiles.getPersistentAgentAiProfile("anthropic");
 	const curatedRoomModels = curated.processes.persistentRoom.length;
-	// The ChatGPT picker offers GPT-6.1 Terra, a catalogue model, right after GPT-6.1 Sol.
+	// The ChatGPT picker leads with the newest models, the previous ones after them, all in the catalogue.
 	const signedIn = roomModels.createRoomModelCatalog({ hasAuth: () => true });
 	const chatgptPicker = signedIn.providers.find((provider) => provider.providerId === "openai-codex")!.conversation.map((lock) => lock.model);
-	assert(chatgptPicker.indexOf("gpt-6.1-terra") === chatgptPicker.indexOf("gpt-6.1-sol") + 1, `the ChatGPT picker has GPT-6.1 Terra right after GPT-6.1 Sol, got ${chatgptPicker.join(", ")}`);
-	assert(signedIn.availability({ provider: "openai-codex", model: "gpt-6.1-terra" }, "conversation").ok, "GPT-6.1 Terra can run on a signed-in ChatGPT");
+	assert(chatgptPicker.join() === "gpt-6.2-sol,gpt-6.3-astra,gpt-6.2-astra,gpt-6.1-terra,gpt-6-luna,gpt-6-astra,gpt-6.1-sol,gpt-6-sol,gpt-5.6-sol,gpt-5.6-terra,gpt-5.6-luna", `the ChatGPT picker's order, got ${chatgptPicker.join(", ")}`);
+	for (const model of chatgptPicker) assert(signedIn.availability({ provider: "openai-codex", model }, "conversation").ok && signedIn.registry.find("openai-codex", model), `${model} can run on a signed-in ChatGPT`);
 
 	// First start after the update: a custom list saved earlier for a built-in
 	// provider is dropped, the other entries pass through untouched, nothing is

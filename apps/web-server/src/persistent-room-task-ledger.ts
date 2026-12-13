@@ -144,7 +144,16 @@ function writeTaskLedgerRecordFile(file: string, record: TaskLedgerRecord): void
 
 function parseTaskLedgerRecord(file: string): TaskLedgerRecord | null {
 	try {
-		const raw = JSON.parse(fs.readFileSync(file, "utf-8"));
+		return taskLedgerRecordFrom(fs.readFileSync(file, "utf-8"));
+	} catch {
+		return null;
+	}
+}
+
+/** The record in this text, or null when it holds none. */
+export function taskLedgerRecordFrom(text: string): TaskLedgerRecord | null {
+	try {
+		const raw = JSON.parse(text);
 		if (!raw || typeof raw !== "object" || raw.schemaVersion !== 1) return null;
 		if (typeof raw.taskId !== "string" || typeof raw.roomId !== "string" || typeof raw.conversationId !== "string") return null;
 		if (typeof raw.startedAt !== "string" || typeof raw.outcome !== "string") return null;

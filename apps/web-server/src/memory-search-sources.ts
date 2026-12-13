@@ -6,14 +6,18 @@
 // own storage and turns it into that document list, and it is the only place
 // that knows which of a room's words are searchable at all.
 //
-// Three sources, and the line between them is the line the product already
+// Four sources, and the line between them is the line the product already
 // draws:
 //
 //   1. NOTES — the entries of `L1b/current.md`, read through the product's own
-//      parser so a note is exactly the note the entries pane shows. Recent
-//      Context is deliberately NOT a source: those conversations are still in
-//      the room's context, so searching them would return what the room can
-//      already see and rank it against what it cannot.
+//      parser so a note is exactly the note the entries pane shows, less the
+//      open items ticked off as done: the room reads those no more until one is
+//      reopened (withoutDoneItems), and its search reads them the same. On the
+//      desktop the summaries that wait in Recent Context are read with them: a
+//      start text cut to fit its model leaves the oldest out. On a shared
+//      server they are always in the room's context, so they are no source:
+//      searching them would return what the room can already see and rank it
+//      against what it cannot.
 //   2. ARCHIVE — every row of `L1b/archive/entries.md`, read through the store,
 //      with the reason it left carried in the person's words rather than the
 //      file's code.
@@ -30,17 +34,30 @@
 //      the transcript is all memory kept of it; one kept whole as its approved
 //      summary, because the fold could not sort it, says that instead. A
 //      conversation remembered but not yet memorized is searchable from its
-//      Remember and says so: its page is in view, and the transcript holds
-//      what the page left out. A conversation left out at a Memorize is not
+//      Remember, and says so on a shared server, where Memorize still is: its
+//      page is in view, and the transcript holds what the page left out. The
+//      desktop has no Memorize, so its row names the day alone. A conversation left out at a Memorize is not
 //      indexed; a conversation never Remembered has no checkpoint event and
 //      is never indexed, whatever session files the room holds. The transcript itself is read through the session
 //      manager, never by parsing the session file by hand, and along the
 //      whole session path (the reader Remember uses), so the words before a
 //      compaction are findable too.
+//   4. CLOSED SEGMENTS: the earlier parts of a conversation a later release
+//      wrote as segments (room-segments.ts), each read from its own session
+//      file up to where its stretch ends, for every conversation but a
+//      forgotten one, Remembered or not: they are the one long chat's past.
 //
-// Nothing here writes. Not the memory file, not the settings, not a cache file
-// — the one cache is in this process's memory and is dropped whenever a watched
-// file's mtime moves. That matters more than it looks: the search is read on
+// No source ever reads an entry the marks beside its session file name (sent
+// with Learning off, or forgotten): the session reader leaves them out.
+//
+// Nothing here writes. Not the memory file, not the settings, not a cache file:
+// the caches are in this process's memory: the room's corpus, dropped whenever
+// a watched file's mtime moves, one index for each transcript read, kept
+// while that file, its marks and where its stretch ends stay as they were, and
+// each event record read, while it stays as it was. A closed part never
+// changes, so a room with years of chat indexes each part once, and a message
+// rebuilds only what is new. A shared server keeps none of them between
+// searches but the corpus, and reads no closed part. That matters more than it looks: the search is read on
 // every question, and a read that wrote would rewrite a room's memory for
 // asking it something. The one write is not this module's: the room is settled
 // first (room-settle.ts), and that writes only what a crash left half done.
@@ -51,12 +68,20 @@ import path from "node:path";
 import { MEMORY_ARCHIVE_ENTRIES_FILE, parseMemoryDocument, type ArchivedEntry, type MemoryEntry } from "./memory-entries.js";
 import { readArchive } from "./memory-entries-store.js";
 import { recentContextSessions } from "./absorb-consolidation.js";
+import { summaryPageWords } from "./absorb-summary.js";
 import { settleRoom } from "./room-settle.js";
-import { buildIndex, type SearchDocument, type SearchIndex, type SearchSource } from "./memory-search-index.js";
+import { filesOwedByDelete } from "./memory-commit.js";
+import { refuseWhileContentSaving } from "./linked-room-turn.js";
+import { contentRoomOf } from "./room-content-source.js";
+import { buildIndex, joinIndexes, relabelIndex, type SearchDocument, type SearchIndex, type SearchSource } from "./memory-search-index.js";
 import { readSessionPathMessages } from "./session-path-reader.js";
 import { skillNotesAsLines } from "./skill-pick.js";
-import { withoutMessageFromLine } from "./cut-answer-note.js";
+import { withoutMemoryChanged, withoutMessageFromLine } from "./cut-answer-note.js";
 import { messagesWithSenderLine } from "./edit-last-message.js";
+import { closedSegmentFiles, conversationsWithSegments, marksFileOf, readClosedSegment, roomClaims, segmentsDir, type ClosedSegment, type ClosedSegmentFile, type RoomClaims } from "./room-segments.js";
+import { conversationForgotten } from "./forget-erase.js";
+import { isSharedServer } from "./server-hooks.js";
+import { movedConversations } from "./memory-summaries-to-notes.js";
 // The reason words live with the tool that reads them back to the room: a
 // person reading a search result and a room reading a recall are reading one
 // archive, and one table is how they keep saying the same thing.
@@ -86,6 +111,11 @@ export interface RoomDocuments {
 	docs: SearchDocument[];
 	builtFrom: WatchedFile[];
 	skipped: SkippedConversation[];
+}
+
+/** The room's documents as the parts they were indexed in, in document order. */
+interface RoomParts extends RoomDocuments {
+	indexes: SearchIndex[];
 }
 
 export interface RoomCorpus {
@@ -144,10 +174,22 @@ function noteDocuments(l1bPath: string, inRecentContext: Set<string>): SearchDoc
 	for (const topic of doc.topics) {
 		for (const entry of topic.entries) {
 			position += 1;
-			docs.push(noteDocument(entry, topic.title, position));
+			if (entry.status !== "done") docs.push(noteDocument(entry, topic.title, position));
 		}
 	}
+	if (!isSharedServer()) for (const summary of recentContextSessions(doc.recentContext)) docs.push(summaryDocument(summary));
 	return docs;
+}
+
+function summaryDocument(summary: ReturnType<typeof recentContextSessions>[number]): SearchDocument {
+	return {
+		id: `summary-${summary.checkpointId ?? summary.id}`,
+		source: "note",
+		date: summary.date,
+		origin: summary.date ? `a conversation's saved summary, ${summary.date}` : "a conversation's saved summary, date unknown",
+		text: summaryPageWords(summary),
+		meta: { kind: "summary" },
+	};
 }
 
 function noteDocument(entry: MemoryEntry, topic: string, position: number): SearchDocument {
@@ -205,7 +247,13 @@ function archiveDocuments(agentId: string): SearchDocument[] {
  * cannot be read is dropped rather than guessed at: the whole matching below is
  * an ordering, and a record with no place in it would be matched at random.
  */
-function readEventRecords<T extends { approvedAt: string }>(dir: string, watchList: WatchedFile[]): T[] {
+/**
+ * Each event record read, by file, while its size and mtime hold: a room with years of Remembers reads them once, not
+ * at every rebuild. A room's entries go as its transcripts' do (forgetTranscriptsNotRead, invalidateRoomCorpus).
+ */
+const RECORDS = new Map<string, { size: number; mtimeMs: number; record: unknown }>();
+
+function* readEventRecords<T extends { approvedAt: string }>(dir: string, watchList: WatchedFile[], read: Set<string>, pace: Pace): Generator<void, T[], void> {
 	watchList.push(watched(dir));
 	let names: string[];
 	try {
@@ -217,12 +265,22 @@ function readEventRecords<T extends { approvedAt: string }>(dir: string, watchLi
 	for (const name of names.sort()) {
 		if (!name.endsWith(".json")) continue;
 		const file = path.join(dir, name);
-		watchList.push(watched(file));
-		try {
-			records.push(JSON.parse(fs.readFileSync(file, "utf-8")) as T);
-		} catch {
-			// a partial or unreadable record costs that record, not the room
+		const stat = fs.statSync(file, { throwIfNoEntry: false });
+		watchList.push({ path: file, mtimeMs: stat?.mtimeMs ?? 0 });
+		const known = stat ? RECORDS.get(file) : undefined;
+		let record = known && known.size === stat!.size && known.mtimeMs === stat!.mtimeMs ? known.record : undefined;
+		if (record === undefined) {
+			try {
+				record = JSON.parse(fs.readFileSync(file, "utf-8"));
+			} catch {
+				record = null; // a partial or unreadable record costs that record, not the room
+			}
+			// A shared server keeps none between searches, as with the transcripts.
+			if (stat && !isSharedServer()) RECORDS.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, record });
 		}
+		read.add(file);
+		if (record) records.push(record as T);
+		if (pace(false)) yield;
 	}
 	return records.filter((record) => Number.isFinite(Date.parse(record.approvedAt))).sort((a, b) => Date.parse(a.approvedAt) - Date.parse(b.approvedAt));
 }
@@ -231,7 +289,7 @@ function readEventRecords<T extends { approvedAt: string }>(dir: string, watchLi
 interface MemorizedConversation {
 	recentContextId: string;
 	checkpoint: CheckpointEventRecord;
-	outcome: "folded" | "dropped" | "summarized" | "remembered";
+	outcome: "folded" | "dropped" | "summarized" | "remembered" | "moved";
 }
 
 /**
@@ -280,7 +338,7 @@ interface MemorizedConversation {
  * about it. A dropped entry that claims nothing is passed over: no note stands
  * behind it, and the row would name nothing the room could act on.
  */
-function memorizedConversations(absorbEvents: readonly AbsorbEventRecord[], checkpoints: readonly CheckpointEventRecord[], skipped: SkippedConversation[], inRecentContext: ReadonlySet<string>): MemorizedConversation[] {
+function memorizedConversations(absorbEvents: readonly AbsorbEventRecord[], checkpoints: readonly CheckpointEventRecord[], skipped: SkippedConversation[], inRecentContext: ReadonlySet<string>, moved: ReadonlySet<string>): MemorizedConversation[] {
 	// By id first, so a room with a long history does not walk its whole
 	// checkpoint list once per memorized conversation: a group holds only the
 	// times that one id was used, which is the number of Memorizes the room has
@@ -346,6 +404,10 @@ function memorizedConversations(absorbEvents: readonly AbsorbEventRecord[], chec
 	for (const checkpoint of checkpoints) {
 		if (inRecentContext.has(checkpoint.checkpointId) && !memorized.has(checkpoint.checkpointId)) memorized.set(checkpoint.checkpointId, { recentContextId: checkpoint.recentContextId, checkpoint, outcome: "remembered" });
 	}
+	// A Remember whose page the upgrade took into notes: its conversation is a past one of the room, as a memorized one is.
+	for (const checkpoint of checkpoints) {
+		if (moved.has(checkpoint.checkpointId) && !memorized.has(checkpoint.checkpointId)) memorized.set(checkpoint.checkpointId, { recentContextId: checkpoint.recentContextId, checkpoint, outcome: "moved" });
+	}
 	return [...memorized.values()];
 }
 
@@ -380,8 +442,9 @@ function transcriptTurns(messages: readonly unknown[], withSenderLine: ReadonlyS
 	for (const raw of messages) {
 		const message = raw as { role?: unknown; content?: unknown };
 		if (message?.role !== "user" && message?.role !== "assistant") continue;
-		// A skill the person picked is one line here: its text is never found as theirs. The line naming who sent it is not theirs either.
-		const said = textOfContent(message.content);
+		// A skill the person picked is one line here: its text is never found as theirs. The line naming who sent it is not theirs either,
+		// nor the line saying what changed in memory, which can hold the words of a note deleted again since.
+		const said = message.role === "user" ? withoutMemoryChanged(textOfContent(message.content)) : textOfContent(message.content);
 		const text = message.role === "user" ? skillNotesAsLines(withSenderLine.has(raw) ? withoutMessageFromLine(said) : said) : said;
 		if (!text) continue;
 		turns.push({ speaker: message.role, text });
@@ -464,21 +527,98 @@ const KEPT_AS_ONE_NOTE = " (kept as one note)";
 /** What a conversation remembered and not yet memorized says after the day (draft). */
 const NOT_YET_MEMORIZED = " (remembered, not yet memorized)";
 
-/** A closed transcript's turns, by file, size and mtime: a rebuild reads only the transcripts that are new. */
-const TURNS_BY_FILE = new Map<string, { size: number; mtimeMs: number; turns: TranscriptTurn[] }>();
+/** One transcript read: its chunks, and their documents and index once a caller has named them. */
+interface TranscriptRead {
+	size: number;
+	mtimeMs: number;
+	marksMtimeMs: number;
+	endsAt?: string;
+	chunks: { text: string; speakers: string[] }[];
+	/** The documents under the names `label` stands for, and their index. */
+	indexed?: { label: string; docs: SearchDocument[]; index: SearchIndex };
+}
 
-function conversationDocuments(
+/**
+ * Each transcript read, by file, while its size, mtime, its marks' mtime and where it ends hold: a rebuild reads and
+ * indexes only the transcripts that are new. A room's entries go when a build no longer reads them, and all of them
+ * when the room's corpus is dropped (invalidateRoomCorpus).
+ */
+const TRANSCRIPTS = new Map<string, TranscriptRead>();
+
+/**
+ * One closed transcript's chunks, without the entries its marks name, up to `endsAt` when given (a closed segment's
+ * stretch). The file and its marks join the watch list, and the file joins `read`, the transcripts the cache keeps.
+ * `fresh` is told whether the transcript had to be read. Throws when the transcript or its marks can't be read.
+ */
+function closedTranscript(agentId: string, relPath: string, sessionId: string, runtimeCwd: string, watchList: WatchedFile[], read: Set<string>, endsAt: string | undefined, fresh: { read: boolean }): TranscriptRead {
+	const instance = createPersistentAgentInstance(agentId);
+	// A file a delete of messages could not rewrite yet still holds the words: left out until a settle rewrites it.
+	if (filesOwedByDelete(instance.rootDir).has(relPath)) throw new Error("a delete of messages is still taking words out of this part of the chat");
+	let file = "";
+	try {
+		file = instance.resolveRootRelativePath(relPath, "memory search transcript path");
+		watchList.push(watched(file));
+		watchList.push(watched(marksFileOf(file)));
+	} catch {
+		// a path that will not resolve is caught again by the read below
+	}
+	const stat = file ? fs.statSync(file, { throwIfNoEntry: false }) : undefined;
+	if (stat) read.add(file);
+	const marksMtimeMs = file ? watched(marksFileOf(file)).mtimeMs : 0;
+	const cached = stat ? TRANSCRIPTS.get(file) : undefined;
+	if (cached && stat && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.marksMtimeMs === marksMtimeMs && cached.endsAt === endsAt) return cached;
+	fresh.read = true;
+	const session = openPersistentAgentPiSessionManager(agentId, { sessionFileRelPath: relPath, sessionId }, runtimeCwd);
+	const chunks = chunkTurns(transcriptTurns(readSessionPathMessages(session, { endsAt }), messagesWithSenderLine(session)));
+	const entry: TranscriptRead = { size: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0, marksMtimeMs, endsAt, chunks };
+	// A shared server keeps none between searches: what it keeps of a person's words is what a Forget there clears.
+	if (stat && !isSharedServer()) TRANSCRIPTS.set(file, entry);
+	return entry;
+}
+
+/**
+ * Whether the room's search can read the conversation a Remember closed, by its checkpoint: the record names a session
+ * file, and its transcript holds words of its own. What the upgrade leaves of that conversation's summary is found
+ * there (memory-summaries-to-notes.ts); one the search cannot read keeps it in Archived notes.
+ */
+export function conversationSearchable(agentId: string, checkpointId: string, runtimeCwd = process.cwd()): boolean {
+	try {
+		const instance = createPersistentAgentInstance(agentId);
+		const record = JSON.parse(fs.readFileSync(path.join(instance.checkpointEventDir(), `${checkpointId}.json`), "utf-8")) as CheckpointEventRecord;
+		const relPath = record.runtimeBoundary?.oldSessionFileRelPath;
+		const sessionId = record.runtimeBoundary?.oldRuntimeSessionId;
+		if (record.checkpointId !== checkpointId || !relPath || !sessionId) return false;
+		return closedTranscript(agentId, relPath, sessionId, runtimeCwd, [], new Set(), undefined, { read: false }).chunks.length > 0;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A transcript's documents and their index: built once for its chunks, and only renamed when the names change (a
+ * Recent Context id handed back, a day another conversation now shares). `label` stands for every name `docsOf` gives.
+ */
+function indexedTranscript(entry: TranscriptRead, label: string, docsOf: (chunks: TranscriptRead["chunks"]) => SearchDocument[]): { docs: SearchDocument[]; index: SearchIndex } {
+	if (entry.indexed?.label === label) return entry.indexed;
+	const docs = docsOf(entry.chunks);
+	const index = entry.indexed ? relabelIndex(entry.indexed.index, docs) : buildIndex(docs);
+	entry.indexed = { label, docs, index };
+	return entry.indexed;
+}
+
+function* conversationParts(
 	agentId: string,
 	memorized: readonly MemorizedConversation[],
 	runtimeCwd: string,
 	watchList: WatchedFile[],
 	skipped: SkippedConversation[],
-): SearchDocument[] {
-	const instance = createPersistentAgentInstance(agentId);
+	read: Set<string>,
+	parts: RoomParts,
+	pace: Pace,
+): Generator<void, void, void> {
 	// First pass: the conversations that can be read. Only these become
 	// documents, so only these count when a day is shared further down.
-	const readable: { entry: MemorizedConversation; turns: TranscriptTurn[] }[] = [];
-	const read = new Set<string>();
+	const readable: { entry: MemorizedConversation; transcript: TranscriptRead }[] = [];
 	for (const entry of memorized) {
 		const { recentContextId, checkpoint } = entry;
 		const boundary = checkpoint.runtimeBoundary;
@@ -488,36 +628,21 @@ function conversationDocuments(
 			skipped.push({ recentContextId, checkpointId: checkpoint.checkpointId, why: "the conversation this Remember closed kept no session file" });
 			continue;
 		}
-		let file = "";
+		const fresh = { read: false };
+		let transcript: TranscriptRead;
 		try {
-			file = instance.resolveRootRelativePath(relPath, "memory search transcript path");
-			watchList.push(watched(file));
-		} catch {
-			// a path that will not resolve is caught again by the read below
-		}
-		let turns: TranscriptTurn[];
-		try {
-			const stat = file ? fs.statSync(file, { throwIfNoEntry: false }) : undefined;
-			if (stat) read.add(file);
-			const cached = stat ? TURNS_BY_FILE.get(file) : undefined;
-			if (cached && stat && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) turns = cached.turns;
-			else {
-				const session = openPersistentAgentPiSessionManager(agentId, { sessionFileRelPath: relPath, sessionId }, runtimeCwd);
-				turns = transcriptTurns(readSessionPathMessages(session), messagesWithSenderLine(session));
-				if (stat) TURNS_BY_FILE.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, turns });
-			}
+			transcript = closedTranscript(agentId, relPath, sessionId, runtimeCwd, watchList, read, undefined, fresh);
 		} catch (error) {
 			skipped.push({ recentContextId, checkpointId: checkpoint.checkpointId, why: error instanceof Error ? error.message : String(error) });
 			continue;
 		}
-		if (turns.length === 0) {
+		if (pace(fresh.read)) yield;
+		if (transcript.chunks.length === 0) {
 			skipped.push({ recentContextId, checkpointId: checkpoint.checkpointId, why: "the conversation's transcript holds no words of its own" });
 			continue;
 		}
-		readable.push({ entry, turns });
+		readable.push({ entry, transcript });
 	}
-	// The cache holds only what this room's corpus still reads: a transcript it left goes.
-	for (const file of TURNS_BY_FILE.keys()) if (file.startsWith(instance.rootDir + path.sep) && !read.has(file)) TURNS_BY_FILE.delete(file);
 	// How many indexed conversations share a day, and a minute of that day.
 	// approvedAt is an ISO string in UTC (Date.toISOString), read as stored:
 	// characters 0 to 10 are the day, 11 to 16 the minute, 11 to 19 the second.
@@ -529,11 +654,9 @@ function conversationDocuments(
 		onDay.set(day, (onDay.get(day) ?? 0) + 1);
 		onMinute.set(minute, (onMinute.get(minute) ?? 0) + 1);
 	}
-	const docs: SearchDocument[] = [];
-	for (const { entry, turns } of readable) {
+	for (const { entry, transcript } of readable) {
 		const { recentContextId, checkpoint, outcome } = entry;
 		const date = checkpoint.approvedAt.slice(0, 10);
-		const chunks = chunkTurns(turns);
 		// A Recent Context id is handed back to a later conversation once a
 		// Memorize empties the section, so the conversation it was said in is part
 		// of a chunk's address: without it two conversations two Memorizes apart
@@ -552,11 +675,13 @@ function conversationDocuments(
 		const time = sharedDay ? ` at ${checkpoint.approvedAt.slice(11, sharedMinute ? 19 : 16)} UTC` : "";
 		// A dropped conversation says so where the row is read: the person and
 		// the room both see why no note carries the point.
-		const origin = `from a conversation on ${date}${time}${outcome === "dropped" ? NO_NOTES_TAKEN : outcome === "summarized" ? KEPT_AS_ONE_NOTE : outcome === "remembered" ? NOT_YET_MEMORIZED : ""}`;
-		chunks.forEach((chunk, index) => {
-			docs.push({
+		const origin = `from a conversation on ${date}${time}${outcome === "dropped" ? NO_NOTES_TAKEN : outcome === "summarized" ? KEPT_AS_ONE_NOTE : outcome === "remembered" && isSharedServer() ? NOT_YET_MEMORIZED : ""}`;
+		const label = JSON.stringify([recentContextId, conversation, checkpoint.conversationId, outcome, date, origin]);
+		const fresh = !transcript.indexed;
+		const { docs, index } = indexedTranscript(transcript, label, (chunks) =>
+			chunks.map((chunk, index) => ({
 				id: `${recentContextId}#${index + 1}@${conversation}`,
-				source: "conversation",
+				source: "conversation" as const,
 				date,
 				origin,
 				text: chunk.text,
@@ -568,13 +693,177 @@ function conversationDocuments(
 					chunks: chunks.length,
 					speakers: chunk.speakers,
 				},
-			});
-		});
+			})),
+		);
+		addPart(parts, docs, index);
+		if (pace(fresh)) yield;
 	}
-	return docs;
+}
+
+/** One part's documents and index added to the room's. */
+function addPart(parts: RoomParts, docs: readonly SearchDocument[], index: SearchIndex): void {
+	if (docs.length === 0) return;
+	for (const doc of docs) parts.docs.push(doc);
+	parts.indexes.push(index);
+}
+
+// --- closed segments ---------------------------------------------------------
+
+/**
+ * A closed part of the conversation's own, without its screen items, by its file's size and mtime: what the search
+ * reads of it is in the file alone, so a room with years of chat parses each part's record once. An adopted part is
+ * read every time, since whether it still holds turns on other records.
+ */
+const OWN_PARTS = new Map<string, { size: number; mtimeMs: number; segment: Omit<ClosedSegment, "items"> }>();
+
+/** The session file a part's record names, read from the record alone; empty where it names none. */
+function sessionFileOfPart(file: ClosedSegmentFile): string {
+	try {
+		const relPath = JSON.parse(fs.readFileSync(file.file, "utf-8"))?.session?.sessionFileRelPath;
+		return typeof relPath === "string" ? relPath : "";
+	} catch {
+		return "";
+	}
+}
+
+function closedPartOf(file: ClosedSegmentFile, room: RoomClaims): Omit<ClosedSegment, "items"> | null {
+	const stat = fs.statSync(file.file, { throwIfNoEntry: false });
+	if (!stat) return null;
+	const known = OWN_PARTS.get(file.file);
+	if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs) return known.segment;
+	const read = readClosedSegment(file, room);
+	if (!read) return null;
+	const { items: _items, ...segment } = read;
+	if (!segment.adopted) OWN_PARTS.set(file.file, { size: stat.size, mtimeMs: stat.mtimeMs, segment });
+	return segment;
+}
+
+/**
+ * Every closed segment of the room's conversations, as conversation documents:
+ * its session file up to where its stretch ends, without marked entries. A
+ * forgotten conversation's segments are never read, even where Forget could
+ * not delete them yet. A segment that can't be read costs that segment. An
+ * earlier conversation read in place as a part (room-segments.ts) is read here
+ * only where the Remembered walk did not read its session file (`readFirst`),
+ * so its words are found once.
+ */
+function* segmentParts(agentId: string, runtimeCwd: string, watchList: WatchedFile[], read: Set<string>, readFirst: ReadonlySet<string>, parts: RoomParts, pace: Pace): Generator<void, void, void> {
+	// A shared server writes no closed part, so one found there counts for nothing (room-segments.ts).
+	if (isSharedServer()) return;
+	const roomDir = createPersistentAgentInstance(agentId).rootDir;
+	watchList.push(watched(path.join(roomDir, "runtime", "segments")));
+	// Read once for the walk: a record that changes meanwhile moves a watched file, and the next load reads it again.
+	const room = roomClaims(roomDir);
+	for (const conversationId of conversationsWithSegments(roomDir)) {
+		const dir = segmentsDir(roomDir, conversationId)!;
+		watchList.push(watched(dir), watched(path.join(roomDir, "runtime", "threads", `${conversationId}.json`)));
+		if (conversationForgotten(roomDir, conversationId)) continue;
+		for (const file of closedSegmentFiles(roomDir, conversationId)) {
+			watchList.push(watched(file.file));
+			// An earlier conversation the Remembered walk read is found there: neither its part nor its record is read again.
+			const adoptedId = room.adoptedIn.get(file.file)?.adopted;
+			if (adoptedId) watchList.push(watched(path.join(roomDir, "runtime", "threads", `${adoptedId}.json`)));
+			if (adoptedId && readFirst.has(sessionFileOfPart(file))) {
+				if (pace(false)) yield;
+				continue;
+			}
+			const segment = closedPartOf(file, room);
+			read.add(file.file);
+			if (segment?.adopted && segment.adopted.conversationId !== adoptedId) watchList.push(watched(path.join(roomDir, "runtime", "threads", `${segment.adopted.conversationId}.json`)));
+			if (!segment || (segment.adopted && readFirst.has(segment.session.sessionFileRelPath))) continue;
+			const fresh = { read: false };
+			let transcript: TranscriptRead;
+			try {
+				transcript = closedTranscript(agentId, segment.session.sessionFileRelPath, segment.session.sessionId, runtimeCwd, watchList, read, segment.session.stretchEndsAt, fresh);
+			} catch {
+				continue;
+			}
+			const date = segment.closedAt.slice(0, 10);
+			const owner = segment.adopted?.conversationId ?? conversationId;
+			const label = JSON.stringify([segment.seq, conversationId, owner, date]);
+			fresh.read ||= !transcript.indexed;
+			const { docs, index } = indexedTranscript(transcript, label, (chunks) =>
+				chunks.map((chunk, index) => ({
+					id: `segment-${segment.seq}#${index + 1}@${conversationId}`,
+					source: "conversation" as const,
+					date,
+					origin: `from a conversation on ${date}`,
+					text: chunk.text,
+					meta: { conversationId: owner, segment: segment.seq, chunk: index + 1, chunks: chunks.length, speakers: chunk.speakers },
+				})),
+			);
+			addPart(parts, docs, index);
+			if (pace(fresh.read)) yield;
+		}
+	}
+}
+
+/** How long a walk runs before it lets other work in, where it read no transcript to stop after. */
+const WALK_STEP_MS = 20;
+
+/** A walk's pace: true after a transcript read, and after WALK_STEP_MS of anything else since the last stop. */
+type Pace = (readOne: boolean) => boolean;
+
+function pacer(): Pace {
+	let since = performance.now();
+	return (readOne) => {
+		if (!readOne && performance.now() - since < WALK_STEP_MS) return false;
+		since = performance.now();
+		return true;
+	};
 }
 
 // --- the collection ----------------------------------------------------------
+
+/**
+ * Every document one room can be searched on, as the parts they are indexed in,
+ * and every file the answer was built from. Pure as far as the disk is
+ * concerned: it reads, and the files it read come back with it so a caller can
+ * tell when its answer went stale. It stops after each transcript it had to
+ * read, so a caller can let others in between (warmRoomCorpus).
+ */
+function* roomParts(roomId: string, options: CollectRoomDocumentsOptions): Generator<void, RoomParts, void> {
+	const instance = createPersistentAgentInstance(roomId);
+	const meta = instance.readAgentJson();
+	const l1bPath = instance.l1bCurrentPath(meta);
+	const archiveEntriesPath = path.join(instance.l1bArchiveDir(meta), MEMORY_ARCHIVE_ENTRIES_FILE);
+	const builtFrom: WatchedFile[] = [watched(l1bPath), watched(archiveEntriesPath)];
+	const skipped: SkippedConversation[] = [];
+	const parts: RoomParts = { docs: [], indexes: [], builtFrom, skipped };
+
+	// The transcripts and records read for this room: the caches keep only these.
+	const read = new Set<string>();
+	const pace = pacer();
+	const checkpoints = yield* readEventRecords<CheckpointEventRecord>(instance.checkpointEventDir(), builtFrom, read, pace);
+	const absorbs = yield* readEventRecords<AbsorbEventRecord>(instance.absorbEventDir(), builtFrom, read, pace);
+	// The Remembers whose pages are still in Recent Context, read with the notes.
+	const inRecentContext = new Set<string>();
+	const runtimeCwd = options.runtimeCwd || process.cwd();
+	// The notes first: they fill inRecentContext, which the Remembered walk reads.
+	const notes = [...noteDocuments(l1bPath, inRecentContext), ...archiveDocuments(instance.agentId)];
+	addPart(parts, notes, buildIndex(notes));
+	const memorized = memorizedConversations(absorbs, checkpoints, skipped, inRecentContext, movedConversations(instance.agentId));
+	const readFirst = new Set(memorized.flatMap((entry) => entry.checkpoint.runtimeBoundary?.oldSessionFileRelPath ?? []));
+	yield* conversationParts(instance.agentId, memorized, runtimeCwd, builtFrom, skipped, read, parts, pace);
+	yield* segmentParts(instance.agentId, runtimeCwd, builtFrom, read, readFirst, parts, pace);
+	forgetTranscriptsNotRead(instance.rootDir, read);
+	return parts;
+}
+
+/** Drops the room's transcripts, event records and parts' records a build no longer read. */
+function forgetTranscriptsNotRead(roomDir: string, read: ReadonlySet<string>): void {
+	const inRoom = (file: string) => file.startsWith(roomDir + path.sep);
+	for (const file of TRANSCRIPTS.keys()) if (inRoom(file) && !read.has(file)) TRANSCRIPTS.delete(file);
+	for (const file of RECORDS.keys()) if (inRoom(file) && !read.has(file)) RECORDS.delete(file);
+	for (const file of OWN_PARTS.keys()) if (inRoom(file) && !read.has(file)) OWN_PARTS.delete(file);
+}
+
+function runToEnd<T>(steps: Generator<void, T, void>): T {
+	for (;;) {
+		const step = steps.next();
+		if (step.done) return step.value;
+	}
+}
 
 /**
  * Every document one room can be searched on, and every file the answer was
@@ -582,22 +871,7 @@ function conversationDocuments(
  * read come back with it so a caller can tell when its answer went stale.
  */
 export function collectRoomDocuments(roomId: string, options: CollectRoomDocumentsOptions = {}): RoomDocuments {
-	const instance = createPersistentAgentInstance(roomId);
-	const meta = instance.readAgentJson();
-	const l1bPath = instance.l1bCurrentPath(meta);
-	const archiveEntriesPath = path.join(instance.l1bArchiveDir(meta), MEMORY_ARCHIVE_ENTRIES_FILE);
-	const builtFrom: WatchedFile[] = [watched(l1bPath), watched(archiveEntriesPath)];
-	const skipped: SkippedConversation[] = [];
-
-	const checkpoints = readEventRecords<CheckpointEventRecord>(instance.checkpointEventDir(), builtFrom);
-	const absorbs = readEventRecords<AbsorbEventRecord>(instance.absorbEventDir(), builtFrom);
-	// The Remembers whose pages are still in Recent Context, read with the notes.
-	const inRecentContext = new Set<string>();
-	const docs = [
-		...noteDocuments(l1bPath, inRecentContext),
-		...archiveDocuments(instance.agentId),
-		...conversationDocuments(instance.agentId, memorizedConversations(absorbs, checkpoints, skipped, inRecentContext), options.runtimeCwd || process.cwd(), builtFrom, skipped),
-	];
+	const { docs, builtFrom, skipped } = runToEnd(roomParts(roomId, options));
 	return { docs, builtFrom, skipped };
 }
 
@@ -610,39 +884,113 @@ export function collectRoomDocuments(roomId: string, options: CollectRoomDocumen
  */
 const ROOM_CORPUS = new Map<string, RoomCorpus>();
 
+/** How many times each room's corpus was dropped: a build begun before a drop is never kept. */
+const DROPPED = new Map<string, number>();
+
+/** A warm-up running for a room, so a second caller waits on the same one. */
+const WARMING = new Map<string, Promise<void>>();
+
 function countBySource(docs: readonly SearchDocument[]): Record<SearchSource, number> {
 	const counts: Record<SearchSource, number> = { note: 0, archive: 0, conversation: 0 };
 	for (const doc of docs) counts[doc.source] += 1;
 	return counts;
 }
 
+/** The room whose corpus a room reads, settled first: a linked room searches the room whose content it reads (room-content-source.ts), and never finishes that room's saves. */
+function sourceRoomOf(roomId: string): string {
+	const source = contentRoomOf(roomId);
+	if (source === roomId) settleRoom(roomId);
+	else refuseWhileContentSaving(roomId);
+	return createPersistentAgentInstance(source).agentId;
+}
+
+function corpusOf(parts: RoomParts): RoomCorpus {
+	const { docs, indexes, builtFrom, skipped } = parts;
+	return { docs, index: joinIndexes(indexes), counts: countBySource(docs), builtFrom, skipped };
+}
+
 /**
  * The room's corpus, built once and handed back until a file it was built from
  * moves. "Moves" is every file the build read: the memory file, the archive,
- * both event directories AND every record in them, and every transcript a
- * memorized conversation was read from, so a new Remember, a new Memorize, a
- * hand edit or a rewritten transcript each rebuild it, and nothing else does.
+ * both event directories AND every record in them, every transcript a
+ * memorized conversation or a closed segment was read from and the marks
+ * beside it, the segment folders and their files, and the record of each
+ * conversation with segments, so a new Remember, a new Memorize, a hand edit,
+ * a rewritten transcript, a new mark, a closed segment or a Forget each
+ * rebuild it, and nothing else does. A rebuild reads and indexes again only
+ * the transcripts that moved.
  */
 export function loadRoomCorpus(roomId: string, options: CollectRoomDocumentsOptions = {}): RoomCorpus {
-	settleRoom(roomId);
-	const agentId = createPersistentAgentInstance(roomId).agentId;
+	const agentId = sourceRoomOf(roomId);
 	const cached = ROOM_CORPUS.get(agentId);
 	if (cached && watchedStillHolds(cached.builtFrom)) return cached;
-	const { docs, builtFrom, skipped } = collectRoomDocuments(agentId, options);
-	const corpus: RoomCorpus = { docs, index: buildIndex(docs), counts: countBySource(docs), builtFrom, skipped };
+	const corpus = corpusOf(runToEnd(roomParts(agentId, options)));
 	ROOM_CORPUS.set(agentId, corpus);
 	return corpus;
 }
 
-/** Drops one room's corpus, or every room's. The next read builds it again. */
+/**
+ * Builds what the room's corpus lacks a transcript at a time, letting other work in between, so a room with years of
+ * chat never holds the server up for the whole of it. The next loadRoomCorpus then reads only what changed since.
+ * Throws as loadRoomCorpus does.
+ */
+export function warmRoomCorpus(roomId: string, options: CollectRoomDocumentsOptions = {}): Promise<void> {
+	const agentId = sourceRoomOf(roomId);
+	const cached = ROOM_CORPUS.get(agentId);
+	if (cached && watchedStillHolds(cached.builtFrom)) return Promise.resolve();
+	const running = WARMING.get(agentId);
+	if (running) return running;
+	const dropped = DROPPED.get(agentId) ?? 0;
+	const warming = (async () => {
+		const steps = roomParts(agentId, options);
+		// A room dropped meanwhile (a Forget, a Delete) ends the build where it is: what it read goes with it.
+		while ((DROPPED.get(agentId) ?? 0) === dropped) {
+			const step = steps.next();
+			if (step.done) {
+				ROOM_CORPUS.set(agentId, corpusOf(step.value));
+				return;
+			}
+			await new Promise<void>((resolve) => setImmediate(resolve));
+		}
+	})().finally(() => WARMING.delete(agentId));
+	WARMING.set(agentId, warming);
+	return warming;
+}
+
+/** Drops one room's corpus and the indexes of its transcripts, or every room's. The next read builds them again. */
 export function invalidateRoomCorpus(roomId?: string): void {
 	if (roomId === undefined) {
 		ROOM_CORPUS.clear();
+		TRANSCRIPTS.clear();
+		RECORDS.clear();
+		OWN_PARTS.clear();
+		for (const agentId of WARMING.keys()) DROPPED.set(agentId, (DROPPED.get(agentId) ?? 0) + 1);
 		return;
 	}
+	let agentId = roomId;
+	let roomDir: string | null = null;
 	try {
-		ROOM_CORPUS.delete(createPersistentAgentInstance(roomId).agentId);
+		const instance = createPersistentAgentInstance(roomId);
+		agentId = instance.agentId;
+		roomDir = instance.rootDir;
 	} catch {
-		ROOM_CORPUS.delete(roomId); // an id that will not normalize can still have been cached under its own spelling
+		// an id that will not normalize can still have been cached under its own spelling
 	}
+	ROOM_CORPUS.delete(agentId);
+	DROPPED.set(agentId, (DROPPED.get(agentId) ?? 0) + 1);
+	if (roomDir) {
+		for (const cache of [TRANSCRIPTS, RECORDS, OWN_PARTS]) for (const file of cache.keys()) if (file.startsWith(roomDir + path.sep)) cache.delete(file);
+	}
+}
+
+/** Whether this process holds the room's joined index, or a build of it under way: what a Forget or a Delete must leave none of. */
+export function searchIndexHeld(roomId: string): boolean {
+	const agentId = createPersistentAgentInstance(roomId).agentId;
+	return ROOM_CORPUS.has(agentId) || WARMING.has(agentId);
+}
+
+/** The files under one room's folder whose words or index this process keeps between searches: what a Forget must leave none of. */
+export function searchCopiesOf(roomId: string): string[] {
+	const roomDir = createPersistentAgentInstance(roomId).rootDir;
+	return [TRANSCRIPTS, RECORDS, OWN_PARTS].flatMap((cache) => [...cache.keys()]).filter((file) => file.startsWith(roomDir + path.sep));
 }

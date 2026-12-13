@@ -442,3 +442,82 @@
 		justify-content: flex-start;
 	}
 }
+
+:root:root .settings-dialog.settings-look-next {
+	/* PROFILES: who is in use, and the others. */
+	& .profile-rows { --profile-field-h: 36px; }
+	& .profile-rows .settings-row { display: flex; flex-flow: row nowrap; align-items: center; gap: 14px; min-height: 64px; padding: 10px 0; }
+	& .profile-rows .settings-row-main { flex: 1 1 0; min-width: 0; }
+	/* A new profile's row keeps its field and buttons where they stand when a reason opens under the field. */
+	& .profile-rows .settings-row:has(> .settings-row-main > .launcher-path-input) { align-items: flex-start; padding: 14px 0; }
+	& .profile-rows .settings-row:has(> .settings-row-main > .launcher-path-input) > .rs-btn { margin-top: calc((var(--profile-field-h) - var(--btn-h)) / 2); }
+	& .profile-rows .settings-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	/* A refused name of one long word breaks inside its row instead of pushing the page sideways. */
+	& .profile-rows .workspaces-error { overflow-wrap: anywhere; }
+	/* On a phone a new profile's name field and its reason take the row's width, Create and Cancel on the line under them. */
+	@media (max-width: 760px) {
+		& .profile-rows .settings-row:has(> .settings-row-main > .launcher-path-input) { flex-wrap: wrap; }
+		& .profile-rows .settings-row:has(> .settings-row-main > .launcher-path-input) > .settings-row-main { flex: 1 1 calc(100% - 50px); }
+		& .profile-rows .settings-row:has(> .settings-row-main > .launcher-path-input) > .rs-btn-primary { margin-left: 50px; }
+		/* The name field at a finger's 44 px. */
+		& .profile-rows { --profile-field-h: 44px; }
+	}
+	& .profile-rows .launcher-path-input { width: 100%; height: var(--profile-field-h); margin: 0; padding: 0 12px; border-radius: 10px; font-family: inherit; font-size: 14px; box-sizing: border-box; }
+	& .profile-initial { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--exx-text) 9%, transparent); color: var(--exx-text-muted); font-size: 15px; font-weight: 600; }
+	& .profile-initial.is-on { background: var(--exx-plan-shape); color: #16182b; }
+	& .profile-more-slot { flex: none; width: 28px; }
+	& .profile-rows .ai-profile-menu-btn { flex: none; width: 28px; margin: 0; }
+	& .profile-in-use { color: var(--exx-text-muted); font-size: 13.5px; }
+	& .profile-folder { display: flex; align-items: center; gap: 12px; min-height: 32px; margin-top: 4px; padding: 0 21px; color: var(--exx-text-muted); font-size: 13.5px; }
+	/* Why the data folder has no Move button. */
+	& .profile-folder-reason { margin: 0; padding: 0 21px; color: var(--exx-text-muted); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+	& .profile-folder-name { flex: 1; min-width: 0; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+	& .profile-folder .launcher-path-input { flex: 1; min-width: 0; height: 36px; margin: 0; padding: 0 12px; border-radius: 10px; font-family: inherit; font-size: 14px; }
+
+	/* Theme: three small windows to pick from. */
+	& .theme-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 18px 0 14px; }
+	& .theme-tile {
+		display: grid; gap: 9px; justify-items: center; padding: 0 0 4px; border: 0; border-radius: 16px; background: none;
+		color: var(--exx-text-muted); font: inherit; font-size: 13px; line-height: 18px; cursor: pointer;
+		&:hover { color: var(--exx-text); }
+		&[aria-pressed="true"] { color: var(--exx-text); font-weight: 500; }
+		&:focus-visible { outline: 0; }
+		&[aria-pressed="true"] .theme-tile-picture { border-color: transparent; box-shadow: 0 0 0 2px var(--exx-plan-shape); }
+		&:focus-visible .theme-tile-picture { outline: 2px solid var(--exx-focus); outline-offset: 4px; }
+	}
+	& .theme-tile-picture { display: flex; width: 100%; height: 108px; border: 1px solid var(--exx-settings-line); border-radius: 14px; overflow: hidden; }
+	& .theme-tile-app {
+		--app: #f7f7f7; --app-side: #e6e5e6; --app-ink: #cbcbcb;
+		position: relative; flex: 1; background: linear-gradient(90deg, var(--app-side) 26%, var(--app) 26%);
+		&.is-dark { --app: #161616; --app-side: #171717; --app-ink: #474747; }
+		& i { position: absolute; left: 36%; height: 5px; border-radius: 3px; background: var(--app-ink); }
+		& i:nth-of-type(1) { top: 24px; width: 34%; }
+		& i:nth-of-type(2) { top: 37px; width: 48%; }
+		& i:nth-of-type(3) { top: 50px; width: 26%; }
+		& b { position: absolute; right: 10%; bottom: 14px; left: 36%; height: 16px; border-radius: 6px; background: color-mix(in srgb, var(--app-ink) 45%, var(--app)); }
+		& b::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 3px; background: var(--exx-plan-shape); }
+	}
+
+	/* Phone access: the rooms the phone shows, under their row. */
+	& .remote-rooms-count { margin-left: auto; color: var(--exx-text-muted); font-size: 13.5px; }
+	& label.remote-room-row { min-height: 52px; padding: 9px 0 9px 16px; }
+}
+:root:root:root .settings-dialog.settings-look-next {
+	/* A long profile name ends in dots. */
+	& .profile-rows .settings-row-main.settings-row-label { display: block; }
+
+	/* WEB SEARCH of your own: its address and its start, one card under the choice. */
+	& .web-search-searxng { margin-top: 4px; scroll-margin-bottom: 32px; padding: 16px 20px 18px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	& .web-search-env-note { margin: 0 0 12px; font-size: 13.5px; line-height: 20px; }
+
+	/* PHONE ACCESS: the code to scan is a card like the rest, and a phone that asks is a row in it. */
+	& .remote-pairing-panel { margin: 0; padding: 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	& .remote-pairing-panel ~ .settings-rows { margin-top: 16px; }
+	& .remote-pending-row { margin: 14px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--exx-settings-hair); border-radius: 0; background: none; }
+}
+@media (max-width: 760px) {
+	:root:root .settings-dialog.settings-look-next {
+		& .theme-tiles { gap: 10px; }
+		& .theme-tile-picture { height: 78px; }
+	}
+}

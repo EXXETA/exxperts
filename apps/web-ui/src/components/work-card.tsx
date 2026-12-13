@@ -3,21 +3,25 @@ import type { ChatItem } from "../types";
 import type { ApprovalPreviewData } from "../approval-preview";
 import { approvalPreviewFromItem } from "../approval-preview";
 import { isThoughtOpen } from "../thinking-text-store";
-import { boxFault, commandDeclined, connectorCallEndedLine, connectorCallRefused, connectorFailedLine, connectorNotRunLine, inputRefusedByRuntime, isCommandStep, lastName, nobodyToApprove, pageNotOpened, readableToolName, stepOutcome } from "../step-lines";
+import { boxFault, commandDeclined, connectorCallEndedLine, connectorCallRefused, connectorFailedLine, connectorNotRunLine, inputRefusedByRuntime, isCommandStep, lastName, nobodyToApprove, pageNotOpened, readableToolName, stepOutcome, stoppedBeforeAsking } from "../step-lines";
 import { MEMORY_RECALL_STEP, memoryRecallDisplayText } from "../memory-recall-display";
 import { useRemoteClientContext } from "../remote-client-context";
+import { useRoomReadOnly } from "../room-read-only";
 import { isMacPlatform } from "../platform";
 import { messageDeclinesQuestion, useComposerEmpty, useDraftStartedAt, useEnterReachesQuestion } from "../question-keys";
-import { askedCommand, askOpen, commandAction, commandSentence, durationText, foldedWords, itemKind, roomAskResult, sizeText, stepResultWords, stepState, stepTime, workPieces, type RoomAskGiven, type StepKind, type StepState, type WorkPiece } from "../work-look";
-import { approvalMetadata, composerTextarea, confirmApprovalLabels, declinedAnswer, splitFencedBrief } from "./Approval";
+import { askedCommand, askOpen, commandAction, commandSentence, durationText, foldedWords, itemKind, madeGood, roomAskResult, sizeText, stepResultWords, stepState, stepTime, workPieces, type RoomAskGiven, type StepKind, type StepState, type WorkPiece } from "../work-look";
+import { approvalMetadata, composerTextarea, declinedAnswer } from "./Approval";
+import { confirmApprovalLabels, splitFencedBrief } from "../card-answers";
 import { CONNECTOR_CHOICE_WORDS, connectorApprovalSubject, handOffApprovalSubject, SPECIALISTS_OFF_SENTENCE } from "../../../web-server/src/room-approval-titles";
-import { ASK_FOR_COMMANDS_TOOL_NAME, ASK_FOR_FOLDER_TOOL_NAME, ASKED_FOR_COMMANDS, ASKED_FOR_FOLDER, commandAsShown, NOT_NOW, onlyAskerAnswers, RUN_OUTSIDE_BOX_TOOL_NAME, SITE_ALLOW_ONCE, SITE_ALLOW_ROOM, WAITING_AT_COMPUTER, WAITING_FOR_OK, WAITING_FOR_OTHERS, waitingForAsker } from "../../../web-server/src/room-box/card-text";
+import { ASK_FOR_COMMANDS_TOOL_NAME, ASK_FOR_FOLDER_TOOL_NAME, ASKED_FOR_COMMANDS, ASKED_FOR_FOLDER, CANT_ANSWER_ON_DEVICE, CLOSED_WHILE_WAITING, commandAsShown, NOT_NOW, onlyAskerAnswers, OWNER_AND_EDITORS_ANSWER, PYTHON_WAIT_LINE, RUN_OUTSIDE_BOX_TOOL_NAME, SITE_ALLOW_ONCE, SITE_ALLOW_ROOM, WAITING_AT_COMPUTER, WAITING_FOR_OK, WAITING_FOR_OTHERS, waitingForAsker } from "../../../web-server/src/room-box/card-text";
 import { RoomAskAfterLine, RoomAsksContext } from "./box-ask-rows";
 import { CONNECTOR_CAME_BACK_LABEL, CONNECTOR_SENT_LABEL, OPEN_IN_SETTINGS } from "../../../web-server/src/connector-call-failures";
 import { connectorFormGaveUpLine, FORM_SEND, FORM_SENT } from "../../../web-server/src/connector-form-ask";
-import { answeredAtComputer, inAskPanel, WaitingAskCard } from "./ask-panel";
+import { answeredAtComputer, AskedTime, inAskPanel, useAskedLine, WaitingAskCard } from "./ask-panel";
 import { connectorToolWords, domainOf, GENERIC_TOOL_VIEWS, isMarkdownResult, ResultBody, runningForText, summariseToolArgs } from "./Message";
 import { Label, ThinkingCardRow, ThinkingRow, useNow, useOffscreen, WorkIcon, type WorkIconName } from "./ThinkingRow";
+import { PERSISTENT_ROOM_FORGET_TOOL_NAME, PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME } from "../../../web-server/src/persistent-room-tool-policy";
+import { FORGET_STEP, forgetStepDone, forgetStepLine, LEARN_NOW_STEP } from "../memory-surface-copy";
 
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
 type ApprovalItem = Extract<ChatItem, { kind: "approval" }>;
@@ -68,6 +72,8 @@ function stepVerbs(item: ToolItem, ask?: ApprovalItem, sharedServer = false): { 
 		}
 		case "kb_search": return { verbs: ["Searching the knowledge base for", "Searched the knowledge base for", "Couldn't search the knowledge base for"], name: quoted(args.query) };
 		case "memory_recall": return { verbs: [`${MEMORY_RECALL_STEP.running} for`, `${MEMORY_RECALL_STEP.done} for`, `${MEMORY_RECALL_STEP.failed} for`], name: quoted(args.query) };
+		case PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME: return { verbs: [LEARN_NOW_STEP.running, LEARN_NOW_STEP.done, LEARN_NOW_STEP.failed], name: "" };
+		case PERSISTENT_ROOM_FORGET_TOOL_NAME: return { verbs: [FORGET_STEP.running, forgetStepDone(item.details), FORGET_STEP.failed], name: "" };
 		case "delegate_task": return { verbs: ["Handing off to", "Handed off to", "Couldn't hand off to"], name: summariseToolArgs(item.name, args) };
 		// The card asked the question; the row says only that the room asked, as the person's answer was her choice.
 		case ASK_FOR_FOLDER_TOOL_NAME: return { verbs: [ASKED_FOR_FOLDER, ASKED_FOR_FOLDER, ASKED_FOR_FOLDER], name: "" };
@@ -159,13 +165,20 @@ function showsItsLine(item: ToolItem): boolean {
 	return boxFault(item) || connectorCallEndedLine(item) !== null || (item.status === "error" && connectorFailedLine(item)?.opensConnector !== undefined);
 }
 
+/** A step whose card was shown and still waited when exxperts closed: the stop declined it, so its result is the stop's words for the model, as a failure or, from the room's folder and commands asks, as their answer. */
+function closedWhileWaiting(item: ToolItem, ask: ApprovalItem | undefined): boolean {
+	return !!ask && !ask.done && !ask.stopped && stoppedBeforeAsking(item.result);
+}
+
 /** Where a step stands as its row shows it: a refusal (the app's rules or the room's settings kept it from running) reads calm, apart from a failure. */
-function rowState(item: ToolItem, ask: ApprovalItem | undefined, sharedServer: boolean, remote = false): { state: StepState; outcome: StepOutcome | null } {
+function rowState(item: ToolItem, ask: ApprovalItem | undefined, sharedServer: boolean, remote = false, settingsReadOnly = false): { state: StepState; outcome: StepOutcome | null } {
 	if (handOffLeftWaiting(ask) && item.status !== "done") return { state: "denied", outcome: null };
+	// Its row says what the step was, stopped, and the line under it why.
+	if (closedWhileWaiting(item, ask)) return { state: "stopped", outcome: { line: CLOSED_WHILE_WAITING, refused: true } };
 	const state = stepState(item, ask);
 	const connectorNotRun = state === "denied" ? connectorNotRunLine(item) : null;
 	if (connectorNotRun) return { state, outcome: { line: connectorNotRun, refused: true } };
-	const outcome = (state === "failed" || connectorCallRefused(item)) && typeof item.result === "string" ? stepOutcome(item.result, item, sharedServer, remote) : null;
+	const outcome = (state === "failed" || connectorCallRefused(item)) && typeof item.result === "string" ? stepOutcome(item.result, item, sharedServer, remote, settingsReadOnly) : null;
 	return { state: outcome?.refused ? "denied" : state, outcome };
 }
 
@@ -230,7 +243,10 @@ type StepPiece = Extract<WorkPiece, { kind: "step" }>;
 
 /** A folded card's head from its steps: what they did, the icons of the first three kinds, and its mark: the check once every step worked, the failed mark when one failed. */
 function foldedHead(steps: ReadonlyArray<StepPiece>, sharedServer: boolean): { label: string; icons: WorkIconName[]; mark: HeadMark } {
-	const states = steps.map((step) => rowState(step.item, step.ask, sharedServer).state);
+	const states = steps.map((step) => {
+		const { state } = rowState(step.item, step.ask, sharedServer);
+		return state === "failed" && madeGood(steps, step) ? "done" : state;
+	});
 	return {
 		label: foldedWords(steps),
 		icons: [...new Set(steps.map((step) => itemKind(step.item)))].slice(0, 3).map((kind) => KIND_ICONS[kind]),
@@ -319,10 +335,11 @@ function WorkCard({ pieces, live, endTs, elsewhere, keyboardApprovalId, onResolv
 		else if (!working && choice === undefined && overOpenThought()) setFoldChoice(foldId, true);
 	}, [working]);
 	const { sharedServer } = useRemoteClientContext();
+	const settingsReadOnly = useRoomReadOnly();
 	const steps = pieces.filter((piece): piece is StepPiece => piece.kind === "step");
 	// A connector step's yes keeps its own row beside the step (workPieces): the card is still that one step's.
 	const sole = !working && steps.length === 1 && pieces.every((piece) => piece.kind !== "ask" || piece.item === steps[0].ask) ? steps[0] : null;
-	const soleRow = sole ? rowState(sole.item, sole.ask, sharedServer, remote) : null;
+	const soleRow = sole ? rowState(sole.item, sole.ask, sharedServer, remote, settingsReadOnly) : null;
 	const only = sole && soleRow && (soleRow.state === "done" || soleRow.state === "failed") ? { item: sole.item, ask: sole.ask, state: soleRow.state, outcome: soleRow.outcome } : null;
 	const solo = only && pieces.length === 1;
 	const details = solo ? stepDetails(only.item, only.state, only.outcome) : null;
@@ -356,8 +373,15 @@ function WorkCard({ pieces, live, endTs, elsewhere, keyboardApprovalId, onResolv
 	// The earlier rows fold behind one button, but never a thought the person opened, a question waiting for them, nor a step that shows its line unopened.
 	const cut = !showAll && pieces.length > ROW_CAP + 1 ? pieces.length - ROW_CAP : 0;
 	const kept = (piece: WorkPiece) => (piece.kind === "thinking" ? isThoughtOpen(piece.item.id) : askOpen(piece.kind === "step" ? piece.ask : piece.item) || (piece.kind === "step" && showsItsLine(piece.item)));
-	const shown = cut ? pieces.filter((piece, index) => index >= cut || kept(piece)) : pieces;
-	const hidden = pieces.length - shown.length;
+	// A question the panel above the message box asks stands there alone: a card of nothing else waits for its answer to show.
+	const inPanel = (piece: WorkPiece) => {
+		const ask = piece.kind === "step" ? piece.ask : piece.kind === "ask" ? piece.item : undefined;
+		return !!ask && askOpen(ask) && !ask.waitingFor && inAskPanel(ask);
+	};
+	const rows = pieces.filter((piece) => !inPanel(piece));
+	if (rows.length === 0) return null;
+	const shown = cut ? rows.filter((piece) => pieces.indexOf(piece) >= cut || kept(piece)) : rows;
+	const hidden = rows.length - shown.length;
 	return (
 		<div className="bubble-row">
 			<div className={`wk-card${amber ? " waiting" : headWaits || waitsForOthers ? " asks" : ""}`} data-open={open ? "1" : "0"} data-live={working ? "1" : "0"} ref={ref}>
@@ -389,8 +413,10 @@ function WorkCard({ pieces, live, endTs, elsewhere, keyboardApprovalId, onResolv
 	);
 }
 
-/** Whom another person's question waits for, or, once this page's answer was refused, who alone can answer it. */
+/** Whom another person's question waits for, or, once this page's answer was refused, who alone can answer it; a schedule's run's, the owner and editors; on a device that can only view, that it can't answer. */
 function waitingLine(waitingFor: NonNullable<ApprovalItem["waitingFor"]>): string {
+	if ("editors" in waitingFor) return OWNER_AND_EDITORS_ANSWER;
+	if ("viewOnly" in waitingFor) return CANT_ANSWER_ON_DEVICE;
 	return waitingFor.refused ? onlyAskerAnswers(waitingFor.name) : waitingForAsker(waitingFor.name);
 }
 
@@ -421,12 +447,13 @@ function notRunWords(item: ToolItem, ask: ApprovalItem | undefined, sharedServer
 /** `opensWith`: the card's own open, for the one step of a card; the row opens each time the card does, so its output is one click from the folded card. */
 function StepRow({ item, ask, elsewhere, keyboard, onResolve, onPreview, opensWith }: { item: ToolItem; ask?: ApprovalItem; elsewhere: boolean; keyboard: boolean; onResolve: StretchProps["onResolve"]; onPreview?: StretchProps["onPreview"]; opensWith?: boolean }) {
 	const { sharedServer, remote } = useRemoteClientContext();
+	const settingsReadOnly = useRoomReadOnly();
 	const [open, setOpen] = useState(!!opensWith);
 	// Before paint, so the card never shows the row closed for a frame as it opens.
 	useLayoutEffect(() => {
 		if (opensWith) setOpen(true);
 	}, [opensWith]);
-	const { state, outcome } = rowState(item, ask, sharedServer, remote);
+	const { state, outcome } = rowState(item, ask, sharedServer, remote, settingsReadOnly);
 	const { verbs, ...what } = stepVerbs(item, ask, sharedServer);
 	const { name, code } = what;
 	const kind = itemKind(item);
@@ -474,13 +501,15 @@ function StepRow({ item, ask, elsewhere, keyboard, onResolve, onPreview, opensWi
 				{meta && <span className="wk-meta">{meta}</span>}
 				<span className="wk-mk">{mark}</span>
 			</div>
-			{state === "failed" && outcome?.line && <OutcomeLine outcome={outcome} />}
+			{(state === "failed" || state === "stopped") && outcome?.line && <OutcomeLine outcome={outcome} />}
+			{/* A command waiting for the app's Python, until its wait ends (room-python/room-python.ts). */}
+			{live && state === "running" && isCommandStep(item.name) && item.details?.pythonWait === "preparing" && <div className="wk-line" role="status">{PYTHON_WAIT_LINE}</div>}
 			{open && body}
 		</>
 	);
 }
 
-/** The line under a failed step, with Open in Settings where it leads to the connector's own page. */
+/** The line under a failed step, or one exxperts closed on, with Open in Settings where it leads to the connector's own page. */
 function OutcomeLine({ outcome }: { outcome: NonNullable<StepOutcome> }) {
 	const roomAsks = useContext(RoomAsksContext);
 	const opens = outcome.opensConnector;
@@ -519,9 +548,16 @@ function stepBody(item: ToolItem, state: StepState): ReactNode {
 	if (itemKind(item) === "folder-ask" || itemKind(item) === "commands-ask") return null;
 	// So is a connector look-up's; the line a failed or refused one has stays on its row or under it.
 	if (isConnectorLookup(item)) return null;
+	// So is a learn's: its row says it asked, and the line under the answer says what was learned.
+	if (item.name === PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME) return null;
+	// A forget's result is for the model too: one line says what it did, and the row under the answer shows the notes.
+	if (item.name === PERSISTENT_ROOM_FORGET_TOOL_NAME) {
+		const line = state === "running" ? null : forgetStepLine(item.details);
+		return line === null ? null : <div className="wk-out"><ResultBody markdown={false} text={line} /></div>;
+	}
 	const command = isCommandStep(item.name) ? String(item.args?.command ?? "") : "";
-	// A box fault's result is the sentence the card already shows, and so is a connector's No or a card nobody answered, whose rest is for the model, as is a page's, a connector call's that was stopped or ran out of time, one whose failure has its own line, and the runtime's refusal of what the assistant sent.
-	const result = state !== "running" && typeof item.result === "string" && item.result.trim() && !boxFault(item) && !(item.status === "error" && (connectorNotRunLine(item) !== null || connectorCallEndedLine(item) !== null || connectorFailedLine(item) !== null || inputRefusedByRuntime(item.result) || pointsAssistantElsewhere(item))) && pageNotOpened(item) === null ? item.result : "";
+	// A box fault's result is the sentence the card already shows, and so is the stop's answer to a question, a connector's No or a card nobody answered, whose rest is for the model, as is a page's, a connector call's that was stopped or ran out of time, one whose failure has its own line, and the runtime's refusal of what the assistant sent.
+	const result = state !== "running" && typeof item.result === "string" && item.result.trim() && !boxFault(item) && !(item.status === "error" && (stoppedBeforeAsking(item.result) || connectorNotRunLine(item) !== null || connectorCallEndedLine(item) !== null || connectorFailedLine(item) !== null || inputRefusedByRuntime(item.result) || pointsAssistantElsewhere(item))) && pageNotOpened(item) === null ? item.result : "";
 	// A connector's call, not a sign-in started through the `mcp` tool.
 	if (item.name === "mcp" ? Boolean(item.args?.tool) : isConnectorStep(item)) return <ConnectorStepBody item={item} result={result} />;
 	if (!command && !result) return null;
@@ -576,22 +612,9 @@ function enterKey(): string {
  * phone-width window, shows no keys.
  */
 function AskRow({ item, ask, icon, keyboard, onResolve, onPreview }: { item?: ToolItem; ask: ApprovalItem; icon: WorkIconName; keyboard: boolean; onResolve: StretchProps["onResolve"]; onPreview?: StretchProps["onPreview"] }) {
-	// The row wears the panel's glyph where the question is not the step's own kind: a site, a command to run outside the room, and one to run, which the step may name by what it does (a list's folder).
 	// One that waits for another person is the panel's own card, greyed, here in the steps: the panel holds only this page's.
-	if (inAskPanel(ask)) return ask.waitingFor ? <WaitingAskCard ask={ask} line={waitingLine(ask.waitingFor)} /> : <PanelAskRow ask={ask} icon={ask.uiKind === "site" ? "globe" : ask.uiKind === "run" ? "term" : ask.uiKind === "outside" ? "tool" : icon} />;
+	if (inAskPanel(ask) && ask.waitingFor) return <WaitingAskCard ask={ask} line={waitingLine(ask.waitingFor)} />;
 	return <PlainAskRow item={item} ask={ask} icon={icon} keyboard={keyboard} onResolve={onResolve} onPreview={onPreview} />;
-}
-
-/** A question the panel above the message box shows: here, only what was asked, quiet and with no answers, so it is answered in one place. */
-function PanelAskRow({ ask, icon }: { ask: ApprovalItem; icon: WorkIconName }) {
-	const words = ask.uiKind === "folder" ? ASKED_FOR_FOLDER : ask.uiKind === "commands" ? ASKED_FOR_COMMANDS : ask.title;
-	return (
-		<div className="wk-row" data-s="waiting">
-			<span className="wk-row-ic"><WorkIcon name={icon} /></span>
-			<span className="wk-tx wk-wrap">{words}</span>
-			<span className="wk-mk" />
-		</div>
-	);
 }
 
 function PlainAskRow({ item, ask, icon, keyboard, onResolve, onPreview }: { item?: ToolItem; ask: ApprovalItem; icon: WorkIconName; keyboard: boolean; onResolve: StretchProps["onResolve"]; onPreview?: StretchProps["onPreview"] }) {
@@ -673,14 +696,16 @@ function PlainAskRow({ item, ask, icon, keyboard, onResolve, onPreview }: { item
 		title = <>{ask.title || <StepSentence verb={verbs[0]} name={name} />}</>;
 	}
 	const sub = named === "whole" ? "" : command || (!fenced && !preview ? ask.message : "") || "";
+	const askedLine = useAskedLine(ask);
 
 	return (
 		<div className="wk-row wk-ask" data-s={waitingFor ? "waiting" : "asking"} onKeyDown={onKeyDown}>
 			<span className="wk-row-ic"><WorkIcon name={icon} /></span>
 			<div className={`wk-tx${named === "first-line" ? " wk-one" : ""}`}>{title}</div>
-			{(sub || sendDenies || metadata.length > 0 || facts || (ask.uiKind === "input" && !waitingFor)) && (
+			{(sub || sendDenies || metadata.length > 0 || facts || askedLine !== null || (ask.uiKind === "input" && !waitingFor)) && (
 				<div className="wk-ask-body">
 					{sub && <div className="wk-ask-sub">{sub}</div>}
+					{askedLine !== null && ask.askedAt !== undefined && <AskedTime at={ask.askedAt} line={askedLine} className="wk-ask-meta" />}
 					{sendDenies && <div className="wk-ask-denies">Sending your message denies this step.</div>}
 					{metadata.length > 0 && <div className="wk-ask-meta">{metadata.map((line) => <div key={line}>{line}</div>)}</div>}
 					{facts && <button type="button" className="wk-ask-more" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((open) => !open)}>{detailsOpen ? "Hide details" : "Details"}</button>}

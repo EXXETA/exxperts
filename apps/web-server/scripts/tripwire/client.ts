@@ -14,8 +14,8 @@ export function assert(condition: unknown, message: string): asserts condition {
 
 export type Answer = { status: number; body: any };
 
-/** What the person at the computer answers each kind of card with. */
-const CARD_ANSWERS: Readonly<Record<string, unknown>> = { outside: true, run: true, site: "decline", commands: true, folder: "choose" };
+/** What the person at the computer answers each kind of card with; a yes-or-no question, such as a forget's, gets yes. */
+const CARD_ANSWERS: Readonly<Record<string, unknown>> = { outside: true, run: true, site: "decline", commands: true, folder: "choose", confirm: true };
 
 export function client(port: number, gateway: Gateway) {
 	const base = `http://127.0.0.1:${port}`;
@@ -71,11 +71,11 @@ export function client(port: number, gateway: Gateway) {
 		return {
 			conversation,
 			frames,
-			/** A whole turn whose legs make these calls: what each call gave the model back, in order. */
-			async turn(legs: Leg[]): Promise<string[]> {
+			/** A whole turn, asked in these words, whose legs make these calls: what each call gave the model back, in order. */
+			async turn(legs: Leg[], text = "Work in the folder."): Promise<string[]> {
 				const before = ends();
 				gateway.script(legs);
-				ws.send(JSON.stringify({ type: "prompt", text: "Work in the folder." }));
+				ws.send(JSON.stringify({ type: "prompt", text }));
 				await seen(() => ends() > before, "the turn ended");
 				const results = [...gateway.results()];
 				await waitForTurnSettled(request, room, "the turn has settled");

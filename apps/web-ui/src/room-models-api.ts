@@ -103,22 +103,31 @@ const isSwitchLine = (item: unknown): item is ChatItem & { kind: "system" } => {
 	return line?.kind === "system" && typeof line.id === "string" && line.id.startsWith(MODEL_SWITCH_LINE_ID_PREFIX) && typeof line.text === "string";
 };
 
+// The ids the Memory switch's line carries; they must match room-settings-routes.ts's memorySwitchLine.
+const MEMORY_SWITCH_LINE_ID_PREFIX = "memory_switch_";
+/** The line the Memory switch writes into the conversation. */
+export const isMemorySwitchLine = (item: unknown): item is ChatItem & { kind: "system" } => {
+	const line = item as { kind?: unknown; id?: unknown; text?: unknown } | null;
+	return line?.kind === "system" && typeof line.id === "string" && line.id.startsWith(MEMORY_SWITCH_LINE_ID_PREFIX) && typeof line.text === "string";
+};
+
 /**
- * The conversation's lines with its switch lines as stored: for a switch
- * whose answer was lost, so the page drops the line the switch replaced and
- * shows the one it wrote, and its next save keeps them so.
+ * The conversation's lines with its switch lines as stored (a model switch's,
+ * or the Memory switch's with `isLine`): for a switch whose answer was lost,
+ * so the page drops the line the switch took away and shows the one it wrote,
+ * and its next save keeps them so.
  */
-export function withStoredSwitchLines(items: ChatItem[], stored: readonly unknown[]): ChatItem[] {
-	const storedIds = new Set(stored.filter(isSwitchLine).map((item) => item.id));
-	const kept = items.filter((item) => !isSwitchLine(item) || storedIds.has(item.id));
+export function withStoredSwitchLines(items: ChatItem[], stored: readonly unknown[], isLine: (item: unknown) => item is ChatItem & { kind: "system" } = isSwitchLine): ChatItem[] {
+	const storedIds = new Set(stored.filter(isLine).map((item) => item.id));
+	const kept = items.filter((item) => !isLine(item) || storedIds.has(item.id));
 	const shown = new Set(kept.map((item) => item.id));
-	const added = stored.filter((item): item is ChatItem => isSwitchLine(item) && !shown.has(item.id));
+	const added = stored.filter((item): item is ChatItem => isLine(item) && !shown.has(item.id));
 	return added.length === 0 && kept.length === items.length ? items : [...kept, ...added];
 }
 
 /** Why the switch route refused before anything was written: only `switch_answering` is worth trying again once the answer ends. */
-export type ConversationSwitchRefusal = "switch_room_busy" | "switch_answering" | "switch_remembering" | "switch_too_long";
-const SWITCH_REFUSALS: readonly string[] = ["switch_room_busy", "switch_answering", "switch_remembering", "switch_too_long"] satisfies readonly ConversationSwitchRefusal[];
+export type ConversationSwitchRefusal = "switch_room_busy" | "switch_answering" | "switch_remembering" | "switch_too_long" | "switch_not_ready";
+const SWITCH_REFUSALS: readonly string[] = ["switch_room_busy", "switch_answering", "switch_remembering", "switch_too_long", "switch_not_ready"] satisfies readonly ConversationSwitchRefusal[];
 
 /** The refusal code of a failed switch, or null when the failure may have moved the conversation (a failed rebind, a lost answer). */
 export function conversationSwitchRefusal(error: unknown): ConversationSwitchRefusal | null {

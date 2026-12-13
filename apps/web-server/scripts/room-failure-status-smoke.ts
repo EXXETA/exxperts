@@ -130,11 +130,11 @@ async function roomShows(browser: Browser, expected: Expected): Promise<void> {
 				if (data?.event?.type === "auto_retry_start") retryFrames.push(data.event);
 			} catch {}
 		}));
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
-		await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: "Resume" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		const sent = `A question, status ${caseKey(expected)} please.`;
@@ -147,7 +147,9 @@ async function roomShows(browser: Browser, expected: Expected): Promise<void> {
 			throw new Error(`${room}: expected ${expected.notice ? "the sign-in notice" : JSON.stringify(expected.cause)}; the newest line says ${JSON.stringify(await newest())}, the notice ${JSON.stringify((await banner.count()) ? await banner.innerText() : null)}`);
 		});
 		assert(!(await page.locator("body").innerText()).includes(expected.worded ? RATE_LIMIT_WORDS : UNKNOWN), `${room}: the provider's words stay off the face`);
-		await waitUntil(async () => (await composer.inputValue()) === sent, `${room}: the message is back in the box, got ${JSON.stringify(await composer.inputValue())}`, 15_000);
+		const notSent = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: sent }) });
+		await waitUntil(async () => (await notSent.count()) === 1, `${room}: the message shows once below, not sent`, 15_000);
+		assert((await composer.inputValue()) === "", `${room}: the message is never put back in the box, got ${JSON.stringify(await composer.inputValue())}`);
 		if (expected.worded) assert((requestsFor.get(caseKey(expected)) ?? 0) <= CLIENT_TRIES, `${room}: only the client's own ${CLIENT_TRIES} tries reach the backend, got ${requestsFor.get(caseKey(expected))}`);
 		const notes = retryFrames.map((frame) => frame.failure);
 		if (expected.retry) assert(notes.length > 0 && notes.every((note) => note === expected.retry), `${room}: asked again with the ${expected.retry} note, got ${JSON.stringify(notes)}`);

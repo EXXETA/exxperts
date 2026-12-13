@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // Every maintenance worker call leaves one record of what happened: the sizes,
 // the timings, the stop reason, which of the template's markers the reply
@@ -310,10 +311,7 @@ try {
 	assert(exported.agentId === reviewRoomId && exported.recordCount === exported.records.length && exported.recordCount >= 4, `the export should carry every record, got ${exported.recordCount}`);
 	assert(!JSON.stringify(exported).includes(MEMORY_SENTINEL), "the export must not carry the room's memory either");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: { ...process.env, ...SMOKE_SERVER_AUTH_ENV, HOME: tempHome, USERPROFILE: tempHome, PORT: String(port), EXXETA_HOME: repoRoot },
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

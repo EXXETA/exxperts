@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Web page</title>
+<script>
+"use strict";
+// The sealed frame a web page of the room's files runs in. It takes the page's text from the app that framed it and
+// becomes that page, on the terms the server serves this file on (PAGE_FRAME_SECURITY_HEADERS): they stay with it.
+addEventListener("message", function take(event) {
+	if (event.source !== parent || typeof event.data !== "string") return;
+	removeEventListener("message", take);
+	document.open();
+	document.write(event.data);
+	document.close();
+});
+parent.postMessage({ pageFrame: "ready" }, "*");
+</script>
+</head>
+<body></body>
+</html>

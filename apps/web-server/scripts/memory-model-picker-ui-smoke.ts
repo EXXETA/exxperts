@@ -3,13 +3,15 @@
 // one plain line under the list; picking it sends nothing. The defaults for
 // new rooms grey out a model too small for a room on the default, naming the
 // room. "Default (<model>)" clears the room's own Memory model.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome, openAllRooms } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -71,12 +73,9 @@ try {
 	roomModels.writeRoomModels(agentId, { conversation: { provider: "fake-claude", model: "claude-fake" } });
 	roomModels.writeAiDefaults({ memory: { provider: "fake-claude", model: "claude-fake" } });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
@@ -86,19 +85,18 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		// The Memory model is a shared server's: the page is its admin's.
+		await ctx.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true, person: { id: "admin-1", name: "Alex", admin: true } }) }));
 		const page = await ctx.newPage();
 		const puts: string[] = [];
 		page.on("request", (request) => { if (request.method() === "PUT" && /\/models$|\/ai\/defaults$/.test(request.url())) puts.push(request.postData() ?? ""); });
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 
-		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: "Enter" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		await page.locator("textarea").first().waitFor({ timeout: 15000 });
 		await page.getByRole("button", { name: "Room settings" }).click();
 		await page.waitForSelector(".settings-dialog", { timeout: 10000 });
-		await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Model$/ }).first().click();
+		await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).first().click();
 		const memoryRow = page.locator(".room-settings-section:not([hidden]) .room-model-row").nth(1);
 		await memoryRow.locator(".room-model-pick").click();
 
@@ -114,12 +112,11 @@ try {
 		assert(puts.length === 0, `picking a greyed-out model sends nothing, got ${JSON.stringify(puts)}`);
 
 		// 2. The defaults for new rooms: the small model names the room it cannot hold.
-		await page.goto(baseUrl);
-		await page.waitForLoadState("networkidle");
+		await openAllRooms(page, baseUrl);
 		await page.locator(".product-sidebar-footer button").first().click();
 		await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 		await page.waitForSelector(".settings-overlay", { timeout: 10000 });
-		await page.locator(".settings-dialog-nav button").filter({ hasText: "AI setup" }).first().click();
+		await page.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 		await page.locator(".settings-overlay .ai-defaults-group .room-model-row").nth(1).locator(".room-model-pick").click();
 		const defaultSmall = page.locator(".room-model-option").filter({ hasText: "Small Fake" });
 		await defaultSmall.waitFor({ timeout: 10000 });
@@ -134,13 +131,12 @@ try {
 		// 3. A room with its own Memory model goes back to the default from the picker.
 		const own = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ memory: { provider: "fake-claude", model: "claude-wide" } }) });
 		assert(own.ok && (await roomMemory()).stored?.model === "claude-wide", `the room has its own Memory model, got ${own.status}`);
-		await page.goto(baseUrl);
-		await page.waitForLoadState("networkidle");
-		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await openAllRooms(page, baseUrl);
+		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		await page.locator("textarea").first().waitFor({ timeout: 15000 });
 		await page.getByRole("button", { name: "Room settings" }).click();
 		await page.waitForSelector(".settings-dialog", { timeout: 10000 });
-		await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Model$/ }).first().click();
+		await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).first().click();
 		await page.locator(".room-settings-section:not([hidden]) .room-model-row").nth(1).locator(".room-model-pick").click();
 		await page.locator(".room-model-option").filter({ hasText: "Default (Claude Fake)" }).click();
 		await waitUntil(async () => (await roomMemory()).stored === null, "picking Default clears the room's own Memory model");
@@ -172,7 +168,7 @@ try {
 		await page.getByRole("button", { name: "Room settings" }).click();
 		await page.waitForSelector(".settings-dialog", { timeout: 10000 });
 		const openMemoryPicker = async () => {
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Model$/ }).first().click();
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).first().click();
 			await page.locator(".room-settings-section:not([hidden]) .room-model-row").nth(1).locator(".room-model-pick").click();
 			const medium = page.locator(".room-model-option").filter({ hasText: "Medium Fake" });
 			await medium.waitFor({ timeout: 10000 });

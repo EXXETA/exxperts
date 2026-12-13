@@ -141,10 +141,9 @@ try {
 	agents.finishPersistentAgentTurn(agentId, threadId, { terminalReason: "completed" });
 	const reborn = filesHolding(REBORN);
 	assert(reborn.some((file) => file.endsWith(`pi-sessions/${threadId}.jsonl`)) && reborn.some((file) => file.endsWith(`threads/${threadId}.json`)), `an open conversation that reuses a forgotten id keeps its transcript and items, got ${JSON.stringify(reborn)}`);
-	// Deleting a conversation takes its held messages with its other files; another conversation's stay.
+	// Deleting a conversation with nothing in it takes its held messages with its other files; another conversation's stay.
 	const HELD = "QUILLBRAMBLE";
-	converse(agentId, "c_deleted", HELD);
-	agents.finishPersistentAgentTurn(agentId, "c_deleted", { terminalReason: "completed" });
+	agents.writePersistentAgentThread(agentId, "c_deleted", { state: "active", origin: "home", model: MODEL, items: [] });
 	plant(path.join(room, "runtime", "held-messages", "c_deleted.json"), JSON.stringify({ schemaVersion: 1, messages: [{ id: "h3", text: `Ask about ${HELD} later.` }] }));
 	plant(path.join(room, "runtime", "turn-pieces", "c_deleted.note.json"), JSON.stringify({ schemaVersion: 1, value: { kind: "stop", shown: `The answer began with ${HELD}` } }));
 	agents.deletePersistentAgentThread(agentId, "c_deleted");
@@ -263,6 +262,28 @@ try {
 		assert(fs.readFileSync(path.join(threads, "c_record_0001.json"), "utf-8").includes(RECORD), "the record still holds the words, as on Windows");
 		assert(fs.existsSync(path.join(heldRoom, "runtime", "forget-held-back")), "a record that could not be emptied is marked held back, so the next start sweeps");
 		console.log("ok a record that cannot be emptied yet is held back");
+
+		// A session folder that can't be listed: the closed parts' files can't be found by name, so their segment folder
+		// stays too and the room is marked held back; the next start, the folder listable, erases both.
+		const UNLISTED = "MIRRASCOLDE";
+		converse(heldRoomId, "c_list_0001", "LISTEDBEFORE");
+		agents.writePersistentAgentMementoBoundary(heldRoomId, "c_list_0001", new Date("2026-10-09T12:00:00.000Z"), { runtimeCwd: cwd });
+		const sessions = path.join(heldRoom, "runtime", "pi-sessions");
+		const segmentFolder = path.join(heldRoom, "runtime", "segments", "c_list_0001");
+		plant(path.join(segmentFolder, "000001.json"), JSON.stringify({ schemaVersion: 1, items: [{ kind: "user", id: "u0", text: UNLISTED }] }));
+		plant(path.join(sessions, "c_list_0001.000001.jsonl"), JSON.stringify({ type: "message", text: UNLISTED }));
+		fs.rmSync(path.join(heldRoom, "runtime", "forget-held-back"), { force: true });
+		fs.chmodSync(sessions, 0o300);
+		try {
+			eraseConversationWords(heldRoomId, heldRoom, "c_list_0001");
+		} finally { fs.chmodSync(sessions, 0o700); }
+		assert(fs.existsSync(path.join(segmentFolder, "000001.json")) && fs.existsSync(path.join(sessions, "c_list_0001.000001.jsonl")), "a closed part's files that could not be found stay, and so does its segment folder");
+		assert(fs.existsSync(path.join(heldRoom, "runtime", "forget-held-back")), "a session folder that could not be listed is marked held back, so the next start sweeps");
+		resetForgetSweepForTests();
+		agents.getPersistentAgentStatus(heldRoomId);
+		assert(filesHolding(UNLISTED).length === 0 && !fs.existsSync(segmentFolder), `the next start erases the closed parts and their segment folder, got ${JSON.stringify(filesHolding(UNLISTED))}`);
+		assert(!fs.existsSync(path.join(heldRoom, "runtime", "forget-held-back")), "and clears the held-back mark");
+		console.log("ok a session folder that cannot be listed yet holds its closed parts back");
 	} else console.log("forget erase smoke: the held-file checks skipped (folder modes have no effect on Windows or as root)");
 	{
 		// A forgotten record that names a transcript a kept conversation names as its own: the sweep never deletes it.

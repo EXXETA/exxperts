@@ -312,8 +312,12 @@ async function oneWriterRow(folder: string): Promise<string[]> {
 	return problems;
 }
 
-/** The saves a room's records come from. Remember and Forget each close the one conversation a turn is sent to, so each list gets its own copy of the room. */
-const RECORD_SAVES = [["add", "delete", "upload", "remember"], ["turn", "forget", "create"], ["turn"]];
+/**
+ * The saves a room's records come from. Remember and Forget each close the one conversation a turn is sent to, so each
+ * list gets its own copy of the room. Remember goes before the delete: after a note's removal Remember leaves out her
+ * messages from before it (persistent-agent-transcript.ts), and this room has no others.
+ */
+const RECORD_SAVES = [["add", "remember", "delete", "upload"], ["turn", "forget", "create"], ["turn"]];
 
 /** The saves that keep an intent on disk only if a kill leaves it, each with the write that is its commit point, so finishing it is what comes next. */
 const KILLED_SAVES_LEFT = [
@@ -700,7 +704,7 @@ async function deadFolderRow(): Promise<string[]> {
 }
 
 /** Each kind of save, by the name the kill smokes run it under. */
-const KILLED_SAVES: Record<CommitKind, readonly string[]> = { forget: ["forget"], remember: ["remember"], memory: ["add", "delete"] };
+const KILLED_SAVES: Record<CommitKind, readonly string[]> = { forget: ["forget"], remember: ["remember"], memory: ["add", "delete"], "forget-note": ["forget a note"], "forget-messages": ["forget-messages"] };
 
 /** What is wrong between the kill smokes' sources and the saves that must be killed. */
 export function killProblems(smokeSources: readonly string[]): string[] {
@@ -722,8 +726,8 @@ async function killRow(): Promise<string[]> {
 // reads the source with the TypeScript checker, from each save through everything
 // it reaches, on every branch, and fails on what it cannot read.
 
-type CommitKind = "forget" | "memory" | "remember";
-const COMMIT_KINDS: readonly CommitKind[] = ["forget", "memory", "remember"];
+type CommitKind = "forget" | "memory" | "remember" | "forget-note" | "forget-messages";
+const COMMIT_KINDS: readonly CommitKind[] = ["forget", "memory", "remember", "forget-note", "forget-messages"];
 
 const RUNTIME_PACKAGES = path.join(repoRoot, "runtime", "packages");
 // The packages' source, not their built types: a type has no body to read.
@@ -733,11 +737,11 @@ const READ_FROM_SOURCE = {
 	"@exxeta/exxperts-ai": [path.join(RUNTIME_PACKAGES, "ai", "src", "index.ts")],
 };
 
-/** Node calls known to be done when they return. Anything else of Node's fails, a new module or a callback form included. */
+/** Node calls known to be done when they return. Anything else of Node's fails, a new module or a callback form included, except kill with the signal 0 (judgeCall). */
 const NODE_CALLS_DONE_ON_RETURN: Readonly<Record<string, RegExp>> = {
 	"buffer.buffer.d.ts": /./,
 	"buffer.d.ts": /./,
-	"console.d.ts": /^(error|log|warn)$/,
+	"console.d.ts": /^(error|info|log|warn)$/,
 	"crypto.d.ts": /^(createHash|digest|randomBytes|randomUUID|update)$/,
 	"fs.d.ts": /Sync$|^(isDirectory|isFile|isSymbolicLink|native)$/,
 	"os.d.ts": /^(homedir|hostname|tmpdir)$/,
@@ -750,18 +754,48 @@ const DONE_ON_RETURN_ON_ANY = new Set(["filter", "flatMap", "map", "trim"]);
 
 const DEFERRING_NAMES = new Set(["queueMicrotask", "setImmediate", "setInterval", "setTimeout"]);
 
+/** Calls through a table of functions, each by file and name: read as every function the table holds under that name. */
+const READ_THROUGH_TABLE: Readonly<Record<string, { file: string; table: string }>> = {
+	"forget-note.ts:eraseNotes": { file: "room-word-places.ts", table: "ROOM_WORD_PLACES" },
+};
+
 /** Calls with no body to read, each by file and name, with why it is done when it returns. */
 export const READ_AS_SYNCHRONOUS: Readonly<Record<string, string>> = {
+	"forget-erase.ts:drop": "The waiting notes' dropper a Forget is handed (server-hooks.ts waitingNotes); its one filling, room-notes.ts dropWaitingNotes, reads and rewrites the room's waiting notes with synchronous reads and writeFileAtomic, removes a killed write's copies with fs.rmSync, and sends one frame to each of the room's open pages.",
+	"forget-messages.ts:run": "finishDelete's step helper runs the arrow each step hands it, written in finishDelete's own body and read there with the save and the settle.",
+	"forget-messages.ts:failed": "finishDelete's step helper's record of a step that threw: one of the arrows in finishDelete's own body, each setting a flag or pushing a path onto the owed list.",
+	"forget-messages.ts:stillWriting": "The open page's live session's, set in room-socket.ts: whether its close at a turn's end or a shortening before a message is under way; it reads two flags in memory and writes nothing.",
+	"held-room-lines.ts:exists": "threadLookup's, in persistent-agent-threads.ts: one synchronous read of a conversation's file (getPersistentAgentThread), answered whether it found one.",
+	"held-room-lines.ts:ids": "threadLookup's, in persistent-agent-threads.ts: the same synchronous read, answered as the set of its items' ids.",
+	"persistent-agent-store.ts:readLock": "bin/lib/room-lock.cjs readLock, required untyped: one fs.readFileSync of the room's lock file and a JSON.parse, null when there is none or it can't be read.",
+	"persistent-agent-store.ts:isActive": "bin/lib/room-lock.cjs isActive: the lock's age against the clock and, on this computer, whether its process is alive (process.kill with the signal 0), nothing written.",
 	"persistent-agent-forget.ts:deletionLanded": "A server hook slot typed to give a boolean; its one filling writes one small file through a temporary name, or one more in the room's folder when that fails, never throws, and answers at once.",
 	"persistent-agent-forget.ts:stop": "A running Remember's stop, set in room-remember-routes.ts: cancelRememberJob marks the job and aborts its controller, and the job ends on its own later.",
 	"persistent-agent-remember-save.ts:stop": "The same stop as Forget's.",
 	"persistent-agent-threads.ts:createRuntime": "An option; the two a save passes are arrows in its own body, read with the save, and each only builds a record.",
+	"persistent-agent-threads.ts:roomChangeLines": "The room host's, set in room-socket.ts on a shared server only: it sends each of the room's open pages one frame with the lines in that reader's words, and writes nothing.",
 	"persistent-agent-threads.ts:pendingTransfersChanged": "The room host's, set in room-socket.ts on a shared server only: it sends one frame to each of the room's open pages and writes nothing.",
 	"persistent-agent-threads.ts:pointerMoved": "The room host's, set in room-socket.ts on a shared server only: it takes the host off the map of hosts at once and, on purpose, leaves the rest until the save has returned, so the move is written whole first. Then it reads the old conversation, sends one frame and closes the pages' connections, or, with an answer running, ends the host when that answer ends; nothing it leaves for later writes in the room's folder, and the host ends on the pages' own close events, as when its last page leaves.",
+	"persistent-agent-threads.ts:taken": "takeHeldRoomLines' (held-room-lines.ts): one fs.rmSync of the held lines' file, or nothing when none were held.",
 	"persistent-room-workspace-policy.ts:ignoresStoredWorkspaceSettings": "A server hook slot typed to give a boolean; its one filling answers at once.",
+	"room-content-source.ts:contentRoomOf": "A server hook slot typed to give a string or nothing; its one filling reads a private conversation's record, its index entry and its room's records with synchronous reads, writes nothing, never throws, and answers at once.",
 	"room-files-folder.ts:roomFilesAreTheFolder": "A server hook slot typed to give a boolean; its one filling answers at once.",
+	"turn-pieces-store.ts:theirs": "withdrawKeptWordsOf's test of each offered item; the one a save passes, forget-erase.ts eraseWordsIn, is an arrow asking whether the item's id is in a list.",
+	"turn-pieces-store.ts:fits": "readKeptPiece's test of a kept piece's shape; the two it is handed, readDeletedItemIds' and readFinishedStretches' in its own file, are arrows that check an array's members' types and return a boolean.",
+	"failed-prompt-step-back.ts:getEntry": "The runtime's SessionManager.getEntry behind the narrow ErasingManager and SteppingSession types: a lookup in the session's Map of entries.",
+	"failed-prompt-step-back.ts:getEntries": "The runtime's SessionManager.getEntries behind the narrow ErasingManager type: a copy of the session's entries in memory.",
+	"failed-prompt-step-back.ts:getBranch": "The runtime's SessionManager.getBranch behind the narrow ErasingManager type: a walk up the entries' parents in memory.",
+	"failed-prompt-step-back.ts:rewriteEntries": "The runtime's SessionManager.rewriteEntries behind the narrow ErasingManager type: it reads the session file, refuses when it is not what the manager last wrote, rewrites it whole with writeFileAtomic and then changes the entries in memory, in one synchronous call.",
+	"forget-messages.ts:rewriteEntries": "The same SessionManager.rewriteEntries behind the narrow ErasingManager type, as Forget on a message blanks its entries through the conversation's own writer: one synchronous call.",
+	"room-held-words.ts:use": "throughRecordWriter's and throughClosedSegmentWriter's callback; the three in room-held-words.ts are arrows in its own file that erase step backs with eraseStepBack (rewriteEntries) and read the record in memory, and forget-messages.ts finishDelete's blank is an arrow that calls rewriteEntries, each in one synchronous call.",
+	"room-held-words.ts:writer": "An open room host's, registered in room-socket.ts on a shared server only: it answers the host's own session manager, or nothing, and writes nothing.",
 	"session-manager.ts:has": "The has of the Map of a session's entries, behind a narrow parameter type.",
 	"session-manager.ts:uuidv7": "The uuid package's id maker, which returns a string.",
+	"memory-entries-store.ts:stampChronos": "writeMemoryDocument's stamp of the memory's dates: the default, updateChronosForMemoryEdit, and the fillings from absorb-run.ts (updateChronosForAbsorb) and review-run.ts (updateChronosForReview), each a pure string rewrite in persistent-agent-memory-files.ts that returns the new text.",
+	"memory-entries-store.ts:eventRecord": "writeMemoryDocument's builder of the save's record: the fillings in memory-undo.ts and persistent-agent-rename.ts build the record object and return it; memory-apply.ts's builds its caller's record (memory-learn.ts chatLearnRecord, persistent-agent-fold.ts buildAbsorbRunEventRecord or buildReviewRunEventRecord, each an object builder) and keeps its apply line with fs.mkdirSync and the runtime's synchronous writeFileAtomic before it returns.",
+	"memory-entries-store.ts:matches": "findMemoryEditRecord's test of each record; the one a save passes, forget-note.ts saveShortenedLocked, is an arrow comparing two fields of the record.",
+	"forget-note.ts:place": "codeSorter's sorter (memory-placement.ts): sortByCode and sharedTopicTitle read the memory document and the note's words in memory and return a topic name.",
+	"forget-note.ts:afterErase": "A seam deleteNotesAskedInChat passes on; only the forget-in-chat smoke fills it, with an arrow that throws to cut the save right after the erase.",
 };
 
 export interface SaveReading {
@@ -817,8 +851,45 @@ class SaveReader {
 	readonly problems = new Set<string>();
 	readonly readAsSynchronous = new Set<string>();
 	functions = new Set<ts.Node>();
-	constructor(program: ts.Program) {
+	constructor(private readonly program: ts.Program) {
 		this.checker = program.getTypeChecker();
+	}
+
+	/**
+	 * Every function a table holds under one property name, each one's body to read, and every entry that could not be
+	 * read (an entry written another way, a spread, a missing table): the save that calls through it fails on each.
+	 */
+	tableFunctions(where: { file: string; table: string }, name: string): { bodies: ts.Node[]; unreadable: string[] } {
+		const file = this.program.getSourceFiles().find((source) => path.basename(source.fileName) === where.file);
+		let table: ts.Expression | undefined;
+		const find = (node: ts.Node): void => {
+			if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === where.table) table = node.initializer;
+			else ts.forEachChild(node, find);
+		};
+		if (file) find(file);
+		const found: ts.Node[] = [];
+		const unreadable: string[] = [];
+		const collect = (node: ts.Node): void => {
+			if (ts.isPropertyAssignment(node) && node.name.getText() === name) {
+				const value = node.initializer;
+				const body = ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? value : functionOf(this.symbolOf(value)?.valueDeclaration);
+				if (body) found.push(body);
+				else unreadable.push(`${where.table}'s ${name} at ${placeOf(node)} cannot be read`);
+			} else if ((ts.isMethodDeclaration(node) || ts.isShorthandPropertyAssignment(node) || ts.isGetAccessorDeclaration(node)) && node.name.getText() === name) {
+				// Only "name: value" is read: any other way of writing the entry fails, never passes unread.
+				unreadable.push(`${where.table}'s ${name} at ${placeOf(node)} is not written as "${name}: value", so it cannot be read`);
+			}
+			ts.forEachChild(node, collect);
+		};
+		// An entry spread into the table, or into one of its entries, is one this check cannot read.
+		const entries = table && ts.isArrayLiteralExpression(table) ? table.elements : [];
+		for (const entry of entries) {
+			const spreads = ts.isSpreadElement(entry) ? [entry] : ts.isObjectLiteralExpression(entry) ? entry.properties.filter(ts.isSpreadAssignment) : [];
+			for (const spread of spreads) unreadable.push(`${where.table} spreads entries in at ${placeOf(spread)}, which this check cannot read`);
+		}
+		if (table) collect(table);
+		else unreadable.push(`${where.table} is not in ${where.file}, so its ${name} cannot be read`);
+		return { bodies: found, unreadable };
 	}
 
 	/** The function a call runs, when it is one of memory-commit.ts's own. */
@@ -895,12 +966,22 @@ class SaveReader {
 			// A name alone cannot tell randomBytes(1) from randomBytes(1, callback).
 			if (call.arguments?.some((argument) => this.checker.getTypeAtLocation(argument).getCallSignatures().length)) return fail(call, `a call that hands a function to Node's ${name}`);
 			const allowed = NODE_CALLS_DONE_ON_RETURN[path.basename(file.fileName)];
-			if (!allowed?.test(name)) fail(call, `Node's ${name}, not known to be done when it returns`);
+			// kill with the signal 0 only asks whether a process is alive (forget-erase.ts writing); any other signal may run a handler later.
+			const asksAlive = name === "kill" && path.basename(file.fileName) === "process.d.ts" && call.arguments?.[1]?.getText() === "0";
+			if (!allowed?.test(name) && !asksAlive) fail(call, `Node's ${name}, not known to be done when it returns`);
 			return;
 		}
 		if (ts.isNewExpression(call) && !declaration) return;
 		if (!declaration && DONE_ON_RETURN_ON_ANY.has(name)) return;
 		const key = `${path.basename(call.getSourceFile().fileName)}:${name}`;
+		const through = READ_THROUGH_TABLE[key];
+		if (through) {
+			const { bodies, unreadable } = this.tableFunctions(through, name);
+			for (const problem of unreadable) fail(call, problem);
+			if (!bodies.length) fail(call, `a call through ${through.table}, which holds no ${name} to read`);
+			for (const body of bodies) enter(body);
+			return;
+		}
 		if (key in READ_AS_SYNCHRONOUS) this.readAsSynchronous.add(key);
 		else fail(call, `a call to ${name} this check cannot read`);
 	}

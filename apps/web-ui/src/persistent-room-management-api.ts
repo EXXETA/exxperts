@@ -1,7 +1,7 @@
 import { apiFetch, fetchJson as fetchJsonWithCode } from "./api";
 import { McpRequestError } from "./mcp-api";
 import { isTurnRunningRefusal, removalTurnRunningLine, type RoomRemoval } from "./turn-running-words";
-import type { ArchivedPersistentAgentSummary, PersistentAgentArchiveRequest, PersistentAgentArchiveResponse, PersistentAgentId, PersistentAgentLifecycleCounts, PersistentAgentPurgeBusyReason, PersistentAgentPurgeResponse, PersistentAgentRenameResponse, PersistentAgentRestoreResponse, PersistentRoomProtection } from "./types";
+import type { ArchivedPersistentAgentSummary, PersistentAgentArchiveRequest, PersistentAgentArchiveResponse, PersistentAgentId, PersistentAgentLifecycleCounts, PersistentAgentPurgeBusyReason, PersistentAgentPurgeResponse, PersistentAgentRenameResponse, PersistentAgentRestoreResponse, PersistentRoomBashSettings, PersistentRoomProtection } from "./types";
 
 const PURGE_BUSY_REASONS: readonly PersistentAgentPurgeBusyReason[] = ["room_lock", "turn_in_flight", "detached_cooking", "specialist_running"];
 
@@ -142,6 +142,30 @@ export function updatePersistentRoomMaintenanceSettings(agentId: PersistentAgent
 	);
 }
 
+/** The Memory switch as the room has it now; the desktop only. */
+export interface MemorySwitchResponse {
+	agentId: PersistentAgentId;
+	on: boolean;
+	/** The GET only: the chat's model can't make notes now, and what fixes it. */
+	paused?: "sign-in" | "choose-model";
+	/** The line the flip wrote in the open chat. */
+	added?: { kind: "system"; id: string; text: string; level: "info"; ts: number };
+	/** The line of the flip before, taken away since nothing was said in between. */
+	removed?: string;
+}
+
+export function fetchMemorySwitch(agentId: PersistentAgentId): Promise<MemorySwitchResponse> {
+	return fetchJson<MemorySwitchResponse>(`/api/persistent-agents/${encodeURIComponent(agentId)}/memory-switch`, {}, "Couldn't read whether Learning is on.");
+}
+
+export function putMemorySwitch(agentId: PersistentAgentId, on: boolean): Promise<MemorySwitchResponse> {
+	return fetchJson<MemorySwitchResponse>(
+		`/api/persistent-agents/${encodeURIComponent(agentId)}/memory-switch`,
+		{ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) },
+		"Learning couldn't be switched. Try again.",
+	);
+}
+
 /** The refusal saving this memory budget would get with the room's Memory model as it is now, or null when it would save; nothing is saved. */
 export async function checkPersistentRoomMemoryBudget(agentId: PersistentAgentId, memoryBudgetTokens: number): Promise<string | null> {
 	const response = await fetchJson<PersistentRoomMaintenanceSettingsResponse & { budgetRefusal?: string | null }>(
@@ -154,15 +178,6 @@ export async function checkPersistentRoomMemoryBudget(agentId: PersistentAgentId
 		"Failed to check the memory budget."
 	);
 	return response.budgetRefusal ?? null;
-}
-
-export interface PersistentRoomBashSettings {
-	schemaVersion: 1;
-	/** Commands run without asking: Semi and Auto alike. */
-	autoApprove: boolean;
-	/** Auto in a protected room: public websites are reached without asking too. Only while the room is protected; absent from an older server. */
-	free?: true;
-	updatedAt: string;
 }
 
 export interface PersistentRoomBashSettingsResponse {
@@ -272,4 +287,21 @@ export function fetchPersistentRoomMcpConnectors(agentId: PersistentAgentId): Pr
 /** Turns a connector on or off for the room, or with `forget-tool` takes back the room's yes to its `tool`. */
 export function updatePersistentRoomMcpConnector(agentId: PersistentAgentId, action: "grant" | "revoke" | "forget-tool", name: string, tool?: string): Promise<PersistentRoomMcpConnectorsResponse> {
 	return roomConnectorsRequest(agentId, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, name, ...(tool === undefined ? {} : { tool }) }) }, "Failed to update room connector settings.");
+}
+
+/** Leaving a room someone else owns, on a shared server: taken, refused with the server's sentence, or no answer in time. */
+export type LeaveRoomAnswer = { readonly left: true } | { readonly refused: string } | null;
+
+const LEAVE_DEADLINE_MS = 30_000;
+
+/** Leaves a room someone shared with you; its owner deletes it instead. */
+export async function leaveSharedRoom(agentId: PersistentAgentId): Promise<LeaveRoomAnswer> {
+	try {
+		const response = await apiFetch(`/api/persistent-agents/${encodeURIComponent(agentId)}/leave`, { method: "POST", signal: AbortSignal.timeout(LEAVE_DEADLINE_MS) });
+		const payload = await readJsonOrText(response);
+		if (response.ok) return (payload as { left?: unknown } | null)?.left === true ? { left: true } : null;
+		return { refused: parsePersistentRoomManagementError(payload, "You couldn't leave this room. Try again in a moment.") };
+	} catch {
+		return null;
+	}
 }

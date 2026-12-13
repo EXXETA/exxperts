@@ -46,7 +46,7 @@ try {
 	const errors = fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", "maintenance-errors.ts"), "utf8");
 	const dialog = fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", "components", "remember-dialog.tsx"), "utf8");
 	// App.tsx and the files its top-level code moved into: a check that the page never says something reads them all.
-	const PAGE_FILES = ["App.tsx", "maintain-workflow-state.ts", "maintenance-errors.ts", "components/maintain-workflow-screens.tsx", "components/remember-dialog.tsx", "components/landing.tsx", "components/ai-profile-switcher.tsx", "components/memory-shell.tsx", "components/room-file-dialogs.tsx", "components/task-store-gc.tsx", "room-thread-items.ts"];
+	const PAGE_FILES = ["App.tsx", "maintain-workflow-state.ts", "maintenance-errors.ts", "components/maintain-workflow-screens.tsx", "components/remember-dialog.tsx", "components/landing.tsx", "components/ai-profile-switcher.tsx", "components/memory-home.tsx", "components/memory-ask.tsx", "components/room-file-dialogs.tsx", "components/task-store-gc.tsx", "room-thread-items.ts"];
 	const pageText = PAGE_FILES.map((file) => fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", file), "utf8")).join("\n");
 	const server = fs.readFileSync(path.join(process.cwd(), "apps", "web-server", "src", "room-remember-routes.ts"), "utf8");
 	const model = { provider: "openai-codex", model: "gpt-6-sol", label: "ChatGPT Plus/Pro \u2014 GPT-6 Sol" };
@@ -232,7 +232,7 @@ try {
 		assert(client.REMEMBER_SAVED_REOPEN_SENTENCE === "Saved. Enter the room again from its card.", "the plain outcome");
 		assert(client.REMEMBER_SAVED_ELSEWHERE_SENTENCE === "Already saved in another window. Enter the room again from its card.", "the plain outcome when another window saved it");
 		// The plain outcome is a status on Home, never the red alert box.
-		assert(/persistentResumeError === REMEMBER_SAVED_REOPEN_SENTENCE \|\| persistentResumeError === REMEMBER_SAVED_ELSEWHERE_SENTENCE\s*\?\s*<div className="home-resume-status" role="status">/.test(fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", "components", "landing.tsx"), "utf8")), "Home shows the saved lines as a status, not an alert");
+		assert(/error === REMEMBER_SAVED_REOPEN_SENTENCE \|\| error === REMEMBER_SAVED_ELSEWHERE_SENTENCE\s*\?\s*<div className="home-resume-status" role="status">/.test(fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", "components", "landing.tsx"), "utf8")), "Home shows the saved lines as a status, not an alert");
 		// Both save paths keep the switch out of the save's own try: the save's failure line is only the save's.
 		const paths = [app.slice(app.indexOf("async function approveCheckpointProposal("), app.indexOf("async function requestCheckpointApproval(")), app.slice(app.indexOf("const skipsPreview = await fetchQuickCheckpointPreference("), app.indexOf("function resetCheckpointInput("))];
 		for (const body of paths) assert(/try \{ await bindToApprovedCheckpointRuntime\(approval, targetChat\); \} catch \{ parkAfterSavedRemember\(targetChat\); return; \}/.test(body), "a failed switch after the save parks the room with the plain outcome");

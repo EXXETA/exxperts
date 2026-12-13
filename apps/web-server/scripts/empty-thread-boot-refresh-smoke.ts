@@ -166,9 +166,6 @@ try {
 		const lean = fs.readFileSync(l1bPath, "utf-8");
 		refreshEmptyPersistentAgentThreadBootSnapshot(agentId, nextThreadId);
 		const leanPrompt = bootPromptOf(nextThreadId);
-		fs.writeFileSync(l1bPath, `${lean}\n- BOOT_FILLER_SENTINEL ${"Words that make this memory too large to boot on a small window. ".repeat(800)}\n`, "utf-8");
-		check("too large: the empty conversation is rebuilt on the larger memory", Boolean(refreshEmptyPersistentAgentThreadBootSnapshot(agentId, nextThreadId)?.rebuilt) && bootPromptOf(nextThreadId).includes("BOOT_FILLER_SENTINEL"));
-		const heavyPrompt = bootPromptOf(nextThreadId);
 		const fits = (systemPrompt: string, contextWindow: number, conversationId?: string): string | null => {
 			try {
 				assertPersistentAgentBootPromptFitsWindow({ agentId, model, systemPrompt, window: { contextWindow, maxOutputTokens: 1000 }, ...(conversationId ? { conversationId } : {}) });
@@ -177,9 +174,21 @@ try {
 				return (error as Error).message;
 			}
 		};
+		// The smallest window that holds the lean memory, found while it is the room's memory: on the desktop the check
+		// reads the room's own start text as well as the one it is handed.
 		let contextWindow = 2000;
 		while (fits(leanPrompt, contextWindow) !== null && contextWindow < 1_000_000) contextWindow += 500;
-		check("too large: a window holds the lean memory and refuses the larger one", fits(leanPrompt, contextWindow) === null && fits(heavyPrompt, contextWindow) !== null, contextWindow);
+		const leanFits = fits(leanPrompt, contextWindow) === null;
+		fs.writeFileSync(l1bPath, `${lean}\n- BOOT_FILLER_SENTINEL ${"Words that make this memory too large to boot on a small window. ".repeat(800)}\n`, "utf-8");
+		check("too large: the empty conversation is rebuilt on the larger memory", Boolean(refreshEmptyPersistentAgentThreadBootSnapshot(agentId, nextThreadId)?.rebuilt) && bootPromptOf(nextThreadId).includes("BOOT_FILLER_SENTINEL"));
+		const heavyPrompt = bootPromptOf(nextThreadId);
+		check("too large: a window holds the lean memory and refuses the larger one", leanFits && fits(heavyPrompt, contextWindow) !== null, contextWindow);
+		// On the desktop there is no Maintain: on a window this small even the rules leave the chat less than its floor,
+		// so the refusal says the model can't read them; Maintain's words stay where it does, on a shared server, from here on.
+		const desktopRefusal = fits(heavyPrompt, contextWindow, nextThreadId) ?? "";
+		check("too large, empty, on the desktop: the refusal names no Maintain and points to a model that reads more", desktopRefusal === "GPT-5.5 can't read this room's rules and instructions at once. Continue on a model that can read more at once in Room settings, Model.", desktopRefusal);
+		const { registerServerHooks } = await import("../src/server-hooks.js");
+		registerServerHooks({});
 		const refusal = fits(heavyPrompt, contextWindow, nextThreadId) ?? "";
 		check("too large, empty: the refusal sends people to Maintain and to a larger model", /open Maintain on its card in Rooms and run (Memorize|Review)/.test(refusal) && refusal.includes("choose a model that can read more at once in Room settings, Model"), refusal);
 		check("too large, empty: the refusal no longer sends people to Forget", !/Forget \(it closes|unlocks the room/.test(refusal), refusal);

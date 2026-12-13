@@ -34,7 +34,12 @@
  *     (a connector's form, answered through `ui_response` with
  *     `{ values }` for Send or "decline" for Not now; its closing frame says
  *     `taken`: "sent" or "decline", never a value, and `reason: "withdrawn"`
- *     when the connector stopped waiting for it)
+ *     when the connector stopped waiting for it, or the calls it came during
+ *     have ended)
+ *
+ *   { type: "ui_request", id, ..., askedAt }
+ *     (every card that takes an answer: when it was asked, in epoch ms, kept
+ *     when it is sent again, so a person who comes back sees how long it waited)
  *
  *   { type: "ui_request", id, ..., again: true }
  *     (a card sent again, as first sent: an answer too soon, or one that can't
@@ -46,9 +51,16 @@
  *     it, by name or null; `waitingFor` too on a page that can't answer it,
  *     which shows it waiting for them)
  *
- *   { type: "ui_request_refused", id, waitingFor: { name } }
+ *   { type: "ui_request", id, ..., waitingFor: { editors: true } | { name } }
+ *     (a card of a schedule's run, which no page's message started: one that
+ *     acts under the run's account waits for that person by name on every
+ *     other page; any other waits on a member's page for the room's owner and
+ *     editors, who answer it)
+ *
+ *   { type: "ui_request_refused", id, code?, waitingFor: { name } | { editors: true } }
  *     (to that page alone: its answer was someone else's to give, and changed
- *     nothing)
+ *     nothing; `code` "not_yours_to_allow" when the card acts under another
+ *     person's account, as the scheduled-questions route answers)
  *
  * The run-outside and run questions get no closing frame for an answer: the
  * page folds them itself.
@@ -75,6 +87,7 @@ import { checkConnectorForm, connectorFormFields, connectorFormTitle, readConnec
 import { ANSWER_FLOOR_MS, CHANGE_SAVE_FAILED, type CommandsAskLine, commandAsShown, COMMANDS_ASK_TITLE, type FolderAskAccess, folderAskTitle, type FolderLasts, FOLDER_PANEL_PRESSES, pageCardQuestion, reasonAsShown, ROOM_ASK_KINDS, siteCardQuestion, type SuggestedFolder } from "./room-box/card-text.js";
 import type { HeldFolder } from "./room-box/folder-suggestion.js";
 import { PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "./room-approval-titles.js";
+import { type CardClosing, readCardClosing } from "./thread-items-by-id.js";
 
 type Sender = (msg: unknown) => void;
 type SiteChoice = "once" | "room" | "decline";
@@ -95,9 +108,8 @@ export interface ConnectorCard {
 	title: string;
 	/** The connector's name as shown. */
 	connector: string;
-	/** What the room would send, as one line of JSON, cut at its end by `cut` characters. */
+	/** What the room would send, as one line of JSON, whole. */
 	sent: string;
-	cut: number;
 	/** Whether Always allow may be offered: the computer sees it, a phone never. */
 	lasting: boolean;
 	/** The connector marks the tool read-only: the question shows no risk line. */
@@ -109,8 +121,8 @@ export interface ConnectorCard {
 }
 
 /** The request a connector question sends the page: the card's fields only, each as the gate made it. */
-export function connectorAskFrame({ title, connector, sent, cut, lasting, readOnly, destructive, toolCallId }: ConnectorCard) {
-	return { kind: "connector" as const, title, connector, sent, cut, lasting, ...(readOnly ? { readOnly } : {}), ...(destructive === false ? { destructive } : {}), ...(toolCallId ? { toolCallId } : {}) };
+export function connectorAskFrame({ title, connector, sent, lasting, readOnly, destructive, toolCallId }: ConnectorCard) {
+	return { kind: "connector" as const, title, connector, sent, lasting, ...(readOnly ? { readOnly } : {}), ...(destructive === false ? { destructive } : {}), ...(toolCallId ? { toolCallId } : {}) };
 }
 
 /** A connector's form as the room asks it (mcp/room-scope.ts): the connector's name already made safe to show, the form as the connector sent it, and the adapter's own check of an answer. */
@@ -160,9 +172,12 @@ export type QuestionWatcher = QuestionAuthority | "none";
 
 export interface WebUiContext extends ExtensionUIContext {
 	/** Resolve a pending UI request when the client responds; `answeredBy` is the answering connection's. */
-	resolveResponse(id: string, value: any, answeredBy?: QuestionAuthority): void;
-	/** Who can answer a card right now. */
+	/** `lasting` false: the person may not give a yes that lasts for the room, so a site or connector card's "room" counts for this time only. */
+	resolveResponse(id: string, value: any, answeredBy?: QuestionAuthority, lasting?: boolean): void;
+	/** Who can answer a card right now: "none" while the person is away, as when nobody can answer. */
 	watcher(): QuestionWatcher;
+	/** Whether a question asked now gets a card: true while someone watches and while the person is away, when it waits for them; false only once nobody can answer (`detach`). */
+	canAsk(): boolean;
 	/**
 	 * A site card, a kind of its own: the command waits on the answer, and the
 	 * answer says who gave it. With an address, it is the web reader's card for
@@ -178,11 +193,12 @@ export interface WebUiContext extends ExtensionUIContext {
 	 * reaches the connector only once its values fit the form by the adapter's
 	 * own check; until then the card stays with a line under each field that
 	 * doesn't. Not now, and a message sent instead, are the person's no.
-	 * Aborting `closed` (the connector stopped waiting) closes this card alone,
+	 * Aborting `closed` (the connector stopped waiting, or the calls it came
+	 * during have ended) closes this card alone,
 	 * as withdrawn, and rejects.
 	 */
 	askForm(card: ConnectorFormCard, closed?: AbortSignal): Promise<ConnectorFormAnswer>;
-	/** The outside card, a kind of its own, answered only from the computer. */
+	/** The outside card, a kind of its own, answered only from the computer: another device's answer counts for nothing, and the card is asked again. */
 	askOutside(card: { command: string; reason: string }): Promise<boolean>;
 	/** The command question in a room on Ask, a kind of its own: the command whole and the folder it runs in, answered from any device. */
 	askRun(card: { command: string; folder: string | null }): Promise<boolean>;
@@ -197,19 +213,29 @@ export interface WebUiContext extends ExtensionUIContext {
 	/** The room asks to turn on commands; true is the computer's yes, applied by `apply` before the card is told it was answered. */
 	askCommands(card: { reason: string; line: CommandsAskLine; anyway: boolean }, apply: CommandsApply): Promise<boolean>;
 	/**
-	 * Flip the bridge into headless mode: nobody is on the other end anymore
-	 * (the client disconnected while a turn keeps running). Every pending
-	 * dialog rejects with `message` and every future dialog rejects
-	 * immediately, the same contract as the scheduled-background headless UI
-	 * context — an unanswerable question must fail the asking tool, not hang
-	 * the turn forever. A room's own folder or commands ask stays open, so the
-	 * person can answer it from the device the room moves to; Stop and a
-	 * message still end it, an away limit doesn't.
+	 * Nobody can answer any more: the answer was forced to end, the server
+	 * stops, or the only one who could answer is gone (a page that left, a
+	 * person removed from the room). Every open card closes as not answered and
+	 * its question rejects with `message`, and every later one rejects at once,
+	 * noted for the landing, as a scheduled run with nobody to answer does: a
+	 * question nobody can answer must fail its tool, never hang the turn.
+	 * `thisAnswer`: only this answer's questions (its asker was removed while
+	 * others stay in the room); the next answer finds the room as it was.
 	 */
-	detach(message: string): void;
+	detach(message: string, thisAnswer?: boolean): void;
+	/**
+	 * The person is away: the last page that could answer left, or only a
+	 * device that can only view watches (`authority`, its kind, so its cards are
+	 * shown as that device shows them). Every card keeps waiting, and a question
+	 * asked now gets its card too, sent to whoever watches; none is declined.
+	 * Stop, a message and `detach` still end them; `attach` brings the person back,
+	 * except after a decline for this answer only, which lasts until `reopen`.
+	 */
+	away(authority?: QuestionAuthority): void;
 	/**
 	 * Somebody is on the other end again (a person came back while the turn
-	 * keeps running): future dialogs reach the client as normal, the last
+	 * keeps running): future dialogs reach the client as normal (except after a
+	 * decline for this answer only, which lasts until `reopen`), the last
 	 * cards answered or chosen are told so again, in case that frame went with
 	 * the connection, and every dialog still waiting is asked again, so the
 	 * newest watcher sees its card.
@@ -239,6 +265,8 @@ export interface WebUiContext extends ExtensionUIContext {
 	closeSiteCards(sentence: string): void;
 	/** Whether a question waits for the person's answer now. */
 	hasOpenQuestions(): boolean;
+	/** The open cards, oldest first: each one's id and what it asks, as first sent. */
+	openCards(): Array<{ id: string; payload: Record<string, unknown> }>;
 	/**
 	 * A scheduled answer runs: each question, open or asked later, waits `ms`
 	 * for a page's answer, then is declined as a scheduled run declines it
@@ -248,6 +276,9 @@ export interface WebUiContext extends ExtensionUIContext {
 	declineUnansweredAfter(ms: number | null, message: string): void;
 	reopen(): void;
 }
+
+/** Told each time the bridge goes from no open card to one, and back: the away clocks don't count while a card waits. */
+export type CardsWaiting = (waiting: boolean) => void;
 
 // Extensions style status/notification text via `ctx.ui.theme` (a required
 // member of ExtensionUIContext). The web transport is plain text, so every
@@ -286,6 +317,20 @@ function pressOffered(press: FolderPress, held: HeldFolder | null): boolean {
 	return true;
 }
 
+/**
+ * A card as this device is shown it. A phone never gets the room's own reason, nor a folder card's line, the folder it
+ * shows or the press under way: each can name a folder or a step, and nobody can answer there. Nor a site or connector
+ * card's room yes: a phone's yes is for this time only.
+ */
+export function cardShownTo(authority: QuestionAuthority, payload: Record<string, unknown>): Record<string, unknown> {
+	if (authority === "phone" && (payload.kind === "site" || payload.kind === "connector")) return { ...payload, lasting: false };
+	if (authority !== "phone" || !ROOM_ASK_KINDS.has(String(payload.kind))) return payload;
+	const { reason: _reason, ...rest } = payload;
+	if (payload.kind !== "folder") return rest;
+	const { line: _line, suggested: _suggested, choosing: _choosing, ...shown } = rest;
+	return shown;
+}
+
 /** A yes, or a folder card's press: what the floor holds back when it comes too soon. A no is never held back. */
 function floored(kind: string, value: unknown): boolean {
 	if (kind === "site" || kind === "connector") return value === "once" || value === "room";
@@ -296,7 +341,9 @@ function floored(kind: string, value: unknown): boolean {
 
 // `closesAnsweredCards`: a confirm, select, input, run or outside card closes with the answer taken, as a room's own
 // cards do, for a room every page of which shows its cards (a shared server's).
-export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebUiAutoDeclinedQuestion) => void, connectedFrom: QuestionAuthority = "computer", options: { now?: () => number; closesAnsweredCards?: boolean } = {}): WebUiContext {
+// `cardAnswered`: told how a card closed as answered or chosen, an input card's words reduced to whether there were any.
+// `cardsWaiting`: told when the first card opens and when the last one ends (CardsWaiting).
+export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebUiAutoDeclinedQuestion) => void, connectedFrom: QuestionAuthority = "computer", options: { now?: () => number; closesAnsweredCards?: boolean; cardAnswered?: (id: string, closing: CardClosing) => void; cardsWaiting?: CardsWaiting } = {}): WebUiContext {
 	type Pending = {
 		kind: WebUiAutoDeclinedQuestion["kind"];
 		title: string;
@@ -315,7 +362,12 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 	// A clock that only moves forward: the time of day can jump, and the floor never leaves the server.
 	const now = options.now ?? (() => performance.now());
 	const pending = new Map<string, Pending>();
-	let detachedMessage: string | null = null;
+	// Who is on the other end: someone who can answer; nobody now, while the cards wait for the person; or nobody any more in this answer.
+	// Away, `viewer` says whether a device that can only view watches: only then do a card's changes go out, as attach sends it whole.
+	type Present = { is: "watched" } | { is: "away"; viewer: boolean };
+	// Nobody, `until` the next answer: what the room goes back to then; without it, for good.
+	let presence: Present | { is: "nobody"; message: string; until?: Present } = { is: "watched" };
+	const seen = () => presence.is === "watched" || (presence.is === "away" && presence.viewer);
 	let watcher: QuestionAuthority = connectedFrom;
 	let stoppedMessage: string | null = null;
 	let unansweredLimit: { ms: number; message: string } | null = null;
@@ -332,18 +384,13 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 		try { onAutoDecline({ kind, title, ...(kind === "connector" ? { lasting: payload.lasting === true } : {}) }); } catch {}
 	};
 
-	// A phone never gets the room's own reason, nor a folder card's line, the folder it shows or the press under way: each can name a folder or a step, and nobody can answer there.
-	// Nor a site or connector card's room yes: a phone's yes is for this time only.
-	const shownTo = (authority: QuestionAuthority, payload: Record<string, unknown>): Record<string, unknown> => {
-		if (authority === "phone" && (payload.kind === "site" || payload.kind === "connector")) return { ...payload, lasting: false };
-		if (authority !== "phone" || !ROOM_ASK_KINDS.has(String(payload.kind))) return payload;
-		const { reason: _reason, ...rest } = payload;
-		if (payload.kind !== "folder") return rest;
-		const { line: _line, suggested: _suggested, choosing: _choosing, ...shown } = rest;
-		return shown;
+	/** Tells the away clocks when the first card opens and the last one ends; a throwing listener changes nothing here. */
+	const noteWaiting = (waiting: boolean) => {
+		try { options.cardsWaiting?.(waiting); } catch {}
 	};
 	const drop = (id: string, open: Pending) => {
 		pending.delete(id);
+		if (pending.size === 0) noteWaiting(false);
 		clearTimeout(open.limit);
 		// A room's card leaving, however it ends, changes what the next press lands on: the floor counts from it.
 		if (open.take) lastAnswerAt = now();
@@ -356,12 +403,15 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 		if (closing.reason === "answered" || closing.reason === "chosen") {
 			kept.push(frame);
 			if (kept.length > KEPT_CLOSING_FRAMES) kept.shift();
+			const typed = open.kind === "input" && typeof closing.value === "string" ? { value: closing.value !== "" } : {};
+			const closed = readCardClosing({ ...closing, ...typed });
+			if (closed) options.cardAnswered?.(id, closed);
 		}
 		send(frame);
 	};
 	const sendRequest = (id: string, open: Pending, again: boolean) => {
 		open.shownAt = now();
-		send({ type: "ui_request", id, ...shownTo(watcher, open.payload), ...(again ? { again: true } : {}) });
+		send({ type: "ui_request", id, ...cardShownTo(watcher, open.payload), ...(again ? { again: true } : {}) });
 	};
 	const startLimit = (id: string, open: Pending) => {
 		if (!unansweredLimit || open.limit) return;
@@ -376,16 +426,14 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 	};
 	/** The card again, as first sent: the answer counted for nothing, and the question stays open. */
 	const askAgain = (id: string, open: Pending) => {
-		// Nobody can answer while detached: attach sends the whole card again.
-		if (detachedMessage === null) sendRequest(id, open, true);
+		if (seen()) sendRequest(id, open, true);
 	};
 	/** The card stays open in a new state: the device that holds the turn gets all of what can change, filtered as the card was. */
 	const showUpdate = (id: string, open: Pending, state: Record<string, unknown>) => {
 		open.payload = { ...open.payload, ...state };
 		open.shownAt = now();
-		// While detached, `watcher` may still name the device before: attach sends the whole card again, filtered.
-		if (detachedMessage !== null) return;
-		const shown = shownTo(watcher, open.payload);
+		if (!seen()) return;
+		const shown = cardShownTo(watcher, open.payload);
 		send({ type: "ui_request_update", id, ...Object.fromEntries((CHANGEABLE[open.kind] ?? []).map((field) => [field, shown[field] ?? null])) });
 	};
 	/** Runs a caller's application of a yes: its result, or undefined when it threw and the card stays with its failure line. */
@@ -425,9 +473,9 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 		new Promise<T>((resolve, reject) => {
 			const kind = payload.kind as WebUiAutoDeclinedQuestion["kind"];
 			const title = String(payload.title ?? "");
-			if (detachedMessage !== null) {
+			if (presence.is === "nobody") {
 				noteAutoDecline(kind, title, payload);
-				reject(new Error(detachedMessage));
+				reject(new Error(presence.message));
 				return;
 			}
 			if (stoppedMessage !== null) {
@@ -445,11 +493,13 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 				close(id, open, { reason: own?.closedAs ?? "unanswered" });
 				reject(new Error(CARD_CLOSED));
 			};
-			const open: Pending = { kind, title, payload, shownAt: now(), resolve: (value, answeredBy) => resolve(answerOf(value, answeredBy)), reject, take: own?.take, end: () => {
+			// When it was asked, on the wall clock the page shows: in every frame of the card, so a person who comes back sees how long it waited.
+			const open: Pending = { kind, title, payload: { ...payload, askedAt: Date.now() }, shownAt: now(), resolve: (value, answeredBy) => resolve(answerOf(value, answeredBy)), reject, take: own?.take, end: () => {
 				closed?.removeEventListener("abort", closeThis);
 				own?.end?.();
 			} };
 			pending.set(id, open);
+			if (pending.size === 1) noteWaiting(true);
 			closed?.addEventListener("abort", closeThis, { once: true });
 			sendRequest(id, open, false);
 			startLimit(id, open);
@@ -614,7 +664,10 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 			});
 		},
 		watcher() {
-			return detachedMessage !== null ? "none" : watcher;
+			return presence.is === "watched" ? watcher : "none";
+		},
+		canAsk() {
+			return presence.is !== "nobody";
 		},
 
 		// Fire-and-forget
@@ -632,18 +685,19 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 		onTerminalInput() { return () => {}; },
 
 		// Internal — called by the WS message handler
-		resolveResponse(id: string, value: any, answeredBy: QuestionAuthority = watcher) {
+		resolveResponse(id: string, value: any, answeredBy: QuestionAuthority = watcher, lasting = true) {
 			const r = pending.get(id);
 			if (!r) return;
-			if (!r.take) {
-				if (options.closesAnsweredCards) close(id, r, { reason: "answered", value });
-				else pending.delete(id);
-				r.resolve(value, answeredBy);
+			if (!lasting && value === "room" && (r.kind === "site" || r.kind === "connector")) value = "once";
+			// These cards have no buttons on a phone: its answer counts for nothing, never as a no, and the card is asked again.
+			if ((ROOM_ASK_KINDS.has(r.kind) || r.kind === "outside") && answeredBy !== "computer") {
+				askAgain(id, r);
 				return;
 			}
-			// These cards have no buttons on a phone: its answer counts for nothing, and the card is asked again.
-			if (ROOM_ASK_KINDS.has(r.kind) && answeredBy !== "computer") {
-				askAgain(id, r);
+			if (!r.take) {
+				if (options.closesAnsweredCards) close(id, r, { reason: "answered", value });
+				else drop(id, r);
+				r.resolve(value, answeredBy);
 				return;
 			}
 			// Too soon after the card was sent, or after the last answer: a press meant for something else.
@@ -680,6 +734,9 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 		hasOpenQuestions() {
 			return pending.size > 0;
 		},
+		openCards() {
+			return [...pending].map(([id, r]) => ({ id, payload: r.payload }));
+		},
 		declineUnansweredAfter(ms: number | null, message: string) {
 			unansweredLimit = ms === null ? null : { ms, message };
 			for (const [id, r] of pending) {
@@ -691,29 +748,46 @@ export function createWebUiContext(send: Sender, onAutoDecline?: (question: WebU
 		},
 		reopen() {
 			stoppedMessage = null;
+			if (presence.is === "nobody" && presence.until) presence = presence.until;
 			// A new answer: the last one's closing frames are nobody's to catch up on, since only a running turn is taken over.
 			kept.length = 0;
 		},
 
-		// Internal — called by the WS close handler when a turn detaches.
-		detach(message: string) {
-			detachedMessage = message;
+		detach(message: string, thisAnswer = false) {
+			const before = presence.is === "nobody" ? presence.until : presence;
+			presence = { is: "nobody", message, ...(thisAnswer && before ? { until: before } : {}) };
 			for (const [id, r] of pending) {
-				if (ROOM_ASK_KINDS.has(r.kind)) continue;
 				drop(id, r);
+				// A page still in the room (a member's, on a shared server) stops showing it as waiting.
+				send({ type: "ui_request_closed", id, reason: "unanswered" });
 				noteAutoDecline(r.kind, r.title, r.payload);
 				r.reject(new Error(message));
 			}
 		},
+		away(authority?: QuestionAuthority) {
+			// Once nobody can answer, only the person's return (attach) asks again; a decline for this answer only keeps
+			// what the next answer finds.
+			if (presence.is === "nobody") {
+				if (presence.until) presence = { ...presence, until: { is: "away", viewer: authority !== undefined } };
+				return;
+			}
+			presence = { is: "away", viewer: authority !== undefined };
+			if (!authority) return;
+			watcher = authority;
+			// As attach does: the answers it missed, then each open card, as that device shows it.
+			for (const frame of kept) send(frame);
+			for (const [id, r] of pending) sendRequest(id, r, true);
+		},
 
 		catchUp(sendTo: (frame: unknown) => void) {
 			for (const frame of kept) sendTo(frame);
-			for (const [id, r] of pending) sendTo({ type: "ui_request", id, ...shownTo(watcher, r.payload), again: true });
+			for (const [id, r] of pending) sendTo({ type: "ui_request", id, ...cardShownTo(watcher, r.payload), again: true });
 		},
 
 		// Internal: called when a returning connection takes the turn over.
 		attach(authority: QuestionAuthority = watcher) {
-			detachedMessage = null;
+			// A decline for this answer only (its asker removed) outlasts a colleague stepping in: the next answer finds them there.
+			presence = presence.is === "nobody" && presence.until ? { ...presence, until: { is: "watched" } } : { is: "watched" };
 			watcher = authority;
 			// Before the open cards: a yes taken while the connection went reads as taken, never as still open.
 			for (const frame of kept) send(frame);

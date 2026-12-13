@@ -9,39 +9,44 @@
 //   next answer; a message sent right as the answer ends is answered by it;
 // - two switches with no message between leave one "Continued on" line,
 //   also after a reload;
-// - a model this conversation is too long for opens the window; Remember and
-//   switch runs Remember, and the new conversation runs on the picked model
-//   with its one "Continued on" line;
-// - in a room this save would fill, the window offers Remember only;
-// - a model picked in the chat is the room's model from then on: a Remember
-//   and switch cancelled takes only its own switch with it, and Remember run
-//   again starts the new conversation on the chat's pick.
-// - the level's name under the dial draws as a real semibold, 16px at desktop
-//   and 17px in the phone's sheet, light and dark; the chosen level's word
-//   around the arc alone is lit, after a click, an arrow key and a drag, and
-//   while a pick waits;
+// - on the desktop, where the room is one continuous chat, a model the chat
+//   has outgrown reads like any other row, with no word or hover text about
+//   the chat's length;
+// - on a shared server, where Remember stays: a model this conversation is
+//   too long for opens the window; Remember and switch runs Remember, and the
+//   new conversation runs on the picked model with its one "Continued on"
+//   line; in a room this save would fill, the window offers Remember only; a
+//   model picked in the chat is the room's model from then on: a Remember and
+//   switch cancelled takes only its own switch with it, and Remember run again
+//   starts the new conversation on the chat's pick.
+// - the level's name under the dial draws in the app's own face, 19px, light and
+//   dark, at desktop width and in the phone's sheet; it says the chosen level
+//   after a click, an arrow key and a drag, and while a pick waits;
 // - with the server's answers held back, two quick dial moves never show the
 //   earlier level again; the last answer still applies, also on a new socket;
-// - the dial's arc deepens from Low to Max in the colours a person sees, the
-//   grey track past the knob, on ladders of two to six rungs, light and dark;
-// - the needle swings on a key or a click and settles after a drag, under half
+// - the dial's ring is lit up to the level in the colours a person sees, deeper
+//   towards Max, each level at its own place, on ladders of two to six rungs,
+//   light and dark;
+// - the needle swings on a key or a click and settles after a drag, about half
 //   a second, follows a drag with no lag, and stands at rest on opening; a page
 //   that asks for reduced motion gets no motion at all;
-// - the context ring's number reaches 4.5:1 in each state it shows (each zone,
-//   unknown, waiting, offline), dark and light, under the box and in the
-//   phone's box;
+// - on a shared server, the context ring's number reaches 4.5:1 in each state it shows (each zone,
+//   unknown, waiting), and so does this computer's Offline in its place, dark
+//   and light, under the box and in the phone's box;
 // - a gateway model saved with a dash in its name reads whole in the context
 //   popup.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
+import { createRequire } from "node:module";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
-import { fileURLToPath } from "node:url";
-import { chromium, type Browser, type Page, type WebSocketRoute } from "playwright";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { chromium, type Browser, type Page, type Request as PageRequest, type WebSocketRoute } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { roomReady, sendFromBox, waitEvery, watchRoomReady } from "./smoke-wait.js";
+import { RECONNECT_QUIETLY_CLOSE_CODE } from "../src/server-hooks.js";
 
 const waitUntil = waitEvery(150);
 
@@ -67,6 +72,9 @@ function pass(label: string): void {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
+const { serverLaunchArgs } = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "server-entry.cjs")) as {
+	serverLaunchArgs: (root: string, options?: { tsxLoader?: boolean; env?: NodeJS.ProcessEnv }) => string[];
+};
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -173,17 +181,32 @@ async function api(pathname: string, init: { method?: string; body?: string } = 
 	return { status: response.status, body: text ? JSON.parse(text) : null };
 }
 
+// What's new opens on Home only after its own reads, so it can land over the
+// card a row is about to click: every page entering a room has seen this
+// version's, as a person who closed it once has.
+let whatsNewVersion = "";
+const seenWhatsNew = new WeakSet<Page>();
+
 /** Opens a room from Home, the way a person does, and waits for its socket. */
 async function enterRoom(page: Page, name: string): Promise<void> {
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
-	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: /Enter|Resume/ }).click();
+	if (!seenWhatsNew.has(page)) {
+		seenWhatsNew.add(page);
+		await page.addInitScript((version) => {
+			try { localStorage.setItem("exxperts.whats-new-seen", version); } catch {}
+		}, whatsNewVersion);
+	}
+	await watchRoomReady(page);
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-	// The control names the model, and the room's ready frame (its context ring) is in, so the effort is the socket's.
+	// The control names the model, and the room's ready frame is in, so the effort is the socket's.
 	await page.locator(".model-pick-trigger").first().waitFor({ timeout: 15000 });
-	await page.locator(".composer-context-pill:not(.composer-context-waiting)").first().waitFor({ timeout: 15000 });
+	await roomReady(page);
+}
+
+/** The page as a shared server's: only there the message box keeps its context meter. */
+async function asSharedServer(page: Page): Promise<void> {
+	await page.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true }) }));
 }
 
 async function sendAndWait(page: Page, text: string, answer: string): Promise<void> {
@@ -270,41 +293,44 @@ async function pillContrast(page: Page, selector: string): Promise<number> {
 	return contrast(painted([text, ...layers]), under);
 }
 
-/** The level's name as drawn beside the same words in each display face: the computed weight alone would say 600 over a 700 file. */
+/** The level's name as drawn, beside the same words in the app's own face and in the one a missing font falls back to. */
 function levelNameDrawn(page: Page) {
 	return page.locator(".model-pick-effort-title").evaluate(async (name) => {
 		const { fontSize, fontWeight, letterSpacing } = getComputedStyle(name);
 		const widths: number[] = [];
-		for (const family of ["Bandeins Strange Variable", "Bandeins Strange"]) {
-			await document.fonts.load(`${fontWeight} ${fontSize} "${family}"`);
+		for (const family of ["Sen", "sans-serif"]) {
+			if (family === "Sen") await document.fonts.load(`${fontWeight} ${fontSize} Sen`);
 			const probe = document.createElement("span");
 			probe.textContent = name.textContent;
-			probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${fontWeight} ${fontSize} "${family}";letter-spacing:${letterSpacing}`;
+			probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${fontWeight} ${fontSize} ${family};letter-spacing:${letterSpacing}`;
 			document.body.append(probe);
 			widths.push(probe.getBoundingClientRect().width);
 			probe.remove();
 		}
 		await document.fonts.ready;
-		return { fontSize, fontWeight, width: name.getBoundingClientRect().width, variable: widths[0]!, staticBold: widths[1]! };
+		return { fontSize, fontWeight, width: name.getBoundingClientRect().width, own: widths[0]!, fallback: widths[1]! };
 	});
 }
 
-/** Waits for the slider to say `level`, then holds the words around the arc to it: that word in the text colour, every other one muted. */
-async function assertLevelLit(page: Page, level: string, moment: string): Promise<void> {
+/** Waits for the slider to stand on `rung`, counted from 1, then holds the name under the dial to the level it says; returns that name. */
+async function assertRung(page: Page, rung: number, moment: string): Promise<string> {
 	const slider = page.locator(".model-pick-panel [role=slider], .model-pick-sheet [role=slider]").first();
-	await waitUntil(async () => (await slider.getAttribute("aria-valuetext")) === level, `${moment}: the slider says ${level}`);
-	const words = await page.locator(".effort-dial").evaluate((dial) => {
-		const probe = document.createElement("span");
-		dial.append(probe);
-		probe.style.color = "var(--fg)";
-		const text = getComputedStyle(probe).color;
-		probe.style.color = "var(--muted)";
-		const muted = getComputedStyle(probe).color;
-		probe.remove();
-		const all = [...dial.querySelectorAll(".effort-dial-label")].map((label) => ({ word: label.textContent ?? "", colour: getComputedStyle(label).color }));
-		return { all, lit: all.filter((label) => label.colour === text).map((label) => label.word), greyed: all.filter((label) => label.colour === muted).length };
+	await waitUntil(async () => (await slider.getAttribute("aria-valuenow")) === String(rung), `${moment}: the slider stands on rung ${rung}`);
+	const level = String(await slider.getAttribute("aria-valuetext"));
+	const shown = (await page.locator(".model-pick-effort-title").innerText()).trim();
+	assert(shown === level, `${moment}: the dial names ${level}, got ${shown}`);
+	return level;
+}
+
+/** Where a person presses for each rung, from the first up: the long ticks of the ring. */
+async function rungSpots(page: Page): Promise<Array<{ x: number; y: number }>> {
+	return page.locator(".effort-ring-tick").evaluateAll((ticks) => {
+		const widest = Math.max(...ticks.map((tick) => parseFloat(tick.getAttribute("stroke-width")!)));
+		return ticks.filter((tick) => parseFloat(tick.getAttribute("stroke-width")!) === widest).map((tick) => {
+			const box = tick.getBoundingClientRect();
+			return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+		});
 	});
-	assert(words.lit.join("|") === level && words.greyed === words.all.length - 1, `${moment}: only ${level} is lit, got ${JSON.stringify(words)}`);
 }
 
 /** The needle's angle as drawn, 0 straight up; `at` first holds the dial's running motion at that time. */
@@ -315,20 +341,19 @@ function needle(page: Page, at?: number) {
 			motion.pause();
 			motion.currentTime = time;
 		}
-		const line = dial.querySelector(".effort-dial-needle") as SVGLineElement;
-		const screen = line.getScreenCTM()!;
-		const x = line.x2.baseVal.value - line.x1.baseVal.value;
-		const y = line.y2.baseVal.value - line.y1.baseVal.value;
-		const angle = (Math.atan2(screen.a * x + screen.c * y, -(screen.b * x + screen.d * y)) * 180) / Math.PI;
+		// Drawn pointing straight up, then turned.
+		const turned = (dial.querySelector(".effort-dial-hand") as SVGGElement).getScreenCTM()!;
+		const angle = (Math.atan2(turned.b, turned.a) * 180) / Math.PI;
 		return { angle, running: dial.getAnimations().length, ms: motion ? Number(motion.effect?.getComputedTiming().endTime) : 0 };
 	}, at);
 }
 
-/** Where the needle rests on the slider's rung: the arc runs 115 degrees to each side. */
+/** Where each level stands on the dial, 0 to 1, whatever else the model offers. */
+const PLACES: Record<string, number> = { Off: 0, Minimal: 0.1, Low: 0.2, Medium: 0.4, High: 0.6, "Extra high": 0.8, Max: 1 };
+
+/** Where the needle rests on the slider's level: the arc runs 90 degrees to each side. */
 async function restAngle(page: Page): Promise<number> {
-	const slider = page.locator("[role=slider]").first();
-	const [now, max] = await Promise.all([slider.getAttribute("aria-valuenow"), slider.getAttribute("aria-valuemax")]);
-	return -115 + (230 * (Number(now) - 1)) / (Number(max) - 1);
+	return -90 + 180 * PLACES[String(await page.locator("[role=slider]").first().getAttribute("aria-valuetext"))]!;
 }
 
 const afterTwoFrames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -345,55 +370,46 @@ async function walkDialMotion(page: Page, moment: string): Promise<{ ms: number;
 	return { ms, angles };
 }
 
-/** The colours on screen at these shares of the arc from Low, and on the knob's ring, read from a real picture of the page. */
-async function arcPixels(page: Page, shares: number[]): Promise<{ arc: number[][]; ring: number[] }> {
-	const spots = await page.locator(".effort-dial").evaluate((dial, onArc) => {
-		const track = dial.querySelector(".effort-dial-track") as SVGPathElement;
-		const screen = track.getScreenCTM()!;
-		const length = track.getTotalLength();
-		const points = onArc.map((share) => {
-			const { x, y } = track.getPointAtLength(length * share);
-			return { x: screen.a * x + screen.c * y + screen.e, y: screen.b * x + screen.d * y + screen.f };
+/**
+ * The ring's colours as a person sees them, read from a real picture of the page, at these shares of the arc (each one
+ * a tick's), beside the colours they should be: the ring's own up to `at`, the idle one past it, fainter past `top`.
+ */
+async function ringPixels(page: Page, shares: number[], at: number, top: number): Promise<Array<{ share: number; seen: number[]; wanted: number[] }>> {
+	const dial = page.locator(".effort-dial");
+	const spots = await dial.evaluate((element, wanted) => {
+		const ticks = [...element.querySelectorAll(".effort-ring-tick")];
+		return wanted.map((share) => {
+			const box = ticks[Math.round(share * (ticks.length - 1))]!.getBoundingClientRect();
+			return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 		});
-		const knob = dial.querySelector(".effort-slider-thumb") as SVGCircleElement;
-		const turned = knob.getScreenCTM()!;
-		// The stroke is centred on the circle's own radius, so that point is the ring's middle.
-		const [x, y] = [knob.cx.baseVal.value + knob.r.baseVal.value, knob.cy.baseVal.value];
-		return { points, ring: { x: turned.a * x + turned.c * y + turned.e, y: turned.b * x + turned.d * y + turned.f } };
 	}, shares);
+	const wanted = await dial.evaluate((element, { shares, at, top }) => {
+		const canvas = new OffscreenCanvas(1, 1).getContext("2d")!;
+		const probe = element.appendChild(document.createElement("span"));
+		const panel = getComputedStyle(element.closest(".model-pick-panel")!).backgroundColor;
+		const [lit, idle] = [`color-mix(in oklab, var(--ring-high) ${at * 100}%, var(--ring-low))`, "var(--ring-idle)"].map((value) => { probe.style.color = value; return getComputedStyle(probe).color; });
+		probe.remove();
+		return shares.map((share) => {
+			canvas.globalAlpha = 1;
+			canvas.fillStyle = panel;
+			canvas.fillRect(0, 0, 1, 1);
+			canvas.globalAlpha = share > top ? 0.28 : 1;
+			canvas.fillStyle = share <= at ? lit : idle;
+			canvas.fillRect(0, 0, 1, 1);
+			return [...canvas.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+		});
+	}, { shares, at, top });
 	const picture = (await page.screenshot()).toString("base64");
 	const reader = await page.context().newPage();
-	const read = await reader.evaluate(async ({ picture, wanted }) => {
+	const seen = await reader.evaluate(async ({ picture, spots, width }) => {
 		const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${picture}`)).blob());
 		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
 		canvas.drawImage(bitmap, 0, 0);
-		return wanted.map(({ x, y }) => [...canvas.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)]);
-	}, { picture, wanted: [...spots.points, spots.ring] });
+		const scale = bitmap.width / width;
+		return spots.map(({ x, y }) => [...canvas.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data.slice(0, 3)]);
+	}, { picture, spots, width: page.viewportSize()!.width });
 	await reader.close();
-	return { arc: read.slice(0, -1), ring: read[read.length - 1]! };
-}
-
-/** The page's own colours the ramp and the track are mixed from, as [r, g, b]. */
-function dialTokens(page: Page) {
-	return page.locator(".effort-dial").evaluate((dial) => {
-		const probe = document.createElement("span");
-		dial.append(probe);
-		const [paper, plan, shape, text] = ["--exx-paper", "--exx-plan", "--exx-plan-shape", "--fg"].map((token) => {
-			probe.style.color = `var(${token})`;
-			return getComputedStyle(probe).color;
-		});
-		probe.remove();
-		return { paper: paper!, plan: plan!, shape: shape!, text: text!, panel: getComputedStyle(dial.closest(".model-pick-panel")!).backgroundColor };
-	});
-}
-
-const mixed = (a: number[], b: number[], share: number) => a.map((value, i) => value * share + b[i]! * (1 - share));
-
-/** The arc's ramp at a share from Low: pale, the brand lila at the middle, deep at the top. */
-function rampAt(share: number, tokens: Awaited<ReturnType<typeof dialTokens>>): number[] {
-	const [paper, plan, shape, text] = [tokens.paper, tokens.plan, tokens.shape, tokens.text].map((colour) => cssColour(colour).rgb);
-	if (share <= 0.5) return mixed(shape!, mixed(shape!, paper!, 0.55), share * 2);
-	return mixed(mixed(plan!, text!, 0.8), shape!, share * 2 - 1);
+	return shares.map((share, i) => ({ share, seen: seen[i]!, wanted: wanted[i]! }));
 }
 
 const closeTo = (a: number[], b: number[]) => a.every((value, i) => Math.abs(value - b[i]!) <= 6);
@@ -444,15 +460,26 @@ try {
 	newRoom("Spring Room");
 	setRecentContextEntries(agents, fullId, 19);
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
-	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
-	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
-	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
+	const serverEnv = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv;
+	delete serverEnv.EXXPERTS_SERVER_BUNDLE;
+	// The spawned process is the server itself: through npx and tsx's CLI a stop
+	// is relayed, and the relay kills a server that does not answer it at once.
+	// Shared: the entry that registers the hooks, none filled, before the server's own.
+	const startServer = async (shared: boolean) => {
+		const args = serverLaunchArgs(repoRoot, { tsxLoader: true, env: serverEnv });
+		if (shared) args.splice(args.length - 1, 0, "--import", pathToFileURL(path.join(scriptDir, "kill-at-write-shared-server.ts")).href);
+		server = spawn(process.execPath, args, {
+			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
+			cwd: webServerDir,
+			env: serverEnv,
+		});
+		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
+		server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
+		await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
+	};
+	await startServer(false);
+	whatsNewVersion = String((await api("/api/whats-new")).body?.version ?? "");
+	assert(whatsNewVersion, "the server names its version for What's new");
 	browser = await chromium.launch();
 	// A saved gateway whose owner named its model with a dash in it, and a room on that model.
 	const gateway = await api("/api/persistent-agent-ai-profiles/gateways", { method: "POST", body: JSON.stringify({ label: "Finance gateway", baseUrl: `http://127.0.0.1:${providerPort}/v1`, key: "synthetic-gateway-key", roomModels: [{ modelId: "fin-eu", label: GATEWAY_MODEL_NAME, vision: false, webSearch: false, reasoning: false }], maintenanceModel: "fin-eu" }) });
@@ -464,8 +491,9 @@ try {
 	{
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
+		await asSharedServer(page);
 		await enterRoom(page, "Gateway Room");
-		await page.locator(".composer-context-pill").first().click();
+		await page.locator("button.composer-context-pill").first().click();
 		const shownName = (await page.locator(".composer-context-popover-row strong").first().innerText()).trim();
 		assert(shownName === GATEWAY_MODEL_NAME, `the context popup names the model as saved, got ${JSON.stringify(shownName)}`);
 		await ctx.close();
@@ -486,7 +514,7 @@ try {
 		const page = await ctx.newPage();
 		await enterRoom(page, "Keys Room");
 		const trigger = page.locator(".model-pick-trigger").first();
-		await waitUntil(async () => (await page.locator(".model-pick-trigger .speedometer-icon").count()) === 1, "the control shows the effort's speedometer");
+		await waitUntil(async () => (await page.locator(".model-pick-trigger .model-pick-trigger-level").count()) === 1, "the control names the effort");
 		await trigger.focus();
 		await page.keyboard.press("Enter");
 		await page.locator(".model-pick-panel").waitFor({ timeout: 10000 });
@@ -509,8 +537,6 @@ try {
 		await waitUntil(async () => Number((await focused(page)).valueNow) !== before, "an arrow moves the slider");
 		await page.keyboard.press("Tab");
 		assert((await focused(page)).className.includes("model-pick-effort-model"), `Tab moves to the model's name, got ${JSON.stringify(await focused(page))}`);
-		// The name carries its context window once the panel's read is in: the list has rows to take the focus.
-		await page.locator(".model-pick-effort-model .model-pick-row-context").waitFor({ timeout: 10000 });
 		await page.keyboard.press("Enter");
 		await waitUntil(async () => (await focused(page)).role === "option", "Enter on the name shows the models, focus on the one in use");
 		assert((await focused(page)).text.includes("Claude Fake"), `focus lands on the model in use, got ${JSON.stringify(await focused(page))}`);
@@ -553,11 +579,11 @@ try {
 		pass("on the phone, Try again by keyboard keeps focus in the sheet and lands on the models");
 	}
 
-	// --- The dial's words: the level's name as drawn, the chosen word lit -------------------
+	// --- The dial's name: as drawn, and always the chosen level's ---------------------------
 	{
 		const widths = [
-			{ name: "at desktop width", viewport: { width: 1440, height: 900 }, phone: false, size: "16px" },
-			{ name: "in the phone's sheet", viewport: { width: 390, height: 844 }, phone: true, size: "17px" },
+			{ name: "at desktop width", viewport: { width: 1440, height: 900 }, phone: false, size: "19px" },
+			{ name: "in the phone's sheet", viewport: { width: 390, height: 844 }, phone: true, size: "19px" },
 		];
 		for (const theme of ["light", "dark"]) for (const width of widths) {
 			const nameCtx = await browser.newContext({ viewport: width.viewport, ...(width.phone ? { isMobile: true, hasTouch: true } : {}) });
@@ -568,12 +594,12 @@ try {
 			await namePage.locator(`${width.phone ? ".model-pick-sheet " : ""}.model-pick-effort-title`).waitFor({ timeout: 10000 });
 			const shown = await levelNameDrawn(namePage);
 			assert(shown.fontSize === width.size && shown.fontWeight === "600", `the level's name ${width.name} in ${theme} is ${width.size} at 600, got ${JSON.stringify(shown)}`);
-			assert(Math.abs(shown.variable - shown.staticBold) > 0.1, `the two faces set this name apart, got ${JSON.stringify(shown)}`);
-			await waitUntil(async () => Math.abs((await levelNameDrawn(namePage)).width - shown.variable) < 0.1, `the level's name ${width.name} in ${theme} draws from the variable face, not the static Bold`);
-			await assertLevelLit(namePage, String(await namePage.locator("[role=slider]").first().getAttribute("aria-valuetext")), `on opening ${width.name} in ${theme}`);
+			assert(Math.abs(shown.own - shown.fallback) > 0.1, `the two faces set this name apart, got ${JSON.stringify(shown)}`);
+			await waitUntil(async () => Math.abs((await levelNameDrawn(namePage)).width - shown.own) < 0.1, `the level's name ${width.name} in ${theme} draws in the app's own face`);
+			await assertRung(namePage, Number(await namePage.locator("[role=slider]").first().getAttribute("aria-valuenow")), `on opening ${width.name} in ${theme}`);
 			await nameCtx.close();
 		}
-		pass("the level's name draws at 600 from the variable face, 16px at desktop and 17px in the phone's sheet, light and dark");
+		pass("the level's name draws at 600 in the app's own face, 19px, at desktop width and in the phone's sheet, light and dark");
 
 		const dialCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 		const dialPage = await dialCtx.newPage();
@@ -581,34 +607,24 @@ try {
 		await dialPage.locator(".model-pick-trigger").first().click();
 		const dialSlider = dialPage.locator(".model-pick-panel [role=slider]");
 		await dialSlider.waitFor({ timeout: 10000 });
-		const rungs = await dialPage.locator(".effort-dial-label").allInnerTexts();
-		assert(rungs.length >= 3, `the dial has rungs to move over, got ${JSON.stringify(rungs)}`);
-		const rungAt = async (word: string) => {
-			const box = await dialPage.locator(".effort-dial-label").filter({ hasText: new RegExp(`^${word}$`) }).boundingBox();
-			assert(box, `the word ${word} shows around the arc`);
-			return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-		};
-		const [first, second] = rungs;
-		const beforeLast = rungs[rungs.length - 2]!;
-		const last = rungs[rungs.length - 1]!;
-		const lastAt = await rungAt(last);
-		await dialPage.mouse.click(lastAt.x, lastAt.y);
-		await assertLevelLit(dialPage, last, "after a click");
+		const rungs = await rungSpots(dialPage);
+		assert(rungs.length >= 3 && String(rungs.length) === (await dialSlider.getAttribute("aria-valuemax")), `the dial has a long tick for each rung, got ${rungs.length}`);
+		const last = rungs.length;
+		await dialPage.mouse.click(rungs[last - 1]!.x, rungs[last - 1]!.y);
+		await assertRung(dialPage, last, "after a click");
 		await dialSlider.focus();
 		await dialPage.keyboard.press("ArrowLeft");
-		await assertLevelLit(dialPage, beforeLast, "after an arrow key");
-		const firstAt = await rungAt(first!);
-		const secondAt = await rungAt(second!);
-		await dialPage.mouse.move(firstAt.x, firstAt.y);
+		await assertRung(dialPage, last - 1, "after an arrow key");
+		await dialPage.mouse.move(rungs[0]!.x, rungs[0]!.y);
 		await dialPage.mouse.down();
-		await assertLevelLit(dialPage, first!, "on a press");
-		await dialPage.mouse.move(secondAt.x, secondAt.y);
-		await assertLevelLit(dialPage, second!, "in the middle of a drag");
+		await assertRung(dialPage, 1, "on a press");
+		await dialPage.mouse.move(rungs[1]!.x, rungs[1]!.y);
+		await assertRung(dialPage, 2, "in the middle of a drag");
 		await dialPage.mouse.up();
-		await assertLevelLit(dialPage, second!, "after a drag");
+		const second = await assertRung(dialPage, 2, "after a drag");
 		await dialPage.keyboard.press("Escape");
 		await waitUntil(async () => (await dialPage.locator(".model-pick-panel").count()) === 0, "the panel closes");
-		pass("the chosen level's word alone is lit after a click, an arrow key and a drag");
+		pass("the dial names the chosen level after a click, an arrow key and a drag");
 
 		const releaseDial = holdAnswers();
 		const dialComposer = dialPage.locator("textarea").first();
@@ -619,11 +635,12 @@ try {
 		await dialPage.locator(".model-pick-trigger").first().click();
 		await dialSlider.waitFor({ timeout: 10000 });
 		// The held model's options arrive after the panel opens and carry the room's level, the one the drag picked.
-		await assertLevelLit(dialPage, second!, "while a pick waits");
+		await waitUntil(async () => (await dialSlider.getAttribute("aria-valuetext")) === second, `while a pick waits the slider says ${second}`);
+		assert((await dialPage.locator(".model-pick-effort-title").innerText()).trim() === second, `while a pick waits the dial names ${second}`);
 		releaseDial();
 		await dialPage.getByText("Continued on GPT Fake", { exact: true }).waitFor({ timeout: 15000 });
 		await dialCtx.close();
-		pass("while a pick waits, the chosen word stays lit");
+		pass("while a pick waits, the dial still names the chosen level");
 	}
 
 	// --- A dial answer that comes late: only the answer to the newest pick moves the dial ------
@@ -633,13 +650,15 @@ try {
 		// Every answer to a dial move waits here, with the socket it came on, until the row lets it through.
 		const heldAnswers: Array<{ socket: WebSocketRoute; frame: any }> = [];
 		const sockets: WebSocketRoute[] = [];
-		let refuseSockets = false;
-		let refusedSockets = 0;
-		await latePage.routeWebSocket(/\/ws\?/, (ws) => {
-			if (refuseSockets) {
-				refusedSockets += 1;
-				void ws.close({ code: 4000, reason: "down" }).catch(() => {});
-				return;
+		// The next socket waits here until the row lets it reach the server.
+		let holdNextSocket: Promise<void> | null = null;
+		let heldSockets = 0;
+		await latePage.routeWebSocket(/\/ws\?/, async (ws) => {
+			if (holdNextSocket) {
+				const hold = holdNextSocket;
+				holdNextSocket = null;
+				heldSockets += 1;
+				await hold;
 			}
 			const room = ws.connectToServer();
 			sockets.push(ws);
@@ -650,49 +669,46 @@ try {
 			});
 			ws.onMessage((message) => room.send(message));
 		});
+		await asSharedServer(latePage);
 		await enterRoom(latePage, "Late Answer Room");
 		await latePage.locator(".model-pick-trigger").first().click();
 		const lateSlider = latePage.locator(".model-pick-panel [role=slider]");
 		await lateSlider.waitFor({ timeout: 10000 });
-		const lateRungs = await latePage.locator(".effort-dial-label").allInnerTexts();
-		assert(lateRungs.length >= 3, `the dial has rungs to move over, got ${JSON.stringify(lateRungs)}`);
-		const moveTo = async (word: string) => {
-			const box = await latePage.locator(".effort-dial-label").filter({ hasText: new RegExp(`^${word}$`) }).boundingBox();
-			assert(box, `the word ${word} shows around the arc`);
-			await latePage.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-		};
+		const lateRungs = await rungSpots(latePage);
+		assert(lateRungs.length >= 3, `the dial has rungs to move over, got ${lateRungs.length}`);
+		const moveTo = (rung: number) => latePage.mouse.click(lateRungs[rung - 1]!.x, lateRungs[rung - 1]!.y);
 		// Every level the dial shows, in order, each one as it is drawn.
 		const watchDial = () => lateSlider.evaluate((slider) => {
-			const seen: Array<string | null> = [];
+			const seen: number[] = [];
 			(window as any).dialLevels = seen;
-			new MutationObserver(() => { seen.push(slider.getAttribute("aria-valuetext")); }).observe(slider, { attributes: true, attributeFilter: ["aria-valuetext"] });
+			new MutationObserver(() => { seen.push(Number(slider.getAttribute("aria-valuenow"))); }).observe(slider, { attributes: true, attributeFilter: ["aria-valuenow"] });
 		});
-		const dialLevels = () => latePage.evaluate(() => (window as any).dialLevels as string[]);
+		const dialLevels = () => latePage.evaluate(() => (window as any).dialLevels as number[]);
 		const answersOwed = (count: number) => waitUntil(() => heldAnswers.length === count, `the server has answered ${count} dial moves`);
 		// Lets the oldest answer through, saying `settled` when given. A reading of the
 		// context ring goes right behind it, so a ring showing it means the answer is drawn.
 		let ringReading = 40;
-		const letAnswerThrough = async (settled?: string) => {
+		const letAnswerThrough = async (settled?: number) => {
 			const held = heldAnswers.shift();
 			assert(held, "an answer is held");
-			held.socket.send(JSON.stringify(settled ? { ...held.frame, level: held.frame.ladder[lateRungs.indexOf(settled)].level } : held.frame));
+			held.socket.send(JSON.stringify(settled ? { ...held.frame, level: held.frame.ladder[settled - 1].level } : held.frame));
 			ringReading += 1;
 			held.socket.send(JSON.stringify({ type: "usage_turn", contextHealth: { zone: "green", tokens: ringReading * 1000, checkpointTokens: 100000, checkpointPercent: ringReading } }));
 			await latePage.locator(".composer-context-pill-label").filter({ hasText: `${ringReading}%` }).first().waitFor({ state: "attached", timeout: 10000 });
 		};
 
-		const [earlier, later, other] = [lateRungs[lateRungs.length - 1]!, lateRungs[lateRungs.length - 2]!, lateRungs[0]!];
+		const [earlier, later, other] = [lateRungs.length, lateRungs.length - 1, 1];
 		await watchDial();
 		await moveTo(earlier);
-		await latePage.waitForFunction((word) => (window as any).dialLevels.includes(word), earlier);
+		await latePage.waitForFunction((rung) => (window as any).dialLevels.includes(rung), earlier);
 		await moveTo(later);
 		await answersOwed(2);
-		await assertLevelLit(latePage, later, "with both answers held");
+		await assertRung(latePage, later, "with both answers held");
 		await letAnswerThrough();
-		const afterOlder = await lateSlider.getAttribute("aria-valuetext");
+		const afterOlder = Number(await lateSlider.getAttribute("aria-valuenow"));
 		assert(afterOlder === later, `the older answer leaves the dial on ${later}, it shows ${afterOlder}`);
 		await letAnswerThrough();
-		await assertLevelLit(latePage, later, "after the last answer");
+		await assertRung(latePage, later, "after the last answer");
 		const shown = await dialLevels();
 		assert(shown.lastIndexOf(earlier) < shown.indexOf(later) && shown[shown.length - 1] === later, `the dial never goes back to ${earlier} once it shows ${later}, showed ${JSON.stringify(shown)}`);
 		pass("two quick dial moves with the answers held back: the earlier level never shows again, and the dial ends on the last");
@@ -702,7 +718,7 @@ try {
 		await answersOwed(2);
 		await letAnswerThrough();
 		await letAnswerThrough(other);
-		await assertLevelLit(latePage, other, "after the server settled on another level");
+		await assertRung(latePage, other, "after the server settled on another level");
 		pass("the last answer still applies: a level the server settles on differently from the pick shows");
 
 		// A socket that goes with an answer owed: that answer never comes, and the new socket's still count.
@@ -710,43 +726,51 @@ try {
 		await answersOwed(1);
 		const socketsBefore = sockets.length;
 		heldAnswers.length = 0;
+		let releaseRetry: () => void = () => {};
+		holdNextSocket = new Promise<void>((resolve) => { releaseRetry = resolve; });
 		await sockets[sockets.length - 1]!.close({ code: 4000, reason: "down" });
+		await waitUntil(() => heldSockets > 0, "the page tries for a new socket");
+		// The connection was lost: while the room tries again, the dial takes no pick.
+		await waitUntil(async () => (await lateSlider.count()) === 0 || (await lateSlider.getAttribute("aria-disabled")) === "true", "the dial is dimmed while the room is down");
+		releaseRetry();
 		await waitUntil(() => sockets.length > socketsBefore, "the page opens a new socket");
-		await latePage.locator(".composer-context-pill:not(.composer-context-waiting)").first().waitFor({ timeout: 15000 });
+		await latePage.locator("button.composer-context-pill").first().waitFor({ timeout: 15000 });
 		if (!(await lateSlider.count())) await latePage.locator(".model-pick-trigger").first().click();
 		await lateSlider.waitFor({ timeout: 10000 });
-		await assertLevelLit(latePage, later, "on the new socket, as its ready frame says");
+		await assertRung(latePage, later, "on the new socket, as its ready frame says");
 		await moveTo(earlier);
 		await answersOwed(1);
 		await letAnswerThrough(other);
-		await assertLevelLit(latePage, other, "after an answer on the new socket");
+		await assertRung(latePage, other, "after an answer on the new socket");
 		pass("after a socket goes with an answer owed, the dial follows the new socket's answers");
 
 		// A level picked while the socket is down goes out when it is back, and its answer counts like any other.
+		// The server asks the page to come back quietly and its next socket is held: the dial still takes a pick
+		// then, as nothing says the room is offline (after a lost connection it is dimmed, as above).
 		const socketsUp = sockets.length;
-		refuseSockets = true;
-		await sockets[sockets.length - 1]!.close({ code: 4000, reason: "down" });
-		await waitUntil(() => refusedSockets > 0, "the page tries for a new socket");
+		const heldBefore = heldSockets;
+		let releaseSocket: () => void = () => {};
+		holdNextSocket = new Promise<void>((resolve) => { releaseSocket = resolve; });
+		await sockets[sockets.length - 1]!.close({ code: RECONNECT_QUIETLY_CLOSE_CODE, reason: "sign_in_recheck" });
+		await waitUntil(() => heldSockets > heldBefore, "the page tries for a new socket");
 		await moveTo(later);
-		refuseSockets = false;
+		releaseSocket();
 		await waitUntil(() => sockets.length > socketsUp, "the socket is back");
 		await answersOwed(1);
 		await moveTo(earlier);
 		await answersOwed(2);
 		await letAnswerThrough();
-		const afterSentOnReturn = await lateSlider.getAttribute("aria-valuetext");
+		const afterSentOnReturn = Number(await lateSlider.getAttribute("aria-valuenow"));
 		assert(afterSentOnReturn === earlier, `the answer to the level sent on return leaves the dial on ${earlier}, it shows ${afterSentOnReturn}`);
 		await letAnswerThrough();
-		await assertLevelLit(latePage, earlier, "after the last answer on return");
+		await assertRung(latePage, earlier, "after the last answer on return");
 		pass("a level picked while the socket was down: its answer does not put back a newer move");
 		await lateCtx.close();
 	}
 
 	// --- The dial's arc and needle: the colours on screen, then the motion ------------------
 	{
-		// A share of the arc clear of the ticks on every ladder here, and clear of a knob at the top.
-		const shares = [0.06, 0.45, 0.93];
-		const knobReach = 0.04;
+		const shares = [0.3, 0.5, 0.9];
 		const cases = [
 			{ name: "Low on five rungs", rungs: ["Low", "Medium", "High", "Extra high", "Max"], at: 0 },
 			{ name: "Max on five rungs", rungs: ["Low", "Medium", "High", "Extra high", "Max"], at: 4 },
@@ -755,7 +779,7 @@ try {
 			{ name: "the third of six rungs", rungs: ["Minimal", "Low", "Medium", "High", "Extra high", "Max"], at: 2 },
 		];
 		for (const theme of ["light", "dark"]) for (const { name, rungs, at } of cases) {
-			const arcCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+			const arcCtx = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3 });
 			await arcCtx.addInitScript((appearance) => { localStorage.setItem("exxperts.appearance", appearance); }, theme);
 			const arcPage = await arcCtx.newPage();
 			const ladder = rungs.map((label) => ({ level: label.toLowerCase().replace(" ", ""), label }));
@@ -772,21 +796,14 @@ try {
 			await enterRoom(arcPage, "Spring Room");
 			await arcPage.locator(".model-pick-trigger").first().click();
 			await arcPage.locator(".model-pick-panel [role=slider]").waitFor({ timeout: 10000 });
-			await assertLevelLit(arcPage, rungs[at]!, `${name} in ${theme}`);
+			assert((await assertRung(arcPage, at + 1, `${name} in ${theme}`)) === rungs[at], `${name} in ${theme}: the dial names ${rungs[at]}`);
 			await waitUntil(async () => (await needle(arcPage)).running === 0, "the dial is at rest");
-			const tokens = await dialTokens(arcPage);
-			const panel = cssColour(tokens.panel).rgb;
-			const track = mixed(cssColour(tokens.text).rgb, panel, 0.12);
-			const knobShare = at / (rungs.length - 1);
-			const seen = await arcPixels(arcPage, shares);
-			shares.forEach((share, i) => {
-				const wanted = share < knobShare - knobReach ? rampAt(share, tokens) : track;
-				assert(closeTo(seen.arc[i]!, wanted), `${name} in ${theme}: the arc at ${share} shows ${seen.arc[i]}, wanted ${wanted.map(Math.round)}`);
-			});
-			assert(closeTo(seen.ring, rampAt(knobShare, tokens)), `${name} in ${theme}: the knob's ring shows ${seen.ring}, wanted ${rampAt(knobShare, tokens).map(Math.round)}`);
+			for (const { share, seen, wanted } of await ringPixels(arcPage, shares, PLACES[rungs[at]!]!, PLACES[rungs[rungs.length - 1]!]!)) {
+				assert(closeTo(seen, wanted), `${name} in ${theme}: the ring at ${share} shows ${seen}, wanted ${wanted}`);
+			}
 			await arcCtx.close();
 		}
-		pass("the arc deepens from Low to Max as far as the knob, grey past it, on two to six rungs, light and dark");
+		pass("the ring is lit up to the level, deeper towards Max, and faint past the model's last one, on two to six rungs, light and dark");
 
 		// Records each motion the dial starts and holds it there; on a reduced-motion page the record stays empty.
 		const recordDialMotion = () => {
@@ -804,7 +821,7 @@ try {
 			assert(running === 0 && Math.abs(angle - rest) < 0.5, `${moment}: the needle rests at ${rest}, got ${angle} with ${running} running`);
 		};
 
-		const springCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		const springCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3 });
 		await springCtx.addInitScript(recordDialMotion);
 		const springPage = await springCtx.newPage();
 		await enterRoom(springPage, "Spring Room");
@@ -821,9 +838,9 @@ try {
 			const rest = await restAngle(springPage);
 			const up = Math.sign(rest - from);
 			const past = Math.max(...angles.map((angle) => (angle - rest) * up));
-			assert(ms > 0 && ms < 500, `${moment}: the swing takes under half a second, got ${ms}`);
+			assert(ms > 0 && ms < 550, `${moment}: the swing takes about half a second, got ${ms}`);
 			assert(Math.abs(angles[0]! - from) < 1, `${moment}: the swing starts where the needle stood, ${from}, got ${angles[0]}`);
-			assert(past > 1, `${moment}: the needle swings past its rung, got ${past} degrees`);
+			assert(past > 0.3, `${moment}: the needle swings past its rung, got ${past} degrees`);
 			await atRest(springPage, `${moment}, at the end`);
 			return past;
 		};
@@ -832,40 +849,38 @@ try {
 			await springPage.keyboard.press("Home");
 			await walkDialMotion(springPage, "going to the first rung");
 		}
+		const firstRest = await restAngle(springPage);
 		await springPage.keyboard.press("ArrowRight");
-		await swung("after an arrow key", -115);
-		const words = await springPage.locator(".effort-dial-label").allInnerTexts();
-		const wordAt = async (page: Page, word: string) => {
-			const box = await page.locator(".effort-dial-label").filter({ hasText: new RegExp(`^${word}$`) }).boundingBox();
-			assert(box, `the word ${word} shows around the arc`);
-			return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-		};
+		await swung("after an arrow key", firstRest);
+		const spots = await rungSpots(springPage);
 		const fromSecond = await restAngle(springPage);
-		const lastWord = await wordAt(springPage, words[words.length - 1]!);
-		await springPage.mouse.click(lastWord.x, lastWord.y);
+		await springPage.mouse.click(spots[spots.length - 1]!.x, spots[spots.length - 1]!.y);
 		const pastEnd = await swung("after a click on the last rung", fromSecond);
-		assert(pastEnd < 5, `at the arc's end the swing stops short of the word beside it, got ${pastEnd} degrees past`);
+		assert(pastEnd < 5, `at the arc's end the swing stops a hair past it, got ${pastEnd} degrees past`);
+		const fromLast = await restAngle(springPage);
 		await springPage.keyboard.press("Home");
-		await swung("after the Home key over the whole arc", 115);
-		const springTokens = await dialTokens(springPage);
+		await swung("after the Home key from the last rung", fromLast);
 		await springPage.keyboard.press("End");
 		await waitUntil(async () => (await needle(springPage)).running > 0, "the End key starts a swing");
-		await needle(springPage, 200);
-		const [pastTop] = (await arcPixels(springPage, [0.06])).arc;
-		assert(closeTo(pastTop!, rampAt(0.06, springTokens)), `while the swing is past the top the arc's start stays filled, got ${pastTop}, wanted ${rampAt(0.06, springTokens).map(Math.round)}`);
+		// Held at a moment the needle is past the last rung, the ring just under that rung is lit.
+		const { ms: endMs } = await needle(springPage);
+		let pastAt = -1;
+		for (let at = 0; at <= endMs && pastAt < 0; at += 10) if ((await needle(springPage, at)).angle > fromLast + 0.3) pastAt = at;
+		assert(pastAt >= 0, "after the End key the needle swings past the last rung");
+		const top = (fromLast + 90) / 180;
+		const [pastTop] = await ringPixels(springPage, [top * 0.9], top, top);
+		assert(closeTo(pastTop!.seen, pastTop!.wanted), `while the swing is past the top the ring stays lit, got ${pastTop!.seen}, wanted ${pastTop!.wanted}`);
 		await walkDialMotion(springPage, "after the End key");
 
 		// A drag: the press swings, each rung crossed is on the pointer at once, the release
 		// settles the way the drag was going, here upwards from below the level it had.
-		const firstWord = await wordAt(springPage, words[0]!);
-		const secondWord = await wordAt(springPage, words[1]!);
-		const thirdWord = await wordAt(springPage, words[2]!);
-		await springPage.mouse.move(firstWord.x, firstWord.y);
+		const [firstSpot, secondSpot, thirdSpot] = spots as [typeof spots[0], typeof spots[0], typeof spots[0]];
+		await springPage.mouse.move(firstSpot.x, firstSpot.y);
 		await springPage.mouse.down();
-		await springPage.mouse.move(secondWord.x, secondWord.y);
+		await springPage.mouse.move(secondSpot.x, secondSpot.y);
 		await waitUntil(async () => (await springSlider.getAttribute("aria-valuenow")) === "2", "the drag reaches the second rung");
 		await atRest(springPage, "in the middle of a drag, on the second rung");
-		await springPage.mouse.move(thirdWord.x, thirdWord.y);
+		await springPage.mouse.move(thirdSpot.x, thirdSpot.y);
 		await waitUntil(async () => (await springSlider.getAttribute("aria-valuenow")) === "3", "the drag reaches the third rung");
 		await atRest(springPage, "in the middle of a drag, on the third rung");
 		await afterTwoFrames(springPage);
@@ -875,7 +890,7 @@ try {
 		const settle = await walkDialMotion(springPage, "at the end of a drag");
 		const rung = await restAngle(springPage);
 		// The way it first leaves the rung: a settle also swings back a little the other way.
-		const firstLeaves = (angles: number[], from: number) => (angles.find((angle) => Math.abs(angle - from) > 1) ?? from) - from;
+		const firstLeaves = (angles: number[], from: number) => (angles.find((angle) => Math.abs(angle - from) > 0.5) ?? from) - from;
 		assert(settle.ms > 0 && settle.ms < 500, `the settle takes under half a second, got ${settle.ms}`);
 		assert(firstLeaves(settle.angles, rung) > 0 && Math.abs(settle.angles[0]! - rung) < 0.5, `the drag ended rising: the needle leaves its rung upwards and comes back, got ${settle.angles.slice(0, 12)}`);
 		await atRest(springPage, "after the settle");
@@ -883,9 +898,9 @@ try {
 		await waitUntil(async () => (await dialMotionLog(springPage)).length > movesInDrag, "the release's motion is on the record");
 		await afterTwoFrames(springPage);
 		assert((await dialMotionLog(springPage)).length === movesInDrag + 1, `the release starts one motion, got ${await dialMotionLog(springPage)}`);
-		await springPage.mouse.move(thirdWord.x, thirdWord.y);
+		await springPage.mouse.move(thirdSpot.x, thirdSpot.y);
 		await springPage.mouse.down();
-		await springPage.mouse.move(secondWord.x, secondWord.y);
+		await springPage.mouse.move(secondSpot.x, secondSpot.y);
 		await waitUntil(async () => (await springSlider.getAttribute("aria-valuenow")) === "2", "a falling drag reaches the second rung");
 		await springPage.mouse.up();
 		const fall = await walkDialMotion(springPage, "at the end of a falling drag");
@@ -913,11 +928,11 @@ try {
 		await stands("after the Home key", "1");
 		await stillPage.keyboard.press("ArrowRight");
 		await stands("after an arrow key", "2");
-		const stillLast = await wordAt(stillPage, words[words.length - 1]!);
+		const stillSpots = await rungSpots(stillPage);
+		const stillLast = stillSpots[stillSpots.length - 1]!;
 		await stillPage.mouse.click(stillLast.x, stillLast.y);
-		await stands("after a click", String(words.length));
-		const stillFirst = await wordAt(stillPage, words[0]!);
-		const stillSecond = await wordAt(stillPage, words[1]!);
+		await stands("after a click", String(stillSpots.length));
+		const [stillFirst, stillSecond] = stillSpots as [typeof stillLast, typeof stillLast];
 		await stillPage.mouse.move(stillFirst.x, stillFirst.y);
 		await stillPage.mouse.down();
 		await stands("on a press", "1");
@@ -938,8 +953,12 @@ try {
 		const readings: Array<{ where: string; ratio: number }> = [];
 		for (const theme of ["dark", "light"]) for (const width of widths) {
 			const ringCtx = await browser.newContext({ viewport: width.viewport, ...(width.phone ? { isMobile: true, hasTouch: true } : {}) });
-			await ringCtx.addInitScript((appearance) => { localStorage.setItem("exxperts.appearance", appearance); }, theme);
+			await ringCtx.addInitScript(({ appearance, version }) => {
+				localStorage.setItem("exxperts.appearance", appearance);
+				localStorage.setItem("exxperts.whats-new-seen", version);
+			}, { appearance: theme, version: whatsNewVersion });
 			const ringPage = await ringCtx.newPage();
+			await asSharedServer(ringPage);
 			await ringPage.clock.install();
 			let reading: { zone: string; percent: number | null } | "held" = zones[0];
 			let cut = false;
@@ -969,11 +988,8 @@ try {
 				readings.push({ where: `${theme} ${width.name} ${state}`, ratio });
 			};
 			const open = async () => {
-				await ringPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-				await ringPage.waitForLoadState("networkidle");
-				const dismiss = ringPage.locator(".whats-new-close");
-				if (await dismiss.count()) await dismiss.click();
-				await ringPage.locator(".persistent-agent-card").filter({ hasText: "Keys Room" }).getByRole("button", { name: /Enter|Resume/ }).click();
+				await ringPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+				await ringPage.locator(".persistent-agent-card").filter({ hasText: "Keys Room" }).getByRole("link").click();
 			};
 			reading = "held";
 			await open();
@@ -992,10 +1008,19 @@ try {
 			cut = true;
 			for (const ws of live.splice(0)) void ws.close({ code: 4000, reason: "down" }).catch(() => {});
 			await measure("reconnecting", ".composer-context-waiting.unknown");
+			// A shared server's room never gives up: the word Offline is this computer's, which shows it in the meter's place.
+			await ringPage.unroute("**/api/remote/client-context");
+			await open();
+			await ringPage.locator(".composer-box textarea").first().waitFor({ timeout: 15000 });
 			await ringPage.clock.fastForward(10 * 60_000);
 			const offlineLabel = ringPage.locator(`${where} .composer-context-waiting.offline .composer-context-pill-label`).first();
 			await waitUntil(async () => (await offlineLabel.innerText().catch(() => "")) === "Offline", `${theme} ${width.name}: the pill says Offline once reconnecting gives up`, 20000);
 			await measure("offline", ".composer-context-waiting.offline");
+			if (!width.phone) {
+				await ringPage.locator(`${where} .composer-context-waiting.offline`).first().hover();
+				await measure("offline on hover", ".composer-context-waiting.offline:hover");
+				await ringPage.mouse.move(0, 0);
+			}
 			await ringCtx.close();
 		}
 		const shown = (list: typeof readings) => list.map(({ where, ratio }) => `${where}: ${ratio.toFixed(2)}:1`).join("; ");
@@ -1155,7 +1180,7 @@ try {
 		failedReads = 0;
 		await pick(lostPage, "Claude Fake");
 		await waitUntil(() => failedReads >= 1, "the page asks for the stored conversation");
-		await lostPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await lostPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await lostPage.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 		failReads = 0;
 		loseSwitch = false;
@@ -1206,7 +1231,9 @@ try {
 		const clampSlider = clampPage.locator(".model-pick-panel [role=slider]");
 		await clampSlider.waitFor({ timeout: 10000 });
 		assert(/^low$/i.test(String(await clampSlider.getAttribute("aria-valuetext"))), `minimal shows on Claude's Low rung, got ${await clampSlider.getAttribute("aria-valuetext")}`);
-		await clampPage.locator(".model-pick-panel .effort-slider-thumb").click();
+		// The rung the dial stands on, whichever it is on this model's ladder.
+		const lowSpot = (await rungSpots(clampPage))[Number(await clampSlider.getAttribute("aria-valuenow")) - 1]!;
+		await clampPage.mouse.click(lowSpot.x, lowSpot.y);
 		await waitUntil(async () => (await api(`/api/persistent-agents/${clampId}/models`)).body?.effort === "low", "a press on the Low rung shown picks Low: the room's default becomes low");
 		await clampCtx.close();
 		pass("a press on the rung shown picks it, also where it stood for another stored level");
@@ -1246,6 +1273,21 @@ try {
 	};
 	await fitMidToFreshConversation(pickId);
 	await outgrowMid(pickId);
+	// On the desktop the room is one continuous chat, which the switch shortens first: the outgrown model reads like any other.
+	await openModels(page);
+	const outgrownRow = page.locator(".model-pick-panel .model-pick-row").filter({ hasText: "Mid Fake" });
+	await waitUntil(async () => (await optionsOf(pickId)).fits === false && (await outgrownRow.count()) === 1, "the list shows the outgrown model");
+	assert((await outgrownRow.getAttribute("aria-disabled")) === null && (await outgrownRow.getAttribute("title")) === null && (await outgrownRow.locator(".model-pick-row-hint").count()) === 0, `the outgrown model's row reads like any other, got ${await outgrownRow.getAttribute("aria-disabled")} ${JSON.stringify(await outgrownRow.getAttribute("title"))} ${JSON.stringify(await outgrownRow.innerText())}`);
+	assert(!/too long/i.test(await page.locator(".model-pick-panel").innerText()), "the list never says the chat is too long");
+	await page.keyboard.press("Escape");
+	if (await page.locator(".model-pick-panel").count()) await page.keyboard.press("Escape");
+	pass("on the desktop a model the chat is too long for reads like any other row, with no word or hover text about the chat's length");
+
+	// --- On a shared server, where Remember stays: the window, Remember and the new conversation on it ---
+	await stopSmokeServer(server);
+	await startServer(true);
+	await enterRoom(page, "Pick Room");
+	assert((await api("/api/remote/client-context")).body?.sharedServer === true, "the server now runs as a shared server");
 	await openModels(page);
 	await (await midRowMarked(page)).click();
 	const switchWindow = page.getByRole("dialog", { name: "Switch to Mid Fake?" });
@@ -1266,7 +1308,7 @@ try {
 	const fresh = (await api(`/api/persistent-agents/${pickId}/threads/${freshStatus.runtime.activeThreadId}`)).body.thread;
 	assert(fresh.model.model === MID.model && fresh.items.filter((item: any) => /^Continued on /.test(String(item.text))).length === 1, `the saved new conversation is on the mid model with one line, got ${JSON.stringify({ model: fresh.model, items: fresh.items })}`);
 	await sendAndWait(page, "First question in the new conversation.", "Answer from mid-fake.");
-	pass("too long for a model: the window, Remember and switch, and the new conversation runs on it with one Continued on line");
+	pass("on a shared server, too long for a model: the window, Remember and switch, and the new conversation runs on it with one Continued on line");
 
 	// --- A room this save would fill offers Remember only ---------------------------------
 	writeModels(providerPort, 200000);
@@ -1315,6 +1357,30 @@ try {
 	let releaseRemember = holdRemember();
 	await startRememberAndSwitch();
 	const cancelRead = page.getByRole("button", { name: "Cancel", exact: true });
+	// A cancel slow to reach the server: Generate again sends no start before it
+	// lands, or the start would join the read that cancel then stops; and a
+	// second Cancel ends that wait at once.
+	let startsSent = 0;
+	const countStarts = (request: PageRequest) => { if (/\/checkpoint\/propose$/.test(request.url())) startsSent += 1; };
+	let letSlowCancelGo = () => {};
+	const slowCancelHeld = new Promise<void>((resolve) => { letSlowCancelGo = resolve; });
+	await page.route(/\/checkpoint\/cancel$/, async (route) => { await slowCancelHeld; await route.continue(); }, { times: 1 });
+	await cancelRead.waitFor({ timeout: 15000 });
+	await cancelRead.click();
+	page.on("request", countStarts);
+	await generateButton.waitFor({ timeout: 15000 });
+	await generateButton.click();
+	await cancelRead.waitFor({ timeout: 15000 });
+	await cancelRead.click();
+	await generateButton.waitFor({ timeout: 15000 });
+	page.off("request", countStarts);
+	assert(startsSent === 0, `Generate again sends no start while the page's cancel is on its way, got ${startsSent}`);
+	const slowCancelAnswered = page.waitForResponse((response) => /\/checkpoint\/cancel$/.test(response.url()));
+	letSlowCancelGo();
+	await slowCancelAnswered;
+	pass("Remember cancelled with the cancel slow to arrive: Generate again starts nothing before it lands, and Cancel ends that wait at once");
+	// Reading again, the cancelled read still held: Cancel, then Generate again at once.
+	await generateButton.click();
 	await cancelRead.waitFor({ timeout: 15000 });
 	await cancelRead.click();
 	releaseRemember();
@@ -1362,7 +1428,7 @@ try {
 	await startRememberAndSwitch();
 	await page.getByRole("button", { name: "Cancel", exact: true }).waitFor({ timeout: 15000 });
 	const awayFrom = (await api(`/api/persistent-agents/${cancelId}/status`)).body.runtime.activeThreadId;
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 	refuseRemember = true;
 	releaseRemember();

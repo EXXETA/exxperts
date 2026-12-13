@@ -4,8 +4,11 @@ import { analyzeRecentContextIds } from "./recent-context-entries.js";
 import path from "node:path";
 import { CHECKPOINT_COMPRESSION_WORKER_TYPE } from "./checkpoint-compression.js";
 import { clearRememberWork } from "./remember-parts-cache.js";
+import { refuseRememberSaveAfterForget } from "./remember-job.js";
+import type { WaitingNotesNow } from "./forget-erase.js";
 import { persistentAgentModelLocksEqual } from "./persistent-agent-ai-profiles.js";
 import { writeCommitIntent, clearCommitIntent, registerCommitSettler } from "./memory-commit.js";
+import { changeLogPath, changeRowsOf, writeChangeLog, type MemoryChangeRow } from "./memory-changes.js";
 import { type CheckpointTranscriptSourceMetadata, type PersistentAgentModelLock, type PersistentAgentPiSessionJsonlThreadRuntime, type PersistentAgentThreadRecord, REQUIRED_L1B_SECTIONS } from "./persistent-agent-types.js";
 import type { CheckpointApprovalAcceptedRequest, CheckpointApprovalResponse, CheckpointEventRecord, L1bEventStateMetrics, L1bSourceFingerprint, PersistentAgentCheckpointRuntimeBoundary } from "./persistent-agent-memory-types.js";
 import { type AgentJson, agentRootRelativePath, assertPersistentAgentThreadNotInFlight, checkpointEventRecordPath, createPersistentAgentInstance, ensureDir, getPersistentAgentRuntimeState, normalizePersistentAgentRootRelativePath, normalizeRuntimeModel, persistentAgentConflictError, type PersistentAgentInstance, readJson, requestBodyModelLock, safeRuntimeThreadId, shortRandomId, slugTimestamp, writeCheckpointEventRecord, writeFileAtomic } from "./persistent-agent-store.js";
@@ -15,6 +18,8 @@ import { appendRecentContextEntry, approvedRecentContextFrom, extractMarkdownSec
 import { createPersistentAgentPiSessionJsonlThreadRuntime, modelSwitchLineItem, openPersistentAgentPiSessionManager, persistentRoomConversationCwd } from "./persistent-agent-conversation-model.js";
 import { assertPersistentAgentAcceptsCheckpoint, getPersistentAgentStatus } from "./persistent-agent-status.js";
 import { buildPersistentAgentCheckpointTranscriptSource } from "./persistent-agent-transcript.js";
+import { refuseContentWriteOf } from "./room-content-source.js";
+import { parsePageParts, partsOnPath } from "./note-provenance.js";
 
 function parseCheckpointSourceFingerprint(raw: unknown, label: string): L1bSourceFingerprint {
 	const fingerprint = normalizeL1bSourceFingerprint(raw);
@@ -46,6 +51,8 @@ function parseCheckpointTranscriptSourceMetadata(raw: any): CheckpointTranscript
 		if (!bootPromptSnapshotRelPath) throw new Error("checkpoint proposal source bootPromptSnapshotRelPath is required");
 		if (!bootPromptSha256) throw new Error("checkpoint proposal source bootPromptSha256 is required");
 		if (raw.leafId != null && !leafId) throw new Error("checkpoint proposal source leafId is invalid");
+		const parts = Array.isArray(raw.parts) ? parsePageParts(raw.parts.map((part: any) => `${part?.first}..${part?.last}`).join(",")) : undefined;
+		if (raw.parts != null && !parts) throw new Error("checkpoint proposal source parts are invalid");
 		return {
 			activeThreadId,
 			runtimeKind,
@@ -58,6 +65,7 @@ function parseCheckpointTranscriptSourceMetadata(raw: any): CheckpointTranscript
 			bootPromptSha256,
 			leafId,
 			runtimeL1bFingerprint,
+			...(parts ? { parts } : {}),
 		};
 	}
 	throw new Error("checkpoint proposal source runtimeKind is required");
@@ -114,6 +122,7 @@ function assertCheckpointSourceFresh(input: {
 		if (currentSource.source.bootPromptSha256 !== input.source.bootPromptSha256) throw new Error("the conversation's boot snapshot changed; this memory proposal is stale");
 		if (currentSource.source.leafId !== input.source.leafId) throw new Error("the conversation's session leaf changed; this memory proposal is stale");
 		assertCheckpointFingerprintMatches(currentSource.source.runtimeL1bFingerprint, input.source.runtimeL1bFingerprint, "checkpoint proposal runtime L1b");
+		if (input.source.parts && !partsOnPath(input.source.parts, currentSource.entryIds ?? [])) throw new Error("the parts this proposal names are not in its conversation; this memory proposal is stale");
 	}
 }
 
@@ -196,9 +205,19 @@ export interface PersistentAgentMementoBoundaryWriteOptions {
 	 * When omitted the fresh thread inherits the old thread's model.
 	 */
 	freshModel?: PersistentAgentModelLock;
+	/**
+	 * On a shared server, the key of the notes and proposals the person was shown it clears (persistent-agent-forget.ts
+	 * forgetClearsOf), null when they were shown none: a Forget whose set is not that one is refused. Left out, nothing
+	 * is checked (a Forget run again on a restored room).
+	 */
+	clearsShown?: string | null;
+	/** On a shared server, the room's notes waiting for its running answer (server-hooks.ts waitingNotes). */
+	waitingNotes?: WaitingNotesNow;
 }
 
 export function writeApprovedCheckpoint(request: CheckpointApprovalAcceptedRequest, validationWarnings: string[] = [], now = new Date(), options: CheckpointApprovalWriteOptions = {}): CheckpointApprovalResponse {
+	// A Remember save writes the room's memory, which a linked room reads from the room it is linked to.
+	refuseContentWriteOf(request.agentId);
 	const instance = createPersistentAgentInstance(request.agentId);
 	const status = getPersistentAgentStatus(instance.agentId);
 	assertPersistentAgentAcceptsCheckpoint(status);
@@ -224,6 +243,8 @@ export function writeApprovedCheckpoint(request: CheckpointApprovalAcceptedReque
 		if (landed) return landed;
 	}
 	if (oldThread.state === "closed") throw new Error("the conversation this proposal came from is already closed; this memory proposal is stale");
+	// A Forget since this Remember read the conversation erased words its page may hold: the page never lands.
+	refuseRememberSaveAfterForget(instance.agentId, request.conversationId, (request.proposal as { changeCount?: unknown } | undefined)?.changeCount);
 	assertPersistentAgentThreadNotInFlight(instance.agentId, request.conversationId);
 	assertCheckpointSourceFresh({ agentId: instance.agentId, conversationId: request.conversationId, source: proposalSource, runtimeCwd });
 	const sections = extractMarkdownSections(currentL1b);
@@ -241,12 +262,13 @@ export function writeApprovedCheckpoint(request: CheckpointApprovalAcceptedReque
 	const freshThreadId = `postcp_${stamp}_${suffix}`;
 	const nextRcNumber = recentContextIds.numericIds.length > 0 ? Math.max(...recentContextIds.numericIds) + 1 : 1;
 	const rcId = `RC-${String(nextRcNumber).padStart(4, "0")}`;
-	const stableEntry = stableRecentContextEntry(request.approvedRecentContext, rcId, checkpointId, sessionId, request, now);
+	const stableEntry = stableRecentContextEntry(request.approvedRecentContext, rcId, checkpointId, sessionId, request, now, proposalSource.runtimeKind === "pi-session-jsonl" ? proposalSource.parts : undefined);
 	// The identity the write stamps: the heading and the metadata line, never the person's words.
 	const stampedIdentity = stableEntry.split("\n\n", 2).join("\n");
 	if (/RC-DRAFT|checkpoint_id\s*=\s*(?:null|none)|session_id\s*=\s*(?:null|none)/i.test(stampedIdentity)) throw new Error("canonical Recent Context entry still contains draft or null durable identity metadata");
 
 	const archivedL1bPath = path.join(archiveDir, `${stamp}-before-${checkpointId}.md`);
+	const updatedL1b = updateChronosForCheckpoint(appendRecentContextEntry(currentL1b, stableEntry), checkpointId, sessionId, now);
 	const intent: RememberCommitIntent = {
 		checkpointId,
 		sessionId,
@@ -268,6 +290,7 @@ export function writeApprovedCheckpoint(request: CheckpointApprovalAcceptedReque
 				? { proposedEntry: proposedRecentContextEventMetrics(request.proposal.proposedRecentContext) }
 				: {}),
 		},
+		changes: changeRowsOf(currentL1b, updatedL1b),
 	};
 
 	// The save is one step (memory-commit.ts): the intent first, then the
@@ -281,8 +304,6 @@ export function writeApprovedCheckpoint(request: CheckpointApprovalAcceptedReque
 	// settle.
 	writeCommitIntent(root, "remember", intent);
 	writeFileAtomic(archivedL1bPath, currentL1b);
-	let updatedL1b = appendRecentContextEntry(currentL1b, stableEntry);
-	updatedL1b = updateChronosForCheckpoint(updatedL1b, checkpointId, sessionId, now);
 	writeFileAtomic(l1bPath, updatedL1b);
 
 	// The conversation was just checked against the proposal, so its leaf is the proposal's.
@@ -307,7 +328,7 @@ export function writeApprovedCheckpoint(request: CheckpointApprovalAcceptedReque
 	};
 }
 
-/** A Remember save in flight: ids, times and counts, never the conversation's words. One an older version left also holds `runtimeCwd`, which nothing reads. */
+/** A Remember save in flight: ids, times, counts and the page it adds (its rows), never the conversation's words. One an older version left also holds `runtimeCwd`, which nothing reads. */
 interface RememberCommitIntent {
 	checkpointId: string;
 	sessionId: string;
@@ -329,6 +350,8 @@ interface RememberCommitIntent {
 		approvedEntry: CheckpointEventRecord["checkpoint"]["approvedEntry"];
 		proposedEntry?: CheckpointEventRecord["checkpoint"]["proposedEntry"];
 	};
+	/** The save's rows (memory-changes.ts), for the change log's file the record names. Absent on an intent an older version left. */
+	changes?: MemoryChangeRow[];
 }
 
 /**
@@ -406,9 +429,12 @@ function finishRememberCommit(instance: PersistentAgentInstance, intent: Remembe
 	const l1bPath = instance.l1bCurrentPath(meta);
 	const resultMetrics = l1bStateMetrics(renderMemoryContext(fs.readFileSync(l1bPath, "utf-8")));
 	const eventRecordPath = checkpointEventRecordPath(instance, intent.checkpointId);
+	// The page's words go to the change log's own file, before the record that names it: the record never holds them.
+	const changeLog = intent.changes ? changeLogPath(instance.l1bArchiveDir(meta), intent.checkpointId) : null;
+	if (changeLog) writeChangeLog(changeLog, { saveId: intent.checkpointId, changes: intent.changes! });
 	// A record a kill cut short before this write was atomic reads as none, and is written whole.
 	if (!readJson(eventRecordPath)) {
-		const eventRecord: CheckpointEventRecord = {
+		const eventRecord: CheckpointEventRecord & { changesRelPath?: string } = {
 			schemaVersion: 1,
 			operation: "checkpoint",
 			mutation: {
@@ -448,6 +474,7 @@ function finishRememberCommit(instance: PersistentAgentInstance, intent: Remembe
 				errors: [],
 			},
 			warnings: intent.warnings,
+			...(changeLog ? { changesRelPath: agentRootRelativePath(instance, changeLog) } : {}),
 		};
 		writeCheckpointEventRecord(instance, eventRecord);
 	}

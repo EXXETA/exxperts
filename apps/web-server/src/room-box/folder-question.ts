@@ -10,7 +10,7 @@ import { grantAutomaticRunWithoutAsking } from "../persistent-room-bash-settings
 import { persistentAgentRootPath, readPersistentRoomCapabilityPolicy, readPersistentRoomDefaultCapabilityPolicy, type PersistentRoomCapabilityPolicy, updatePersistentRoomCapabilityPolicyWorkspaceSettings, withCommandsFromCard, writePersistentRoomCapabilityPolicy, writePersistentRoomDefaultCapabilityPolicy } from "../persistent-room-workspace-policy.js";
 import { coveringRoot, RoomFilesError } from "../room-files.js";
 import { realPlace } from "../path-shapes.js";
-import type { ChooseOutcome, CommandsApply, FolderAnswer, FolderPress, QuestionWatcher } from "../web-ui-context.js";
+import type { ChooseOutcome, CommandsApply, FolderAnswer, FolderPress } from "../web-ui-context.js";
 import { addAlsoAllowedFolder, type AlsoAllowedFolder, readAlsoAllowed, saveAlsoAllowedFolders } from "./also-allowed.js";
 import { isInside, realPathOf } from "./box-closed.js";
 import { ASK_FOLDER, ASK_FOR_COMMANDS_TOOL_NAME, CHANGE_SAVE_FAILED, ASK_FOR_FOLDER_TOOL_NAME, ASK_OUTCOME, type AskFolder, type AskOutcome, type CommandsAskLine, FOLDER_PICK_REFUSED, FOLDER_PICK_REFUSED_IN_PANEL, FOLDER_CARD_WINDOW_CLOSED, FOLDER_WINDOW_CLOSED, type FolderAskAccess, folderHoldsRoomLine, type FolderLasts, folderRefusedLine, folderUsableThisTimeLine, namedPathAsShown, NO_FOLDER_WINDOW, pathAsShown } from "./card-text.js";
@@ -126,7 +126,8 @@ export interface RoomAskView {
 
 /** The slice of the question bridge the asks use. */
 export interface AskQuestions {
-	watcher(): QuestionWatcher;
+	/** Whether a question gets a card: while someone watches, and while the person is away, when it waits for them. */
+	canAsk(): boolean;
 	askFolder(card: { access: FolderAskAccess; reason: string; roomHasFolder: boolean; held: HeldFolder | null; named?: string | null; act: (press: FolderPress, held: HeldFolder | null, signal: AbortSignal) => Promise<ChooseOutcome> }): Promise<FolderAnswer>;
 	askCommands(card: { reason: string; line: CommandsAskLine; anyway: boolean }, apply: CommandsApply): Promise<boolean>;
 }
@@ -644,7 +645,7 @@ export function createRoomAsks(options: RoomAsksOptions): { tools: ToolDefinitio
 			if (!room.folder) return answered(NO_FOLDER_OF_ITS_OWN, "not-asked");
 			const opens = opensNow(options);
 			if (opens) return answeredWithoutAsking(opens, suggestion, access, room.canChangeFiles);
-			if (questions.watcher() === "none") return answered(NOBODY_FOR_FOLDER, "nobody");
+			if (!questions.canAsk()) return answered(NOBODY_FOR_FOLDER, "nobody");
 			if (notNow.reached()) return answered(ASKED_TOO_OFTEN, "not-asked");
 			if (access === "write" && !room.canChangeFiles) return answered(READ_ONLY_ROOM_ASK, "not-asked");
 			// The card's reason is all a person may have to go on: a card that names nothing can't be answered.
@@ -692,7 +693,7 @@ export function createRoomAsks(options: RoomAsksOptions): { tools: ToolDefinitio
 			if (room.commands === "on") return answered(COMMANDS_ALREADY_ON, "already");
 			if (room.commands === "switched-off") return answered(COMMANDS_SWITCHED_OFF, "not-asked");
 			if (room.commands === "unavailable") return answered(COMMANDS_UNAVAILABLE, "not-asked");
-			if (questions.watcher() === "none") return answered(NOBODY_FOR_COMMANDS, "nobody");
+			if (!questions.canAsk()) return answered(NOBODY_FOR_COMMANDS, "nobody");
 			if (notNow.reached()) return answered(ASKED_TOO_OFTEN, "not-asked");
 			const line: CommandsAskLine = !room.boxed ? (room.unprotected ? "unprotected" : "no-box") : room.canChangeFiles ? "in-box" : "in-box-read-only";
 			try {

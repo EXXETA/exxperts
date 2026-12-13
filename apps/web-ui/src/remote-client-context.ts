@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { apiFetch } from "./api";
+import { forgetKeptState } from "./components/kept-state";
 import type { ModelsRunIn } from "./types";
 
 // Is this page being viewed from a remote device (over the tunnel), and with
@@ -126,6 +127,7 @@ export function endPageRefused(refusal: string | null): void {
 
 function endPage(kind: PersonChange): "person changed" {
 	personChange = kind;
+	forgetKeptState();
 	for (const listener of listeners) listener();
 	reloadForNewPerson();
 	return "person changed";
@@ -221,6 +223,11 @@ export function mayBeOnSharedServer(): boolean {
 	return known !== null && (known.sharedServer || !answered);
 }
 
+/** Whether the page knows it is on this computer: the server answered, and it is not a shared server. */
+export function knownOnThisComputer(): boolean {
+	return known !== null && !mayBeOnSharedServer();
+}
+
 /** The probe's answer once it has come; null before, for code outside a component. */
 export function knownRemoteClientContext(): RemoteClientContext | null {
 	return known;
@@ -234,6 +241,9 @@ export function knownRemoteClientContext(): RemoteClientContext | null {
 export function showsComputerOnlyControls(context: RemoteClientContext): boolean {
 	return !context.remote && !context.sharedServer;
 }
+
+/** Asked before a paired phone is removed: it keeps its access until Remove is pressed. */
+export const REMOVE_PHONE_LINE = "Removing it signs it out. To use it again, scan a new code.";
 
 /** The one line a read-only setting shows on a shared server. */
 export const SHARED_SERVER_ADMIN_LINE = "On a shared server, your admin sets this up.";
@@ -257,6 +267,11 @@ export const SHARED_SERVER_GATEWAY_LINE = "Changes here reach every room that us
 
 /** Asked once before an existing gateway's new address is saved on a shared server. */
 export const SHARED_SERVER_NEW_ADDRESS_LINE = "Use the new address? Every room on this gateway sends its next answer there.";
+
+/** Said at a gateway's key field, in both editions, when another save changed its address after the form opened: the typed key is not kept. */
+export function gatewayAddressChangedLine(address: string): string {
+	return `This gateway's address is now ${address}. Check it, then enter the key again.`;
+}
 
 /** The admin's choice, in a gateway's form and a key's Approve models, of where its models run. */
 export const MODELS_RUN_IN_FIELD = {

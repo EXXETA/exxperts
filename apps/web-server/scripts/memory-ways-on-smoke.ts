@@ -138,7 +138,7 @@ const PLACES: Place[] = [
 	...[false, true].map((tidiedSome): Place => ({
 		name: tidiedSome ? "review-saved-some" : "review-saved-none",
 		causes: REVIEW_CAUSES,
-		element: (cause, h) => createElement(review.ReviewSavedScreen, { roomName: "Supplier Desk", counts: tidiedSome ? someCounts : noneCounts, topicsLeft: ["Payments"], percent: 40, over: false, archivedEntries: 0, archivedForBudget: 0, warnings: [], undo: { busy: false, done: false, error: null }, onUndo: h.undo, onTryAgain: h.tryAgain, onChooseModel: h.chooseModel, onReturn: h.done, returnLabel: "Done", stop: stopOf(cause) }),
+		element: (cause, h) => createElement(review.ReviewSavedScreen, { roomName: "Supplier Desk", heldPicks: { picks: {}, pick: async () => {} }, counts: tidiedSome ? someCounts : noneCounts, topicsLeft: ["Payments"], percent: 40, over: false, archivedEntries: 0, archivedForBudget: 0, warnings: [], undo: { busy: false, done: false, error: null }, onUndo: h.undo, onTryAgain: h.tryAgain, onChooseModel: h.chooseModel, onReturn: h.done, returnLabel: "Done", stop: stopOf(cause) }),
 	})),
 ];
 

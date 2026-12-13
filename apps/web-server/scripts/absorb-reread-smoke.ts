@@ -28,9 +28,10 @@ const run = await import("../src/absorb-run.js");
 const { approveAbsorbRun, cancelAbsorbRun, getAbsorbRun, resetAbsorbRunsForTests, resumeAbsorbRun, startAbsorbRun } = run;
 run.setAbsorbFoldRetryPauseForTests(0);
 run.setAbsorbFoldRateLimitPauseForTests(0);
-const { createPersistentAgentFromScaffoldInput, createPersistentAgentInstance } = await import("../src/persistent-agents.js");
-const { readArchive } = await import("../src/memory-entries-store.js");
-const { parseMemoryDocument } = await import("../src/memory-entries.js");
+const { createPersistentAgentFromScaffoldInput, createPersistentAgentInstance, createPersistentAgentPiSessionJsonlThreadRuntime, getPersistentAgentThread, openPersistentAgentPiSessionManager, writePersistentAgentThread } = await import("../src/persistent-agents.js");
+const { readSessionPathEntries } = await import("../src/session-path-reader.js");
+const { loadMemoryDocument, readArchive, writeMemoryDocument } = await import("../src/memory-entries-store.js");
+const { applyUserEdit, parseMemoryDocument } = await import("../src/memory-entries.js");
 const { undoMemorySave } = await import("../src/memory-undo.js");
 const { invalidateRoomCorpus, loadRoomCorpus } = await import("../src/memory-search-sources.js");
 const { search } = await import("../src/memory-search-index.js");
@@ -154,8 +155,9 @@ await section("recycled-id", async () => {
 	const sessions = record.run.sessions as Array<{ id: string; conversationId?: string }>;
 	assert(sessions.length === 1 && sessions[0].id === "RC-0001" && sessions[0].conversationId === "conv-new", `the record's RC-0001 is the new conversation, and no re-read is among its sessions, got ${JSON.stringify(sessions)}`);
 	assert(record.run.archived.some((archived: { id: string; why: string }) => archived.id === "m-0101" && archived.why === "sorted"), "the record lists the sorted note, so an undo takes it back");
+	const counter = /(?<=entries: next=)\d+/.exec(fs.readFileSync(room.l1bPath, "utf-8"))![0];
 	undoMemorySave(room.agentId, saved.saveId, new Date("2026-09-13T09:10:00.000Z"));
-	assert(fs.readFileSync(room.l1bPath, "utf-8") === before, "an undo brings the note back byte for byte, without the tried");
+	assert(fs.readFileSync(room.l1bPath, "utf-8") === before.replace(/(?<=entries: next=)\d+/, counter), "an undo brings the note back byte for byte, without the tried, the id counter as the save left it");
 	assert(!readArchive(room.agentId).some((archived) => archived.id === "m-0101"), "and takes its archive row back out");
 });
 
@@ -259,6 +261,23 @@ await section("update-and-history", async () => {
 	const history = archive.find((row) => row.why === "history" && row.text.includes("6 per day"));
 	assert(history && history.until === "2026-09-20" && history.learned === "2026-08-01" && history.from === "RC-0007", `the older value is history until the note's day, from the note's conversation, got ${JSON.stringify(history)}`);
 	assert(archive.some((row) => row.why === "superseded" && row.text === HOURS) && archive.filter((row) => row.why === "sorted").length === 2, "the note's old text is a superseded version, and both summaries are sorted");
+});
+
+// A Memorize saved note by note, because she edited another note while it ran, still writes the model that tried a
+// note it left as it was, so the next Memorize on that model does not pay to read it again.
+await section("tried-by-note", async () => {
+	const room = createRoom("Tried By Note Room", [page("RC-0001", "Pricing")], [...summary("m-0101", "Empty reply call", ["The zqtried point is open."], " learned=2026-08-01")]);
+	const first = await started(room, { "RC-0001": () => adds("- Pricing zqgamma holds for the year."), "m-0101": () => fence([{ op: "add", topic: "Accounts", kind: "fact", text: "" }]) });
+	assert(first.run.rereads.find((row) => row.id === "m-0101")?.outcome === "summarized", `the re-read leaves the note as it was, got ${JSON.stringify(first.run.rereads)}`);
+	const HERS = "- Her own words on the maintenance contract.";
+	writeMemoryDocument(room.agentId, applyUserEdit(loadMemoryDocument(room.agentId).doc, { op: "edit", id: "m-0003", text: HERS }).doc, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: "m-0003" });
+	const saved = approveAbsorbRun(room.agentId, first.runId, SAVE_AT);
+	assert(!saved.held && entry(room.l1bPath, "m-0003")?.text === HERS && entries(room.l1bPath).some((note) => note.text.includes("zqgamma")), `the save goes note by note: her note stays, the fold lands, nothing waits, got ${JSON.stringify(saved.held)}`);
+	assert(JSON.stringify(entry(room.l1bPath, "m-0101")?.tried) === JSON.stringify([KEY]), `the note the re-read left says which model tried it, got ${JSON.stringify(entry(room.l1bPath, "m-0101"))}`);
+	fs.appendFileSync(room.l1bPath, page("RC-0002", "Delivery"));
+	resetAbsorbRunsForTests();
+	const second = await started(room, { "RC-0002": () => adds("- Delivery zqdelivery takes a week.") });
+	assert(second.run.rereads.length === 0, `the next Memorize on that model does not read it again, got ${JSON.stringify(second.run.rereads.map((row) => row.id))}`);
 });
 
 // Every note a run, oldest first and undated last; once per model; one more try on another.
@@ -426,6 +445,43 @@ await section("no-unsorted-hint", async () => {
 	approveAbsorbRun(room.agentId, runId, SAVE_AT);
 	assert(!/^### Unsorted$/m.test(fs.readFileSync(room.l1bPath, "utf-8")), "a saved run leaves nothing in Unsorted");
 	assert(toSort(room.agentId) === 0, `and nothing waits for Memorize once the note it could not sort was tried, got ${toSort(room.agentId)}`);
+});
+
+// A summary note keeps the parts it was filed from: the notes a re-read gives back keep them, and say where their words came from.
+await section("provenance", async () => {
+	const room = createRoom("Provenance Room", [page("RC-0001", "Pricing")], []);
+	const threadCwd = path.join(tempHome, "thread-cwd");
+	fs.mkdirSync(threadCwd, { recursive: true });
+	writePersistentAgentThread(room.agentId, "pi_reread_0001", { state: "active", origin: "home", model: MODEL, items: [] }, {
+		createRuntime: ({ model }) => createPersistentAgentPiSessionJsonlThreadRuntime({ agentId: room.agentId, threadId: "pi_reread_0001", model, cwd: threadCwd }),
+	});
+	const session = openPersistentAgentPiSessionManager(room.agentId, getPersistentAgentThread(room.agentId, "pi_reread_0001")!.runtime as any, threadCwd);
+	session.appendMessage({ role: "user", content: "Open the supplier's newest email.", timestamp: 1 });
+	session.appendMessage({ role: "assistant", content: [{ type: "toolCall", id: "call_1", name: "mail_read_message", arguments: { id: "msg-1" } }], api: "responses", provider: MODEL.provider, model: MODEL.model, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse", timestamp: 2 } as any);
+	session.appendMessage({ role: "toolResult", toolCallId: "call_1", toolName: "mail_read_message", content: [{ type: "text", text: "From: Nordwind Supplies <billing@nordwind.example>\n\nThe zqemail invoice is due on 15 December." }], isError: false, timestamp: 3 } as any);
+	const ids = readSessionPathEntries(session).map((entry) => entry.entryId);
+	const parts = `pi_reread_0001:${ids[0]}..${ids.at(-1)}`;
+	const l1b = fs.readFileSync(room.l1bPath, "utf-8").replace("### Calls\n\n", ["### Calls", "", ...summary("m-0101", "The supplier's email", ["The zqemail invoice is due on 15 December."], ` learned=2026-09-10 parts=${parts}`)].join("\n") + "\n");
+	fs.writeFileSync(room.l1bPath, l1b, { mode: 0o600 });
+	const { runId } = await started(room, {
+		"RC-0001": () => adds("- Pricing zqgamma holds."),
+		"m-0101": () => adds("- The zqemail invoice is due on 15 December."),
+	});
+	approveAbsorbRun(room.agentId, runId, SAVE_AT);
+	const note = withWord(room.l1bPath, "zqemail")[0];
+	assert(note && !note.summary && note.parts === parts && note.origin === "email" && note.source === "Nordwind Supplies", `a re-read note keeps its summary's parts and says the email gave it, got ${JSON.stringify(note)}`);
+});
+
+// A summary note she edited is hers: no run re-reads it, so her words stay as she wrote them.
+await section("edited-summary", async () => {
+	const room = createRoom("Edited Summary Room", [page("RC-0001", "Pricing")], summary("m-0101", "The supplier's email", ["The zqedited invoice is due on 20 December."], " learned=2026-09-10 origin=you"));
+	const { runId } = await started(room, {
+		"RC-0001": () => adds("- Pricing zqgamma holds."),
+		"m-0101": () => adds("- The zqedited invoice is due on 20 December."),
+	});
+	approveAbsorbRun(room.agentId, runId, SAVE_AT);
+	const note = withWord(room.l1bPath, "zqedited")[0];
+	assert(note && note.id === "m-0101" && note.summary && note.origin === "you", `a summary she edited is not re-read, got ${JSON.stringify(note)}`);
 });
 
 console.log("absorb-reread smoke passed");

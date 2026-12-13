@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isValidPersistentAgentId } from "./persistent-agent-store.js";
-import { isValidSkillName, readPersistentRoomSkillSettings, roomSkillState } from "./persistent-room-skill-settings.js";
+import { type EnabledSkill, isValidSkillName, readPersistentRoomSkillSettings, roomSkillState } from "./persistent-room-skill-settings.js";
 import { refusedShape, walkPlace, type WalkedPlace } from "./path-shapes.js";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, PERSISTENT_ROOM_WORKSPACE_DEFAULT_CONVERSATION_ID, resolvePersistentRoomCapabilityPolicy } from "./persistent-room-workspace-policy.js";
 import { readAlsoAllowed } from "./room-box/also-allowed.js";
@@ -12,8 +12,8 @@ import { localPath } from "./room-box/windows/box-request.js";
 import { PKG, REPO_ROOT } from "./server-install-root.js";
 import { isSharedServer } from "./server-hooks.js";
 import { defangSkillBody, scanInvisibleUnicode } from "./skills-import.js";
-import { parseSkillFrontmatter as parseFrontmatter, skillIdFor } from "./skills-repo-fetch.js";
-import { agentSkillsDir, countSkillFiles, isAbsent, listSkillFiles, NotPlainSkillFileError, readSkillFileText, readSkillIdentity, sharedAgentsSkillsDir } from "./skills-store.js";
+import { frontmatterUnclosed, oldSkillId, parseSkillFrontmatter as parseFrontmatter, skillIdFor, skillKeptUnder } from "./skills-repo-fetch.js";
+import { agentSkillsDir, countSkillFiles, isAbsent, listSkillFiles, NotPlainSkillFileError, readSkillFileHead, readSkillIdentity, sha256, sharedAgentsSkillsDir, type SkillFileHead } from "./skills-store.js";
 
 // Where skills live and whose folder a room may open, apart from the rest of the library:
 // the room's file fence reads this, and the library's other imports reach the
@@ -58,7 +58,11 @@ function skillDirs(): { dir: string; source: SkillSource }[] {
  *  identity it was added with (null for none), and the source and folder of the
  *  copy that won. */
 interface LibrarySkill {
+	/** The SKILL.md as read: whole, or its head when it goes on past `SKILL_HEAD_BYTES` (`whole` false). */
 	manifest: string;
+	whole: boolean;
+	/** The SKILL.md's version: the hash of the file read whole, or, of a head, the hash of the head, the file's size and its last change. */
+	version: string;
 	body: string;
 	description: string;
 	disableModelInvocation: boolean;
@@ -68,6 +72,9 @@ interface LibrarySkill {
 }
 
 type LibraryRead = LibrarySkill | { unreadable: true } | null;
+
+/** The library read once (`readLibrary`): what it holds under a name, and the name a room's entry names its skill by now. */
+type LibraryLookup = ((name: string) => LibraryRead) & { nameNow: (name: string) => string };
 
 /** The most links a linked SKILL.md's way may pass, from its skill's real folder on. */
 const SKILL_FILE_LINK_HOPS = 16;
@@ -113,17 +120,17 @@ function everyRoomFolder(): string[] {
  * every link in the app's own store or on a shared server, throws
  * NotPlainSkillFileError: unreadable, never absent.
  */
-function skillManifestReader(): (source: SkillSource, folder: string) => string {
+function skillManifestReader(maxBytes = SKILL_HEAD_BYTES): (source: SkillSource, folder: string) => SkillFileHead {
 	let roomFolders: string[] | undefined;
 	return function readSkillManifest(source, folder) {
 		const file = path.join(folder, "SKILL.md");
-		if (source === "user" || isSharedServer() || !fs.lstatSync(file).isSymbolicLink()) return readSkillFileText(folder, "SKILL.md");
+		if (source === "user" || isSharedServer() || !fs.lstatSync(file).isSymbolicLink()) return readSkillFileHead(folder, "SKILL.md", maxBytes);
 		try {
 			const stopAt = (roomFolders ??= everyRoomFolder());
 			const skillDir = walkPlace(folder, [], { stopAt });
 			const way = skillDir.stoppedAt === undefined ? walkPlace(path.join(skillDir.real, "SKILL.md"), [], { stopAt }) : null;
 			if (way && way.stoppedAt === undefined && way.linkPlaces.length <= SKILL_FILE_LINK_HOPS && path.basename(way.real) === "SKILL.md" && !appDataPlaces().some((place) => isInside(way.real, place))) {
-				return readSkillFileText(path.dirname(way.real), "SKILL.md");
+				return readSkillFileHead(path.dirname(way.real), "SKILL.md", maxBytes);
 			}
 		} catch {
 			// A way that can't be walked or ends at no plain file is refused below, as a link in the way is.
@@ -137,14 +144,14 @@ function skillManifestReader(): (source: SkillSource, folder: string) => string 
  * stays as written, at any length, so what a room had on before names were fitted
  * is still there; the person's own skill is the exception when its folder is the
  * name the app gives it (`skillIdFor` of its written name and folder), which every
- * way in uses: then it is that folder. Any other name is fitted (`skillIdFor`), so
+ * way in uses, or gave it when names were cut shorter (`skillKeptUnder`): then it is that folder. Any other name is fitted (`skillIdFor`), so
  * a skill whose written name the standard doesn't allow can still be switched on.
  * `exact` when the name is the one written; the person's own always holds theirs.
  */
 function libraryKey(source: SkillSource, folderName: string, writtenName?: string): { key: string; exact: boolean } {
 	const fitted = skillIdFor(writtenName, folderName);
 	const asWritten = writtenName?.trim() || folderName;
-	if (source === "user") return { key: fitted !== folderName && isValidSkillName(asWritten) ? asWritten : folderName, exact: true };
+	if (source === "user") return { key: !skillKeptUnder(fitted, folderName) && isValidSkillName(asWritten) ? asWritten : folderName, exact: true };
 	if (isValidSkillName(asWritten)) return { key: asWritten, exact: true };
 	return { key: fitted, exact: false };
 }
@@ -190,11 +197,23 @@ function claimKey(claims: Map<string, NameClaim>, key: string, exact: boolean, s
  * built-in, shared and project folders the name is inside SKILL.md, so only the
  * folder's name is left to go on), or a user-store skill whose record can't be
  * read: a failed read is never taken for a skill that isn't there. read_skill
- * returns only the (defanged) body.
+ * returns only the (defanged) body. `nameNow` gives the name a room's entry
+ * names its skill by now: the name itself, or, when no skill holds it, the name
+ * of the skill that held it when names were cut shorter (`oldSkillId`), so a
+ * room that had that skill on still has it.
  */
-function readLibrary(): (name: string) => LibraryRead {
+function readLibrary(): LibraryLookup {
 	const byName = new Map<string, LibraryRead>();
 	const claims = new Map<string, NameClaim>();
+	// The names as they were when fitted names were cut shorter, each with the name its holder has now.
+	const formerClaims = new Map<string, NameClaim>();
+	const nowByFormer = new Map<string, string>();
+	const claimFormer = (key: string, exact: boolean, source: SkillSource) => {
+		const former = exact ? key : oldSkillId(key);
+		const claim = claimKey(formerClaims, former, exact, source);
+		if (claim === "take") nowByFormer.set(former, key);
+		else if (claim === "contest") nowByFormer.delete(former);
+	};
 	// What a name not seen since the last folder that can't be listed reads as.
 	let unseen: LibraryRead = null;
 	const readManifest = skillManifestReader();
@@ -216,19 +235,26 @@ function readLibrary(): (name: string) => LibraryRead {
 			// SKILL.md is read as `skillManifestReader` allows.
 			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 			const folder = path.join(dir, entry.name);
-			let manifest: string;
+			let read: SkillFileHead | undefined;
 			try {
-				manifest = readManifest(source, folder);
+				read = readManifest(source, folder);
 			} catch (error) {
-				const { key, exact } = libraryKey(source, entry.name);
 				if (isAbsent(error)) continue;
+				read = undefined;
+			}
+			// A head that opens a front matter it doesn't close can't say what the skill is: its by-hand mark may lie past it. Unreadable, never offered.
+			if (!read || (!read.whole && frontmatterUnclosed(read.text))) {
+				const { key, exact } = libraryKey(source, entry.name);
+				claimFormer(key, exact, source);
 				const claim = claimKey(claims, key, exact, source);
 				if (claim === "take") byName.set(key, { unreadable: true });
 				else if (claim === "contest") byName.delete(key);
 				continue;
 			}
+			const manifest = read.text;
 			const { fm, body } = parseFrontmatter(manifest);
 			const { key: skillName, exact } = libraryKey(source, entry.name, fm.name);
+			claimFormer(skillName, exact, source);
 			const claim = claimKey(claims, skillName, exact, source);
 			if (claim === "contest") byName.delete(skillName);
 			if (claim !== "take") continue;
@@ -236,10 +262,43 @@ function readLibrary(): (name: string) => LibraryRead {
 			const identity = source === "user" ? readSkillIdentity(folder) : null;
 			byName.set(skillName, identity === "unreadable"
 				? { unreadable: true }
-				: { manifest, body, description: (fm.description || "").trim(), disableModelInvocation: frontmatterFlagTrue(fm["disable-model-invocation"]), identity, source, folder }); // last source wins, mirroring listSkills
+				: { manifest, whole: read.whole, version: read.whole ? sha256(manifest) : sha256(`${manifest}\0${read.bytes}\0${read.changedMs}`), body, description: (fm.description || "").trim(), disableModelInvocation: frontmatterFlagTrue(fm["disable-model-invocation"]), identity, source, folder }); // last source wins, mirroring listSkills
 		}
 	}
-	return (name) => (byName.has(name) ? byName.get(name)! : unseen);
+	const lookup = (name: string) => (byName.has(name) ? byName.get(name)! : unseen);
+	return Object.assign(lookup, { nameNow: (name: string) => (byName.has(name) ? name : nowByFormer.get(name) ?? name) });
+}
+
+/**
+ * A room's entries as the library names their skills now (`nameNow`), read so
+ * and never written back: an entry made before names could be longer counts for
+ * its skill, and when the room also has an entry under the name now, that one
+ * stands for the skill.
+ */
+function roomSkillEntries(roomId: string, given?: LibraryLookup): EnabledSkill[] {
+	const entries = readPersistentRoomSkillSettings(roomId).enabledSkills;
+	// A room with no skills on reads no library.
+	if (entries.length === 0) return [];
+	const library = given ?? readLibrary();
+	const now = new Map<string, EnabledSkill>();
+	for (const entry of entries) {
+		const name = library.nameNow(entry.name);
+		if (name === entry.name || !now.has(name)) now.set(name, { ...entry, name });
+	}
+	return [...now.values()];
+}
+
+/**
+ * The most of a SKILL.md the library reads: its front matter and its first part
+ * (`SKILL_INSTRUCTIONS_MAX_CHARS` characters at up to four bytes each), with room
+ * to spare. What runs on every turn and pick reads no more; only read_skill
+ * reading on past it reads the file whole (`wholeLibraryManifest`).
+ */
+const SKILL_HEAD_BYTES = 1024 * 1024;
+
+/** A library skill's SKILL.md read whole, as the library reads it (`readLibrary`): a link only where `skillManifestReader` follows one. */
+function wholeLibraryManifest(skill: { source: SkillSource; folder: string }): string {
+	return skillManifestReader(Number.MAX_SAFE_INTEGER)(skill.source, skill.folder).text;
 }
 
 /** What the library holds under one skill's name right now (`readLibrary`). */
@@ -413,11 +472,12 @@ interface RoomSkillInRoom {
  * it: nothing on it is the room's to change.
  */
 function roomSkillPlaces(roomId: string): { opened: RoomSkillFolder[]; inRoom: RoomSkillInRoom[] } {
-	const entries = readPersistentRoomSkillSettings(roomId).enabledSkills;
 	const opened: RoomSkillFolder[] = [];
 	const inRoom: RoomSkillInRoom[] = [];
-	if (entries.length === 0) return { opened, inRoom };
+	// A room with no skills on reads no library.
+	if (readPersistentRoomSkillSettings(roomId).enabledSkills.length === 0) return { opened, inRoom };
 	const library = readLibrary();
+	const entries = roomSkillEntries(roomId, library);
 	let writable: string[] | undefined;
 	for (const entry of entries) {
 		const read = library(entry.name);
@@ -454,4 +514,4 @@ function roomSkillInRoom(roomId: string, name: string): string | undefined {
 	return roomSkillPlaces(roomId).inRoom.find((skill) => skill.name === name)?.place;
 }
 
-export { claimKey, frontmatterFlagTrue, skillManifestReader, inReadingOrder, libraryKey, librarySkillFolderView, readLibrary, readLibrarySkill, resolveLibrarySkillManifest, roomSkillFolders, roomSkillInRoom, sharedPlaceKept, skillPathFitsText, type NameClaim, type RoomSkillFolder, skillDirs, type SharedFilesView, type SkillFilesKept, type SkillSource };
+export { claimKey, frontmatterFlagTrue, skillManifestReader, wholeLibraryManifest, type LibrarySkill, inReadingOrder, libraryKey, librarySkillFolderView, readLibrary, readLibrarySkill, resolveLibrarySkillManifest, roomSkillEntries, roomSkillFolders, roomSkillInRoom, sharedPlaceKept, skillPathFitsText, type NameClaim, type RoomSkillFolder, skillDirs, type SharedFilesView, type SkillFilesKept, type SkillSource };

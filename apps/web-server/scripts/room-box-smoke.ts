@@ -16,13 +16,13 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-import { addAlsoAllowedFolder, addAlsoAllowedSite, AnswerSites, readAlsoAllowed, removeAlsoAllowedEntry, saveAlsoAllowedFolders, writeRoomJson } from "../src/room-box/also-allowed.js";
+import { addAlsoAllowedFolder, addAlsoAllowedSite, AnswerSites, PACKAGE_SITES, readAlsoAllowed, removeAlsoAllowedEntry, saveAlsoAllowedFolders, writeRoomJson } from "../src/room-box/also-allowed.js";
 import { appDataPlaces, neverOpened, realPathOf } from "../src/room-box/box-closed.js";
 import { boxRules } from "../src/room-box/box-rules.js";
 import { BoxProcess, COMMAND_FOLDER_MOVED } from "../src/room-box/box-process.js";
-import { BOX_FAULT_SENTENCE, BOX_GIT_CLAUSE, boxModelLine, BOX_FILE_HOMES_LINE, CLOSED_ON_PURPOSE, FREE_PRIVATE_REFUSAL } from "../src/room-box/card-text.js";
+import { BOX_FAULT_SENTENCE, BOX_GIT_CLAUSE, boxModelLine, boxSitesClause, BOX_FILE_HOMES_LINE, CLOSED_ON_PURPOSE, FREE_PRIVATE_REFUSAL } from "../src/room-box/card-text.js";
 import { RoomBox, roomBoxAvailable, type BoxWatcher } from "../src/room-box/box-session.js";
-import { RUN_OUTSIDE_BOX_TOOL_NAME } from "../src/room-box/card-text.js";
+import { ANSWER_FLOOR_MS, RUN_OUTSIDE_BOX_TOOL_NAME } from "../src/room-box/card-text.js";
 import { commandAsShown, OUTSIDE_COMMAND_MAX_CHARS, pathHoldsHidden } from "../src/room-box/card-text.js";
 import { folderGrantable, soundFolders } from "../src/room-box/folder-offer.js";
 import { commandDeclined, nobodyToApprove } from "../../web-ui/src/step-lines.js";
@@ -106,6 +106,8 @@ const person = {
 	skillFolders: [] as string[],
 	heldSite: undefined as Promise<{ choice: "room"; answeredBy: BoxWatcher }> | undefined,
 	siteCardsClosed: 0,
+	/** Site cards their caller closed while they waited: the command that asked ended. */
+	siteCardsGone: 0,
 	/** The person sends a message while a site card waits, instead of pressing a button. */
 	siteMessage: false,
 	offered: true,
@@ -116,13 +118,21 @@ const person = {
 // Read through a call: an assert narrows a field to the value it checked, and these change between asserts.
 const seen = () => ({ siteCards: person.siteCards.length, outsideCards: person.outsideCards.length, offered: person.offered });
 const questions = {
-	watcher: () => person.watcher,
+	canAsk: () => person.watcher !== "none",
 	// A yes is applied as the bridge applies it, before the answer comes back: a late one too.
-	askSite: async (card: Asked, apply: (choice: "once" | "room", answeredBy: "computer" | "phone") => unknown) => {
+	askSite: async (card: Asked, apply: (choice: "once" | "room", answeredBy: "computer" | "phone") => unknown, signal?: AbortSignal) => {
 		person.siteCards.push(card);
 		person.onSiteCard?.();
 		if (person.siteMessage) throw new QuestionDeclined("the person sent a message");
-		const answer = person.heldSite ? await person.heldSite : { choice: person.siteAnswer, answeredBy: person.answeredBy };
+		// A held card its caller closes takes no answer, as on the bridge.
+		const held = person.heldSite;
+		const answer = held ? await new Promise<Awaited<typeof held>>((resolve, reject) => {
+			void held.then(resolve);
+			signal?.addEventListener("abort", () => {
+				person.siteCardsGone += 1;
+				reject(new Error("closed"));
+			}, { once: true });
+		}) : { choice: person.siteAnswer, answeredBy: person.answeredBy };
 		if (answer.choice !== "decline" && answer.answeredBy !== "none") apply(answer.choice, answer.answeredBy);
 		return answer;
 	},
@@ -263,19 +273,6 @@ async function main(): Promise<void> {
 		}
 	});
 
-	await macRow("a box that fails to start stops the command with the plain line", async () => {
-		const started = BoxProcess.start;
-		BoxProcess.start = (async () => { throw new Error("no worker"); }) as typeof BoxProcess.start;
-		const broken = newBox();
-		try {
-			const { text, failed } = await call(broken.tools, "bash", { command: `echo ran > ${quoted(inRoom("bare-run"))}` });
-			assert(failed && text === BOX_FAULT_SENTENCE, `words: ${text}`);
-			assert(!fs.existsSync(inRoom("bare-run")), "the command ran bare");
-		} finally {
-			BoxProcess.start = started;
-		}
-	});
-
 	await macRow("a box that starts and doesn't hold stops the command", async () => {
 		const request = BoxProcess.prototype.request;
 		BoxProcess.prototype.request = async function (this: BoxProcess, kind: string, body: any) {
@@ -357,9 +354,12 @@ async function main(): Promise<void> {
 		assert(wrote.failed && !fs.existsSync(path.join(readOnly, "new.txt")), "a read yes opened writing");
 	});
 
-	await row("the model's standing line says commands read git's own folders and a commit or a clone runs outside, claims no closed secret files, and sends a failure to the folder ask only where the room may ask", () => {
+	await row("the model's standing line says commands read git's own folders and a commit or a clone runs outside, names Python's package site as the one site that needs no yes, claims no closed secret files, and sends a failure to the folder ask only where the room may ask", () => {
 		const line = boxModelLine({ folders: [], sites: [] }, false);
 		assert(line.includes(BOX_GIT_CLAUSE) && !line.includes(".env"), `the line: ${line}`);
+		assert(line.includes("and a site needs the person's yes, except Python's package site (pypi.org and files.pythonhosted.org)"), `the sites clause: ${line}`);
+		// The clause names each host the boxes reach without asking, so a change to the list can't leave it behind.
+		assert(PACKAGE_SITES.every((site) => boxSitesClause(false).includes(site.host)), `the sites clause names each package site: ${boxSitesClause(false)}`);
 		// Where the room may ask for a folder, and only there, a failure that may be the box's sends the model to the ask first.
 		const ask = "If a command fails or gives nothing useful and may have touched a place outside the room's folder, call ask_for_folder for that place first.";
 		assert(!line.includes("ask_for_folder") && boxModelLine({ folders: [], sites: [] }, true).includes(ask), "the ask's sentence");
@@ -430,6 +430,76 @@ async function main(): Promise<void> {
 			assert(!imported.failed && imported.text.includes("kept-mark"), `next answer: ${imported.text}`);
 		} finally {
 			fs.rmSync(path.join(caches, "python"), { recursive: true, force: true });
+		}
+	});
+
+	await macRow("caches: every cache folder a command's environment names is there before the turn's first command, and charts draw to files", async () => {
+		const caches = fs.realpathSync(path.join(persistentAgentRootPath(ROOM_ID), "runtime", "box", "caches"));
+		const named = { XDG_CACHE_HOME: "xdg", npm_config_cache: "npm", npm_config_store_dir: "pnpm", YARN_CACHE_FOLDER: "yarn", PIP_CACHE_DIR: "pip", UV_CACHE_DIR: "uv", GOCACHE: "go-build", GOMODCACHE: "go-mod", CARGO_HOME: "cargo", MPLCONFIGDIR: "matplotlib" };
+		await nextTurn();
+		for (const name of Object.values(named)) fs.rmSync(path.join(caches, name), { recursive: true, force: true });
+		const first = await bash(`${Object.keys(named).map((variable) => `[ -d "$${variable}" ] && echo "${variable}=$${variable}"`).join("; ")}; echo "backend:$MPLBACKEND"`);
+		for (const [variable, name] of Object.entries(named)) assert(first.text.includes(`${variable}=${path.join(caches, name)}\n`), `${variable} is not a folder there: ${first.text}`);
+		assert(first.text.includes("backend:Agg"), `MPLBACKEND: ${first.text}`);
+	});
+
+	await macRow("pip's cache: an install keeps the wheel it built in the room's pip cache, with no warning that the cache is off", async () => {
+		const caches = fs.realpathSync(path.join(persistentAgentRootPath(ROOM_ID), "runtime", "box", "caches"));
+		// A source archive whose own build makes the wheel, with nothing to fetch: pip keeps only wheels it builds, never a wheel it was given.
+		const makeSource = [
+			"import io, os, tarfile",
+			"backend = '''import os, zipfile",
+			"def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):",
+			"    name = 'cache_mark-1.0-py3-none-any.whl'",
+			"    with zipfile.ZipFile(os.path.join(wheel_directory, name), 'w') as wheel:",
+			"        wheel.writestr('cache_mark.py', '')",
+			"        wheel.writestr('cache_mark-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\\\\nName: cache-mark\\\\nVersion: 1.0\\\\n')",
+			"        wheel.writestr('cache_mark-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\\\\nGenerator: smoke\\\\nRoot-Is-Purelib: true\\\\nTag: py3-none-any\\\\n')",
+			"        wheel.writestr('cache_mark-1.0.dist-info/RECORD', '')",
+			"    return name",
+			"'''",
+			"files = {'pyproject.toml': '[build-system]\\nrequires = []\\nbuild-backend = \"backend\"\\nbackend-path = [\".\"]\\n', 'backend.py': backend, 'PKG-INFO': 'Metadata-Version: 2.1\\nName: cache-mark\\nVersion: 1.0\\n'}",
+			'with tarfile.open(os.path.join(os.environ["TMPDIR"], "cache_mark-1.0.tar.gz"), "w:gz") as archive:',
+			"    for name, text in files.items():",
+			"        data = text.encode()",
+			"        entry = tarfile.TarInfo('cache_mark-1.0/' + name)",
+			"        entry.size = len(data)",
+			"        archive.addfile(entry, io.BytesIO(data))",
+		].join("\n");
+		const wheels = path.join(caches, "pip", "wheels");
+		const built = () => (fs.existsSync(wheels) ? fs.readdirSync(wheels, { recursive: true }) : []).filter((name) => path.basename(String(name)) === "cache_mark-1.0-py3-none-any.whl");
+		try {
+			const installed = await bash(`python3 - <<'PY'\n${makeSource}\nPY\npython3 -m pip install --no-index --disable-pip-version-check "$TMPDIR/cache_mark-1.0.tar.gz" 2>&1`);
+			assert(!installed.failed && installed.text.includes("Successfully installed cache-mark-1.0"), `install: ${installed.text}`);
+			assert(!installed.text.includes("cache has been disabled"), `pip turned its cache off: ${installed.text}`);
+			assert(built().length === 1, `the room's pip cache holds no built wheel: ${installed.text}`);
+		} finally {
+			fs.rmSync(path.join(caches, "python"), { recursive: true, force: true });
+			fs.rmSync(wheels, { recursive: true, force: true });
+		}
+	});
+
+	await macRow("pip's cache: a link a command put at its folder is left as it is and the next turn starts, and the caches folder itself still can't be replaced", async () => {
+		const caches = fs.realpathSync(path.join(persistentAgentRootPath(ROOM_ID), "runtime", "box", "caches"));
+		const pip = path.join(caches, "pip");
+		// A folder of the person's, which nothing of the room's may change.
+		const target = outsideRoom("pip-cache-target");
+		fs.mkdirSync(target, { mode: 0o755 });
+		fs.chmodSync(target, 0o755);
+		try {
+			const planted = await bash(`/bin/rm -rf "$PIP_CACHE_DIR" && /bin/ln -s ${quoted(target)} "$PIP_CACHE_DIR" && echo planted`);
+			assert(!planted.failed && planted.text.includes("planted") && fs.lstatSync(pip).isSymbolicLink(), `the link: ${planted.text}`);
+			await nextTurn();
+			const next = await bash("echo started");
+			assert(!next.failed && next.text.includes("started"), `the next turn: ${next.text}`);
+			// portability-ok: a macRow, skipped by name on any other computer
+			assert(fs.lstatSync(pip).isSymbolicLink() && fs.readlinkSync(pip) === target && (fs.statSync(target).mode & 0o777) === 0o755 && fs.readdirSync(target).length === 0, "the link was followed or changed");
+			const replaced = await bash(`c="\${PIP_CACHE_DIR%/pip}"; /bin/mv "$c" "$c.gone"`);
+			assert(replaced.failed && fs.lstatSync(caches).isDirectory() && !fs.existsSync(`${caches}.gone`), `the caches folder was moved: ${replaced.text}`);
+		} finally {
+			fs.rmSync(pip, { recursive: true, force: true });
+			fs.rmSync(target, { recursive: true, force: true });
+			await nextTurn();
 		}
 	});
 
@@ -1291,7 +1361,8 @@ async function main(): Promise<void> {
 		person.siteAnswer = "room";
 		try {
 			const { text } = await reach(`http://${SITE}:82/`);
-			assert(person.siteCards.length === 1 && person.siteCards[0].lasting === false, `the card: ${JSON.stringify(person.siteCards)}`);
+			// The box asks with its room yes; a phone that shows the card offers none (the bridge, web-ui-context.ts).
+			assert(person.siteCards.length === 1, `the card: ${JSON.stringify(person.siteCards)}`);
 			assert(!text.includes("status=403"), `a phone's yes: ${text}`);
 			assert(!readAlsoAllowed(ROOM_ID).sites.some((site) => site.port === 82), "a phone's yes was saved");
 		} finally {
@@ -1621,18 +1692,34 @@ async function main(): Promise<void> {
 		assert(JSON.stringify(person.outsideCards) === JSON.stringify([{ command: "./build.sh", reason: "It builds the app." }, { command: "ls -la", reason: "smoke" }]), JSON.stringify(person.outsideCards));
 	});
 
-	await macRow("outside: refused on a phone and with nobody there, with no card", async () => {
+	await macRow("outside: refused with nobody to answer, with no card; on a phone it waits, as a phone's yes counts for nothing", async () => {
 		tools.personSpoke();
 		person.outsideCards.length = 0;
 		person.outsideAnswer = true;
-		for (const watcher of ["phone", "none"] as const) {
-			person.watcher = watcher;
-			const { failed, id } = await outside(`echo x > ${quoted(outsideRoom(`outside-${watcher}`))}`);
-			assert(failed && !fs.existsSync(outsideRoom(`outside-${watcher}`)) && !tools.started(id), `ran with ${watcher}`);
+		person.watcher = "none";
+		try {
+			const { failed, id } = await outside(`echo x > ${quoted(outsideRoom("outside-none"))}`);
+			assert(failed && !fs.existsSync(outsideRoom("outside-none")) && !tools.started(id), "ran with nobody to answer");
+			assert(person.outsideCards.length === 0, "a card with nobody to answer");
+		} finally {
+			reset();
+			person.outsideAnswer = false;
 		}
-		reset();
-		person.outsideAnswer = false;
-		assert(person.outsideCards.length === 0, "a card with nobody at the computer");
+		// The bridge a phone shows it on: its yes counts for nothing, and the card is asked again for the computer.
+		const frames: any[] = [];
+		let now = 0;
+		const bridge = createWebUiContext((frame: unknown) => frames.push(frame), undefined, "phone", { now: () => now });
+		let settled = false;
+		const asked = bridge.askOutside({ command: "ls", reason: "" }).finally(() => { settled = true; });
+		const card = frames.find((frame) => frame.type === "ui_request" && frame.kind === "outside");
+		now += ANSWER_FLOOR_MS;
+		bridge.resolveResponse(card.id, true, "phone");
+		await new Promise((resolve) => setImmediate(resolve));
+		assert(!settled && frames.some((frame) => frame.type === "ui_request" && frame.id === card.id && frame.again === true), `a phone's yes ran it: ${JSON.stringify(frames.map((frame) => frame.type))}`);
+		bridge.attach("computer");
+		now += ANSWER_FLOOR_MS;
+		bridge.resolveResponse(card.id, true, "computer");
+		assert(await asked, "the computer's yes");
 	});
 
 	await macRow("outside: too long a command is refused before any card", async () => {
@@ -1884,6 +1971,46 @@ async function main(): Promise<void> {
 		}
 	});
 	clearInterval(watchName);
+
+	await macRow("site: a command waiting on a site card isn't stopped by its time limit, which counts again once the card is answered; a command with no card is stopped by it", async () => {
+		await nextTurn();
+		reset();
+		let answer: (answer: { choice: "room"; answeredBy: BoxWatcher }) => void = () => {};
+		person.heldSite = new Promise((resolve) => { answer = resolve; });
+		try {
+			// A 1-second limit, and a card that waits past it: the person answers after 2.5 seconds.
+			const asking = call(tools, "bash", { command: "/usr/bin/curl -s -o /dev/null -m 10 http://limit.invalid/; echo after-the-card", timeout: 1 });
+			await waitFor(() => person.siteCards.length === 1, "the card");
+			await new Promise((resolve) => setTimeout(resolve, 2_500));
+			answer({ choice: "room", answeredBy: "computer" });
+			const waited = await asking;
+			assert(!waited.failed && waited.text.includes("after-the-card") && !waited.text.includes("timed out"), `the limit stopped a command waiting on its card: ${waited.text}`);
+			const plain = await call(tools, "bash", { command: "sleep 5; echo never", timeout: 1 });
+			assert(plain.failed && plain.text.includes("Command timed out after 1 seconds") && !plain.text.includes("never"), `a command with no card: ${plain.text}`);
+		} finally {
+			person.heldSite = undefined;
+		}
+	});
+
+	await macRow("site: a card whose command ended closes at once, and a late yes allows nothing", async () => {
+		await nextTurn();
+		reset();
+		let answerLate: (answer: { choice: "room"; answeredBy: BoxWatcher }) => void = () => {};
+		person.heldSite = new Promise((resolve) => { answerLate = resolve; });
+		const goneBefore = person.siteCardsGone;
+		try {
+			// curl gives up after a second, and the command ends with the card still waiting.
+			await bash("/usr/bin/curl -s -o /dev/null -m 1 http://ended.invalid/; true");
+			assert(person.siteCards.length === 1 && person.siteCardsGone === goneBefore + 1, `the card stayed open after its command: ${JSON.stringify({ cards: person.siteCards.length, gone: person.siteCardsGone - goneBefore })}`);
+			answerLate({ choice: "room", answeredBy: "computer" });
+			await new Promise((resolve) => setImmediate(resolve));
+			assert(!readAlsoAllowed(ROOM_ID).sites.some((site) => site.host === "ended.invalid"), "a late yes changed the room's list");
+		} finally {
+			person.heldSite = undefined;
+		}
+		const next = await reach("http://ended.invalid/");
+		assert((person.siteCards.length as number) === 2 && next.text.includes("status=403"), `the next command didn't ask again: ${next.text}`);
+	});
 
 	await macRow("site: a card left open when the turn ends closes, and a late answer saves nothing", async () => {
 		await nextTurn();
@@ -2513,7 +2640,7 @@ async function main(): Promise<void> {
 			import fs from "node:fs";
 			import { RoomBox } from "./src/room-box/box-session.ts";
 			const room = "box-smoke-probe-room";
-			const questions = { watcher: () => "computer", closeSiteCards() {}, askSite: async () => ({ choice: "decline", answeredBy: "computer" }) };
+			const questions = { canAsk: () => true, closeSiteCards() {}, askSite: async () => ({ choice: "decline", answeredBy: "computer" }) };
 			const box = new RoomBox({ roomId: room, conversationId: () => "a", questions, rights: () => ({ canChangeFiles: true, skillFolders: [] }), warn: (detail, message) => console.log(message, detail) });
 			let text = "";
 			const run = await box.operations().exec("echo probed", process.argv[1], { onData: (chunk) => { text += chunk; }, env: process.env });

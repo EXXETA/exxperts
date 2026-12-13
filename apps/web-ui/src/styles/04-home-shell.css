@@ -6,20 +6,7 @@
 }
 .landing-shell.with-product-sidebar {
 	display: grid;
-	grid-template-columns: 260px minmax(0, 1fr);
-}
-.product-sidebar {
-	background: var(--exx-surface-inset);
-	border-right: 1px solid var(--exx-divider);
-	color: var(--fg);
-	display: flex;
-	flex-direction: column;
-	min-height: 0;
-}
-:root[data-theme="light"] .product-sidebar {
-	background: var(--exx-surface-side);
-	color: var(--fg);
-	border-right-color: var(--exx-divider);
+	grid-template-columns: var(--sidebar-width, 260px) minmax(0, 1fr);
 }
 .product-nav {
 	padding: 14px 12px;
@@ -39,8 +26,12 @@
 	line-height: 1;
 	padding: 6px 11px 3px;
 }
+/* Each link's icon starts on the sidebar's text edge, as a room's name does, and its words follow it. */
 .product-nav .list-btn {
 	position: relative;
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
 	width: 100%;
 	background: transparent;
 	border-color: transparent;
@@ -52,61 +43,39 @@
 	padding: 6px 12px 6px calc(var(--sidebar-text-left) - 13px);
 	transition: background 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
-/* The phone's top bar puts the logo and the labels in one row: its items keep their 14px. */
-@media (max-width: 760px) {
-	.product-sidebar {
-		--sidebar-text-left: 27px;
-	}
-}
+/* The rooms' plain fill under the pointer (02-sidebar.css). */
 .product-nav .list-btn:hover,
 .product-nav .list-btn:focus-visible {
-	background: color-mix(in srgb, var(--fg) 8%, transparent);
-	border-color: var(--border-soft);
+	background: color-mix(in srgb, var(--fg) 4%, transparent);
+	border-color: transparent;
 	color: var(--fg);
-}
-.product-nav .list-btn:focus-visible {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: 2px;
 }
 .product-nav .list-btn.active,
 .product-nav .list-btn.active:hover,
 .product-nav .list-btn.active:focus-visible {
 	background: var(--exx-active-muted-bg);
 	border-color: var(--exx-divider);
-	box-shadow: var(--exx-shadow-hover);
 	color: var(--fg);
 }
 .product-nav .list-btn[disabled] {
 	opacity: 0.45;
 	cursor: not-allowed;
 }
+/* The gear at the bottom left and Remote on beside it; who is signed in, on a
+   shared server, on a line of its own above them. */
 .product-sidebar-footer {
 	margin-top: auto;
-	/* One row, like the old connection-label days: the remote pill takes the
-	   label's left slot, the gear pair keeps its right corner. */
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
+	justify-content: flex-start;
+	gap: 8px;
 	color: var(--muted);
 	font-size: var(--exx-font-size-xs);
 	padding: 10px 12px;
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
 }
-/* Between the phone's bar and the side rail the sidebar stacks above the page
-   (the 900px block in 21-approval-preview.css): the gear stays on the nav's
-   row, at its end, rather than taking a row of its own under it. */
-@media (min-width: 761px) and (max-width: 900px) {
-	.product-sidebar {
-		display: grid;
-		/* The nav keeps its whole width; the footer gets what is left, so a
-		   long signed-in name cuts to an ellipsis instead of squeezing Rooms. */
-		grid-template-columns: minmax(max-content, 1fr) minmax(0, auto);
-		align-items: center;
-	}
-	.product-sidebar-header { grid-column: 1 / -1; }
-	.product-sidebar-footer { margin-top: 0; min-width: 0; }
+.product-sidebar-footer > .signed-in-as {
+	flex-basis: 100%;
 }
 .sidebar-config {
 	position: relative;
@@ -115,123 +84,99 @@
 .sidebar-config-menu {
 	position: absolute;
 	bottom: 100%;
-	right: 0;
+	left: 0;
 	margin-bottom: 8px;
 	min-width: 260px;
 	max-width: calc(100vw - 24px);
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	padding: 6px;
-	background: var(--panel);
-	border: 1px solid var(--border);
-	border-radius: var(--exx-radius-card);
-	box-shadow: var(--exx-shadow-popover);
 	z-index: 50;
 }
-/* At 900px and under the sidebar is a bar at the top of the page, so the gear
-   menu opens downward (the in-room drawer keeps its upward menu). */
-@media (max-width: 900px) {
-	.product-sidebar .sidebar-config-menu {
-		bottom: auto;
-		top: 100%;
-		margin-bottom: 0;
-		margin-top: 8px;
-		right: 0;
-	}
-}
-/* The menu stays inside the sidebar: its right edge on the gear's, and on
-   the desktop its width the footer's 235px (the 260px sidebar less its 1px
-   border and the footer's 12px padding on each side). */
+/* The menu stays inside the sidebar: its left edge on the gear's, and on
+   the desktop its width the footer's (the sidebar less its 1px border and
+   the footer's 12px padding on each side). */
 @media (min-width: 761px) {
 	.sidebar-config-menu {
 		min-width: 0;
-		width: 235px;
+		width: calc(var(--sidebar-width, 260px) - 25px);
 	}
 }
-/* A row wraps rather than clip its controls when larger text makes it wider than the menu. */
 .sidebar-config-menu .menu-row {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	padding: 0 8px;
+	padding: 0 10px;
 }
 .sidebar-config-menu .menu-row-label {
 	color: var(--fg);
-	font-size: var(--exx-font-size-xs);
 }
 .sidebar-config-menu .menu-item {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	width: 100%;
-	text-align: left;
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: 6px;
 	color: var(--fg);
-	font-size: var(--exx-font-size-xs);
-	padding: 6px 8px;
-	cursor: pointer;
-}
-/* Rows with a shortcut carry the accelerator at the right edge, quiet
-   mono like a macOS menu. */
-.sidebar-config-menu .menu-item-kbd {
-	color: var(--muted);
-	font-family: var(--exx-font-mono);
-}
-.sidebar-config-menu .menu-item:hover,
-.sidebar-config-menu .menu-item:focus-visible {
-	background: var(--panel-2);
-	outline: none;
 }
 .sidebar-config-menu .menu-item.active {
 	border-color: var(--border);
 	background: var(--panel-2);
 }
-/* The theme row: Settings' Theme switch (.settings-segments), its words
-   drawn as icons, each a square inside the edge. Theme, Settings and Help
-   stand evenly spaced, so their rows are one height: with a mouse the
-   switch shrinks to a Settings row's (a line of small words, 6 px above and
-   below, and the edge); where nothing hovers or on a phone, the icons keep a
-   finger's 44 px and Settings and Help grow to the switch's height. */
-.sidebar-config-menu .menu-theme-seg {
-	--menu-theme-icon: var(--exx-btn-h);
-	box-sizing: content-box;
-	height: var(--menu-theme-icon);
+/* The theme, under a line of its own: Settings' Theme switch (.settings-segments), its words drawn as icons. */
+.sidebar-config-menu .menu-row-apart {
+	position: relative;
+	flex-wrap: nowrap;
+	min-height: 34px;
+	margin-top: 11px;
 }
-.sidebar-config-menu .menu-theme-seg .settings-segment {
+.sidebar-config-menu :is(.menu-row-apart, .menu-version)::before {
+	content: "";
+	position: absolute;
+	top: -6px;
+	left: 10px;
+	right: 10px;
+	border-top: 1px solid var(--border);
+}
+.sidebar-config-menu .settings-segments.menu-theme-seg {
+	box-sizing: content-box;
+	height: 26px;
+	padding: 2px;
+	gap: 1px;
+	border: 0;
+	border-radius: 8px;
+	background: color-mix(in srgb, var(--exx-text) 6%, transparent);
+	overflow: visible;
+}
+.sidebar-config-menu .menu-theme-seg .settings-segment.settings-segment {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: var(--menu-theme-icon);
+	width: 30px;
+	height: 26px;
+	min-height: 0;
 	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--exx-text-muted);
 }
-@media (hover: hover) and (min-width: 761px) {
-	.sidebar-config-menu .menu-theme-seg { --menu-theme-icon: 25px; }
-}
+.sidebar-config-menu .menu-theme-seg .settings-segment.settings-segment:hover { color: var(--exx-text); }
+.sidebar-config-menu .menu-theme-seg .settings-segment.settings-segment.active { color: var(--exx-text); }
+:root[data-theme="light"] .menu-theme-seg { --picked: var(--exx-surface); --picked-shadow: 0 1px 2px rgba(17, 17, 17, .12); }
+.sidebar-config-menu .menu-theme-seg svg { width: 15px; height: 15px; }
 @media (hover: none), (max-width: 760px) {
-	.sidebar-config-menu .menu-item { min-height: calc(var(--exx-btn-h) + 2px); }
+	.sidebar-config-menu .settings-segments.menu-theme-seg,
+	.sidebar-config-menu .menu-theme-seg .settings-segment.settings-segment { height: 44px; }
+	.sidebar-config-menu .menu-theme-seg .settings-segment.settings-segment { width: 44px; }
 }
 .landing {
 	background: var(--bg);
 	overflow-y: auto;
 	min-height: 0;
 	padding: 34px 36px 40px;
+	/* Nothing moves sideways between a short page and a long one. */
+	scrollbar-gutter: stable;
 	display: flex;
 	flex-direction: column;
 	gap: 20px;
 }
 .landing > * {
-	width: min(980px, 100%);
+	width: min(var(--page-width), 100%);
 	margin: 0 auto;
-}
-.home-page > *,
-.dashboard-page > * {
-	width: min(1120px, 100%);
 }
 .landing-hero {
 	max-width: none;
@@ -249,106 +194,59 @@
 .card-kicker,
 .command-label {
 	color: var(--muted);
-	font-family: var(--exx-font-display);
 	font-size: var(--exx-font-size-xs);
 	font-weight: 700;
 	margin: 0 0 9px;
 }
 .landing h1 {
-	font-family: "Bandeins Strange Variable", "Bandeins Strange", "Sen", sans-serif;
-	font-variation-settings: "wght" 760;
 	font-size: 28px;
 	line-height: 1.15;
 	letter-spacing: -0.01em;
 	margin: 0 0 6px;
 }
 .landing h2 {
-	font-family: var(--exx-font-display);
 	font-size: 22px;
 	line-height: 1.05;
 	margin: 0 0 10px;
 }
 .landing p { color: var(--fg-soft); margin: 0; max-width: 700px; }
-/* No New room there: no empty region for a screen reader, no gap. */
-.landing-grid:empty { display: none; }
-/* Home with nothing to answer yet: connecting comes before the first room.
-   The soft panel of Settings: a light fill, no outline, as wide as the column. */
-.home-connect-card {
-	margin-top: 18px;
-	padding: 28px 32px;
-	border-radius: var(--exx-radius-card);
-	background: color-mix(in srgb, var(--fg) 6%, var(--bg));
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: center;
-	column-gap: 32px;
-	row-gap: 6px;
-}
-/* A shared server's member has no button: the words keep their column without it. */
-.home-connect-card h2,
-.home-connect-card p {
-	grid-column: 1;
-}
-.landing .home-connect-card h2 {
-	font-size: 20px;
-	line-height: 1.25;
-	margin: 0;
-}
-.home-page .home-connect-card p {
-	color: var(--fg-soft);
-	font-size: 14px;
-	line-height: 1.5;
-	text-wrap: pretty;
-}
-.home-connect-card .landing-action {
-	grid-column: 2;
-	grid-row: 1 / span 2;
-	align-self: center;
-}
-.home-ai-profile-status {
-	background: transparent;
-	border: 1px solid color-mix(in srgb, var(--fg-soft) 16%, var(--border-soft));
-	border-radius: 999px;
-	color: var(--fg-soft);
-	cursor: pointer;
-	display: inline-flex;
-	font-family: var(--exx-font-display);
-	font-size: 12px;
-	font-weight: 700;
-	letter-spacing: 0.02em;
-	line-height: 1;
-	margin-top: 16px;
-	padding: 7px 10px;
-	width: fit-content;
-}
-.home-ai-profile-status:hover,
-.home-ai-profile-status:focus-visible {
-	border-color: var(--fg-soft);
-	color: var(--fg);
-	outline: none;
-}
-.home-ai-profile-status.setup-needed {
-	border-color: color-mix(in srgb, var(--warning) 34%, var(--border-soft));
-	color: var(--warning);
-}
-.home-resume-error {
-	background: color-mix(in srgb, var(--error) 9%, transparent);
-	border: 1px solid color-mix(in srgb, var(--error) 34%, var(--border-soft));
-	border-radius: 12px;
-	color: var(--error);
-	font-size: 13px;
-	line-height: 1.45;
-	margin-top: 14px;
-	padding: 10px 12px;
-}
-.home-resume-status {
-	border: 1px solid color-mix(in srgb, var(--fg-soft) 16%, var(--border-soft));
-	border-radius: 12px;
-	color: var(--fg-soft);
-	font-size: 13px;
-	line-height: 1.45;
-	margin-top: 14px;
-	padding: 10px 12px;
+/* What a page says about a room that couldn't open, or what happened as one was left. A dot where something is wrong or missing. */
+.home-resume-error,
+.home-resume-status { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 11px 16px; border-radius: 12px; background: color-mix(in srgb, var(--exx-text) 5%, transparent); color: var(--exx-text); font-size: 14px; line-height: 20px; }
+:is(.home-resume-error, .home-resume-status.is-needed)::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--exx-danger); }
+.home-resume-status.is-needed { padding-block: 8px; }
+.home-resume-status.is-needed::before { background: var(--exx-input-needed); }
+.home-resume-status .rs-btn { --btn-h: 30px; --btn-pad: 12px; --btn-radius: 8px; --btn-font: 13px; flex: none; margin-left: auto; }
+/* After a moment: a page that answers at once never shows it. */
+.home-rooms-unread { margin-top: 24px; color: var(--exx-text-muted); font-size: 14px; animation: shows-late 1ms 4s both; }
+@keyframes shows-late { from { visibility: hidden; } to { visibility: visible; } }
+
+/* ALL ROOMS, its search. */
+.home-page .landing-hero:has(> .home-search) { margin-bottom: -16px; }
+.home-search { display: flex; align-items: center; gap: 10px; height: 46px; box-sizing: border-box; margin: 22px 0 4px; padding: 0 16px; border: 1px solid color-mix(in srgb, var(--exx-text) 10%, transparent); border-radius: 14px; background: var(--home-field); color: var(--exx-text-muted); }
+.home-search:focus-within { border-color: color-mix(in srgb, var(--exx-text) 28%, transparent); }
+.home-search > svg { flex: none; }
+.home-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; color: var(--exx-text); font: inherit; font-size: 15px; }
+.home-search input::placeholder { color: var(--exx-text-muted); }
+.home-search button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+.home-search button:hover { background: color-mix(in srgb, var(--exx-text) 8%, transparent); color: var(--exx-text); }
+.home-page { --home-field: color-mix(in srgb, var(--exx-text) 3.5%, transparent); }
+:root[data-theme="light"] .home-page { --home-field: var(--exx-surface); }
+
+/* NO ROOM YET: one greeting, one line, one thing to do. */
+.landing.is-first .landing-hero { display: grid; justify-items: center; margin-top: 20vh; text-align: center; }
+.landing.is-first .landing-hero-head { display: grid; justify-items: center; row-gap: 16px; }
+.landing.is-first h1 { font-size: 40px; }
+.landing.is-first p { margin: 12px auto 0; color: var(--exx-text-muted); font-size: 16px; }
+.landing.is-first :is(.home-first-room, .home-connect-card .rs-btn) { --btn-h: 46px; --btn-pad: 22px; --btn-radius: 12px; --btn-font: 15px; margin-top: 28px; }
+.landing.is-first .home-resume-status { max-width: 440px; margin: 28px auto 0; text-align: left; }
+.home-connect-card { display: flex; flex-direction: column; align-items: center; margin-top: 12px; }
+.landing .home-connect-card h2 { margin: 0; color: var(--exx-text-muted); font-family: var(--exx-font-sans); font-size: 16px; font-weight: 400; line-height: 1.25; }
+.landing .home-connect-card p { max-width: 420px; margin-top: 22px; font-size: 13.5px; line-height: 1.5; text-wrap: pretty; }
+@media (max-width: 760px) {
+	.landing.is-first h1 { font-size: 30px; }
+	.landing.is-first .landing-hero { margin-top: 14vh; }
+	.landing.is-first .landing-hero-head { row-gap: 6px; }
 }
 .landing .cli-note {
 	font-size: 12px;
@@ -373,15 +271,6 @@
 	overflow-x: auto;
 	font-size: 12px;
 }
-.landing-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
-	gap: 14px;
-	align-items: stretch;
-}
-.home-page .landing-grid {
-	gap: 20px;
-}
 .landing-card {
 	background: color-mix(in srgb, var(--panel) 72%, transparent);
 	border: 1px solid var(--border-soft);
@@ -392,68 +281,6 @@
 	justify-content: space-between;
 	gap: 10px;
 	min-height: 0;
-}
-/* The New room tile: not one of the button family's kinds but its own, a
-   card-sized wash with no edge that sits in the room grid and stretches to
-   match the room cards in its row. The edge stays, transparent, so forced
-   colours can draw it. The light theme's card colours are more specific than
-   one class, so its selector is named for the colours only: the tile's size
-   and spacing stay the grid's (07-room-cards.css). */
-.add-room-card,
-:root[data-theme="light"] .landing-card.add-room-card {
-	background: color-mix(in srgb, var(--fg) 4%, transparent);
-	border: 1px solid transparent;
-	box-shadow: none;
-	color: var(--fg-soft);
-}
-.add-room-card {
-	align-items: center;
-	justify-content: center;
-	gap: 6px;
-	cursor: pointer;
-	font-family: var(--exx-font-sans);
-	font-size: 13px;
-	font-weight: 500;
-	text-align: center;
-	transition: background 120ms ease, color 120ms ease;
-}
-/* Alone in its row beside a column of cards, the room card's height before
-   it (landing.tsx measures it). In the one column of a phone or a narrow
-   window, where cards drop their least height (21-approval-preview.css), it
-   keeps the 85 px it has always had there, its plus and words centred. */
-.add-room-card {
-	min-height: var(--row-card-h, 112px);
-}
-@media (max-width: 900px) {
-	.landing-card.add-room-card { min-height: 85px; }
-}
-@media (hover: hover) {
-	.add-room-card:hover:not(:disabled),
-	:root[data-theme="light"] .landing-card.add-room-card:hover:not(:disabled) {
-		background: color-mix(in srgb, var(--fg) 7%, transparent);
-		color: var(--fg);
-	}
-}
-.add-room-plus { display: inline-flex; line-height: 1; }
-/* Under "New room" while nothing can answer yet: the room would wait. */
-.add-room-hint { color: var(--muted); font-size: var(--exx-font-size-xs); }
-/* The first room, once an AI is connected: New room is the one thing to do.
-   The light theme's own card colours (below, and 11-light-sidebar-home.css)
-   are more specific than a class pair, so the light selectors are named too. */
-.add-room-card.is-primary,
-:root[data-theme="light"] .landing-card.add-room-card.is-primary {
-	background: var(--exx-action-primary-bg);
-	color: var(--exx-action-primary-fg);
-}
-@media (hover: hover) {
-	.add-room-card.is-primary:hover:not(:disabled),
-	:root[data-theme="light"] .landing-card.add-room-card.is-primary:hover:not(:disabled) {
-		background: color-mix(in srgb, var(--exx-action-primary-bg) 90%, var(--bg));
-		color: var(--exx-action-primary-fg);
-	}
-}
-.landing-card-primary {
-	min-height: clamp(148px, 19vh, 184px);
 }
 :root[data-theme="light"] .landing-card {
 	background: color-mix(in srgb, var(--panel) 88%, var(--bg) 12%);

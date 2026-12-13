@@ -17,7 +17,7 @@
 // asks nothing: each change has saved on its click.
 // Offline: a synthetic model on this machine that holds an answer until the
 // smoke lets it finish. Throwaway HOME.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -25,10 +25,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sha256, writeSkillProvenance } from "../src/skills-store.js";
 import { waitEvery } from "./smoke-wait.js";
-import { CAN_CHANGE_FILES, CHANGE_SAVE_FAILED, CHANGE_FOLDER, CHANGEABLE_AT_COMPUTER, CHOOSE_FOLDER, COMMANDS, FOLDER_LOAD_FAILED, FOLDER_NOT_FOUND, FOLDER_REMOVED, LOCATION, NO_FOLDER_LINE, NO_FOLDER_YET_LINE, NOT_FOUND, PROTECTION, ROOM_ANSWERING_CHANGE_LINE, STOP_USING, STOP_USING_FOLDER, STOP_USING_FOLDER_BODY, stopUsingFolderTitle, TRY_AGAIN } from "../src/room-box/card-text.js";
+import { CAN_CHANGE_FILES, CHANGE_SAVE_FAILED, CHANGE_FOLDER, CHANGEABLE_AT_COMPUTER, CHOOSE_FOLDER, COMMANDS, FOLDER_LOAD_FAILED, FOLDER_NOT_FOUND, FOLDER_REMOVED, NO_FOLDER_LINE, NO_FOLDER_YET_LINE, NOT_FOUND, PROTECTION, ROOM_ANSWERING_CHANGE_LINE, STOP_USING, STOP_USING_FOLDER, STOP_USING_FOLDER_BODY, stopUsingFolderTitle, TRY_AGAIN } from "../src/room-box/card-text.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -148,10 +150,19 @@ async function saveWorkspace(agentId: string, body: Record<string, unknown>): Pr
 	assert(saved.status === 200, `the workspace is saved, got ${saved.status} ${JSON.stringify(saved.body)}`);
 }
 
-async function openPane(page: Page, roomName: string, paneName: "Folder" | "Skills") {
+async function openPane(page: Page, roomName: string, paneName: "Files and folders" | "Skills") {
 	const card = page.locator(".persistent-agent-card").filter({ hasText: roomName });
-	await card.waitFor({ timeout: 10_000 });
-	await card.locator(".card-gear-btn").click();
+	await openRoomSettings(card);
+	await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
+	await page.locator(".settings-dialog-nav-item").filter({ hasText: new RegExp(`^${paneName}`) }).first().click();
+	return page.locator(".room-settings-section:not([hidden])");
+}
+
+/** The pane opened from inside the room, by its top bar's gear, the room entered by its door. */
+async function openPaneInRoom(page: Page, roomName: string, paneName: "Files and folders" | "Skills") {
+	await page.evaluate(() => { window.location.hash = "#/rooms"; });
+	await page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("link").click();
+	await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).click();
 	await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
 	await page.locator(".settings-dialog-nav-item").filter({ hasText: new RegExp(`^${paneName}`) }).first().click();
 	return page.locator(".room-settings-section:not([hidden])");
@@ -160,6 +171,19 @@ async function openPane(page: Page, roomName: string, paneName: "Folder" | "Skil
 async function closeSettings(page: Page): Promise<void> {
 	await page.keyboard.press("Escape");
 	await page.locator(".settings-dialog").first().waitFor({ state: "detached", timeout: 10_000 });
+}
+
+/**
+ * Resizes the window and waits until the page has taken the new width. The page closes the sidebar at phone
+ * width on its media query's change event, which a busy machine delivers late. A render before that event
+ * opens the phone's sidebar drawer, whose Escape layer sits above the dialog; if the window is wide again
+ * before the event comes, no event comes at all, the drawer stays, and Escape closes it instead of the
+ * dialog. So at phone width the step waits for the sidebar to close, and on the wide screen for no drawer.
+ */
+async function resizeAndSettle(page: Page, size: { width: number; height: number }, layout: "phone" | "wide"): Promise<void> {
+	await page.setViewportSize(size);
+	if (layout === "phone") await page.locator("html.sidebar-collapsed").waitFor({ state: "attached", timeout: 10_000 });
+	else await page.locator(".sidebar-drawer-backdrop").waitFor({ state: "detached", timeout: 10_000 });
 }
 
 const locationRow = (pane: Locator) => pane.locator(".folder-pane-location");
@@ -191,10 +215,7 @@ async function openConversation(agentId: string, conversationId: string): Promis
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -237,21 +258,18 @@ try {
 	try {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await context.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 
 		// ONLY=<section> runs one section alone, so each is its own red-first command.
 		const only = process.env.ONLY;
 
-		// 1. The pane shows Location, Can change files, Commands, the protection row and Also allowed, and
+		// 1. The pane shows Folder, Can change files, Commands, the protection row and Also allowed, and
 		// none of the old controls. An older Bounded room can change files and its commands are off.
 		if (!only || only === "shape") {
-			const pane = await openPane(page, "Bounded Desk", "Folder");
+			const pane = await openPane(page, "Bounded Desk", "Files and folders");
 			await commandsSwitch(pane).waitFor({ timeout: 10_000 });
 			const labels = await pane.locator(".room-workspace-section .settings-row-label").allInnerTexts();
-			assert(labels[0] === LOCATION && labels[1] === CAN_CHANGE_FILES && labels[2] === COMMANDS && labels[3] === PROTECTION, `the rows read Location, Can change files, Commands, Protection, got ${JSON.stringify(labels)}`);
+			assert(labels[0] === "Folder" && labels[1] === CAN_CHANGE_FILES && labels[2] === COMMANDS && labels[3] === PROTECTION, `the rows read Folder, Can change files, Commands, Protection, got ${JSON.stringify(labels)}`);
 			await pane.locator("section.also-allowed").waitFor({ timeout: 10_000 });
 			assert(await pane.locator("section.also-allowed").count() === 1, "Also allowed follows them");
 			const text = await pane.innerText();
@@ -261,18 +279,19 @@ try {
 			assert(await canChangeSwitch(pane).isChecked(), "an older Bounded room can change files");
 			assert(!(await commandsSwitch(pane).isChecked()), "an older Bounded room's commands are off");
 			await closeSettings(page);
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			const card = page.locator(".persistent-agent-card").filter({ hasText: "Empty Desk" });
-			await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await card.getByRole("link").click();
 			const nudge = page.locator(".room-workspace-nudge-text");
 			await nudge.waitFor({ timeout: 10_000 });
 			assert(await nudge.textContent() === NO_FOLDER_LINE, `the room's no-folder line says folder, got ${await nudge.textContent()}`);
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			console.log("  ok  Location, Can change files, Commands, Protection, Also allowed, and none of the old controls");
 		}
 
 		// 2. A room whose own list had no Read reads with no folder, until one is chosen again.
 		if (!only || only === "noread") {
-			const pane = await openPane(page, "No Read Desk", "Folder");
+			const pane = await openPane(page, "No Read Desk", "Files and folders");
 			await locationRow(pane).getByText(NO_FOLDER_YET_LINE, { exact: true }).waitFor({ timeout: 10_000 });
 			assert(await canChangeSwitch(pane).count() === 0 && await commandsSwitch(pane).count() === 0, "with no folder, Can change files and Commands are hidden");
 			await closeSettings(page);
@@ -283,7 +302,7 @@ try {
 		// carries its path for the pointer and a screen reader is read it once; a remote device, sent no path,
 		// shows the name alone.
 		if (!only || only === "long") {
-			const pane = await openPane(page, "Long Desk", "Folder");
+			const pane = await openPane(page, "Long Desk", "Files and folders");
 			const shownName = pane.locator(".workspace-folder-name");
 			await shownName.waitFor({ timeout: 10_000 });
 			const paneBox = await pane.locator(".room-workspace-section").boundingBox();
@@ -308,11 +327,8 @@ try {
 					for (const root of body?.policy?.roots ?? []) delete root.path;
 					await route.fulfill({ response, json: body });
 				});
-				await remotePage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-				await remotePage.waitForLoadState("networkidle");
-				const close = remotePage.locator(".whats-new-close");
-				if (await close.count()) await close.click();
-				const remotePane = await openPane(remotePage, "Long Desk", "Folder");
+				await openAppHome(remotePage, baseUrl);
+				const remotePane = await openPane(remotePage, "Long Desk", "Files and folders");
 				const name = remotePane.locator(".workspace-folder-name");
 				await name.waitFor({ timeout: 10_000 });
 				assert(await name.textContent() === path.basename(longFolder), `on a remote device Location names the folder, got ${await name.textContent()}`);
@@ -329,7 +345,7 @@ try {
 
 		// 4. A folder that is gone says so under its name, and the row still names it.
 		if (!only || only === "gone") {
-			const pane = await openPane(page, "Gone Desk", "Folder");
+			const pane = await openPane(page, "Gone Desk", "Files and folders");
 			const row = locationRow(pane);
 			await row.getByText(FOLDER_NOT_FOUND, { exact: true }).waitFor({ timeout: 10_000 });
 			assert(await row.locator(".workspace-folder-name").textContent() === "gone-soon", `the row still names the folder that is gone, got ${await row.innerText()}`);
@@ -343,11 +359,8 @@ try {
 			try {
 				const remotePage = await remoteContext.newPage();
 				await remotePage.route("**/api/remote/client-context", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
-				await remotePage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-				await remotePage.waitForLoadState("networkidle");
-				const close = remotePage.locator(".whats-new-close");
-				if (await close.count()) await close.click();
-				const remotePane = await openPane(remotePage, "Gone Desk", "Folder");
+				await openAppHome(remotePage, baseUrl);
+				const remotePane = await openPane(remotePage, "Gone Desk", "Files and folders");
 				await locationRow(remotePane).locator(".settings-row-tag").getByText(NOT_FOUND, { exact: true }).waitFor({ timeout: 10_000 });
 				assert(await remotePane.getByText(FOLDER_NOT_FOUND, { exact: true }).count() === 0, "on a remote device the tag says it, never \"this computer\"");
 			} finally {
@@ -358,7 +371,7 @@ try {
 
 		// 5. The cross asks first, with the focus on Cancel; Cancel keeps the folder and Stop using removes it.
 		if (!only || only === "stop") {
-			const pane = await openPane(page, "Stop Desk", "Folder");
+			const pane = await openPane(page, "Stop Desk", "Files and folders");
 			const cross = pane.getByRole("button", { name: STOP_USING_FOLDER });
 			await cross.click();
 			const question = page.getByRole("alertdialog", { name: stopUsingFolderTitle("demo") });
@@ -383,7 +396,7 @@ try {
 		if (!only || only === "loadfail") {
 			let failing = true;
 			await page.route("**/api/persistent-agents/*/workspace-default", (route) => (failing && route.request().method() === "GET" ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Bad Request" }) }) : route.continue()));
-			const pane = await openPane(page, "Full Desk", "Folder");
+			const pane = await openPane(page, "Full Desk", "Files and folders");
 			await pane.getByText(FOLDER_LOAD_FAILED).waitFor({ timeout: 10_000 });
 			const text = await pane.innerText();
 			assert(!text.includes(NO_FOLDER_YET_LINE) && !text.includes("Bad Request"), `a failed load is not "No folder yet" nor the raw error, got: ${text}`);
@@ -414,12 +427,13 @@ try {
 			const nav = await page.locator(".settings-dialog-nav-item").allTextContents();
 			assert(nav.includes("Skills") && !nav.some((label) => /to review/.test(label)), `the Skills entry carries no count, got ${JSON.stringify(nav)}`);
 			await closeSettings(page);
-			await page.locator(".persistent-agent-card").filter({ hasText: "Full Desk" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Full Desk" }).getByRole("link").click();
 			await page.locator('button.send-btn[title="Send"]').waitFor({ timeout: 15_000 });
+			// The room's reads have landed, so a toast they would raise is up.
 			await page.waitForLoadState("networkidle");
 			const toasts = await page.locator(".room-toast").allTextContents();
 			assert(!toasts.some((toast) => /changed|paused|review/i.test(toast)), `entering the room said something of the changed skill: ${JSON.stringify(toasts)}`);
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			await page.locator(".persistent-agent-card").filter({ hasText: "Full Desk" }).waitFor({ timeout: 10_000 });
 			const fresh = await api(`/api/persistent-agents/${encodeURIComponent(await createRoom("Fresh Desk"))}/skill-settings`);
 			assert(fresh.status === 200 && JSON.stringify(fresh.body?.skills) === "[]", `a new room has no skill on, got ${JSON.stringify(fresh.body)}`);
@@ -430,7 +444,7 @@ try {
 		// 8. A refusal shows by what it is about: a folder's under Location, a switch's beside the switch;
 		// a wait in the muted colour, any other failure in red with the switch back where it was.
 		if (!only || only === "beside") {
-			const pane = await openPane(page, "Place Desk", "Folder");
+			const pane = await openPane(page, "Place Desk", "Files and folders");
 			await commandsSwitch(pane).waitFor({ timeout: 10_000 });
 			await page.route("**/api/system/choose-folder", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ supported: true, cancelled: false, path: tempHome }) }));
 			try {
@@ -443,7 +457,8 @@ try {
 				await page.unroute("**/api/system/choose-folder");
 			}
 			assert(await savedRoot(placeDesk) === "demo", "a refused folder leaves the saved one");
-			const muted = await pane.locator(".pane-lead").first().evaluate((el) => getComputedStyle(el).color);
+			// The muted colour: a row's line under its name, as the page has no lead in the new look.
+			const muted = await pane.locator(".settings-row-sub").first().evaluate((el) => getComputedStyle(el).color);
 			const commandsRow = pane.locator("label.settings-row").filter({ has: page.getByRole("switch", { name: COMMANDS, exact: true }) });
 			await page.route("**/api/persistent-agents/*/workspace-default", (route) => (route.request().method() === "PUT" ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: SERVER_ANSWERING_LINE, code: "active_turn_in_flight" }) }) : route.continue()));
 			await commandsSwitch(pane).click();
@@ -473,8 +488,9 @@ try {
 		// 9. While the room answers, every control is greyed with one muted line above them, in the room
 		// and from Home, and the cross asks nothing; they work again as soon as the answer has finished.
 		if (!only || only === "answering") {
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			const card = page.locator(".persistent-agent-card").filter({ hasText: "Busy Desk" });
-			await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await card.getByRole("link").click();
 			const composer = page.locator("textarea").first();
 			await composer.waitFor({ timeout: 15_000 });
 			const send = page.locator('button.send-btn[title="Send"]');
@@ -486,7 +502,7 @@ try {
 			await page.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
 
 			await page.getByRole("button", { name: "Room settings" }).first().click();
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder$/ }).first().click();
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 			const pane = page.locator(".room-settings-section:not([hidden])");
 			await commandsSwitch(pane).waitFor({ timeout: 10_000 });
 			const controls = paneControls(pane);
@@ -494,7 +510,8 @@ try {
 			for (const control of await controls.all()) assert(await control.isDisabled(), `every control is greyed while the room answers: ${await control.evaluate((el) => el.outerHTML.slice(0, 120))}`);
 			const line = pane.locator(".folder-pane-elsewhere").getByText(ROOM_ANSWERING_CHANGE_LINE, { exact: true });
 			assert(await line.isVisible(), `the reason shows above the rows, got: ${await pane.innerText()}`);
-			const muted = await pane.locator(".pane-lead").first().evaluate((el) => getComputedStyle(el).color);
+			// The muted colour: a row's line under its name, as the page has no lead in the new look.
+			const muted = await pane.locator(".settings-row-sub").first().evaluate((el) => getComputedStyle(el).color);
 			assert(await line.evaluate((el) => getComputedStyle(el).color) === muted, "the reason is in the muted colour");
 			await pane.getByRole("button", { name: STOP_USING_FOLDER }).click({ force: true, timeout: 2_000 }).catch(() => {});
 			await page.waitForTimeout(400);
@@ -507,31 +524,36 @@ try {
 			await waitUntil(async () => await commandsOn(busyDesk), "the change went through once the answer had finished");
 			await closeSettings(page);
 
-			// From Home, while the room goes on answering with nobody inside, the pane is greyed the same way.
+			// From the room's door on All rooms, while the room goes on answering with nobody inside, the pane is greyed the same way.
 			holding = true;
 			await composer.fill("And one more, slowly.");
 			await send.click();
 			await waitUntil(() => heldAnswers.length > 0, "the room is answering again");
 			await page.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
-			await page.evaluate(() => { window.location.hash = "#/"; });
-			const home = await openPane(page, "Busy Desk", "Folder");
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
+			const home = await openPane(page, "Busy Desk", "Files and folders");
 			await commandsSwitch(home).waitFor({ timeout: 10_000 });
-			await waitUntil(async () => await commandsSwitch(home).isDisabled(), "from Home, the switches are greyed while the room answers");
-			assert(await home.getByText(ROOM_ANSWERING_CHANGE_LINE, { exact: true }).isVisible(), "from Home, the reason shows");
+			await waitUntil(async () => await commandsSwitch(home).isDisabled(), "from its door, the switches are greyed while the room answers");
+			assert(await home.getByText(ROOM_ANSWERING_CHANGE_LINE, { exact: true }).isVisible(), "from its door, the reason shows");
 			letAnswersFinish();
-			await waitUntil(async () => await commandsSwitch(home).isEnabled(), "from Home, the switches work again once the answer has finished", 20_000);
-			assert(await home.getByText(ROOM_ANSWERING_CHANGE_LINE, { exact: true }).count() === 0, "from Home, the reason goes with the answer");
+			await waitUntil(async () => await commandsSwitch(home).isEnabled(), "from its door, the switches work again once the answer has finished", 20_000);
+			assert(await home.getByText(ROOM_ANSWERING_CHANGE_LINE, { exact: true }).count() === 0, "from its door, the reason goes with the answer");
 			await closeSettings(page);
 			console.log("  ok  while the room answers, every control waits greyed with the reason above them");
 		}
 
-		// 10. A change the server refuses for an answer the page had not seen: from Home, the room starts
-		// answering elsewhere; the refusal makes the page look again, so the controls grey with the page's
-		// own line and come back by themselves once the answer has finished.
+		// 10. A change the server refuses for an answer the page had not seen: the room starts answering
+		// on another device while its pane is open in the room; the refusal puts the switch back and changes
+		// nothing, the controls grey with the pane's own line, and they come back by themselves once the answer
+		// has finished, when the change goes through.
 		if (!only || only === "refused") {
-			const pane = await openPane(page, "Edge Desk", "Folder");
+			// Opening the room saves the page's conversation as the room's, once more after a short pause: that save is
+			// answered before another device goes on in the room, or it would take the room back from that device.
+			const pageSaved = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().includes(`/persistent-agents/${edgeDesk}/threads/`) && response.request().postDataJSON()?.origin === "unknown", { timeout: 20_000 });
+			const pane = await openPaneInRoom(page, "Edge Desk", "Files and folders");
 			await commandsSwitch(pane).waitFor({ timeout: 10_000 });
 			assert(await commandsSwitch(pane).isEnabled(), "the switch works while the page knows of no answer");
+			await pageSaved;
 			// The room starts answering over its own socket, as from another device.
 			const conversationId = `edge_${Date.now().toString(36)}`;
 			await openConversation(edgeDesk, conversationId);
@@ -558,14 +580,15 @@ try {
 				socket.close();
 			}
 			await closeSettings(page);
-			console.log("  ok  a change refused for an answer the page had not seen greys the controls until it has finished");
+			console.log("  ok  a change refused for an answer the page had not seen greys the controls until it has finished, then goes through");
 		}
 
 		// 11. A greyed control carries its reason for a screen reader; a failed save is announced at once,
 		// and a wait stays a quiet status.
 		if (!only || only === "heard") {
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			const card = page.locator(".persistent-agent-card").filter({ hasText: "Heard Desk" });
-			await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await card.getByRole("link").click();
 			const composer = page.locator("textarea").first();
 			await composer.waitFor({ timeout: 15_000 });
 			const send = page.locator('button.send-btn[title="Send"]');
@@ -576,7 +599,7 @@ try {
 			await waitUntil(() => heldAnswers.length > 0, "the room is answering");
 			await page.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
 			await page.getByRole("button", { name: "Room settings" }).first().click();
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder$/ }).first().click();
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 			const pane = page.locator(".room-settings-section:not([hidden])");
 			await commandsSwitch(pane).waitFor({ timeout: 10_000 });
 			for (const control of await paneControls(pane).all()) assert(await describedBy(control) === ROOM_ANSWERING_CHANGE_LINE, `a greyed control carries its reason, got ${await describedBy(control)}`);
@@ -597,7 +620,7 @@ try {
 			assert(await waitLine.getAttribute("role") === "status", `a wait stays a quiet status, got role ${await waitLine.getAttribute("role")}`);
 			await page.unroute("**/api/persistent-agents/*/workspace-default");
 			await closeSettings(page);
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 10_000 });
 			console.log("  ok  a greyed control carries its reason; a failed save is announced");
 		}
@@ -608,10 +631,7 @@ try {
 			try {
 				const sharedPage = await sharedContext.newPage();
 				await sharedPage.route("**/api/remote/client-context", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true }) }));
-				await sharedPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-				await sharedPage.waitForLoadState("networkidle");
-				const close = sharedPage.locator(".whats-new-close");
-				if (await close.count()) await close.click();
+				await openAppHome(sharedPage, baseUrl);
 				const skills = await openPane(sharedPage, "Shared Desk", "Skills");
 				await skills.locator(".room-skill").filter({ hasText: "Builds a report" }).waitFor({ timeout: 10_000 });
 				assert(await skills.locator(".room-skill").count() === 2, "both skills are listed");
@@ -627,7 +647,7 @@ try {
 		// it, on the name for the pointer and once for a screen reader, and no line about a hidden path; at 390 px a long name stays
 		// inside the row and the page never scrolls sideways.
 		if (!only || only === "fullpath") {
-			const pane = await openPane(page, "Path Desk", "Folder");
+			const pane = await openPane(page, "Path Desk", "Files and folders");
 			const row = locationRow(pane);
 			const shownName = row.locator(".workspace-folder-name");
 			await shownName.waitFor({ timeout: 10_000 });
@@ -635,20 +655,20 @@ try {
 			const deep = await pathLines(row);
 			assert(JSON.stringify(deep.paths) === JSON.stringify([deepFolder]) && !deep.rest.includes(projects), `the path is read once to a screen reader and never shown as text, got ${JSON.stringify(deep)}`);
 			assert(!(await pane.innerText()).includes(HIDDEN_PATH_LINE), `no line says the path is not shown, got: ${await pane.innerText()}`);
-			await page.setViewportSize({ width: 390, height: 844 });
+			await resizeAndSettle(page, { width: 390, height: 844 }, "phone");
 			const rowBox = await row.boundingBox();
 			const nameBox = await shownName.boundingBox();
 			assert(rowBox && nameBox, "Location and its name are laid out at 390 px");
 			assert(nameBox.x + nameBox.width <= rowBox.x + rowBox.width + 1, `the name stays inside the row at 390 px (name right ${nameBox.x + nameBox.width}, row right ${rowBox.x + rowBox.width})`);
 			assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways at 390 px");
-			await page.setViewportSize({ width: 1280, height: 900 });
+			await resizeAndSettle(page, { width: 1280, height: 900 }, "wide");
 			await closeSettings(page);
 			console.log("  ok  on this computer Location shows the folder's name with its full path on it, inside the row on a narrow screen");
 		}
 
 		// 14. A reload asks nothing: every change has saved on its click.
 		if (!only || only === "reload") {
-			const pane = await openPane(page, "Bounded Desk", "Folder");
+			const pane = await openPane(page, "Bounded Desk", "Files and folders");
 			await canChangeSwitch(pane).click();
 			await waitUntil(async () => !((await roomFolder(boundedDesk))?.policy?.allowedToolNames ?? []).includes("write"), "Can change files saves on its click");
 			let asked = false;

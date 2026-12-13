@@ -47,7 +47,7 @@ Behind the scenes:
 The web server binds to `127.0.0.1` only, validates Host/Origin
 headers, and requires a client auth token on API and WebSocket
 requests (see `SECURITY.md`); it is not reachable from the LAN by design.
-The one exception is the off-by-default remote mode (Settings, Remote access),
+The one exception is the off-by-default remote mode (Settings, Phone access),
 which additionally serves the user's own enrolled devices over their
 private tunnel; `SECURITY.md` has its threat model.
 Inside a Linux container with a published port, start it with
@@ -71,17 +71,17 @@ Where API calls happen:
 | Path | What calls APIs |
 |---|---|
 | Web room chat | `apps/web-server/src/room-socket.ts` creates a runtime agent session; the runtime calls the selected LLM provider. |
-| Memory lifecycle workers | Remember, Memorize, and Review proposals each run an isolated, tool-less worker session (`apps/web-server/src/persistent-agent-worker-runtime.ts`). |
+| Learning from the chat | Each learn, and the one-time update of a room made before learning existed, runs isolated, tool-less worker calls (`apps/web-server/src/persistent-agent-worker-runtime.ts`) on the conversation's own chat model. |
 | Scheduled room runs | Background schedule execution runs room turns headlessly. |
 
-Each room has two model rows in **Room settings, Model**: Conversation
-(the room's chat and its scheduled runs) and Memory (Remember, Memorize,
-Review, and the room's other memory work). A row without its own model
-follows the **Default models** in AI setup
-(`apps/web-server/src/room-models.ts`). A row whose model cannot run (its
+Each room has one model in **Room settings, General**: it answers, runs the
+room's scheduled tasks and makes its notes. A room without its own model
+follows the **Default models** in AI models
+(`apps/web-server/src/room-models.ts`). A model that cannot run (its
 provider signed out, or the model no longer approved) is never replaced by
 another model: the room refuses with the reason until the provider is signed
-in again or another model is picked. The approved models per provider
+in again or another model is picked, and learning waits, with the Learning
+switch reading **Learning paused**. The approved models per provider
 come from `apps/web-server/src/persistent-agent-ai-profiles.ts`. See
 [`provider-setup.md`](provider-setup.md#which-model-a-room-uses).
 
@@ -183,15 +183,16 @@ Smokes: `node scripts/run-smokes.mjs state-home-move` and `node scripts/run-smok
 
 | Path | What | Persists across reinstalls? |
 |---|---|---|
-| `~/.exxperts/app/personalized-agents/<id>/` | Persistent rooms: L1b memory, archives, event records, threads, per-room settings (the Conversation and Memory models in `runtime/models.json`) | yes |
+| `~/.exxperts/app/personalized-agents/<id>/` | Persistent rooms: L1b memory, archives, event records, threads, per-room settings (the room's model in `runtime/models.json`) | yes |
 | `~/.exxperts/app/conversations/` | Web conversation metadata + transcripts | yes |
 | `~/.exxperts/app/persistent-room-schedules/` | Room schedule definitions | yes |
 | `~/.exxperts/app/background-runs/` | Scheduled-run history | yes |
 | `~/.exxperts/app/persistent-agent-ai-profile.json` | The Default models (Conversation and Memory) | yes |
 | `~/.exxperts/app/openai-compatible-gateways.json` | Saved OpenAI-compatible gateways (name, base URL, approved models with image support and context window, plus the per-model prices and caching capability detection read), when configured | yes |
 | `~/.exxperts/app/openai-compatible-ai-profile.json` | First gateway's profile policy | yes |
-| `~/.exxperts/app/usage.jsonl` | The Wallet ledger: one line per turn with tokens and cost; gateway turns are booked at the gateway's published price, a turn from before a price was on file is estimated at today's rate and marked with an approximation sign, and a turn nobody can price shows "no price on file" | yes |
-| `~/.exxperts/app/usage-reconciled.json` | Which session files the Wallet ledger was last matched against, so a start reads only the ones that changed; safe to delete, the next start then reads them all | yes |
+| `~/.exxperts/app/usage.jsonl` | The usage log: one line per turn with tokens and cost; gateway turns are booked at the gateway's published price, a turn from before a price was on file is estimated at today's rate and marked "About", and a turn nobody can price shows "No price" | yes |
+| `~/.exxperts/app/usage-reconciled.json` | Which session files the usage log was last matched against, so a start reads only the ones that changed; safe to delete, the next start then reads them all | yes |
+| `~/.exxperts/app/usage-sums.json` | The Usage page's sums of the usage log, made again from it when missing; safe to delete | yes |
 | `~/.exxperts/app/agents/`, `~/.exxperts/app/skills/` | User-created agents/skills | yes |
 | `~/.exxperts/app/artifacts/` | Approved artifacts (created on first use) | yes |
 | `~/.exxperts/app/kb-vaults.json` | Knowledge-vault config (created on first use) | yes |
@@ -220,14 +221,14 @@ lsof -ti:5173 | xargs kill -9
 Check `.exxperts-cache/web-ui.log` for a Vite compile error. Usually a
 bad import path. Run `cd apps/web-ui && npm run build` to surface it.
 
-### A room refuses to run or remember
+### A room refuses to answer or learn
 
-A conversation runs on the model it started on, a new conversation on the
-room's Conversation row, and memory work on the room's Memory row. If that
+A conversation runs on the model it started on, and a new one on the model in
+Room settings, General; the notes are made on the same model. If that
 model's provider is signed out or the model is no longer approved, the room
 says which, and no other model runs in its place; sign in again, or pick
-another model in Room settings, Model (and switch the open conversation
-too). See [`provider-setup.md`](provider-setup.md#which-model-a-room-uses).
+another model in Room settings, General (and switch the open conversation
+too, under the message box). See [`provider-setup.md`](provider-setup.md#which-model-a-room-uses).
 
 ## Health checks
 

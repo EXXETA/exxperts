@@ -21,7 +21,9 @@
 //   - every filter, including the empty query that is a request to read a topic
 //     and the unreadable date that has to throw rather than search a range
 //     nobody asked for;
-//   - the size the whole thing has to stay fast at.
+//   - the size the whole thing has to stay fast at;
+//   - an index joined from parts built apart, and a part read under other
+//     names, answering exactly as one index built from all the documents.
 //
 // Offline and portless: the module has no imports of its own, so there is
 // nothing here to start, isolate or tear down. The one clock reading is the
@@ -29,6 +31,8 @@
 
 import {
 	buildIndex,
+	joinIndexes,
+	relabelIndex,
 	guessLanguage,
 	normalizeSearchText,
 	parseSearchDate,
@@ -394,6 +398,62 @@ try {
 		assert(ids(hits) === "n-dated,n-none", `a note with no date sorts after one that has a date (${ids(hits)})`);
 		assert(ids(search(undated, "", { filters: { topic: "Notes" } })) === "n-dated,n-none", "and it sorts last in a topic listing too");
 		pass("a note with no date is included by a range it cannot be outside of, and sorts last among equals");
+	}
+
+	// --- 15b. Parts built apart, searched as one -----------------------------
+	// A room with years of chat indexes each closed part once and joins them at
+	// search time. Every answer must be the one a single index over the same
+	// documents gives: the same rows, in the same order, with the same scores
+	// to the last bit, under every filter and for the empty query.
+	{
+		let seed = 7;
+		const random = (): number => {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			return seed / 2147483648;
+		};
+		const words = ["Überweisung", "Ueberweisungen", "invoice", "invoices", "supplier", "Lieferant", "Lieferanten", "budget", "meeting", "Besprechung", "11.07.2026", "55.000", "55k", "Q3", "drittes Quartal", "printer", "printing", "third", "floor", "Kunde", "Kunden", "the", "und", "der", "contract", "contracts", "Vertrag", "Verträge", "Straße", "Strasse", "2026-07", "July 2026"];
+		const sources: SearchDocument["source"][] = ["note", "archive", "conversation"];
+		const topics = ["Zahlungen", "Office", "Suppliers", ""];
+		const docs: SearchDocument[] = [];
+		for (let position = 0; position < 400; position += 1) {
+			const length = 3 + Math.floor(random() * 30);
+			const text: string[] = [];
+			for (let word = 0; word < length; word += 1) text.push(words[Math.floor(random() * words.length)]);
+			const day = 1 + Math.floor(random() * 28);
+			const source = sources[Math.floor(random() * sources.length)];
+			docs.push({
+				id: `d${String(Math.floor(random() * 120)).padStart(3, "0")}`,
+				source,
+				...(source === "conversation" ? {} : { topic: topics[Math.floor(random() * topics.length)] }),
+				date: random() < 0.1 ? "" : `2026-${random() < 0.5 ? "06" : "07"}-${String(day).padStart(2, "0")}`,
+				text: text.join(" "),
+			});
+		}
+		// Parts of every size the rooms make: one document, none, and long runs.
+		const cuts = [0, 1, 1, 37, 38, 120, 260, 399, 400];
+		const parts = cuts.slice(1).map((end, at) => buildIndex(docs.slice(cuts[at], end)));
+		const whole = buildIndex(docs);
+		const joined = joinIndexes([joinIndexes(parts.slice(0, 3)), ...parts.slice(3)]);
+		// The middle part built under other names, then read under its own again.
+		const renamed = docs.slice(120, 260).map((doc) => ({ ...doc, id: `other-${doc.id}`, origin: "elsewhere" }));
+		const relabelled = joinIndexes([...parts.slice(0, 5), relabelIndex(buildIndex(renamed), docs.slice(120, 260)), ...parts.slice(6)]);
+		assert(joined.size === whole.size && relabelled.size === whole.size, `a joined index holds every document (${joined.size} and ${relabelled.size} of ${whole.size})`);
+		const answer = (hits: readonly SearchHit[]) => JSON.stringify(hits.map((hit) => [hit.doc.id, hit.doc.date, hit.doc.text, hit.score, hit.matched]));
+		const queries = ["Überweisung", "ueberweisung lieferant", "invoice supplier", "invoi", "Lieferanten Kunden", "55.000", "55k", "Q3", "drittes Quartal", "11. Juli 2026", "July 2026", "Strasse", "Vertrag", "printing third floor", "the und der", "nothing-here", ""];
+		const filterSets = [undefined, { sources: ["note" as const] }, { sources: ["conversation" as const, "archive" as const] }, { topic: "Zahlungen" }, { since: "2026-07" }, { until: "2026-06-15" }, { topic: "office", since: "2026-06-10", until: "2026-07-20" }];
+		let compared = 0;
+		for (const query of queries) {
+			for (const filters of filterSets) {
+				for (const limit of [3, 10, 1000]) {
+					const expected = answer(search(whole, query, { ...(filters ? { filters } : {}), limit }));
+					assert(answer(search(joined, query, { ...(filters ? { filters } : {}), limit })) === expected, `joined parts answer "${query}" ${JSON.stringify(filters ?? {})} as one index does`);
+					assert(answer(search(relabelled, query, { ...(filters ? { filters } : {}), limit })) === expected, `a relabelled part answers "${query}" ${JSON.stringify(filters ?? {})} as one index does`);
+					compared += 1;
+				}
+			}
+		}
+		assert(answer(search(whole, "invoice supplier", { limit: 1000 })).length > 100, "the comparison reads real rows, not two empty answers");
+		pass(`parts built apart and searched as one answer as one index does: ${compared} questions, ${parts.length} parts`);
 	}
 
 	// --- 16. The size it has to stay fast at --------------------------------

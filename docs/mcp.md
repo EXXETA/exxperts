@@ -52,9 +52,11 @@ never move, and the name as typed is kept as `displayName` in the entry when
 it differs from that key. A new address on the same site keeps the sign-in,
 key and extra headers; another site drops them all and asks for the key
 again. Rooms keep their access either way. Backed by `GET /api/mcp/status`
-and the `/api/mcp/servers` routes. Because sessions read MCP config at
-session start, most changes apply the next time a room is entered or
-resumed. Removing a connector applies at once: its running calls stop, its
+and the `/api/mcp/servers` routes. An open room uses a connector's newly
+saved key, address or sign-in, or an entry edited by hand, from its next
+answer; an answer already running finishes with what it started with, and a
+call of it that fails on the way in says the connector changed since and to
+ask again. Removing a connector applies at once: its running calls stop, its
 waiting questions close with nothing sent, and its connection and program
 end in every conversation. A tool a connector adds while connected shows up
 without reopening the room.
@@ -186,8 +188,7 @@ to a config file as:
   They guard against a fooled model, not a dishonest connector.
 - Connectors run outside a room's protection, with your rights
   ([Folders, commands and protection](workspace-and-bash.md#what-protection-doesnt-cover)).
-  A local connector whose program, package or working folder sits where a
-  room can change files doesn't start.
+  A room that can change a connector's folder can change what it runs.
 - **Stop** stops a running connector call at once: the connector is asked to
   stop, and may already have done part of the work. A call is also stopped
   when the connector sends nothing for 5 minutes, or once it has run for an

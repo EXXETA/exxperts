@@ -7,6 +7,7 @@ import { ConfirmDialogHost } from "./components/confirm-dialog";
 import { KeysList } from "./components/keys-list";
 import { HistoryArrows, installHistoryKeys } from "./history-arrows";
 import { SidebarCollapsedAffordance } from "./sidebar-collapse";
+import { installOpenClose } from "./open-close";
 import { installPhoneViewportTracking } from "./phone-viewport";
 
 
@@ -26,6 +27,9 @@ installPhoneViewportTracking();
 installAnswerCopy();
 
 installHistoryKeys();
+
+// Menus and windows open and close alike.
+installOpenClose();
 
 createRoot(document.getElementById("root")!).render(
 	<React.StrictMode>

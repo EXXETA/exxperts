@@ -444,7 +444,7 @@ await row("texts: a skill's files line in a room whose commands are PowerShell, 
 function boxedTools(kind: "windows" | undefined, yes: boolean, log: (raw: string) => void = () => {}) {
 	const cards: string[] = [];
 	const box = { kind, operations: () => ({ exec: async () => ({ exitCode: 0 }) }), privateTemp: async () => folderAt("turn-temp"), readsSpills: () => false, noteSpill: () => {} };
-	const tools = createRoomCommandTools(room, { box, outside: { questions: { watcher: () => "computer", askOutside: async (card: { command: string }) => { cards.push(card.command); return yes; } }, setOffered: () => {} } }, undefined, undefined, log);
+	const tools = createRoomCommandTools(room, { box, outside: { questions: { canAsk: () => true, askOutside: async (card: { command: string }) => { cards.push(card.command); return yes; } }, setOffered: () => {} } }, undefined, undefined, log);
 	return { cards, tools, outside: named(tools, "run_outside_box") };
 }
 const OUTSIDE_START = "Ask the person to run one command outside this room's protection, with all their rights, when the room's commands can't do it: git push over SSH, git clone in their folder, opening an app.";

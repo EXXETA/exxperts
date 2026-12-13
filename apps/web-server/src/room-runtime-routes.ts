@@ -1,12 +1,22 @@
-import { getPersistentAgentRuntimeState, getPersistentAgentThread, writePersistentAgentRuntimeState, discardEmptyPreparedBoundaryThread } from "./persistent-agents.js";
+import { createPersistentAgentInstance, getPersistentAgentRuntimeState, getPersistentAgentThread, writePersistentAgentRuntimeState, discardEmptyPreparedBoundaryThread } from "./persistent-agents.js";
 import { listTaskLedgerRecords, markTaskLedgerRecordViewed, markTaskLedgerRecordRemoved, clearTaskLedgerRecordRemoved, markTaskLedgerRecordDeleted } from "./persistent-room-task-ledger.js";
 import { collectProtectedTaskIds, executeTaskStoreGc, assessTaskStoreGc } from "./specialist-task-store-gc.js";
 import { listPromptAssemblyManifests } from "./prompt-diagnostics-store.js";
+import { withRoomSaveLock } from "./memory-commit.js";
+import { assertKeepsNoMessages, assertNoLineWaiting } from "./persistent-agent-turns.js";
 import { app } from "./server-app.js";
 import { isLocalPromptDiagnosticsRequest, isPromptDiagnosticsEnabled } from "./request-checks.js";
 import { parsePromptDiagnosticsSurface } from "./room-prompt-diagnostics.js";
 import { getUsablePersistentAgentStatusForNormalUse, persistentAgentNormalUseErrorReply } from "./room-status.js";
 import { itemsShownTo } from "./room-live-sessions.js";
+import { chatPartFiles, readClosedSegment, withDayLines } from "./room-segments.js";
+import { oneChatOn } from "./one-chat-switch.js";
+import { runMemoryUpdate } from "./memory-update-pass.js";
+import { warmRoomCorpus } from "./memory-search-sources.js";
+import { conversationForgotten } from "./forget-erase.js";
+import { deletedItemsOf } from "./turn-pieces-store.js";
+import { isSharedServer } from "./server-hooks.js";
+import { refusedOnceWaited } from "./room-thread-routes.js";
 
 app.get("/api/persistent-agents/:id/prompt-diagnostics", async (req, reply) => {
 	if (!isPromptDiagnosticsEnabled() || !isLocalPromptDiagnosticsRequest(req)) return reply.code(404).send({ error: "not found" });
@@ -48,7 +58,13 @@ app.patch("/api/persistent-agents/:id/runtime", async (req, reply) => {
 		// client names: the server decides which model a conversation runs on.
 		const activeThreadId = body.state === "idle" ? undefined : String(body.activeThreadId ?? getPersistentAgentRuntimeState(status.id).activeThreadId ?? "").trim() || undefined;
 		const lock = activeThreadId ? getPersistentAgentThread(status.id, activeThreadId)?.model : undefined;
-		return { runtime: writePersistentAgentRuntimeState(status.id, { state: body.state, activeThreadId: body.activeThreadId, model: lock ?? body.model }) };
+		// Leaving the open conversation (idle, or another one) would strand the messages waiting in its line: refused, as the
+		// save that moves the room is, in the same step as the move.
+		return await withRoomSaveLock(status.id, () => {
+			const open = getPersistentAgentRuntimeState(status.id).activeThreadId;
+			if (open && activeThreadId !== open) assertNoLineWaiting(status.id, open);
+			return { runtime: writePersistentAgentRuntimeState(status.id, { state: body.state, activeThreadId: body.activeThreadId, model: lock ?? body.model }) };
+		});
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
 	}
@@ -60,7 +76,14 @@ app.post("/api/persistent-agents/:id/runtime/discard-empty-prepared-boundary", a
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		const body = (req.body ?? {}) as any;
 		const threadId = String(body.threadId ?? body.conversationId ?? "").trim();
-		return discardEmptyPreparedBoundaryThread(status.id, threadId);
+		// A conversation that keeps someone's messages, held or waiting, stays: retired, they would be left where no page
+		// reads them. Checked in the same step as the retiring, as the move above is.
+		return await withRoomSaveLock(status.id, () => {
+			const refused = refusedOnceWaited(req, status.id);
+			if (refused) return reply.code(refused.status).send(refused.body);
+			assertKeepsNoMessages(status.id, threadId);
+			return discardEmptyPreparedBoundaryThread(status.id, threadId);
+		});
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
 	}
@@ -172,7 +195,71 @@ app.get("/api/persistent-agents/:id/threads/:threadId", async (req, reply) => {
 		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
 		const thread = getPersistentAgentThread(status.id, threadId);
 		if (!thread) return reply.code(404).send({ error: "persistent-agent thread not found" });
-		return { thread: { ...thread, items: itemsShownTo(req, thread.items ?? []) } };
+		// What a delete took stays out, also while its record still owes the rewrite.
+		const deleted = deletedItemsOf(status.id, threadId);
+		const gone = new Set(deleted);
+		const items = (thread.items ?? []).filter((item) => !gone.has(String((item as { id?: unknown } | null)?.id)));
+		return { thread: { ...thread, items: itemsShownTo(req, status.id, items), deleted } };
+	} catch (e) {
+		return persistentAgentNormalUseErrorReply(reply, e);
+	}
+});
+
+interface EarlierPartsAddress {
+	id?: string;
+	threadId?: string;
+}
+
+interface EarlierPartsQuery {
+	before?: string;
+}
+
+// The chat's earlier messages, which a later release keeps as closed segments
+// (room-segments.ts): one segment an answer, the newest readable one before
+// `before`, or the newest of all without it. One that can't be read is skipped
+// and counted, so the rest still shows. The page holds these items apart from
+// the ones it saves, so a save never writes them back into the conversation.
+app.get("/api/persistent-agents/:id/threads/:threadId/earlier", async (req, reply) => {
+	const address = req.params as EarlierPartsAddress;
+	const idRaw = String(address.id ?? "").trim();
+	const threadId = String(address.threadId ?? "").trim();
+	const beforeRaw = (req.query as EarlierPartsQuery | undefined)?.before;
+	const before = beforeRaw === undefined ? Infinity : Number(beforeRaw);
+	// Not on a shared server yet: who may read which segment there is still to be decided.
+	if (isSharedServer()) return reply.code(404).send({ error: "not found" });
+	if (beforeRaw !== undefined && (!Number.isSafeInteger(before) || before < 1)) return reply.code(400).send({ error: "before must be a segment number." });
+	try {
+		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
+		if (!getPersistentAgentThread(status.id, threadId)) return reply.code(404).send({ error: "persistent-agent thread not found" });
+		// A room's update may still be putting its earlier conversations there: the page asks once, as the chat opens.
+		try { await runMemoryUpdate(status.id); } catch (error) { req.log.warn({ err: error, agentId: status.id }, "a room's update did not finish before its earlier messages were read"); }
+		const roomDir = createPersistentAgentInstance(status.id).rootDir;
+		if (conversationForgotten(roomDir, threadId)) return { segment: null, more: false, unreadable: 0 };
+		// As the chat opens, the room's search is built a transcript at a time behind it, so a question about long ago
+		// finds it ready. A build that can't read the room says so when the room asks.
+		if (beforeRaw === undefined) setImmediate(() => { try { warmRoomCorpus(status.id).catch(() => {}); } catch { /* the recall says so */ } });
+		const files = chatPartFiles(roomDir, threadId);
+		// An earlier conversation read in place as a part shows only in a one-chat room.
+		const adoptedShown = oneChatOn(status.id);
+		let unreadable = 0;
+		for (let index = files.length - 1; index >= 0; index -= 1) {
+			const file = files[index]!;
+			if (file.seq >= before) continue;
+			const segment = readClosedSegment(file);
+			if (!segment) {
+				unreadable += 1;
+				continue;
+			}
+			const adopted = !!segment.adopted || file.conversationId !== threadId;
+			if (adopted && !adoptedShown) continue;
+			// `from`: the conversation whose words these are, which a delete names. What a delete took stays out, also
+			// while it still owes the part's own file.
+			const from = segment.adopted?.conversationId ?? file.conversationId;
+			const deleted = new Set(deletedItemsOf(status.id, from));
+			const items = segment.items.filter((item) => !deleted.has(String((item as { id?: unknown } | null)?.id)));
+			return { segment: { seq: segment.seq, items: itemsShownTo(req, status.id, withDayLines(roomDir, threadId, files, index, items)), ...(adopted ? { adopted: true, from } : {}) }, more: index > 0, unreadable };
+		}
+		return { segment: null, more: false, unreadable };
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
 	}

@@ -1,7 +1,11 @@
 import { useState } from "react";
+import type { FolderEntry } from "../../../web-server/src/room-folder-shapes";
 import { resolveRouteUrl, type ArtifactRef } from "./ArtifactViewer";
 import { showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
-import { DownloadIcon, SaveIcon } from "./icons";
+import { type FolderFileShown, notOpenedLine, OPEN_WORDS, openChatFileInProgram, takeAction } from "./folder-files";
+import { OpenInProgramIcon } from "./icons";
+import { RoomMenu } from "./room-menu";
+import { PLAIN_TEXT_PREVIEW_EXTENSIONS } from "../../../web-server/src/plain-text-preview";
 
 interface Props {
 	taskId: string;
@@ -15,24 +19,58 @@ interface Props {
 	onSaveTo?: () => void;
 	/** Orphan rows only (contract §4): manual per-task delete of the files. */
 	onDelete?: () => void;
+	/** A chat file that opens in its program at the computer, as a fresh copy: the program it opens in. */
+	opens?: FolderEntry["opens"];
+	/** A Markdown file drawn as a page: shows it as written, and back. */
+	onAsWritten?: () => void;
 }
+
+const MORE_FOR_FILE = "More for this file";
+const asWrittenItem = (onAsWritten?: () => void) => (onAsWritten ? [{ label: "Show formatting or plain text", onPick: onAsWritten }] : []);
+
+/** What a browser shows by itself; any other kind would be an error page. */
+const showsInATab = (extension: string) => [".pdf", ".html", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".md"].includes(extension) || PLAIN_TEXT_PREVIEW_EXTENSIONS.has(extension);
 
 /** A file route's download form. */
 export function fileDownloadUrl(routeUrl: string): string {
 	return `${routeUrl}${routeUrl.includes("?") ? "&" : "?"}download=1`;
 }
 
+/** Open in its program, on the person's click; one line when it couldn't. */
+function OpenInProgram({ opens, open, failedLine }: { opens: NonNullable<FolderEntry["opens"]>; open: () => Promise<void>; failedLine: string }) {
+	const [failed, setFailed] = useState(false);
+	return (
+		<>
+			{failed && <span className="asset-viewer-footer-note" role="alert">{failedLine}</span>}
+			<button type="button" className="rs-btn rs-btn-quiet rs-btn-sm artifact-viewer-quiet asset-viewer-open" onClick={() => { setFailed(false); open().catch(() => setFailed(true)); }}>
+				<OpenInProgramIcon size={14} />{OPEN_WORDS[opens]}
+			</button>
+		</>
+	);
+}
+
+/** A folder file's actions at the computer: open it in its program, or show it where it is. Nothing is copied. */
+export function FolderFileFooter({ file, onAsWritten }: { file: FolderFileShown; onAsWritten?: () => void }) {
+	const finder = file.system === "windows" ? "Explorer" : "Finder";
+	const [shownFailed, setShownFailed] = useState(false);
+	return (
+		<>
+			{shownFailed && <span className="asset-viewer-footer-note" role="alert">{notOpenedLine("show", finder)}</span>}
+			{file.opens && <OpenInProgram opens={file.opens} open={() => takeAction(file.roomId, file.path, "open")} failedLine={notOpenedLine("open", finder)} />}
+			<RoomMenu label={MORE_FOR_FILE} items={[
+				...(file.system ? [{ label: `Show in ${finder}`, onPick: () => { setShownFailed(false); takeAction(file.roomId, file.path, "show").catch(() => setShownFailed(true)); } }] : []),
+				...asWrittenItem(onAsWritten),
+			]} />
+		</>
+	);
+}
+
 /**
- * The viewer's action footer: the quiet take-away actions, right-aligned.
- * Download and Save are SNAPSHOTS (the Google-Docs export rule: nothing
- * syncs back), then Details. Changes to a file are asked for in the chat:
- * specialists, which once revised a file from here, are switched off.
- * Add to conversation and Save to workspace are gone: the room has eyes on
- * its shelf now (manifest + read tools), and snapshots replaced the
- * workspace copy. View chrome (open in new tab, maximize) lives in the
- * header, where chrome belongs.
+ * What a person does with a file of the room's, in the viewer's head: open it
+ * in its program, and the rest behind ⋯. Download and Save are snapshots:
+ * nothing syncs back. Changes to a file are asked for in the chat.
  */
-export function AssetViewerFooter({ taskId, artifact, roomId, summary, onSaveTo, onDelete }: Props) {
+export function AssetViewerFooter({ taskId, artifact, roomId, summary, onSaveTo, onDelete, opens, onAsWritten }: Props) {
 	// Save opens a native folder dialog on the computer; hidden for remote
 	// devices (Download remains the take-away there).
 	const remoteClient = useRemoteClientContext();
@@ -40,6 +78,9 @@ export function AssetViewerFooter({ taskId, artifact, roomId, summary, onSaveTo,
 	const resolved = resolveRouteUrl(taskId, artifact.relativePath, roomId);
 	const routeUrl = "url" in resolved ? resolved.url : null;
 	const downloadUrl = routeUrl ? fileDownloadUrl(routeUrl) : null;
+	// Only this room's own chat file, at the computer: a fresh copy of it opens, never the stored file.
+	const shelfName = artifact.relativePath.startsWith("files/") ? artifact.relativePath.slice("files/".length) : null;
+	const opensHere = opens && roomId && shelfName && showsComputerOnlyControls(remoteClient) ? opens : null;
 
 	function downloadSnapshot() {
 		if (!downloadUrl) return;
@@ -52,29 +93,17 @@ export function AssetViewerFooter({ taskId, artifact, roomId, summary, onSaveTo,
 	}
 
 	return (
-		<div className="asset-viewer-footer">
-			<div className="asset-viewer-footer-row">
-				<span className="asset-viewer-footer-spacer" aria-hidden="true" />
-				<button type="button" className="rs-btn rs-btn-quiet rs-btn-sm artifact-viewer-quiet" disabled={!downloadUrl} onClick={downloadSnapshot} title="Download a snapshot of this file to your Downloads folder">
-					<DownloadIcon size={14} />Download
-				</button>
-				{onSaveTo && showsComputerOnlyControls(remoteClient) && (
-					<button type="button" className="rs-btn rs-btn-quiet rs-btn-sm artifact-viewer-quiet" onClick={onSaveTo} title="Save a snapshot of this file into a folder you pick">
-						<SaveIcon size={14} />Save
-					</button>
-				)}
-				{onDelete && (
-					<button type="button" className="rs-btn rs-btn-danger rs-btn-sm asset-viewer-delete" onClick={onDelete} title="Delete this task's files from the store">
-						Delete
-					</button>
-				)}
-				{summary && (
-					<button type="button" className="rs-btn rs-btn-quiet rs-btn-sm asset-viewer-details" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((v) => !v)} title="What the specialist said it made">
-						{detailsOpen ? "Hide details" : "Details"}
-					</button>
-				)}
-			</div>
+		<>
+			{opensHere && roomId && shelfName && <OpenInProgram opens={opensHere} open={() => openChatFileInProgram(roomId, shelfName)} failedLine={notOpenedLine("open", "Finder")} />}
+			<RoomMenu label={MORE_FOR_FILE} items={[
+				...(downloadUrl ? [{ label: "Download", onPick: downloadSnapshot }] : []),
+				...(onSaveTo && showsComputerOnlyControls(remoteClient) ? [{ label: "Save to a folder…", onPick: onSaveTo }] : []),
+				...asWrittenItem(onAsWritten),
+				...(routeUrl && showsInATab(artifact.extension.toLowerCase()) ? [{ label: "Open in a new tab", onPick: () => void window.open(routeUrl, "_blank", "noopener,noreferrer") }] : []),
+				...(summary ? [{ label: detailsOpen ? "Hide details" : "Details", onPick: () => setDetailsOpen((now) => !now) }] : []),
+				...(onDelete ? [{ label: "Delete", danger: true, apart: true, onPick: onDelete }] : []),
+			]} />
 			{detailsOpen && summary && <div className="asset-viewer-summary">{summary}</div>}
-		</div>
+		</>
 	);
 }

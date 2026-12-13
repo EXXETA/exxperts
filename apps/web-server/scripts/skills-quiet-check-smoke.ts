@@ -11,13 +11,14 @@
 //
 // Run: node scripts/run-smokes.mjs skills-quiet-check-smoke
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, smokeHomeEnv, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { git, gitServesHttp, startStandInGitServer, writeSkill, type StandInRepo } from "./stand-in-git-server.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -68,10 +69,7 @@ const baseUrl = `http://127.0.0.1:${port}`;
 let server: ChildProcessWithoutNullStreams | null = null;
 const serverOutput: string[] = [];
 async function startServer(): Promise<void> {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(home, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_REMOTE_TEST_ADDRESS: "::1", GIT_SSH_COMMAND: undefined, GIT_SSH: undefined }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;

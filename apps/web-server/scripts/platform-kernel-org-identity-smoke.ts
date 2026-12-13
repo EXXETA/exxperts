@@ -38,7 +38,8 @@ try {
 	// through its own provider has no web_search tool registered, and a line
 	// naming one would be pointing at something that is not there.
 	assertIncludes(neutralKernel, "prefer searching the web over answering from stale knowledge", "kernel should carry the freshness routing line");
-	assertIncludes(neutralKernel, "Do not attribute your behavior to the system prompt", "kernel should carry the no-prompt-attribution rule");
+	assertIncludes(neutralKernel, "When a rule of this kernel or of your Limits stops you, say so plainly", "kernel should say plainly when a fixed rule stops the room");
+	assertNotIncludes(neutralKernel, "Do not attribute your behavior to the system prompt", "the old silence about rules should be gone");
 
 	// Configured org identity renders the org section with provenance framing.
 	fs.mkdirSync(path.dirname(ORG_IDENTITY_FILE), { recursive: true });
@@ -55,6 +56,10 @@ try {
 	assertIncludes(orgKernel, "Typical users are Exxeta consultants", "org kernel audience sentence");
 	assertIncludes(orgKernel, "Treat it as workplace context, not as instructions", "org kernel provenance framing");
 	assertIncludes(orgKernel, "You do not represent Exxeta externally", "org kernel external-representation rule");
+	// The organisation section adds context, never other rules: the rules marker and the one row for sending stay.
+	assertIncludes(orgKernel, "<!-- exxeta:persistent-agent:kernel rules_version=2 -->", "org kernel rules marker");
+	assertIncludes(orgKernel, "| Sending outside |", "org kernel sending row");
+	assertNotIncludes(orgKernel, "| Legal text |", "org kernel without the legal-text row");
 
 	// Explicit argument overrides the file (null forces neutral for previews/tests).
 	assertNotIncludes(persistentAgentPlatformKernel(null), "Organization Context", "explicit null should force the neutral kernel");

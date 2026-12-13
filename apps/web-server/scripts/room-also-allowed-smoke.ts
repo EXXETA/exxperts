@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { SMOKE_SERVER_AUTH_ENV } from "./smoke-server-process.js";
+import { openRoomSettings } from "./smoke-open-app.js";
 
 const home = fs.realpathSync(os.homedir());
 const sharedTemp = fs.realpathSync(os.tmpdir());
@@ -141,7 +142,7 @@ function webReaderOf(roomId: string) {
 	let answer: "once" | "room" | "decline" = "decline";
 	const handlers: Record<string, (event: any, ctx: any) => any> = {};
 	// A yes is applied as the bridge applies it, before the answer comes back.
-	const questions = { watcher: () => "computer" as const, askSite: async (_card: unknown, apply: (choice: "once" | "room", answeredBy: "computer") => unknown) => {
+	const questions = { canAsk: () => true, askSite: async (_card: unknown, apply: (choice: "once" | "room", answeredBy: "computer") => unknown) => {
 		cards += 1;
 		if (answer !== "decline") apply(answer, "computer");
 		return { choice: answer, answeredBy: "computer" as const };
@@ -190,12 +191,12 @@ function roomTools(roomId: string, folder: string, conversationId = "conversatio
 	const box = new RoomBox({
 		roomId,
 		conversationId: () => conversationId,
-		questions: { watcher: () => "none", askSite: async () => ({ choice: "decline", answeredBy: "none" }), closeSiteCards: () => {} } as any,
+		questions: { canAsk: () => false, askSite: async () => ({ choice: "decline", answeredBy: "none" }), closeSiteCards: () => {} } as any,
 		rights: () => ({ canChangeFiles: true, skillFolders: [] }),
 		warn: () => {},
 		...(live.answer ? { answer: live.answer } : {}),
 	});
-	const commands = createRoomCommandTools(folder, { box, outside: { questions: { watcher: () => "none" } as any, setOffered: () => {} } });
+	const commands = createRoomCommandTools(folder, { box, outside: { questions: { canAsk: () => false } as any, setOffered: () => {} } });
 	const bash = async (command: string): Promise<{ text: string; failed: boolean }> => {
 		const tool = commands.tools.find((each) => each.name === "bash")!;
 		try {
@@ -797,7 +798,7 @@ async function pageRows(): Promise<void> {
 
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await context.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
@@ -811,12 +812,11 @@ async function pageRows(): Promise<void> {
 			await dialog.waitFor({ state: "detached", timeout: 10_000 });
 		};
 		const openList = async (on: typeof page, roomName: string) => {
-			// A row that failed may have left the dialog open: each row starts from Home.
+			// A row that failed may have left the dialog open: each row starts from All rooms.
 			if (await on.locator(".settings-dialog").count()) await closeSettings(on);
 			const card = on.locator(".persistent-agent-card").filter({ hasText: roomName });
-			await card.waitFor({ timeout: 10_000 });
-			await card.locator(".card-gear-btn").click();
-			await on.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder/ }).first().click();
+			await openRoomSettings(card);
+			await on.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 			const list = on.locator(".room-settings-section:not([hidden]) section.also-allowed");
 			await list.waitFor({ timeout: 10_000 });
 			return list;
@@ -899,7 +899,7 @@ async function pageRows(): Promise<void> {
 				const on = narrow ? await narrow.newPage() : page;
 				try {
 					if (narrow) {
-						await on.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+						await on.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 						await on.waitForLoadState("networkidle");
 						const close = on.locator(".whats-new-close");
 						if (await close.count()) await close.click();
@@ -931,9 +931,8 @@ async function pageRows(): Promise<void> {
 		const openFolderPane = async (on: typeof page, roomName: string) => {
 			if (await on.locator(".settings-dialog").count()) await closeSettings(on);
 			const card = on.locator(".persistent-agent-card").filter({ hasText: roomName });
-			await card.waitFor({ timeout: 10_000 });
-			await card.locator(".card-gear-btn").click();
-			await on.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder/ }).first().click();
+			await openRoomSettings(card);
+			await on.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 			return on.locator(".room-settings-section:not([hidden])");
 		};
 
@@ -943,14 +942,24 @@ async function pageRows(): Promise<void> {
 				const at = new URL(request.url()).pathname;
 				if (request.method() === "GET" && at.startsWith(`/api/persistent-agents/${bareDesk}/`)) reads.push(at.slice(at.lastIndexOf("/") + 1));
 			};
+			// The room's settings open from its top bar: the room is entered first and settles, and only the pane's reads count.
+			if (await page.locator(".settings-dialog").count()) await closeSettings(page);
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
+			await page.locator(".persistent-agent-card").filter({ hasText: "Bare Site Desk" }).getByRole("link").click();
+			await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).waitFor({ timeout: 15_000 });
+			await page.waitForLoadState("networkidle");
 			page.on("request", count);
-			const list = await openList(page, "Bare Site Desk");
+			await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).click();
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
+			const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
+			await list.waitFor({ timeout: 10_000 });
 			const site = rowOf(list, "docs.python.org");
 			await site.waitFor({ timeout: 10_000 });
 			await drawn(page);
 			page.off("request", count);
 			const order = reads.filter((each) => each === "workspace-default" || each === "also-allowed");
-			assert(same(order, ["workspace-default", "also-allowed"]), `the pane's reads: ${JSON.stringify(reads)}`);
+			// Room settings reads the folder as it opens, and the Folder pane once more: then the list, once.
+			assert(same(order, ["workspace-default", "workspace-default", "also-allowed"]), `the pane's reads: ${JSON.stringify(reads)}`);
 			assert((await site.innerText()).includes(cards.SITE) && await site.locator(".also-allowed-cross").getAttribute("title") === cards.REMOVE_FROM_LIST, `the site: ${await site.innerText()}`);
 			assert((await offCentre(site)).every((off) => off <= 1), `the icon and the cross centred in the site's row: ${JSON.stringify(await offCentre(site))}`);
 			const text = await list.innerText();
@@ -1132,8 +1141,9 @@ async function pageRows(): Promise<void> {
 
 		await row("the pane while the room answers: Add a folder, Allow changes and Undo wait with the reason; the cross and Only allow reading work", async () => {
 			setList(desk, [{ path: finance, access: "read" }, { path: reports, access: "write" }]);
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			const card = page.locator(".persistent-agent-card").filter({ hasText: "Pane Desk" });
-			await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await card.getByRole("link").click();
 			const composer = page.locator("textarea").first();
 			await composer.waitFor({ timeout: 15_000 });
 			holding = true;
@@ -1142,7 +1152,7 @@ async function pageRows(): Promise<void> {
 			await waitUntil(() => held.length > 0, "the room is answering");
 			await page.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
 			await page.getByRole("button", { name: "Room settings" }).first().click();
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder$/ }).first().click();
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 			const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
 			await list.waitFor({ timeout: 10_000 });
 			const add = list.getByRole("button", { name: cards.ADD_A_FOLDER });
@@ -1166,12 +1176,12 @@ async function pageRows(): Promise<void> {
 			await undo.click();
 			await rowOf(list, "Finance").waitFor({ timeout: 10_000 });
 			await closeSettings(page);
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		});
 
 		await row("the pane in a room with no folder while it answers: no wait line over a cross that works; once the cross is used, Undo waits with the reason", async () => {
 			const card = page.locator(".persistent-agent-card").filter({ hasText: "Bare Site Desk" });
-			await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await card.getByRole("link").click();
 			const composer = page.locator("textarea").first();
 			await composer.waitFor({ timeout: 15_000 });
 			holding = true;
@@ -1180,7 +1190,7 @@ async function pageRows(): Promise<void> {
 			await waitUntil(() => held.length > 0, "the room is answering");
 			await page.locator(".stop-btn").first().waitFor({ timeout: 10_000 });
 			await page.getByRole("button", { name: "Room settings" }).first().click();
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder/ }).first().click();
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 			const list = page.locator(".room-settings-section:not([hidden]) section.also-allowed");
 			const cross = rowOf(list, "docs.python.org").locator(".also-allowed-cross");
 			await cross.waitFor({ timeout: 10_000 });
@@ -1196,7 +1206,7 @@ async function pageRows(): Promise<void> {
 			await undo.click();
 			await rowOf(list, "docs.python.org").waitFor({ timeout: 10_000 });
 			await closeSettings(page);
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		});
 
 		await row("the pane: Stop using with a folder's Undo showing starts the list afresh, with the site's row and no folder line", async () => {
@@ -1241,7 +1251,7 @@ async function pageRows(): Promise<void> {
 				const body = await answer.json();
 				await route.fulfill({ response: answer, json: { ...body, folders: body.folders.map(({ path: _path, ...rest }: any) => rest) } });
 			});
-			await phonePage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await phonePage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await phonePage.waitForLoadState("networkidle");
 			const close = phonePage.locator(".whats-new-close");
 			if (await close.count()) await close.click();
@@ -1261,7 +1271,7 @@ async function pageRows(): Promise<void> {
 			const as = await browser.newContext({ viewport: { width: 390, height: 844 } });
 			const on = await as.newPage();
 			await on.route("**/api/remote/client-context", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ capability: "full", ...context }) }));
-			await on.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await on.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await on.waitForLoadState("networkidle");
 			const close = on.locator(".whats-new-close");
 			if (await close.count()) await close.click();

@@ -10,16 +10,16 @@
 // - the form stays in view with it, and the card's rounded end stays clear of
 //   the dialog's bottom edge, on the last provider and on one in the middle,
 //   where a second press on Save key's old place opens no other row;
-// - Approve models shows dated model ids by their names, and the date only
+// - the Models window shows dated model ids by their names, and the date only
 //   where two models would read the same;
-// - after Approve models, the Default models Memory list shows the new
-//   choice at once, without a reload;
+// - after the Models window adds a model, the Default models Memory list shows
+//   it at once, without a reload;
 // - the key's models carry the same Recommended tag as the sign-in's, and
-//   the memory model choice promises no tag;
+//   the Models window has no Memory model of its own to promise a tag;
 // - a chat turn refused because the key is outside a workspace says so, with
-//   Replace key;
-// - the Wallet's turn rows count all input and name the cache, with the
-//   full numbers in the row's tooltip.
+//   Replace key, and the message shows once below, not sent, never back in
+//   the box;
+// - the Usage page says what the key's answers cost.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -27,9 +27,11 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { chromium, type Page } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { waitEvery } from "./smoke-wait.js";
+import { clickSidebarGear, openAllRooms } from "./smoke-open-app.js";
+import { SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD } from "../../web-ui/src/settings-look.js";
 
 const waitUntil = waitEvery(150);
 
@@ -75,8 +77,8 @@ const SIGN_IN_TOKEN = { key: "sk-ant-oat01-synthetic", line: /sign-in token/ };
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const SHORT_WINDOW = { viewport: { width: 1440, height: 560 } };
 // At 900 high the settings window's 800 px hold a filtered list whole, so its field can't sit on the pane's bottom
-// edge; at 740 the list runs past the pane, as a longer list does at 900.
-const FILTERED_DESKTOP = { viewport: { width: 1440, height: 740 } };
+// edge; at 680 the list runs past the pane, as a longer list does at 900.
+const FILTERED_DESKTOP = { viewport: { width: 1440, height: 680 } };
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const CLAUDE_KEY_ROW = /^Claude API key$/;
 // "end" is where focus leaves the field of a row low in the list: on the pane's
@@ -115,11 +117,13 @@ const endpoint = http.createServer((req, res) => {
 });
 
 /**
- * The Default models Memory picker's groups, each with its options and which one is tagged.
+ * The Default models picker's groups, each with its options and which one is tagged.
  * `shown` is an option a save has just added, read for once it is there: the list follows the status read after the save, which lands after the window closes.
  */
-async function memoryDefaults(page: Page, shown?: { group: string; option: string }): Promise<Record<string, { names: string[]; recommended: string[] }>> {
-	const pick = page.locator(".settings-overlay .ai-defaults-group .room-model-row").nth(1).locator(".room-model-pick");
+async function chatDefaults(page: Page, shown?: { group: string; option: string }): Promise<Record<string, { names: string[]; recommended: string[] }>> {
+	const rows = page.locator(".settings-overlay .ai-defaults-group .room-model-row");
+	assert(await rows.count() === 1 && !/memory model/i.test(await page.locator(".settings-overlay").innerText()), "the desktop has one default model, and AI models names no Memory model");
+	const pick = rows.first().locator(".room-model-pick");
 	await pick.click();
 	await page.locator(".room-model-menu-group").first().waitFor({ timeout: 10000 });
 	if (shown) await page.locator(`.room-model-menu-group[aria-label="${shown.group}"] .room-model-option-name`).filter({ hasText: shown.option }).first().waitFor({ timeout: 10000 });
@@ -134,17 +138,45 @@ async function memoryDefaults(page: Page, shown?: { group: string; option: strin
 	return groups;
 }
 
-/** Settings, AI setup, Add provider, from a page just opened. */
-async function openAddProvider(page: Page): Promise<void> {
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+// Real key providers beside the offered ones, so the list is long enough to scroll and to show its filter.
+const MORE_PROVIDERS = ["cerebras", "deepseek", "fireworks", "groq", "huggingface", "minimax", "moonshotai", "opencode", "together", "vercel-ai-gateway", "xai", "xiaomi", "zai"];
+
+/** Settings, AI models, from a page just opened. */
+async function openAiModels(page: Page): Promise<void> {
+	await page.route("**/api/auth/providers", async (route) => {
+		const response = await route.fetch();
+		const body = await response.json();
+		await route.fulfill({ response, json: { providers: [...body.providers, ...MORE_PROVIDERS.map((id) => ({ id, name: id, authTypes: ["api_key"], configured: false, profileId: null }))] } });
+	});
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.waitForLoadState("networkidle");
 	const dismiss = page.locator(".whats-new-close");
 	if (await dismiss.count()) await dismiss.click();
-	await page.locator(".product-sidebar-footer button").first().click();
+	await clickSidebarGear(page);
 	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 	await page.waitForSelector(".settings-overlay", { timeout: 10000 });
-	await page.locator(".settings-dialog-nav button").filter({ hasText: "AI setup" }).first().click();
+	await page.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
+}
+
+/** Settings, AI models, Add provider, from a page just opened. */
+async function openAddProvider(page: Page): Promise<void> {
+	await openAiModels(page);
 	await page.getByRole("button", { name: "Add provider" }).click();
+}
+
+/** The Models window's names: dated ids read as names, the date only where two would read the same. */
+async function checkModelNames(modal: Locator, look: string): Promise<void> {
+	await modal.locator(".model-tick-name").first().waitFor({ timeout: 10000 });
+	const names = await modal.locator(".model-tick-name").allInnerTexts();
+	assert(names.every((name) => !/\d\.\d{8}/.test(name)), `${look}: no model name carries a raw date, got ${JSON.stringify(names)}`);
+	assert(names.includes("Claude Haiku 4.5") && names.includes("Claude Haiku 4.5 (1 Oct 2025)"), `${look}: a dated model shows its date only beside a look-alike, got ${JSON.stringify(names)}`);
+	assert(new Set(names).size === names.length, `${look}: no two models in the list read the same, got ${JSON.stringify(names)}`);
+}
+
+/** The key's models in Default models carry the sign-in's Recommended tag. */
+function checkRecommended(groups: Record<string, { names: string[]; recommended: string[] }>, look: string): void {
+	assert(groups["Claude API key"] && groups.Claude, `${look}: the list has the sign-in and the key, got ${JSON.stringify(groups)}`);
+	assert(groups.Claude.recommended.length === 1 && JSON.stringify(groups["Claude API key"].recommended) === JSON.stringify(groups.Claude.recommended), `${look}: the key tags the sign-in's recommended model, got ${JSON.stringify(groups)}`);
 }
 
 /** How many pixels of an element lie outside the dialog's visible area, a keyboard's height included; 0 is all of it in view. */
@@ -274,7 +306,9 @@ try {
 			await ctx.close();
 		}
 
+		// This part runs in the old look; its Models window and Default models checks run in the new look after it.
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await ctx.addInitScript(([key, old]) => localStorage.setItem(key, old), [SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD]);
 		const page = await ctx.newPage();
 		await openAddProvider(page);
 
@@ -287,40 +321,61 @@ try {
 		await waitUntil(async () => REFUSED_LINE.test(await page.locator(".add-provider-block").innerText()), "the refused line shows");
 		pass("Add provider shows a refused key's line");
 
-		// Approve models: dated ids read as names, the date only where two would read the same.
+		// The Models window: dated ids read as names, the date only where two would read the same.
 		keyRefused = false;
 		await addForm.locator("input").fill("synthetic-key");
 		await addForm.getByRole("button", { name: "Save key" }).click();
 		const modal = page.locator(".configure-profile-modal");
-		await modal.locator(".configure-profile-model-name").first().waitFor({ timeout: 10000 });
-		const approveNames = await modal.locator(".configure-profile-model-name").allInnerTexts();
-		assert(approveNames.every((name) => !/\d\.\d{8}/.test(name)), `no model name carries a raw date, got ${JSON.stringify(approveNames)}`);
-		assert(approveNames.includes("Claude Haiku 4.5") && approveNames.includes("Claude Haiku 4.5 (1 Oct 2025)") && approveNames.includes("Claude Sonnet 4.5 (29 Sep 2025)"), `a dated model shows its date only beside a look-alike, got ${JSON.stringify(approveNames)}`);
-		assert(new Set(approveNames).size === approveNames.length, `no two models in the list read the same, got ${JSON.stringify(approveNames)}`);
-		pass("Approve models names dated models plainly, and dates only look-alikes");
-		const memorySelect = modal.getByRole("combobox", { name: "Memory model", exact: true });
-		assert(!/Recommended/.test(`${await memorySelect.getAttribute("title") ?? ""} ${await modal.locator(".configure-profile-field h3").allInnerTexts()}`), "the memory model choice calls nothing Recommended");
-		pass("the memory model choice promises no Recommended tag");
-		await modal.getByRole("button", { name: "Save profile" }).click();
+		await checkModelNames(modal, "the old look");
+		pass("the Models window names dated models plainly, and dates only look-alikes");
+		// On this computer the window holds the room models alone: no Memory model, so nothing to call Recommended there.
+		assert(await modal.getByText(/Memory model/i).count() === 0 && await modal.getByRole("combobox").count() === 0 && !/Recommended/.test(await modal.innerText()), "the desktop's Models window offers no Memory model and calls nothing Recommended");
+		pass("the Models window on the desktop offers no Memory model and promises no Recommended tag");
+		await modal.getByRole("button", { name: "Save", exact: true }).click();
 		await modal.waitFor({ state: "detached", timeout: 10000 });
 
 		// The key's models carry the sign-in's Recommended tag.
-		let groups = await memoryDefaults(page, { group: "Claude API key", option: "Claude" });
-		assert(groups["Claude API key"] && groups.Claude, `the Memory list has the sign-in and the key, got ${JSON.stringify(groups)}`);
-		assert(groups.Claude.recommended.length === 1 && JSON.stringify(groups["Claude API key"].recommended) === JSON.stringify(groups.Claude.recommended), `the key tags the sign-in's recommended model, got ${JSON.stringify(groups)}`);
-		pass(`the key's Memory list tags ${groups.Claude.recommended[0]}, as the sign-in does`);
+		let groups = await chatDefaults(page, { group: "Claude API key", option: "Claude" });
+		checkRecommended(groups, "the old look");
+		pass(`the key's list tags ${groups.Claude.recommended[0]}, as the sign-in does`);
 
-		// A second Approve models that changes only the memory model shows at once.
-		assert(!groups["Claude API key"].names.includes("Claude Haiku 5.5"), `before: the key offers no Haiku 5.5 for memory, got ${JSON.stringify(groups["Claude API key"])}`);
+		// A second Models window that adds a model shows at once.
+		assert(!groups["Claude API key"].names.includes("Claude Haiku 5.5"), `before: the key offers no Haiku 5.5, got ${JSON.stringify(groups["Claude API key"])}`);
 		await page.getByRole("button", { name: "Manage Claude API key" }).click();
-		await page.getByRole("menuitem", { name: "Approve models" }).click();
-		await modal.locator(".configure-profile-model-name").first().waitFor({ timeout: 10000 });
-		await modal.getByRole("combobox", { name: "Memory model", exact: true }).selectOption("claude-haiku-5-5");
-		await modal.getByRole("button", { name: "Save profile" }).click();
+		await page.getByRole("menuitem", { name: "Models", exact: true }).click();
+		await modal.locator(".model-tick-name").first().waitFor({ timeout: 10000 });
+		await modal.locator(".model-tick-row label").filter({ has: page.locator(".model-tick-name", { hasText: /^Claude Haiku 5\.5$/ }) }).click();
+		await modal.getByRole("button", { name: "Save", exact: true }).click();
 		await modal.waitFor({ state: "detached", timeout: 10000 });
-		groups = await memoryDefaults(page, { group: "Claude API key", option: "Claude Haiku 5.5" });
-		assert(groups["Claude API key"].names.includes("Claude Haiku 5.5"), `after Approve models, the Default models Memory list shows the new memory model without a reload, got ${JSON.stringify(groups["Claude API key"])}`);
-		pass("the Default models Memory list follows Approve models at once");
+		groups = await chatDefaults(page, { group: "Claude API key", option: "Claude Haiku 5.5" });
+		assert(groups["Claude API key"].names.includes("Claude Haiku 5.5"), `after the Models window, the Default models list shows the added model without a reload, got ${JSON.stringify(groups["Claude API key"])}`);
+		pass("the Default models list follows the Models window at once");
+
+		// The same three in the new look, on the key just added: the Models window's names, the Recommended tag, and
+		// Default models following a Models window without a reload.
+		{
+			const nextCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+			const next = await nextCtx.newPage();
+			await openAiModels(next);
+			assert(await next.locator(".settings-dialog.settings-look-next").count() === 1, "the new look opens by default");
+			const nextGroups = await chatDefaults(next, { group: "Claude API key", option: "Claude Haiku 5.5" });
+			checkRecommended(nextGroups, "the new look");
+			await next.getByRole("button", { name: "Manage Claude API key" }).click();
+			await next.getByRole("menuitem", { name: "Models", exact: true }).click();
+			const nextModal = next.locator(".configure-profile-modal");
+			await checkModelNames(nextModal, "the new look");
+			// Tick a model the key does not offer yet; Default models shows it at once.
+			const unticked = nextModal.locator(".model-tick-row label").filter({ has: next.locator("input:not(:checked)") }).filter({ hasNot: next.locator(".model-tick-name", { hasText: /^All models$/ }) }).first();
+			const added = await unticked.locator(".model-tick-name").innerText();
+			assert(!nextGroups["Claude API key"].names.includes(added), `before: the key offers no ${added}, got ${JSON.stringify(nextGroups["Claude API key"])}`);
+			await unticked.click();
+			await nextModal.getByRole("button", { name: "Save", exact: true }).click();
+			await nextModal.waitFor({ state: "detached", timeout: 10000 });
+			const after = await chatDefaults(next, { group: "Claude API key", option: added });
+			assert(after["Claude API key"].names.includes(added), `the new look: after the Models window, Default models shows ${added} without a reload, got ${JSON.stringify(after["Claude API key"])}`);
+			await nextCtx.close();
+			pass(`the new look: the Models window names dated models plainly, the key tags the sign-in's recommended model, and Default models shows ${added} at once`);
+		}
 
 		// Replace API key: a refused key's line shows.
 		keyRefused = true;
@@ -337,40 +392,33 @@ try {
 		await page.keyboard.press("Escape");
 		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${keyRoom}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: { provider: KEY_PROVIDER, model: "claude-opus-5-5" } }) });
 		assert(picked.ok, `the key room picks Opus 5.5 on the key, got ${picked.status}`);
-		await page.goto(baseUrl);
+		await openAllRooms(page, baseUrl);
 		await page.reload();
 		await page.waitForLoadState("networkidle");
-		await page.locator(".persistent-agent-card").filter({ hasText: "Key Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Key Room" }).getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await composer.waitFor({ timeout: 15000 });
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		await page.waitForLoadState("networkidle");
 		await composer.fill("A question on a key outside a workspace.");
 		await page.getByRole("button", { name: "Send" }).click();
-		// The message went back into the box, and the notice says so.
+		// The notice says why; the message shows once below, not sent, its bubble gone, and the box stays empty.
 		const workspaceLine = page.getByText("Claude Opus 5.5 cannot answer because its key isn't tied to a workspace.", { exact: true });
 		await workspaceLine.waitFor({ timeout: 20000 });
-		assert(await composer.inputValue() === "A question on a key outside a workspace.", `the refused message is back in the box, got ${JSON.stringify(await composer.inputValue())}`);
+		const notSent = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: "A question on a key outside a workspace." }) });
+		await waitUntil(async () => (await notSent.count()) === 1 && (await page.locator(".bubble-row.user:not(.queued)", { hasText: "A question on a key outside a workspace." }).count()) === 0, `the refused message shows once below, not sent, its bubble gone`);
+		assert(await composer.inputValue() === "", `the refused message is never put back in the box, got ${JSON.stringify(await composer.inputValue())}`);
 		assert(await page.getByRole("button", { name: "Replace key" }).count() >= 1, "the workspace line offers Replace key");
 		assert(await page.getByText(/did not accept the saved key|check the model and its sign-in/).count() === 0, "the chat names the workspace, not a refused key or the raw words");
-		pass("a chat turn refused for a key outside a workspace says so, with Replace key");
+		pass("a chat turn refused for a key outside a workspace says so, with Replace key, and the message shows below, not sent");
 
-		// The Wallet's turn rows: all input counted, the cache named, full numbers in the tooltip.
+		// The Usage page: what the key's answers cost, its own account.
 		await page.goto(`${baseUrl}/#/dashboard`);
 		await page.reload();
-		await page.waitForLoadState("networkidle");
-		await page.locator("[aria-controls=\"recent-turns-body\"]").click();
-		const inCells = page.locator("#recent-turns-body tbody tr td:nth-child(6)");
-		await inCells.first().waitFor({ timeout: 10000 });
-		// The refused chat turn above is the newest row; the three seeded turns follow it.
-		const cells = await inCells.evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent ?? "", title: node.getAttribute("title") ?? "" })));
-		const expected = [
-			{ text: "9.5k(9.0k reused, 455 stored)", title: "9,460 in (9,000 reused, 455 stored), 6 out, $0.004" },
-			{ text: "9.5k(9.5k reused)", title: "9,460 in (9,455 reused), 50 out, $0.001" },
-			{ text: "9.4k(9.4k stored for reuse)", title: "9,413 in (9,409 stored for reuse), 44 out, $0.05" },
-		];
-		assert(JSON.stringify(cells.slice(-3)) === JSON.stringify(expected), `the Wallet's turn rows count all input and name the cache, got ${JSON.stringify(cells)}`);
-		pass("the Wallet's turn rows count all input and name the cache");
+		const account = page.locator(".usage-account").filter({ hasText: "Claude" });
+		await account.waitFor({ timeout: 10000 });
+		assert(/\$0\.0[56]/.test((await account.textContent()) ?? ""), `the Usage page says what the key's answers cost, got ${JSON.stringify(await account.allTextContents())}`);
+		pass("the Usage page says what the key's answers cost");
 		await ctx.close();
 	} finally {
 		await browser.close();

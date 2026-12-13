@@ -275,6 +275,74 @@ export function noteValueTokens(text: string): string[] {
 	return analyzeNote(text).values;
 }
 
+/** A quoted run: between double quotes or typographic quotes, never an apostrophe inside a word. */
+const QUOTED_RUN = /["\u201c\u201e\u00ab\u2018]([^"\u201c\u201d\u201e\u00ab\u00bb\u2018\u2019\r\n]{2,120})["\u201d\u201c\u00bb\u2019]/gu;
+/** An email address, in any case: "alice@example.com". */
+const EMAIL_ADDRESS = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+/** A capitalised word, or a run of them: "Nordwind", "Maria Schmidt", "ACME". */
+const CAPITALISED_RUN = /\p{Lu}[\p{L}\p{N}'\u2019-]*(?:[ \t]+\p{Lu}[\p{L}\p{N}'\u2019-]*)*/gu;
+/** A word written in lowercase: "the", "packaging". */
+const LOWERCASE_WORD = /(?<![\p{L}\p{N}])\p{Ll}[\p{L}\p{N}'\u2019-]*/gu;
+/** Text ending in a lowercase word and a space or two, an optional comma between: what comes next is mid-sentence. */
+const AFTER_LOWERCASE_WORD = /(?<![\p{L}\p{N}])\p{Ll}[\p{L}\p{N}'\u2019-]*,?[ \t]+$/u;
+/** Where a sentence starts, so its first word is not read as a name: the text's start, a new line, or after . ! ? : ; */
+const SENTENCE_START_BEFORE = /(?:^|[.!?:;]\s+|[\r\n]\s*(?:(?:[-*+]|\d+[.)])\s+)?)$/u;
+
+/**
+ * The names the texts use right after a lowercase word, so a capital there is the word's own: "We order from
+ * Nordwind" makes "Nordwind" a name, which a note opening with it ("Nordwind supplies packaging") then carries.
+ */
+export function namesMidSentence(texts: Iterable<string>): Set<string> {
+	const names = new Set<string>();
+	const lower = new Set<string>();
+	for (const text of texts) {
+		const stripped = analyzeNote(text).stripped;
+		for (const match of stripped.matchAll(LOWERCASE_WORD)) lower.add(match[0]);
+		for (const match of stripped.matchAll(CAPITALISED_RUN)) {
+			const at = match.index ?? 0;
+			// Only right after a lowercase word ("boxes from Nordwind"): a heading, a label or a list's mark says nothing.
+			if (!AFTER_LOWERCASE_WORD.test(stripped.slice(Math.max(0, at - 40), at))) continue;
+			for (const word of match[0].split(/[ \t]+/)) if (word.length >= 2 && !VALUE_WORD_SET.has(word.toLowerCase())) names.add(word);
+		}
+	}
+	// A word the texts also write in lowercase is an ordinary word with a capital, as in a title: "The codes".
+	for (const name of names) if (lower.has(name.toLowerCase())) names.delete(name);
+	return names;
+}
+
+/** `value` in `text` as a whole: 573 is not said by 1573 or 97,912's 912, nor 2 July by 12 July. */
+export function saysValue(text: string, value: string): boolean {
+	return new RegExp(`(?<![\\p{L}\\p{N}]|\\p{N}[,.'’])${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}]|[,.'’]\\p{N})`, "iu").test(text);
+}
+
+/**
+ * The values a note carries, as its own text spells them, for finding the same words elsewhere by exact text: each
+ * run of values that holds a digit (an amount, a code, a date), each name (a capitalised word or run of them not
+ * opening a sentence, or opening one when `knownNames` has that word: namesMidSentence over the room's texts), each
+ * email address and each quoted run. Months, weekdays and negations alone are no value here: they say too little to find a repeat by.
+ */
+export function noteRepeatValues(text: string, knownNames: ReadonlySet<string> = new Set()): string[] {
+	const note = analyzeNote(text);
+	const stripped = note.stripped;
+	const found: string[] = [];
+	for (const group of note.groups) {
+		if (!group.tokens.some((token) => HAS_DIGIT.test(token))) continue;
+		found.push(stripped.slice(group.start, group.end).trim());
+	}
+	for (const match of stripped.matchAll(CAPITALISED_RUN)) {
+		const at = match.index ?? 0;
+		let words = match[0].split(/[ \t]+/);
+		// The first word of a sentence is capitalised by rule: the run counts from its second word, unless the room
+		// writes that word with a capital mid-sentence too.
+		if (SENTENCE_START_BEFORE.test(stripped.slice(Math.max(0, at - 12), at)) && !knownNames.has(words[0]!)) words = words.slice(1);
+		const name = words.filter((word) => !VALUE_WORD_SET.has(word.toLowerCase())).join(" ").trim();
+		if (name.length >= 2 && name !== "I") found.push(name);
+	}
+	for (const match of stripped.matchAll(EMAIL_ADDRESS)) found.push(match[0]);
+	for (const match of stripped.matchAll(QUOTED_RUN)) found.push(match[1].trim());
+	return [...new Set(found.filter((value) => value.length >= 2))];
+}
+
 /**
  * The note holds a value the text does not say: a number, an amount, a date
  * or a negation dropped or replaced, however the rest is worded. A note with

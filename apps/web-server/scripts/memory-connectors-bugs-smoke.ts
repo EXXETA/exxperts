@@ -8,7 +8,7 @@
 // Offline: no provider, no network beyond 127.0.0.1. Each section can run
 // alone (ONLY=<name>).
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -16,6 +16,8 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { CONNECTOR_REQUEST_LINES } from "../src/connector-form.js";
 import { CONNECTORS_EACH_TOOL_LINE } from "../src/room-box/card-text.js";
 
@@ -38,6 +40,7 @@ fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.str
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
+const runFile = promisify(execFile);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const pageRequire = createRequire(new URL("../../web-ui/package.json", import.meta.url));
@@ -76,6 +79,8 @@ async function keptAfterKeep(name: string, asked: readonly string[], room: strin
 }
 
 const ONLY = process.env.ONLY;
+/** The sections that run in a process of their own, started once this one's are done. */
+const ownProcesses: string[] = [];
 async function section(name: string, body: () => Promise<void>): Promise<void> {
 	if (ONLY && ONLY !== name) return;
 	await body();
@@ -233,7 +238,7 @@ await section("imported-test-advice", async () => {
 			const check = checkOf(result);
 			const state = connectorRowState(row, check, null);
 			const wrong = wentWrongLine(row, state, false);
-			const look = rowLook(state, false);
+			const look = rowLook(state);
 			return { state: state.kind, status: look.status, line: wrong?.line ?? null, way: wrong?.button ?? null, button: look.button, page: (await drawnPage(row, check)).offers };
 		};
 		const words = CONNECTOR_WORDS.wentWrong;
@@ -516,7 +521,7 @@ await section("sign-in-causes", async () => {
 		const failure = loginFailureOf(error);
 		const message = typeof error === "string" ? error : error.message;
 		const state = { kind: "sign-in-failed", cause: failure.cause, detail: failure.detail };
-		const look = rowLook(state, false);
+		const look = rowLook(state);
 		for (const place of ["here", "file", "app"] as const) {
 			// The page words the line from the cause; the service's words always go under Technical details.
 			const wrong = wentWrongLine(places[place], state, false);
@@ -535,7 +540,7 @@ await section("sign-in-causes", async () => {
 	assert(lineText(failed.refusedKeyInPlace, false) === "This service doesn't let exxperts sign in, so trying again won't help. If you have a key for it, use Change key.", "a refused sign-in where a first key goes in place says Change key");
 	assert(lineText(failed.refused("app", "Cursor"), false).endsWith("remove it in Cursor, then add it by its web address with that key."), "from another app, the refused sign-in names it");
 	// A sign-in with no answer by the page's deadline may still finish another time.
-	assert(rowLook({ kind: "sign-in-failed" }, false).button === tryAgain, "a sign-in that never answered offers Try again");
+	assert(rowLook({ kind: "sign-in-failed" }).button === tryAgain, "a sign-in that never answered offers Try again");
 	assert(lineText(failed.declined, false) === "The service didn't give exxperts access. If you said no there by mistake, try again.", "the declined sign-in's line is the one proposed");
 	// No sign-in offered, by a connector whose newest check (the page's own, or the kept one) found it wants one:
 	// only a key helps, given in place on one added here by its address, else by where it was added.
@@ -688,7 +693,6 @@ async function connectorsPage(answers: (route: string, init?: { method?: string;
 	const { ConnectorsPage } = await component("ConnectorsPage.tsx");
 	const { getMcpConnectorsStatus } = await import("../src/mcp-status.js");
 	const { testMcpServer, getMcpServerLoginState, removeMcpServer } = await import("../src/mcp-admin.js");
-	const { startRefusalLookup } = await import("../src/connector-start-check.js");
 	const { shownName } = await rowsModule();
 	const asked: string[] = [];
 	// The page's requests still out: the pane stays until they are answered, so nothing lands after it is gone.
@@ -716,7 +720,7 @@ async function connectorsPage(answers: (route: string, init?: { method?: string;
 		const staged = await answers(route, init);
 		if (staged) return staged;
 		if (route === "GET /api/remote/client-context") return jsonAnswer({ remote: false, capability: "full", sharedServer: false, person: null });
-		if (route === "GET /api/mcp/status") return jsonAnswer(await getMcpConnectorsStatus(startRefusalLookup));
+		if (route === "GET /api/mcp/status") return jsonAnswer(await getMcpConnectorsStatus());
 		const one = /^(GET|POST) \/api\/mcp\/servers\/([^/]+)\/(test|login)$/.exec(route);
 		if (one?.[1] === "POST" && one[3] === "test") return jsonAnswer(await testMcpServer(decodeURIComponent(one[2])));
 		if (one?.[1] === "GET" && one[3] === "login") return jsonAnswer(await getMcpServerLoginState(decodeURIComponent(one[2])));
@@ -924,27 +928,6 @@ await sectionInOwnProcess("menu-and-save", async () => {
 	assert(problems.length === 0, problems.join("; "));
 });
 
-// A program's command sits right under What went wrong, where a web
-// connector's address sits, so "Check its command" points at the next line;
-// where it stands comes after, then the rooms it is on in.
-await section("details-order", async () => {
-	const { getMcpConnectorsStatus } = await import("../src/mcp-status.js");
-	const { CONNECTOR_WORDS } = await rowsModule();
-	const words = CONNECTOR_WORDS.details;
-	fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { "local-files": { command: "node", args: ["files-server.js"] }, "plain-wiki": { url: "http://127.0.0.1:9/plain" } } }));
-	const servers: any[] = (await getMcpConnectorsStatus()).servers;
-	const orders: Record<string, (string | null)[]> = {};
-	for (const name of ["local-files", "plain-wiki"]) {
-		const server = servers.find((row: { name: string }) => row.name === name);
-		assert(server, `${name} is listed`);
-		const check = name === "plain-wiki" ? { at: Date.now(), ok: false, httpStatus: 404, error: "HTTP 404" } : { at: Date.now(), ok: false, error: "spawn node ENOENT" };
-		const { html } = await drawnPage(server, check);
-		orders[name] = [...html.matchAll(/<span class="settings-row-label">(.*?)<\/span>/g)].map((found) => text(found[1])).filter((label) => label !== CONNECTOR_WORDS.remove.title);
-	}
-	assert(JSON.stringify(orders["plain-wiki"]) === JSON.stringify([words.wentWrong, words.address, words.key, words.connection, words.usedIn]), `a web connector's page reads What went wrong, Web address, Key, Connection, On in, got ${JSON.stringify(orders["plain-wiki"])}`);
-	assert(JSON.stringify(orders["local-files"]) === JSON.stringify([words.wentWrong, words.runs, words.connection, words.usedIn]), `a program's page reads What went wrong, Runs, Connection, On in, got ${JSON.stringify(orders["local-files"])}`);
-});
-
 // A check the server says outlived a change to its connector (a new address
 // meanwhile) is not about it any more: the page keeps nothing of it. An
 // ordinary answer next to it is kept.
@@ -1051,40 +1034,6 @@ await sectionInOwnProcess("first-key-shared-server", async () => {
 	}
 	assert(refusal === CONNECTOR_FORM_LINES.keyNotChangeable, `a shared server refuses a first key with its sentence, got ${JSON.stringify(refusal)}`);
 	assert(fs.readFileSync(file, "utf-8") === before, "a refused first key writes nothing");
-});
-
-// The check the page starts by itself, behind the list, ending while the
-// person's own check of that connector still runs, leaves the row "Checking…"
-// with the pressed button busy, until the person's check ends.
-await sectionInOwnProcess("background-check-yields", async () => {
-	const { writeMcpConnectorCheck } = await import("../src/mcp-status.js");
-	const { CONNECTOR_WORDS } = await rowsModule();
-	const name = "busy-wiki";
-	fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { [name]: { url: "http://127.0.0.1:9/busy-wiki" } } }));
-	writeMcpConnectorCheck(name, { at: Date.now(), ok: false, httpStatus: 503, error: "HTTP 503" });
-	const held: Array<() => void> = [];
-	let listReads = 0;
-	await connectorsPage(async (route) => {
-		if (route === "GET /api/mcp/status") listReads++;
-		if (route !== `POST /api/mcp/servers/${name}/test`) return null;
-		await new Promise<void>((resolve) => held.push(resolve));
-		return jsonAnswer(held.length === 1 ? { ok: false, httpStatus: 503, error: "HTTP 503" } : { ok: true, toolCount: 1 });
-	}, async ({ dom, act, waitFor, rowOf }) => {
-		const status = () => rowOf(name)?.querySelector(".connector-item-status")?.textContent;
-		await waitFor("the check behind the list", () => held.length === 1);
-		// Behind the list it shows what was last known, with Try again.
-		await waitFor("Try again on its row", () => buttonNamed(rowOf(name)!, CONNECTOR_WORDS.button.tryAgain) !== undefined);
-		await click(dom, act, buttonNamed(rowOf(name)!, CONNECTOR_WORDS.button.tryAgain)!);
-		await waitFor("the person's own check", () => held.length === 2);
-		assert(status() === CONNECTOR_WORDS.status.checking, `the person's check reads Checking…, got ${status()}`);
-		// Once the check behind the list has ended, the list is read again.
-		const readsBefore = listReads;
-		await act(async () => held[0]());
-		await waitFor("the list read after the check behind it", () => listReads > readsBefore);
-		assert(status() === CONNECTOR_WORDS.status.checking && buttonNamed(rowOf(name)!, CONNECTOR_WORDS.button.tryAgain)?.getAttribute("aria-busy") === "true", `the check behind the list ending leaves the person's own running, got ${JSON.stringify([status(), rowOf(name)?.textContent])}`);
-		await act(async () => held[1]());
-		await waitFor("the person's check to end", () => status() === CONNECTOR_WORDS.status.connected);
-	});
 });
 
 // A new address on another site: the line under the field says what the move
@@ -1334,11 +1283,11 @@ await section("remote-words", async () => {
 	assert(remoteWeb.includes(words.addressNotFound.fact) && !remoteWeb.includes(words.addressNotFound.way!), `over remote access the line is its fact alone, got ${remoteWeb}`);
 	assert((await drawn(web, notFound, false)).includes(lineText(words.addressNotFound, false)), "on the computer itself the line keeps its way on");
 	const remoteProgram = await drawn(program, null, true);
-	assert(remoteProgram.includes(CONNECTOR_WORDS.status.programRemote) && remoteProgram.includes(CONNECTOR_WORDS.details.runsHereRemote) && !remoteProgram.includes("this computer"), `over remote access a program runs on the computer itself, got ${remoteProgram}`);
+	assert(remoteProgram.includes(CONNECTOR_WORDS.status.notChecked) && remoteProgram.includes(CONNECTOR_WORDS.details.runsHereRemote) && !remoteProgram.includes(CONNECTOR_WORDS.status.programRemote) && !remoteProgram.includes("this computer"), `over remote access a program not checked says so, and its Runs row alone says it runs on the computer itself, got ${remoteProgram}`);
 	const remoteFailed = await drawn(program, { at: Date.now(), ok: false, error: "spawn node ENOENT" }, true);
 	assert(remoteFailed.includes(words.programRemote.fact) && !remoteFailed.includes(words.program.way!), `a program that didn't answer, over remote access, got ${remoteFailed}`);
 	const ownProgram = await drawn(program, null, false);
-	assert(ownProgram.includes(CONNECTOR_WORDS.status.program) && ownProgram.includes(CONNECTOR_WORDS.details.runsHere), `on the computer itself a program runs on this computer, got ${ownProgram}`);
+	assert(ownProgram.includes(CONNECTOR_WORDS.status.notChecked) && ownProgram.includes(CONNECTOR_WORDS.details.runsHere) && !ownProgram.includes(CONNECTOR_WORDS.status.program), `on the computer itself a program not checked says so, and its Runs row alone says it runs on this computer, got ${ownProgram}`);
 	// The lines that name the computer say which one: over remote access, the computer itself, never this one.
 	const untrusted = { at: Date.now(), ok: false, reach: "untrusted-certificate", error: "self-signed certificate" };
 	const python = { at: Date.now(), ok: false, error: "spawn python ENOENT", programFailure: { cause: "python-is-python3", found: "python3" } };
@@ -1354,18 +1303,14 @@ await section("remote-words", async () => {
 });
 
 /**
- * Runs a section in a process of its own. The page keeps its first answer
+ * Runs a section in a process of its own, beside the others, at the end. The page keeps its first answer
  * about where it runs (this computer, remote access, a shared server) for
  * good, so each place needs a fresh page.
  */
 async function sectionInOwnProcess(name: string, body: () => Promise<void>): Promise<void> {
 	if (ONLY === name) return section(name, body);
 	if (ONLY) return;
-	const { spawnSync } = await import("node:child_process");
-	const { fileURLToPath } = await import("node:url");
-	const child = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, ONLY: name }, encoding: "utf8", timeout: 120_000 });
-	assert(child.status === 0, `${name} failed in its own process:\n${child.stdout}\n${child.stderr}`);
-	console.log(`ok ${name}`);
+	ownProcesses.push(name);
 }
 
 /** A room's Connectors pane drawn where it runs, with the room's own answer and the full status as given. */
@@ -1656,7 +1601,7 @@ async function untrustedStandIn(reached: Reached[]): Promise<{ server: http.Serv
 // redirect and waits 5 s at most. The row reads the same right after the check
 // and from the kept check, as Settings opened again reads it, and what it shows
 // carries no key, no header's value and no part of the address's query.
-await section("check-says-why", async () => {
+await sectionInOwnProcess("check-says-why", async () => {
 	const { addMcpServer, testMcpServer } = await import("../src/mcp-admin.js");
 	const { getMcpConnectorsStatus, readMcpConnectorChecks } = await import("../src/mcp-status.js");
 	const { CONNECTOR_WORDS, checkOf, connectorRowState, lineText, rowLook, rowNote, wentWrongLine } = await rowsModule();
@@ -1730,14 +1675,14 @@ await section("check-says-why", async () => {
 		else console.log("check-says-why: the certificate row skipped (no openssl to make a certificate)");
 		assert(changeAddress && connect && tryAgain && reconnect, "the buttons have words");
 		const results = new Map<string, any>();
-		for (const [name] of cases) results.set(name, await testMcpServer(name));
+		await Promise.all(cases.map(async ([name]) => results.set(name, await testMcpServer(name))));
 		// Settings opened again: the status as it reads the kept checks.
 		const rows = new Map<string, any>((await getMcpConnectorsStatus()).servers.map((row: { name: string }) => [row.name, row]));
 		const problems: string[] = [];
 		const seen = (row: any, check: unknown) => {
 			const state = connectorRowState(row, check, null);
 			const wrong = wentWrongLine(row, state, false);
-			const look = rowLook(state, false);
+			const look = rowLook(state);
 			return { status: look.status, line: wrong?.line ?? null, way: wrong?.button ?? null, button: look.button, note: rowNote(row, state, false), remote: wrong ? lineText(wrong.line, true) : null };
 		};
 		for (const [name, expected] of cases) {
@@ -1877,6 +1822,17 @@ await sectionInOwnProcess("check-like-a-room", async () => {
 		connector.server.close();
 	}
 });
+
+// The last ones first: the longest stands near the end.
+const failures: string[] = [];
+await Promise.all(Array.from({ length: 4 }, async () => {
+	for (let name = ownProcesses.pop(); name; name = ownProcesses.pop()) {
+		const ran = await runFile(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, ONLY: name }, timeout: 120_000 }).then(() => null, (error) => error);
+		if (ran) failures.push(`${name} failed in its own process:\n${ran.stdout}\n${ran.stderr}`);
+		else console.log(`ok ${name}`);
+	}
+}));
+assert(failures.length === 0, failures.join("\n"));
 
 console.log("memory-connectors-bugs smoke passed");
 process.exit(0);

@@ -138,7 +138,7 @@ const policy = createPersistentRoomCapabilityPolicy({ agentId: ROOM_ID, conversa
 // Chosen as a person chooses a room's folder: a command runs only in the folder the room has stored.
 writePersistentRoomDefaultCapabilityPolicy(createPersistentRoomDefaultCapabilityPolicy({ agentId: ROOM_ID, repoRoot, root: folder, workspaceAccessMode: "localFiles", displayLabel: "Room Folder", source: "manual" }));
 
-const quietQuestions = { watcher: () => "computer" as const, askSite: async () => ({ choice: "decline" as const, answeredBy: "computer" as const }), closeSiteCards: () => {} };
+const quietQuestions = { canAsk: () => true, askSite: async () => ({ choice: "decline" as const, answeredBy: "computer" as const }), closeSiteCards: () => {} };
 function newBox(warn: RoomBoxOptions["warn"] = () => {}): RoomBox {
 	return new RoomBox({ roomId: ROOM_ID, conversationId: () => "conversation-a", questions: quietQuestions, rights: () => ({ canChangeFiles: true, skillFolders: [] }), warn });
 }
@@ -243,7 +243,25 @@ const programsAlive = (): number => fileProgramPidsIn(folder).length;
 const NOBODY_DENIED_READ = "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE deny read";
 const accessList = (file: string) => execFileSync("/bin/ls", ["-len", file], { encoding: "utf8" });
 
-const copiesLeft = () => fs.readdirSync(sharedTemp).filter((name) => name.startsWith("exxperts-file-copy-")).length;
+/**
+ * Runs `use` while noting each private copy this process makes for a file
+ * tool. Other runs of this smoke share the temp folder, so a count of the
+ * copies in it would read theirs too.
+ */
+async function watchCopies<T>(use: (made: string[]) => Promise<T>): Promise<T> {
+	const made: string[] = [];
+	const mkdtemp = fs.promises.mkdtemp;
+	fs.promises.mkdtemp = (async (prefix: string, options?: any) => {
+		const folder = await mkdtemp.call(fs.promises, prefix, options);
+		if (path.basename(prefix) === "exxperts-file-copy-") made.push(String(folder));
+		return folder;
+	}) as typeof fs.promises.mkdtemp;
+	try {
+		return await use(made);
+	} finally {
+		fs.promises.mkdtemp = mkdtemp;
+	}
+}
 
 const ONE_PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 
@@ -891,6 +909,15 @@ async function main(): Promise<void> {
 			}
 		};
 		const programPids = () => fileProgramPidsIn(folder);
+		// Whether the Mac shows one of the programs stopped before all of them ended (gone, or a zombie not yet reaped).
+		const stoppedBeforeItEnded = async (pids: number[]): Promise<boolean> => {
+			for (;;) {
+				const states = pids.map((pid) => spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+				if (states.some((state) => state.startsWith("T"))) return true;
+				if (states.every((state) => state === "" || state.startsWith("Z"))) return false;
+				await new Promise((resolve) => setImmediate(resolve));
+			}
+		};
 		const content = "N".repeat(64 * 1024 * 1024);
 		let held = false;
 		for (let tries = 0; tries < 5 && !held; tries += 1) {
@@ -905,7 +932,11 @@ async function main(): Promise<void> {
 			}
 			if (!settled) {
 				for (const pid of pids) signalGroup(pid, "SIGSTOP");
-				held = true;
+				// Held only once the Mac shows the program stopped: on a busy Mac the one seen can end before the stop
+				// reaches it, and then this try holds nothing and the next goes again.
+				held = await stoppedBeforeItEnded(pids);
+			}
+			if (held) {
 				stop.abort();
 				await new Promise((resolve) => setTimeout(resolve, 300));
 				const alive = programPids().length > 0;
@@ -949,21 +980,38 @@ async function main(): Promise<void> {
 		}
 	});
 
-	await row("office files read in the box, and the copy is gone after", async () => {
+	await row("office files read in the box, a workbook over a cap answers too large, and the copy is gone after", async () => {
+		const { default: JSZip } = await import("jszip");
+		const { SHELF_UNREADABLE_LINE } = await import("../src/shelf-file-unreadable.js");
+		const overCap = new JSZip();
+		overCap.file("xl/workbook.xml", "<workbook/>");
+		overCap.file("xl/worksheets/sheet1.xml", "a".repeat(40 * 1024 * 1024));
+		fs.writeFileSync(inRoom("over-cap.xlsx"), await overCap.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 1 } }));
 		fs.writeFileSync(inRoom("terms.pdf"), minimalPdf());
 		fs.writeFileSync(inRoom("contract.docx"), await minimalDocx());
 		fs.writeFileSync(inRoom("sales.xlsx"), workbook());
 		fs.writeFileSync(inRoom("pixel.png"), ONE_PIXEL_PNG);
-		const before = copiesLeft();
-		const pdf = await call("read", { path: "terms.pdf" });
-		assert(!pdf.failed && pdf.text.includes("Quarterly payment terms"), `pdf: ${pdf.text}`);
-		const docx = await call("read", { path: "contract.docx" });
-		assert(!docx.failed && docx.text.includes("renewal is automatic"), `docx: ${docx.text}`);
-		const xlsx = await call("read", { path: "sales.xlsx" });
-		assert(!xlsx.failed && xlsx.text.includes("North") && xlsx.text.includes("sales.xlsx"), `xlsx: ${xlsx.text}`);
-		const png = await call("read", { path: "pixel.png" });
-		assert(!png.failed && png.result.content.some((part: any) => part.type === "image"), `png: ${png.text}`);
-		assert(copiesLeft() === before, "a copy was left in the temp");
+		await watchCopies(async (made) => {
+			/** One read, which makes one private copy that is gone by the time it answers. */
+			const read = async (file: string) => {
+				const before = made.length;
+				const answer = await call("read", { path: file });
+				assert(made.length === before + 1, `${file} made ${made.length - before} copies, not one`);
+				assert(!fs.existsSync(made[before]), `a copy was left in the temp: ${file}`);
+				return answer;
+			};
+			const pdf = await read("terms.pdf");
+			assert(!pdf.failed && pdf.text.includes("Quarterly payment terms"), `pdf: ${pdf.text}`);
+			const docx = await read("contract.docx");
+			assert(!docx.failed && docx.text.includes("renewal is automatic"), `docx: ${docx.text}`);
+			const xlsx = await read("sales.xlsx");
+			assert(!xlsx.failed && xlsx.text.includes("North") && xlsx.text.includes("sales.xlsx"), `xlsx: ${xlsx.text}`);
+			// The box hands over a private copy of its bytes, which the worker reads; the engine never runs in the server.
+			const over = await read("over-cap.xlsx");
+			assert(over.failed && over.text === SHELF_UNREADABLE_LINE.too_large, `a workbook over a cap: ${over.text.slice(0, 200)}`);
+			const png = await read("pixel.png");
+			assert(!png.failed && png.result.content.some((part: any) => part.type === "image"), `png: ${png.text}`);
+		});
 	});
 
 	await row("one call's cost: p50 per call", async () => {
@@ -1253,15 +1301,21 @@ async function main(): Promise<void> {
 	});
 
 	await row("the by-hand check of the file program answers under this Node, and leaves nothing behind", () => {
-		const checks = () => fs.readdirSync(sharedTemp).filter((name) => name.startsWith("exxperts-worker-check-")).length;
-		const before = checks();
-		const ran = spawnSync(process.execPath, [...process.execArgv, path.join(import.meta.dirname, "room-box-worker-check.ts")], { cwd: repoRoot, encoding: "utf8", timeout: 180_000 });
-		const said = `${ran.status}: ${ran.stdout}${ran.stderr}`;
-		assert(ran.status === 0 && ran.stdout.includes(`Node: ${process.execPath} (${process.version})\nOpenSSL's settings file: /dev/null\n`), `the check: ${said}`);
-		assert(/^It answered: hello\.txt$/m.test(ran.stdout) && /^It ended with: exit code 0$/m.test(ran.stdout) && /^Its error output: none$/m.test(ran.stdout), `the check: ${said}`);
-		assert(fileProgram().files.every((file) => ran.stdout.includes(`\n  ${file}\n`)), `the files it names: ${said}`);
-		assert(/^macOS's sandbox (log couldn't be read: .+|logged no refusal around this run\.|logged around this run .+:)$/m.test(ran.stdout), `the sandbox's log: ${said}`);
-		assert(checks() === before, "the check left its folder behind");
+		// A temp folder of its own: other runs of this smoke share the computer's, and their checks' folders would count.
+		// Its name stays short: the box's socket goes in it, and a socket's path may not pass 103 characters.
+		const temp = fs.mkdtempSync(path.join(sharedTemp, "rbf-"));
+		try {
+			const checks = () => fs.readdirSync(temp).filter((name) => name.startsWith("exxperts-worker-check-")).length;
+			const ran = spawnSync(process.execPath, [...process.execArgv, path.join(import.meta.dirname, "room-box-worker-check.ts")], { cwd: repoRoot, encoding: "utf8", timeout: 180_000, env: { ...process.env, TMPDIR: temp } });
+			const said = `${ran.status}: ${ran.stdout}${ran.stderr}`;
+			assert(ran.status === 0 && ran.stdout.includes(`Node: ${process.execPath} (${process.version})\nOpenSSL's settings file: /dev/null\n`), `the check: ${said}`);
+			assert(/^It answered: hello\.txt$/m.test(ran.stdout) && /^It ended with: exit code 0$/m.test(ran.stdout) && /^Its error output: none$/m.test(ran.stdout), `the check: ${said}`);
+			assert(fileProgram().files.every((file) => ran.stdout.includes(`\n  ${file}\n`)), `the files it names: ${said}`);
+			assert(/^macOS's sandbox (log couldn't be read: .+|logged no refusal around this run\.|logged around this run .+:)$/m.test(ran.stdout), `the sandbox's log: ${said}`);
+			assert(checks() === 0, "the check left its folder behind");
+		} finally {
+			fs.rmSync(temp, { recursive: true, force: true });
+		}
 	});
 
 	await row("a box file call names its program's own paths only: nothing from the model reaches the shell", async () => {

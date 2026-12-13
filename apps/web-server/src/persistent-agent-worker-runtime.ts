@@ -45,6 +45,8 @@ export interface IsolatedPersistentAgentWorkerInput<TModelLock extends { provide
 	 * long, since a large prompt takes a while to read. Omitted, no idle limit.
 	 */
 	idleTimeoutMs?: number;
+	/** The wait for the first event instead of twice idleTimeoutMs: a caller whose silence limit is a promise to the person passes it. */
+	firstIdleTimeoutMs?: number;
 	/**
 	 * Reasoning level for the worker session; omitted, the session inherits the
 	 * configured default. A single-shot transform (a fold, an ops proposal, a
@@ -314,11 +316,10 @@ export async function runIsolatedPersistentAgentWorker<TModelLock extends { prov
 					: messageUsage;
 			}
 		});
+		// Aborting an idle session doesn't stop the prompt that follows: a signal aborted while the session was set up ends the run here, before any model call.
+		if (input.signal?.aborted) throw new IsolatedPersistentAgentWorkerTurnError(workerLabel, "aborted", undefined);
 		const onAbort = () => { void Promise.resolve(created.session.abort()).catch(() => {}); };
-		if (input.signal) {
-			if (input.signal.aborted) onAbort();
-			else input.signal.addEventListener("abort", onAbort, { once: true });
-		}
+		input.signal?.addEventListener("abort", onAbort, { once: true });
 		// The hard ceiling rides the same abort path a cancelling user takes, so
 		// a stalled provider stream costs one bounded wait instead of hanging the
 		// step that is waiting for it.
@@ -333,7 +334,7 @@ export async function runIsolatedPersistentAgentWorker<TModelLock extends { prov
 			if (idleTimer) clearTimeout(idleTimer);
 			idleTimer = setTimeout(() => { if (!timedOut) { stalled = true; onAbort(); } }, ms);
 		};
-		armIdle((idleTimeoutMs ?? 0) * 2);
+		armIdle(typeof input.firstIdleTimeoutMs === "number" && input.firstIdleTimeoutMs > 0 ? input.firstIdleTimeoutMs : (idleTimeoutMs ?? 0) * 2);
 		try {
 			await created.session.prompt(input.triggerPrompt, serverHooks().promptOptions?.());
 		} finally {

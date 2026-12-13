@@ -1,375 +1,175 @@
-/* --- Memory view: reuses .kpi / .bar-row / .sparkline; a few extras. --- */
-.mem-badge { color: var(--exx-plan); font-size: 11px; font-weight: 700; font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; }
-/* Memory section tabs (HiveMind · Overview · Impact) — one screenful each. */
-.mem-tabs { display: inline-flex; gap: 4px; border: 1px solid var(--border); border-radius: 10px; padding: 4px; background: var(--panel); align-self: flex-start; }
-.mem-tabs button { appearance: none; background: transparent; border: none; color: var(--muted); font-family: var(--exx-font-display); font-weight: 700; font-size: 13px; letter-spacing: 0.02em; padding: 7px 17px; border-radius: 7px; cursor: pointer; transition: color 120ms ease, background 120ms ease; }
-.mem-tabs button:hover { color: var(--fg); }
-.mem-tabs button.active { background: var(--fg); color: var(--bg); }
-.mem-tabs button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
-/* Digest "summarize what changed" action. */
-.mem-digest-cta { margin-left: auto; align-self: center; appearance: none; background: transparent; border: none; cursor: pointer; color: var(--fg-soft); font-family: var(--exx-font-display); font-weight: 700; font-size: 12.5px; white-space: nowrap; }
-.mem-digest-cta:hover { text-decoration: underline; }
-/* At-a-glance strip: numbers with the composition bar below. */
-.mem-glance { border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; background: var(--panel); }
-.mem-glance-nums { display: flex; gap: 34px; flex-wrap: wrap; }
-.mem-g .v { font-family: var(--exx-font-display); font-size: 24px; font-weight: 700; }
-.mem-g .k { color: var(--muted); font-size: 11px; }
-.mem-glance .mem-composition { margin-top: 14px; }
-/* Room experience cards. */
-/* Dense packing: the expanded room's detail row (full width, inserted right
-   after its card) opens under the card's row, and the cards after it fill the
-   rest of that row in their own order. */
-.mem-cards { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: row dense; gap: 14px; }
-.mem-card-detail-row { grid-column: 1 / -1; min-width: 0; }
-.mem-card-detail-row > .mem-detail-section { margin-top: 10px; }
-.mem-card { appearance: none; text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; background: var(--panel); display: flex; flex-direction: column; gap: 12px; transition: border-color 120ms ease, background 120ms ease; }
-.mem-card:hover { border-color: var(--fg-soft); background: var(--panel-2); }
-.mem-card:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
-.mem-card.sel { border-color: var(--fg); box-shadow: var(--exx-shadow-hover); }
-.mem-card-hint { color: var(--muted); font-family: var(--exx-font-display); font-weight: 700; font-size: 11px; letter-spacing: 0.04em; }
-.mem-card.sel .mem-card-hint { color: var(--fg); }
-.mem-detail-graph { margin-bottom: 14px; }
-.mem-detail-graph .sparkline, .mem-detail-graph svg { color: var(--exx-plan); }
-.mem-card-head { display: flex; align-items: center; gap: 10px; }
-.mem-card-name { font-family: var(--exx-font-display); font-size: 19px; font-weight: 700; }
-.mem-card-head .mem-pill { margin-left: auto; }
-.mem-card-stats { display: flex; gap: 26px; }
-.mem-card-stats .st .v { font-family: var(--exx-font-display); font-size: 20px; font-weight: 700; }
-.mem-card-stats .st .k { color: var(--muted); font-size: 10px; }
-.mem-st-cap { color: var(--muted); font-size: 0.6em; font-weight: 400; }
-.mem-card-graph-cap { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
-.mem-card-empty { height: 56px; display: flex; align-items: center; color: var(--dim); font-size: 12px; }
-.mem-card-spark { color: var(--muted); min-height: 38px; display: flex; align-items: center; }
-.mem-card-spark .mem-card-empty { height: 38px; }
-.mem-card-foot { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12px; margin-top: auto; }
-.mem-open { appearance: none; background: transparent; border: none; cursor: pointer; color: var(--fg-soft); font-family: var(--exx-font-display); font-weight: 700; font-size: 12px; }
-.mem-open:hover { color: var(--fg); }
-@media (max-width: 760px) { .mem-cards { grid-template-columns: 1fr; } }
-/* Cross-room memory composition — durable vs pending vs timeline. */
-.mem-composition { margin-top: 14px; }
-.mem-comp-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; border: 1px solid var(--border-soft); background: var(--panel-2); }
-.mem-comp-seg { height: 100%; }
-.mem-comp-seg.durable { background: var(--fg); opacity: 0.4; }
-.mem-comp-seg.recent { background: var(--exx-plan); }
-.mem-comp-seg.chronos { background: var(--muted); }
-/* Open items sit between the notes and the waiting conversations, so they read
-   as a third band of the same bar rather than a second colour for either. */
-.mem-comp-seg.items { background: var(--fg); opacity: 0.75; }
-.mem-card-comp { margin: 8px 0 2px; }
-.mem-comp-bar-mini { height: 7px; border-radius: 4px; }
-.mem-comp-legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 9px; color: var(--muted); font-size: 12px; }
-.mem-comp-legend span { display: inline-flex; align-items: center; }
-.mem-comp-legend .sw { vertical-align: baseline; }
-.mem-comp-legend b { color: var(--fg); font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; margin-left: 4px; }
-.mem-comp-legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
-.mem-comp-legend .sw.durable { background: var(--fg); opacity: 0.4; }
-.mem-comp-legend .sw.recent { background: var(--exx-plan); }
-.mem-comp-legend .sw.chronos { background: var(--muted); }
-.mem-comp-legend .sw.items { background: var(--fg); opacity: 0.75; }
-.mem-comp-legend .sw.budget { height: 0; border-top: 1px dashed var(--muted); border-radius: 0; background: transparent; }
-/* How full one room's memory is: the sentence, then the bar it is read from. */
-.mem-page-sub { margin: 0 0 14px; }
-.mem-glance-legend { margin-top: 10px; }
-.mem-full { display: grid; gap: 6px; }
-.mem-full-line { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--fg-soft); }
-.mem-full-line .over { color: var(--muted); font-size: 11px; }
-.mem-card-facts { color: var(--muted); font-size: 12px; }
-.mem-detail-full { max-width: 520px; margin: 10px 0 16px; }
-.mem-measured {
-	font-family: var(--exx-font-display); font-size: 10px; font-weight: 700; color: var(--success);
-	border: 1px solid color-mix(in srgb, var(--success) 45%, transparent);
-	border-radius: 999px; padding: 3px 9px;
+/* --- The room's Memory, in the panel beside the chat (memory-tab.tsx, memory-notes.tsx, room-memory-entries.tsx). --- */
+.memory-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--exx-sp-4) var(--exx-sp-5); }
+/* A room's memory over Home (a device that may only look): at the window's right edge, as wide as the panel
+   in a room; its × and Escape close it. On a phone it is the panel's own sheet (38-phone.css). */
+@media (min-width: 761px) {
+	.memory-panel-alone-backdrop {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: 54;
+		background: color-mix(in srgb, var(--bg) 72%, transparent);
+	}
+	.memory-panel-alone {
+		position: fixed;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 55;
+		width: min(420px, 100vw);
+		box-shadow: var(--exx-shadow-popover);
+	}
 }
-/* Memory-map rows are read-only (not filter buttons), so drop the pointer. */
-.bar-row-static { cursor: default; }
-.bar-row-static:hover { background: transparent; }
-/* Topic rows: one column (the row is its line), with room for the name to wrap. */
-.mem-map-row { grid-template-columns: minmax(0, 1fr); align-items: center; }
-.mem-map-row .name { white-space: normal; line-height: 1.35; font-weight: 600; color: var(--fg-soft); }
-/* The collapsed Recent Context row — warm tint + amber bar (see per-session on the right). */
-/* The pending-sessions accent lives on the bar only — a permanent row tint
-   used to read as a stuck selection next to the too-subtle selected style. */
-.mem-map-rc .bar-fill { background: var(--exx-plan); }
-/* Memory-by-room row: name + bar + one compact meta string. */
-.mem-room-row { grid-template-columns: minmax(0, 1fr) 220px 170px; }
-.mem-room-row .name { display: flex; align-items: center; gap: 8px; }
-.mem-pill {
-	font-family: var(--exx-font-display); font-size: 9px; font-weight: 700; color: var(--muted);
-	border: 1px solid var(--border-soft); border-radius: 999px;
-	padding: 1px 7px; white-space: nowrap;
-}
-.mem-learned { display: flex; flex-direction: column; }
-.mem-li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 9px 2px; border-bottom: 1px solid var(--border-soft); }
-.mem-li:last-child { border-bottom: none; }
-.mem-li-txt { font-size: 13.5px; color: var(--fg-soft); }
-.mem-li-src { font-family: var(--exx-font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
-/* Provenance receipt (memory provenance 2026-07): a quiet Details fold under a
-   recent session reveals when the entry passed the checkpoint gate. */
-.mem-prov-toggle { background: none; border: none; padding: 0; margin-left: 10px; font: inherit; font-size: 11px; color: var(--muted); cursor: pointer; text-decoration: underline dotted; }
-.mem-prov-toggle:hover { color: var(--fg-soft); }
-.mem-prov-open { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; }
-.mem-prov-body { max-height: 260px; overflow: auto; font-size: 12.5px; line-height: 1.55; color: var(--fg-soft); border: 1px solid var(--border-soft); border-radius: 6px; padding: 6px 10px; }
-.mem-prov-body :first-child { margin-top: 0; }
-.mem-prov-body :last-child { margin-bottom: 0; }
-.mem-prov { font-size: 12px; color: var(--fg-soft); background: color-mix(in srgb, var(--exx-plan) 8%, transparent); border-radius: 6px; padding: 6px 10px; }
-.mem-prov-link { background: none; border: none; padding: 0; font: inherit; color: var(--fg); cursor: pointer; text-decoration: underline; }
-.mem-prov-link:hover { color: var(--exx-plan); }
-/* The memorized-conversations fold under the waiting list. */
-.mem-memorized { margin-top: 14px; }
-.mem-memorized > summary { cursor: pointer; list-style: none; font-size: 13px; font-weight: 600; color: var(--fg-soft); padding: 6px 0; }
-.mem-memorized > summary::-webkit-details-marker { display: none; }
-.mem-memorized > summary::before { content: "▸ "; color: var(--muted); }
-.mem-memorized[open] > summary::before { content: "▾ "; }
-.mem-memorized > summary:hover { color: var(--fg); }
-.mem-memorized-gone { color: var(--muted); }
-/* Reading-panel header actions (full screen + back). */
-.mem-panel-actions { display: flex; gap: 8px; align-items: center; }
-/* Conversation transcript: the stored thread behind a receipt, read-only. */
-.mem-tr { display: flex; flex-direction: column; gap: 10px; max-height: 560px; overflow: auto; padding-right: 4px; }
-/* Height-constrained column flex would squeeze rows (overflow:hidden rows lose
-   their automatic min-height); items keep their size and the container scrolls. */
-.mem-tr > * { flex-shrink: 0; }
-.mem-fullscreen .mem-tr { max-height: none; }
-.mem-tr-user { display: flex; flex-direction: column; gap: 2px; align-self: flex-end; max-width: 88%; }
-.mem-tr-who { font-family: var(--exx-font-mono); font-size: 10.5px; color: var(--muted); text-align: right; }
-.mem-tr-text { white-space: pre-wrap; font-size: 13px; line-height: 1.5; color: var(--fg); background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: 10px 10px 3px 10px; padding: 7px 11px; overflow-wrap: anywhere; }
-.mem-tr-assistant { font-size: 13px; line-height: 1.55; color: var(--fg-soft); max-width: 96%; }
-.mem-tr-assistant .md :first-child { margin-top: 0; }
-.mem-tr-assistant .md :last-child { margin-bottom: 0; }
-.mem-tr-system { font-size: 12.5px; line-height: 1.5; color: var(--muted); border-left: 2px solid var(--border); padding-left: 10px; max-width: 96%; }
-.mem-tr-system .md :first-child { margin-top: 0; }
-.mem-tr-system .md :last-child { margin-bottom: 0; }
-.mem-tr-tool { border: 1px solid var(--border-soft); border-radius: 7px; overflow: hidden; }
-.mem-tr-tool-line { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; background: none; border: none; padding: 6px 10px; font: inherit; cursor: pointer; color: var(--muted); }
-.mem-tr-tool-line:hover { color: var(--fg-soft); }
-.mem-tr-caret { font-size: 10px; }
-.mem-tr-tool-name { font-family: var(--exx-font-mono); font-size: 11.5px; color: var(--fg-soft); }
-.mem-tr-tool-status { font-family: var(--exx-font-mono); font-size: 10.5px; }
-.mem-tr-tool-detail { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 8px; }
-.mem-tr-pre { margin: 0; max-height: 240px; overflow: auto; font-family: var(--exx-font-mono); font-size: 11px; line-height: 1.45; color: var(--fg-soft); background: var(--panel-2); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.mem-tr-note { font-size: 11px; color: var(--dim); }
-/* Full-screen overlay for the reading panel. Its own scroll; Esc leaves. */
-.mem-fullscreen { position: fixed; inset: 0; z-index: 80; background: var(--bg); overscroll-behavior: contain; overflow: auto; padding: 24px clamp(16px, 6vw, 96px); }
-.mem-fullscreen-inner { max-width: 1080px; margin: 0 auto; min-height: calc(100% - 8px); }
-/* Memory history: the room's changelog rendered from its event records. */
-.mem-history { margin-top: 18px; }
-.mem-hist-item { border-bottom: 1px solid var(--border-soft); }
-.mem-hist-item:last-of-type { border-bottom: none; }
-.mem-hist-row { display: flex; gap: 12px; align-items: baseline; padding: 7px 2px; }
-.mem-hist-date { flex: 0 0 52px; font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted); }
-.mem-hist-kind { flex: 0 0 88px; font-size: 12px; font-weight: 700; color: var(--fg-soft); }
-.mem-hist-what { font-size: 12.5px; color: var(--fg-soft); min-width: 0; }
-.mem-hist-details { margin-left: auto; flex: 0 0 auto; }
-.mem-hist-more { margin-top: 8px; }
-.mem-hist-date { flex: 0 0 96px; }
-.mem-hist-undone { font-size: 11px; color: var(--muted); }
-/* Time travel: the memory-growth curve itself is the control (click to place the
-   viewing line); the banner announces past mode above everything it changes. */
-.mem-tt-banner { font-size: 12.5px; color: var(--fg-soft); background: color-mix(in srgb, var(--exx-plan) 8%, transparent); border-left: 3px solid var(--exx-plan); border-radius: 6px; padding: 7px 11px; margin-bottom: 8px; }
-.mem-tt-banner-global { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 14px 0; padding: 10px 14px; }
-.mem-tt-banner-global .mem-close { flex: 0 0 auto; }
-/* "as of" chip on cards rendering a past snapshot. */
-.mem-asof { font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; font-size: 10.5px; color: var(--exx-plan); border: 1px solid color-mix(in srgb, var(--exx-plan) 45%, transparent); border-radius: 6px; padding: 2px 8px; white-space: nowrap; }
-/* Vitals that are today's figures, not derivable for a past day. */
-.mem-g-today { opacity: 0.55; border-left: 2px dotted var(--dim); padding-left: 12px; }
-.mem-today-note { font-size: 11.5px; color: var(--dim); margin-top: 8px; }
-/* History rows after the viewed moment: recorded, but not yet lived. */
-.mem-hist-future { opacity: 0.38; }
-.mem-youare { display: flex; align-items: center; gap: 10px; font-family: var(--exx-font-mono); font-size: 10.5px; color: var(--exx-plan); padding: 4px 0; }
-.mem-youare::before, .mem-youare::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--exx-plan) 40%, transparent); }
-/* "What changed": before/after diff of a Memorize/Review, from its stored snapshots. */
-.mem-diff-note { padding: 2px 2px 10px; }
-.mem-diff { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 12px; }
-.mem-diff-meta { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
-.mem-diff-meta .mem-close { flex: 0 0 auto; }
-.mem-diff-hunk { border: 1px solid var(--border-soft); border-radius: 7px; overflow: hidden; }
-.mem-diff-sec { display: flex; justify-content: space-between; gap: 12px; font-family: var(--exx-font-mono); font-size: 10.5px; color: var(--muted); background: var(--panel-2); padding: 4px 10px; border-bottom: 1px solid var(--border-soft); }
-.mem-diff-sec-tok { color: var(--dim); }
-/* Separate change regions inside one section. */
-.mem-diff-hunk-lines + .mem-diff-hunk-lines { border-top: 1px dashed var(--border-soft); margin-top: 6px; padding-top: 6px; }
-.mem-diff-lines { max-height: 320px; overflow: auto; padding: 6px 0; }
-.mem-fullscreen .mem-diff-lines { max-height: none; }
-.mem-diff-line { display: flex; gap: 8px; padding: 1px 10px; font-family: var(--exx-font-mono); font-size: 11.5px; line-height: 1.5; color: var(--muted); }
-.mem-diff-mark { flex: 0 0 10px; user-select: none; }
-.mem-diff-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
-.mem-diff-line.add { color: var(--fg); background: color-mix(in srgb, var(--success) 12%, transparent); }
-.mem-diff-line.add .mem-diff-mark { color: var(--success); }
-.mem-diff-line.del { background: color-mix(in srgb, var(--error) 9%, transparent); }
-.mem-diff-line.del .mem-diff-text { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--error) 55%, transparent); }
-.mem-diff-line.del .mem-diff-mark { color: var(--error); }
-/* the note view: one row per note that changed, its label after the text */
-.mem-diff-totals { color: var(--muted); font-size: 12px; padding: 0 2px; }
-.mem-diff-sec-sum { color: var(--dim); white-space: nowrap; }
-.mem-diff-note-row { align-items: baseline; }
-.mem-diff-note-row .mem-diff-text { flex: 1 1 auto; }
-.mem-diff-line.upd { color: var(--fg); }
-.mem-diff-label { flex: 0 0 auto; color: var(--dim); font-size: 10.5px; white-space: nowrap; user-select: none; }
-.mem-diff-word { border-radius: 3px; padding: 0 1px; }
-.mem-diff-word.add { background: color-mix(in srgb, var(--success) 28%, transparent); }
-.mem-diff-word.del { background: color-mix(in srgb, var(--error) 24%, transparent); }
-.mem-growth { margin-top: 12px; color: var(--dim); }
-.mem-growth .sparkline { color: var(--exx-plan); margin-bottom: 4px; }
-/* Catch-up digest banner. */
-.mem-digest {
-	display: flex; gap: 14px; align-items: flex-start;
-	border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px;
-	background: var(--exx-surface-inset);
-}
-/* Light's other cards are white; dark's inset stays. */
-:root[data-theme="light"] .mem-digest {
-	background: var(--exx-surface);
-}
-.mem-digest-calm { border-color: var(--border); box-shadow: none; }
-.mem-digest-icon {
-	flex: 0 0 34px; width: 34px; height: 34px; border-radius: 9px;
-	display: grid; place-items: center; font-size: 18px;
-	background: var(--panel-2); color: var(--fg-soft);
-}
-.mem-digest-calm .mem-digest-icon { background: var(--panel-3); color: var(--fg-soft); }
-.mem-digest-body { flex: 1; min-width: 0; }
-.mem-digest-title { font-family: var(--exx-font-display); font-size: 17px; font-weight: 700; }
-.mem-digest-body .sub { margin-top: 3px; }
-.mem-digest-body .sub strong { color: var(--fg); }
-.mem-digest-rooms { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.mem-digest-room {
-	appearance: none; text-align: left; cursor: pointer;
-	border: 1px solid var(--border-soft); border-radius: 8px; padding: 7px 11px;
-	background: var(--panel); color: var(--fg-soft); font: inherit;
-	display: flex; flex-direction: column; gap: 2px; max-width: 260px;
-}
-.mem-digest-room:hover { border-color: var(--fg); }
-.mem-digest-room-name { font-weight: 700; font-size: 13px; color: var(--fg); }
-.mem-digest-room-meta {
-	font-family: var(--exx-font-sans);
-	font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted);
-	overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* Local memory search. */
-.mem-search { display: flex; align-items: center; gap: 10px; }
-.mem-search-input {
-	flex: 1; appearance: none; background: var(--panel); color: var(--fg);
-	border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px;
-	font: inherit; font-size: 14px;
-}
-.mem-search-input:focus { outline: none; border-color: var(--fg); }
-.mem-search-input::placeholder { color: var(--dim); }
-.mem-hit {
-	display: block; width: 100%; text-align: left; cursor: pointer;
-	background: transparent; border: none; border-bottom: 1px solid var(--border-soft);
-	padding: 10px 4px; color: inherit; font: inherit;
-}
-.mem-hit:hover { background: var(--panel-2); border-radius: 6px; }
-.mem-hit-head { font-size: 12px; font-weight: 700; color: var(--fg); }
-.mem-hit-area { color: var(--muted); font-weight: 400; }
-.mem-hit-snip { font-size: 13.5px; color: var(--fg-soft); margin-top: 3px; }
-/* HiveMind room scope selector (1-to-many). */
-.mem-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 12px; }
-.mem-scope-label { font-family: var(--exx-font-display); font-size: 10px; font-weight: 700; color: var(--dim); margin-right: 2px; }
-.mem-scope-chip { appearance: none; cursor: pointer; font: inherit; font-size: 12.5px; background: var(--exx-surface-inset); color: var(--fg-soft); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; }
-.mem-scope-chip:hover { border-color: var(--fg); color: var(--fg); }
-.mem-scope-chip.active { background: var(--fg); color: var(--bg); border-color: var(--fg); }
-/* HiveMind conversation thread. */
-.mem-thread { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
-.mem-turn-user { align-self: flex-end; max-width: 82%; background: var(--exx-surface-inset); color: var(--fg-soft); border-radius: 12px; padding: 10px 14px; font-size: 14px; }
-/* HiveMind: chat-with-your-memory answer. */
-.mem-answer { margin-top: 14px; }
-.mem-thread .mem-answer { margin-top: 0; }
-.mem-answer .assistant-markdown { font-size: 14.5px; }
-.mem-suggest { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.mem-suggest-chip {
-	appearance: none; cursor: pointer; font: inherit; font-size: 12.5px;
-	background: var(--exx-surface-inset); color: var(--fg-soft);
-	border: 1px solid var(--border); border-radius: 999px; padding: 7px 13px;
-}
-.mem-suggest-chip:hover { border-color: var(--fg); color: var(--fg); }
-.mem-source-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
-.mem-source-label { font-family: var(--exx-font-display); font-size: 10px; font-weight: 700; color: var(--dim); margin-right: 2px; }
-.mem-source-chip {
-	font-size: 12px; color: var(--fg-soft); background: var(--panel-2);
-	border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px;
-}
-/* Per-room experience: maturity + at-a-glance tiles + topics. */
-.mem-exp { display: grid; grid-template-columns: 1fr 1.4fr; gap: 16px; align-items: center; margin-bottom: 14px; }
-.mem-exp-maturity { display: flex; align-items: center; gap: 14px; }
-.mem-exp-badge { font-family: var(--exx-font-display); font-weight: 700; font-size: 15px; letter-spacing: 0.02em; padding: 8px 14px; border-radius: 10px; white-space: nowrap; background: var(--panel-2); border: 1px solid var(--border); color: var(--fg); }
-.mem-exp-badge[data-level="0"] { color: var(--muted); }
-.mem-exp-badge[data-level="1"] { color: var(--fg-soft); }
-.mem-exp-badge[data-level="2"] { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
-.mem-exp-badge[data-level="3"] { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, transparent); }
-.mem-exp-cov { flex: 1; min-width: 0; }
-.mem-exp-cov-bar { height: 8px; border-radius: 4px; background: var(--panel-2); border: 1px solid var(--border-soft); overflow: hidden; }
-.mem-exp-cov-bar > div { height: 100%; background: var(--fg); border-radius: 4px; }
-.mem-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-.mem-tile { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--panel); }
-.mem-tile .lab { font-family: var(--exx-font-display); font-size: 10px; font-weight: 700; color: var(--dim); }
-.mem-tile .val { font-family: var(--exx-font-display); font-size: 22px; font-weight: 700; margin-top: 2px; }
-.mem-tile .hint { color: var(--muted); font-size: 11px; margin-top: 1px; }
-.mem-inuse { display: flex; gap: 10px; align-items: baseline; margin-bottom: 16px; color: var(--fg-soft); font-size: 13px; line-height: 1.5; }
-.mem-inuse b { color: var(--fg); font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; }
-.mem-inuse .mem-scope-label { flex: 0 0 auto; }
-.mem-chart { position: relative; }
-.mem-comp-legend .mem-dot { display: inline-block; border-radius: 50%; margin-right: 6px; box-sizing: border-box; }
-.mem-comp-legend .mem-dot.cp { width: 6px; height: 6px; background: var(--fg); }
-.mem-comp-legend .mem-dot.learn { width: 8px; height: 8px; background: var(--fg); border: 0; border-radius: 1px; transform: rotate(45deg); }
-.mem-comp-legend .mem-dot.review { width: 8px; height: 8px; background: transparent; border: 1.5px solid var(--fg); border-radius: 1px; transform: rotate(45deg); }
-.mem-tip { position: absolute; z-index: 6; pointer-events: none; min-width: 130px; max-width: 250px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; padding: 8px 11px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
-.mem-tip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
-.mem-tip-title { font-family: var(--exx-font-display); font-weight: 700; font-size: 12.5px; color: var(--fg); }
-.mem-tip-when { font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
-.mem-tip-line { font-size: 11.5px; line-height: 1.5; color: var(--fg-soft); }
-@media (max-width: 720px) { .mem-exp { grid-template-columns: 1fr; } .mem-tiles { grid-template-columns: repeat(2, 1fr); } }
-/* LLM review / consolidate actions (deep-link to the existing workflows). */
-.mem-detail-actions { display: flex; gap: 8px; align-items: center; }
-.mem-detail-head { align-items: flex-start; margin-bottom: 4px; }
-.mem-detail-hero { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.mem-detail-name { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.mem-detail-name h1 {
-	font-family: var(--exx-font-display); font-size: 30px; font-weight: 700;
-	margin: 0; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.mem-detail-strip { font-family: var(--exx-font-sans); font-variant-numeric: tabular-nums; font-size: 11.5px; }
-/* On a phone the title wraps whole and the actions take a row under it,
-   all as tall as the tallest. */
-@media (max-width: 760px) {
-	.mem-detail-head { flex-direction: column; align-items: stretch; gap: 12px; }
-	.mem-detail-name { flex-wrap: wrap; row-gap: 4px; }
-	.mem-detail-name h1 { white-space: normal; overflow-wrap: anywhere; }
-	.mem-detail-actions { flex-wrap: wrap; align-items: stretch; }
-}
-/* Vitals strip: plain full-width figures between the hero and the chart. */
-.mem-vitals-strip { margin: 2px 0 18px; }
-.mem-vitals-strip .mem-glance-nums { flex-wrap: nowrap; gap: 0; }
-.mem-vitals-strip .mem-g { flex: 1 1 0; min-width: 0; }
-.mem-vitals-strip .mem-g + .mem-g { border-left: 1px solid var(--border-soft); padding-left: 24px; }
-.mem-detail-section { margin-top: 34px; }
-/* Click-to-read topic rows: a quiet hover, a tinted selection that stays on hover. */
-.mem-map-row { cursor: pointer; }
-.mem-map-row.bar-row-static:hover { background: var(--panel-2); }
-.mem-map-row:hover .name { color: var(--fg); }
-.mem-map-row:focus-visible { outline: 1px solid var(--fg); outline-offset: -2px; }
-.mem-map-row.mem-map-sel, .mem-map-row.mem-map-sel.bar-row-static:hover { background: color-mix(in srgb, var(--exx-plan) 8%, transparent); }
-.mem-map-row.mem-map-sel .name { color: var(--fg); font-weight: 700; }
-/* Card title row with an inline "as of" chip (chart-head defaults to column). */
-.chart-head.mem-head-row { flex-direction: row; align-items: center; gap: 10px; }
-/* The chart is focusable (arrow keys step through time); keep the ring subtle. */
-.mem-chart svg:focus { outline: none; }
-.mem-chart svg:focus-visible { outline: 1px solid var(--exx-plan); outline-offset: 3px; }
-.mem-area-content { font-size: 13px; line-height: 1.55; color: var(--fg-soft); }
-.mem-area-content :first-child { margin-top: 0; }
-.mem-area-content :last-child { margin-bottom: 0; }
-/* The reading panel keeps pace with the topics list: it sticks to the top of
-   the viewport and its text scrolls inside it, so a long list of topics and a
-   short scroll box never read as two unrelated heights. The full-screen
-   overlay renders the same body without this class and scrolls itself. */
-.mem-reading-block { position: sticky; top: 16px; align-self: flex-start; max-height: calc(100vh - 32px); }
-.mem-reading-block .mem-area-content, .mem-reading-block .mem-learned { flex: 1 1 auto; min-height: 0; overflow: auto; padding-right: 4px; }
-.mem-reading-block .mem-learned > * { flex-shrink: 0; }
-.mem-reading-block .mem-tr { flex: 1 1 auto; max-height: none; }
-.mem-absorb-callout {
-	display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
-	border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; background: var(--panel);
-}
-.mem-absorb-body { flex: 1; min-width: 240px; }
-/* Never wider than the box: a room's long name ends in "…" in its button. */
-.mem-absorb-rooms { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
+.memory-panel .att-head { gap: 2px; }
+.memory-head-search { flex: 1; min-width: 0; height: 32px; margin: 0 6px 0 -10px; padding: 0 10px; border: 0; border-radius: 8px; outline: none; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: inherit; font-size: 14px; }
+.att-head > button:first-child + .memory-head-search { margin-left: 6px; }
+.memory-head-search::placeholder,
+.memory-notes textarea::placeholder { color: var(--exx-text-muted); opacity: 1; }
+/* Search, while it's open. */
+.memory-panel .att-head .rs-btn[aria-expanded="true"] { --btn-bg: color-mix(in srgb, var(--exx-text) 8%, transparent); --btn-fg: var(--exx-text); }
+.memory-tab-line { margin: 6px 0; color: var(--muted); font-size: 13px; }
+.memory-tab-empty { margin: 48px 0; color: var(--muted); font-size: 13.5px; text-align: center; }
+.memory-panel-body .room-maintenance-error { margin: 14px 0; color: var(--exx-text-muted); font-size: 13px; }
 
+/* The notes as a page to write on. Nothing is boxed; a row lights under the pointer, and what a note can do shows there. */
+.memory-notes { padding: 8px 0 24px; }
+.memory-notes ul { list-style: none; margin: 0; padding: 0; }
+.note { position: relative; display: flex; align-items: flex-start; gap: 10px; margin-inline: -10px; padding: 7px 66px 7px 10px; border-radius: 8px; font-size: 14px; line-height: 1.5; cursor: text; }
+.note-said { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.note :is(.memory-entry-text, .memory-entry-text p) { margin: 0; font: inherit; color: inherit; }
+.note .memory-entry-text ul { padding-left: 18px; list-style: disc; }
+.note-words:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 4px; border-radius: 4px; }
+.note:hover { background: color-mix(in srgb, var(--exx-text) 4%, transparent); }
+.note.is-open { background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
+.note.is-new { animation: note-new 2.6s ease-out; }
+@keyframes note-new { 0%, 45% { background: color-mix(in srgb, var(--exx-plan) 14%, transparent); } }
+.memory-notes textarea { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; outline: none; background: none; box-shadow: none; color: var(--exx-text); font: inherit; line-height: inherit; resize: none; }
+.memory-notes mark { border-radius: 3px; background: color-mix(in srgb, var(--exx-plan) 28%, transparent); color: inherit; }
+
+/* An open item's tick, on its first line. */
+.memory-note-tick { flex: none; width: 16px; height: 16px; margin-top: 2.5px; padding: 0; border: 1.5px solid var(--exx-text-muted); border-radius: 50%; background: none; cursor: pointer; }
+.memory-note-tick:hover { border-color: var(--exx-text); }
+.memory-note-tick.is-done { border-color: var(--exx-tick); background: var(--exx-tick) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 8.2l2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / 14px no-repeat; }
+.note.is-done .memory-entry-text { color: var(--exx-text-muted); text-decoration: line-through; }
+.note.is-gone { justify-content: space-between; padding-right: 10px; color: var(--exx-text-muted); cursor: default; }
+.note.is-gone button { padding: 0; border: 0; background: none; color: var(--exx-text); font: inherit; font-weight: 500; cursor: pointer; }
+
+/* The small actions: in the open note's foot, at a row's end and beside a topic. */
+.note-act { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--exx-text-muted); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.note-act.is-icon { flex: none; justify-content: center; width: 26px; padding: 0; }
+.note-act:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); color: var(--exx-text); }
+.note-act.is-on { color: var(--exx-text); }
+/* Pinned shows with the mouse on it too, where every icon is bright. */
+.note-act.is-on path { fill: currentColor; }
+.note-acts { position: absolute; top: 5px; right: 6px; display: flex; }
+.note-acts > * { opacity: 0; }
+.note:is(:hover, :has(:focus-visible)) > .note-acts > .note-act,
+.note-acts > .is-on { opacity: 1; }
+.note-acts > .is-on:not(:hover) { color: var(--exx-text-muted); }
+.note-foot { display: flex; align-items: center; min-height: 26px; margin: 6px -60px 0 0; }
+.note-from,
+.note-foot-said { flex: 1; min-width: 0; overflow: hidden; color: var(--exx-text-muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.note-problem { margin: 4px 0 0; color: var(--exx-text-muted); font-size: 12.5px; }
+/* Shown only once a change takes a moment, so a quick save does not flash it. */
+.note-saving { margin: 4px 0 0; color: var(--exx-text-muted); font-size: 12.5px; visibility: hidden; animation: note-saving-shows 0s linear .4s forwards; }
+@keyframes note-saving-shows { to { visibility: visible; } }
+
+/* Adding: one line, and a foot once there are words. */
+.note-add { margin: 0 -10px 6px; padding: 7px 10px; border-radius: 8px; font-size: 14px; line-height: 1.5; }
+.note-add:hover { background: color-mix(in srgb, var(--exx-text) 4%, transparent); }
+.note-add:focus-within { background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
+.note-add > label { display: flex; gap: 10px; cursor: text; }
+.note-add > label > svg { flex: none; margin-top: 2.5px; color: var(--exx-text-muted); }
+.note-add > .note-foot { margin-left: 18px; margin-right: -4px; }
+
+/* Topics: a quiet name that folds its notes. */
+.note-topic { margin-top: 14px; }
+.note-topic > h3 { display: flex; align-items: center; justify-content: space-between; min-height: 26px; margin: 0 -4px 0 0; font: inherit; }
+.note-topic-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 12.5px; text-align: left; overflow-wrap: anywhere; }
+button.note-topic-name { cursor: pointer; }
+button.note-topic-name:hover { color: var(--exx-text); }
+.note-topic-name small { font: inherit; opacity: .75; }
+.note-topic-name > svg { flex: none; opacity: 0; transition: transform .12s, opacity .12s; }
+.note-topic-name[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.note-topic-name:is(:hover, :focus-visible, [aria-expanded="false"]) > svg { opacity: 1; }
+.note-topic > h3 > .note-act { opacity: 0; }
+.note-topic:is(:hover, :focus-within) > h3 > .note-act { opacity: 1; }
+.note-archive-fold { margin-top: 22px; }
+.note-archive-fold .note { color: var(--exx-text-muted); cursor: default; }
+.note-sure { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; color: var(--exx-text); font-size: 13px; }
+.note-sure > span { flex: 1 1 180px; }
+
+/* The topic's menu. */
+.topic-pick { position: relative; flex: none; max-width: 55%; }
+.topic-pick > .note-act { max-width: 100%; }
+.topic-pick > .note-act > span { overflow: hidden; text-overflow: ellipsis; }
+.topic-pick-menu { position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; width: max-content; max-width: 260px; max-height: 300px; overflow-y: auto; scroll-margin-bottom: 12px; }
+.note-add .topic-pick-menu { right: auto; left: 0; }
+.topic-pick-menu[data-side="up"] { top: auto; bottom: calc(100% + 4px); }
+.topic-pick-menu > button { flex: none; color: var(--exx-text); }
+/* A long topic's name is cut, its whole name in its title. */
+.topic-pick-menu > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:root:root .topic-pick-menu > [aria-checked="true"] { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
+:root:root .topic-pick-menu > .topic-pick-new { color: var(--exx-text-muted); }
+.topic-pick-menu > input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 7px; outline: none; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: inherit; font-size: 13.5px; }
+
+.memory-notes-line { margin: 10px 0; color: var(--exx-text-muted); font-size: 14px; line-height: 1.5; }
+.memory-notes-loading { display: grid; gap: 14px; padding-top: 12px; }
+.memory-notes-loading > i { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
+@media (hover: none) {
+	.note-topic > h3 > .note-act,
+	.note-archive-fold .note-acts > * { opacity: 1; }
+}
+/* A phone: one size of text whether a note is open or not (a phone zooms into a smaller field), and no room kept for what only a pointer shows. */
+@media (max-width: 760px) {
+	.memory-notes :is(.note, .note-add) { font-size: 16px; }
+	.note:not(.is-gone) { padding-right: 38px; }
+	.note-foot { margin-right: -32px; }
+	.note-acts > [aria-label="Archive"] { display: none; }
+	.note-archive-fold .note:not(.is-gone) { padding-right: 66px; }
+	.memory-head-search { height: 44px; font-size: 16px; }
+}
+
+/* The history: the note first, under it what happened and when; Undo where the mouse or the keyboard is. */
+.memory-changes { padding-top: 8px; }
+.memory-changes > .rs-btn { margin-top: 12px; }
+.memory-change-rows { list-style: none; margin: 0; padding: 0; }
+.memory-change-day { margin: 18px 0 4px; color: var(--muted); font-size: 12px; }
+.memory-change:first-child > .memory-change-day { margin-top: 6px; }
+.memory-change-line { display: flex; align-items: center; gap: 12px; margin-inline: -10px; padding: 7px 10px; border-radius: 8px; }
+.memory-change-line:is(:hover, :focus-within) { background: var(--exx-row-hover); }
+.memory-change-said { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
+.memory-change-words { font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+/* A delete asked in the chat leads to its line under that answer: its words read as a link to it. */
+button.memory-change-to-line { padding: 0; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; cursor: pointer; }
+button.memory-change-to-line:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; border-radius: 4px; }
+.memory-change-was { color: var(--exx-text-muted); font-size: 13px; text-decoration: line-through; overflow-wrap: anywhere; }
+.memory-change-time { color: var(--muted); font-size: 12px; }
+.memory-change-undone { color: var(--muted); font-size: 12.5px; }
+/* An undone change's words in the line's grey: they are not the note's wording now. */
+.memory-change-undone-row .memory-change-words { color: var(--muted); }
+.memory-change-acts { display: inline-flex; flex: none; align-items: baseline; gap: 10px; opacity: 0; }
+.memory-change-line:is(:hover, :focus-within) .memory-change-acts,
+.memory-changes:has(.memory-see-head) .memory-change-acts { opacity: 1; }
+/* Undo and Redo are text actions in a change's line; one at work leaves the others dimmed. */
+.memory-change-acts .rs-text-btn { border: 0; font-size: 12.5px; font-weight: 500; text-decoration: none; }
+.memory-change-acts .rs-text-btn:disabled { color: var(--muted); cursor: default; }
+.memory-change .memory-history-line-problem { margin: 0; scroll-margin-bottom: 12px; }
+/* See, under a learned line in the chat: that moment alone, its notes as rows like every other, with Pin and Undo in sight. */
+.memory-see-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 14px 0 8px; color: var(--exx-text-muted); font-size: 12.5px; }
+.memory-see-head .rs-text-btn { font-size: 12.5px; }
+.memory-see-acts { display: flex; gap: 12px; }
+@media (hover: none) {
+	.memory-change-acts { opacity: 1; }
+}
+/* The small actions keep their look, and a finger gets 44 px of height round each. */
+@media (hover: none), (max-width: 760px) {
+	.note-act,
+	.memory-note-tick { position: relative; }
+	.note-act::after { content: ""; position: absolute; inset: -9px 0; }
+	.memory-note-tick::after { content: ""; position: absolute; inset: -15px -10px -15px -14px; }
+	.memory-change-acts .rs-text-btn,
+	.note.is-gone button { position: relative; }
+	.memory-change-acts .rs-text-btn::after,
+	.note.is-gone button::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+}

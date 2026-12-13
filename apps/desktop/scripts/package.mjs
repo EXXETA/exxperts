@@ -175,18 +175,23 @@ try {
 }
 console.log(`[package] staged desktop payload: ${countFiles(serverDir)} files (app/ and vendor/)`);
 
-// Step 2b: the bundled ripgrep for the target, fetched through the runtime's
-// tools-manager so the pinned version + SHA-256 there stay the single source
-// of truth (the script rebuilds build/tools from scratch; electron-builder
-// ships it as the "tools" extraResource).
-console.log("[package] fetching the bundled ripgrep (hash-pinned via the runtime tools-manager)...");
+// Step 2b: the bundled ripgrep and uv for the target: ripgrep through the
+// runtime's tools-manager so the pinned version + SHA-256 there stay the
+// single source of truth, uv by apps/web-server/src/room-python/pin.json (the
+// script rebuilds build/tools from scratch; electron-builder ships it as the
+// "tools" extraResource).
+console.log("[package] fetching the bundled ripgrep and uv (hash-pinned)...");
 execFileSync("npx", quoteForShell(["tsx", path.join(desktopRoot, "scripts", "fetch-bundled-tools.mts"), "--target", target]), { cwd: repoRoot, stdio: "inherit", shell });
 const toolsDir = path.join(buildDir, "tools");
+// The executables we sign ourselves on Windows: uv ships unsigned upstream, and antivirus programs quarantine an unsigned downloader.
+// electron-builder-win-signed.yml leaves them out of its exclusions, and the check after the build verifies each signature.
+const SIGNED_BY_US = ["uv.exe"];
 
-// --sign-windows preflight: every exe inside the payload is a third-party
-// binary already signed by its publisher (our own binaries — exxperts.exe and
-// the NSIS installer/uninstaller — are produced later by electron-builder),
-// and Azure Trusted Signing rejects re-signing them (SignerSign() 0x80004005).
+// --sign-windows preflight: every exe inside the payload but SIGNED_BY_US is a
+// third-party binary already signed by its publisher, or kept byte-equal to
+// its pinned checksum (our own binaries, exxperts.exe and the NSIS
+// installer/uninstaller, are produced later by electron-builder), and Azure
+// Trusted Signing rejects re-signing a signed one (SignerSign() 0x80004005).
 // Each must therefore be excluded via a signExts negative pattern in the
 // signed overlay; a payload exe without one aborts here with the fix spelled
 // out, instead of as an opaque Azure error halfway through the build.
@@ -198,7 +203,7 @@ if (signWindows) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(p);
-      else if (entry.name.toLowerCase().endsWith(".exe") && !excluded.some((suffix) => p.endsWith(suffix))) uncovered.push(p);
+      else if (entry.name.toLowerCase().endsWith(".exe") && !excluded.some((suffix) => p.endsWith(suffix)) && !(dir === toolsDir && SIGNED_BY_US.includes(entry.name))) uncovered.push(p);
     }
   };
   walk(serverDir);
@@ -260,14 +265,14 @@ if (!fs.existsSync(channelFile)) {
 // Cross-built output cannot be launched here; assert the layout instead.
 if (target === "win-x64") {
   const unpacked = path.join(desktopRoot, "dist-app", "win-unpacked");
-  for (const rel of ["exxperts.exe", path.join("resources", "server", "vendor", "node", "node.exe"), path.join("resources", "server", "app", "apps", "web-server", "dist", "server.mjs"), path.join("resources", "server", "app", "bin", "lib", "state-profiles.cjs"), path.join("resources", "tools", "rg.exe"), path.join("resources", "app.asar")]) {
+  for (const rel of ["exxperts.exe", path.join("resources", "server", "vendor", "node", "node.exe"), path.join("resources", "server", "app", "apps", "web-server", "dist", "server.mjs"), path.join("resources", "server", "app", "bin", "lib", "state-profiles.cjs"), path.join("resources", "tools", "rg.exe"), path.join("resources", "tools", "uv.exe"), path.join("resources", "app.asar")]) {
     const p = path.join(unpacked, rel);
     if (!fs.existsSync(p)) {
       console.error(`[package] win-unpacked is missing ${rel}`);
       process.exit(1);
     }
   }
-  console.log("[package] win-unpacked layout verified (exe, asar, bundled server, vendored node.exe, bundled rg.exe)");
+  console.log("[package] win-unpacked layout verified (exe, asar, bundled server, vendored node.exe, bundled rg.exe and uv.exe)");
 
   // Fail closed: a --sign-windows build must never ship unsigned binaries.
   // Verify the Authenticode signature on the app exe (also the exe inside the
@@ -286,7 +291,7 @@ if (target === "win-x64") {
     // genuinely signed binaries. PowerShell 7 ships on windows-latest; the
     // explicit Import-Module is belt-and-suspenders. Any script error,
     // non-Valid status, or signer other than Exxeta AG exits non-zero.
-    for (const exe of [path.join(unpacked, "exxperts.exe"), path.join(distApp, setupExe)]) {
+    for (const exe of [path.join(unpacked, "exxperts.exe"), path.join(distApp, setupExe), ...SIGNED_BY_US.map((name) => path.join(unpacked, "resources", "tools", name))]) {
       const psScript = [
         `$ErrorActionPreference = 'Stop'`,
         `Import-Module Microsoft.PowerShell.Security`,
@@ -304,6 +309,17 @@ if (target === "win-x64") {
       console.log(`[package] signature verified on ${path.basename(exe)} (${report})`);
     }
   }
+}
+
+if (target === "darwin-arm64") {
+  const tools = path.join(desktopRoot, "dist-app", "mac-arm64", "exxperts.app", "Contents", "Resources", "tools");
+  for (const name of ["rg", "uv"]) {
+    if (!fs.existsSync(path.join(tools, name))) {
+      console.error(`[package] exxperts.app is missing Contents/Resources/tools/${name}`);
+      process.exit(1);
+    }
+  }
+  console.log("[package] exxperts.app carries the bundled rg and uv");
 }
 
 // --sign-mac fail-closed verification: electron-builder already signed,

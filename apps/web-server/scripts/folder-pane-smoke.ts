@@ -19,7 +19,6 @@
 // that needs protection to run, or to not run, says skip where it can't, and
 // where this kind of computer never can, which systems run it instead.
 // Run: npm run smokes -- folder-pane
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -29,7 +28,9 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Locator, type Page, type Route } from "playwright";
 
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
-import { authedFetch, freePort, putRunWithoutAsking, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, freePort, putRunWithoutAsking, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { openAppHome, openRoomSettings, openAllRooms } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { closeBrowser } from "./smoke-close-context.js";
@@ -49,7 +50,7 @@ const ROWS = [
 	"a new room where protection runs gets commands on in Run without asking at its first folder picked in the pane",
 	"the Commands line for each state (stand-in reads): protected, the same one sentence on Ask and Semi with Can change files on or off, and on Auto its own; this computer, this computer with Can change files off (shown off and greyed), off by the person or for the folder, each on Ask and on Auto, where it says the room runs commands without asking; a failed read of the mode shows no Commands line",
 	"with Can change files off a write is refused and no command or commands ask is offered, and with it on the same write lands and the ask is offered (on a computer with no protection)",
-	"Can change files' line for each state and position (stand-in reads): on, the room and its commands change files in every state; off, its commands only read too where protection is on, still change files where the person turned it off, for the folder or a cause not known, and go unnamed where this computer holds them off",
+	"Can change files' line for each state and position (stand-in reads): on, no line; off, its commands only read too where protection is on, still change files where the person turned it off, for the folder or a cause not known, and go unnamed where this computer holds them off",
 	"the Protection switch for each state (stand-in reads): on and movable where On, off and movable where the person turned it off, saying what turning it on does; off and held with only the cause, on one line, for this computer, this folder and not known, with no button on the row; no Unprotected mark anywhere on the page; also for a folder that is gone and with commands off",
 	"turning the switch off asks first, in words for the room's Commands on and off: Cancel, Escape and the backdrop send nothing and leave it on, Turn off sends one {state:\"off\"}; turning it on saves at once, and the Commands line then says the mode read with it, Auto's included, or nothing when that read fails; Home's list is read again (stand-in route)",
 	"a refused protection change (stand-in route): a cause that stands says its line, a refusal with no cause standing says the whole sentence, a wait greys, any other failure puts the switch back with the failure line, and a failed read offers Try again",
@@ -242,24 +243,19 @@ async function newPage(context: { remote?: boolean } = {}): Promise<Page> {
 	if (context.remote) {
 		await page.route("**/api/remote/client-context", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
 	}
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const close = page.locator(".whats-new-close");
-	if (await close.count()) await close.click();
+	await openAppHome(page, baseUrl);
 	return page;
 }
 const paneOf = (page: Page) => page.locator(".room-settings-section:not([hidden]) .room-workspace-section");
 /** `loaded` false: a read that fails draws no Location row, so nothing waits for one. */
 async function openPane(page: Page, roomName: string, { loaded = true } = {}) {
 	// Home as it is now: a room made since the page last read its list is on it.
-	await page.goto(`${baseUrl}/#/`);
+	await openAllRooms(page, baseUrl);
 	await page.reload();
-	await page.waitForLoadState("networkidle");
 	const card = page.locator(".persistent-agent-card").filter({ hasText: roomName });
-	await card.waitFor({ timeout: 10_000 });
-	await card.locator(".card-gear-btn").click();
+	await openRoomSettings(card);
 	await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
-	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder$/ }).first().click();
+	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 	const pane = paneOf(page);
 	if (loaded) await pane.locator(".folder-pane-location").waitFor({ timeout: 10_000 });
 	return pane;
@@ -274,7 +270,7 @@ async function standInRead(page: Page, roomId: string, edit: (body: any) => any)
 	const handler = async (route: Route) => {
 		if (route.request().method() !== "GET") return route.continue();
 		const response = await route.fetch();
-		await route.fulfill({ response, json: edit(await response.json()) });
+		await route.fulfill({ response, json: edit(await response.json()) }).catch(() => {}); // a read still out when the stand-in ends
 	};
 	await page.route(pattern, handler);
 	return () => page.unroute(pattern, handler);
@@ -288,7 +284,7 @@ async function standInMode(page: Page, roomId: string, mode: StoredMode | "fails
 		const response = await route.fetch();
 		const body = await response.json();
 		const { free: _free, ...settings } = body.settings ?? {};
-		await route.fulfill({ response, json: { ...body, settings: { ...settings, ...mode } } });
+		await route.fulfill({ response, json: { ...body, settings: { ...settings, ...mode } } }).catch(() => {}); // a read still out when the stand-in ends
 	};
 	await page.route(pattern, handler);
 	return () => page.unroute(pattern, handler);
@@ -502,9 +498,9 @@ try {
 
 	await row(ROWS[4], async () => {
 		const expected: Array<[ProtectionKey, string, boolean, string, StoredMode]> = [
-			["on", "Lines Desk", true, cards.COMMANDS_PROTECTED_REACH, ON_ASK],
-			["on", "Lines Desk", true, cards.COMMANDS_PROTECTED_REACH, ON_SEMI],
-			["on", "Lines Read Desk", false, cards.COMMANDS_PROTECTED_REACH, ON_SEMI],
+			["on", "Lines Desk", true, cards.COMMANDS_FOR, ON_ASK],
+			["on", "Lines Desk", true, cards.COMMANDS_FOR, ON_SEMI],
+			["on", "Lines Read Desk", false, cards.COMMANDS_FOR, ON_SEMI],
 			["on", "Lines Desk", true, cards.COMMANDS_FREE_REACH, ON_AUTO_PROTECTED],
 			["on", "Lines Read Desk", false, cards.COMMANDS_FREE_REACH, ON_AUTO_PROTECTED],
 			["computer", "Lines Desk", true, cards.COMMANDS_NO_PROTECTION_REACH, ON_ASK],
@@ -542,7 +538,7 @@ try {
 		try {
 			await openPane(page, "Lines Desk", { loaded: false });
 			await paneOf(page).getByText(cards.FOLDER_LOAD_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
-			assert(await switchRow(page, cards.COMMANDS).count() === 0 && await paneOf(page).getByText(cards.COMMANDS_PROTECTED_REACH, { exact: true }).count() === 0, "a failed read of the mode shows a Commands line");
+			assert(await switchRow(page, cards.COMMANDS).count() === 0 && await paneOf(page).getByText(cards.COMMANDS_FOR, { exact: true }).count() === 0 && await paneOf(page).getByText(cards.COMMANDS_PROTECTED_REACH, { exact: true }).count() === 0, "a failed read of the mode shows a Commands line");
 			await closeSettings(page);
 		} finally {
 			await unroute();
@@ -585,11 +581,12 @@ try {
 			unknown: cards.CAN_CHANGE_FILES_OFF_UNPROTECTED_LINE,
 			computer: cards.CAN_CHANGE_FILES_OFF_NO_COMMANDS_LINE,
 		};
-		for (const [key, name, line] of (Object.keys(offLines) as ProtectionKey[]).flatMap((key) => [[key, "Lines Desk", cards.CAN_CHANGE_FILES_ON_LINE], [key, "Lines Read Desk", offLines[key]]] as const)) {
+		for (const [key, name, line] of (Object.keys(offLines) as ProtectionKey[]).flatMap((key) => [[key, "Lines Desk", null], [key, "Lines Read Desk", offLines[key]]] as const)) {
 			const unroute = await standInRead(page, name === "Lines Desk" ? linesDesk : linesReadDesk, (body) => ({ ...body, protection: PROTECTIONS[key] }));
 			try {
 				await openPane(page, name);
-				const shown = await switchRow(page, cards.CAN_CHANGE_FILES).locator(".settings-row-sub").first().textContent();
+				await switchRow(page, cards.CAN_CHANGE_FILES).waitFor({ timeout: 10_000 });
+				const shown = (await switchRow(page, cards.CAN_CHANGE_FILES).locator(".settings-row-sub").allTextContents())[0] ?? null;
 				assert(shown === line, `stand-in ${key} in ${name}: Can change files' line, got ${shown}`);
 				await closeSettings(page);
 			} finally {
@@ -687,7 +684,7 @@ try {
 			await page.keyboard.press("Escape");
 			await question.waitFor({ state: "detached", timeout: 10_000 });
 			await ask();
-			await page.locator(".confirm-dialog-backdrop").click({ position: { x: 4, y: 4 } });
+			await page.locator(".confirm-dialog-backdrop:not(.is-closing)").click({ position: { x: 4, y: 4 } });
 			await question.waitFor({ state: "detached", timeout: 10_000 });
 			assert(sent.length === 0, `Cancel, Escape and the backdrop send nothing, got ${JSON.stringify(sent)}`);
 			assert(await protectionSwitch().isChecked(), "after Cancel, Escape and the backdrop the switch is still on");
@@ -712,7 +709,7 @@ try {
 					await protectionSwitch().click();
 					if (mode === "fails") {
 						await paneOf(page).getByText(cards.FOLDER_LOAD_FAILED, { exact: true }).waitFor({ timeout: 10_000 });
-						assert(await paneOf(page).getByText(cards.COMMANDS_PROTECTED_REACH, { exact: true }).count() === 0, "back on, a failed read of the mode shows the protected Commands line");
+						assert(await paneOf(page).getByText(cards.COMMANDS_FOR, { exact: true }).count() === 0 && await paneOf(page).getByText(cards.COMMANDS_PROTECTED_REACH, { exact: true }).count() === 0, "back on, a failed read of the mode shows the protected Commands line");
 					} else {
 						await waitUntil(async () => (await switchRow(page, cards.COMMANDS).locator(".settings-row-sub").first().textContent()) === cards.COMMANDS_FREE_REACH, "back on, a room read as Auto shows Auto's Commands line");
 					}
@@ -1076,10 +1073,7 @@ try {
 		const ownPort = await freePort();
 		const ownUrl = `http://127.0.0.1:${ownPort}`;
 		const start = async () => {
-			const server = spawn("npx", ["tsx", "src/index.ts"], {
-				shell: process.platform === "win32",
-				...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-				cwd: path.join(repoRoot, "apps", "web-server"),
+			const server = startSmokeServer({
 				env: smokeHomeEnv(ownHome, { PORT: String(ownPort), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXETA_PERSISTENT_AGENTS_ROOT: ownAgents }) as NodeJS.ProcessEnv,
 			});
 			server.stdout.resume();

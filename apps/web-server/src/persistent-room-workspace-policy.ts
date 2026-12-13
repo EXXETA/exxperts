@@ -605,7 +605,7 @@ export function persistentRoomCommandsCanRun(policy: PersistentRoomCapabilityPol
 }
 
 /** Whether a policy's commands run now: as stored, where they could run at all. */
-function persistentRoomPolicyCommandsRun(policy: PersistentRoomCapabilityPolicy): boolean {
+export function persistentRoomPolicyCommandsRun(policy: PersistentRoomCapabilityPolicy): boolean {
 	return persistentRoomCommandsRun(persistentRoomCommandsOf(policy), policy.agentId) && persistentRoomCommandsCanRun(policy);
 }
 
@@ -663,13 +663,22 @@ export function persistentRoomCommandsStartOn(agentId: string, options: Persiste
 	if (readPersistentRoomDefaultCapabilityPolicy(agentId, options) !== null) return false;
 	const kept = readKeptForNextFolder(agentId, options);
 	if (!untouchedCanChangeFiles(null, kept.canChangeFiles)) return false;
-	const commands = untouchedCommands(kept.commands, fs.existsSync(commandsStartOnPath(agentId, options)));
-	return persistentRoomCommandsRun(commands, agentId) && readPersistentRoomBashSettings(agentId, options).autoApprove;
+	return persistentRoomCommandsRun(persistentRoomNextFolderCommands(agentId, options), agentId) && readPersistentRoomBashSettings(agentId, options).autoApprove;
+}
+
+/** The commands a room with no folder gives its next folder saved with the switch untouched: as Clear or a copy kept them, else its start-on default. */
+export function persistentRoomNextFolderCommands(agentId: string, options: PersistentRoomWorkspacePolicyStorageOptions = {}): PersistentRoomCommands {
+	return untouchedCommands(readKeptForNextFolder(agentId, options).commands, fs.existsSync(commandsStartOnPath(agentId, options)));
 }
 
 /** A folder's commands when the save leaves the switch untouched: as they stood, or for a room's first folder its start-on default. */
 function untouchedCommands(before: PersistentRoomCommands | null, startsOn: boolean): PersistentRoomCommands {
 	return before ?? (startsOn ? "automatic" : "off");
+}
+
+/** Whether the room's next folder, saved with no tool choice, can change files: as its folder can, else as Clear or a copy kept it, else yes. */
+export function persistentRoomNextFolderCanChangeFiles(agentId: string, options: PersistentRoomWorkspacePolicyStorageOptions = {}): boolean {
+	return untouchedCanChangeFiles(readPersistentRoomDefaultCapabilityPolicy(agentId, options), readKeptForNextFolder(agentId, options).canChangeFiles);
 }
 
 /** Whether a folder saved without a tool choice can change files: as the room's folder can, else as Clear kept it, else yes (a new room's first folder, or a kept file from before the field). */
@@ -814,18 +823,29 @@ export function writePersistentRoomDefaultCapabilityPolicy(policy: PersistentRoo
 	return policy;
 }
 
+/** How a room's next folder starts when it is saved with the switch untouched: Clear keeps the folder's, a room made from another the room it came from's. */
+export function keepCommandsForNextFolder(agentIdRaw: string, kept: { commands: PersistentRoomCommands; canChangeFiles: boolean }, options: PersistentRoomWorkspacePolicyStorageOptions = {}): void {
+	const file = keptCommandsPath(agentIdRaw, options);
+	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+	// Flushed before the rename, so a cut never lands an empty file; with Node's own calls, as persistent-room-mcp-settings.ts writes.
+	const temporary = `${file}.${process.pid}.tmp`;
+	const fd = fs.openSync(temporary, "w", 0o600);
+	try {
+		fs.writeSync(fd, JSON.stringify({ schemaVersion: 1, commands: kept.commands, canChangeFiles: kept.canChangeFiles }, null, 2) + "\n");
+		fs.fsyncSync(fd);
+	} finally {
+		fs.closeSync(fd);
+	}
+	fs.renameSync(temporary, file);
+}
+
 /** Clear: the folder goes, and how the room's commands stood and whether it could change files are kept, first, for its next folder. */
 export function deletePersistentRoomDefaultCapabilityPolicy(agentIdRaw: string, options: PersistentRoomWorkspacePolicyStorageOptions = {}): { deleted: boolean } {
 	const file = persistentRoomWorkspaceDefaultPath(agentIdRaw, options);
 	if (!fs.existsSync(file)) return { deleted: false };
 	storeRunWithoutAskingAsOwn(agentIdRaw, options);
 	const policy = readPersistentRoomDefaultCapabilityPolicy(agentIdRaw, options);
-	if (policy) {
-		const kept = keptCommandsPath(agentIdRaw, options);
-		const temporary = `${kept}.${process.pid}.tmp`;
-		fs.writeFileSync(temporary, JSON.stringify({ schemaVersion: 1, commands: persistentRoomCommandsOf(policy), canChangeFiles: policy.modes.write }, null, 2) + "\n", { mode: 0o600 });
-		fs.renameSync(temporary, kept);
-	}
+	if (policy) keepCommandsForNextFolder(agentIdRaw, { commands: persistentRoomCommandsOf(policy), canChangeFiles: policy.modes.write }, options);
 	fs.rmSync(file, { force: true });
 	storeRoomInOwnFields(agentIdRaw, options);
 	return { deleted: true };
@@ -850,7 +870,7 @@ function roomFilesPolicy(agentId: string, options: PersistentRoomWorkspacePolicy
 		agentId,
 		conversationId: PERSISTENT_ROOM_WORKSPACE_DEFAULT_CONVERSATION_ID,
 		workspaceAccessMode: "localFiles",
-		roots: [{ id: "room-files", displayLabel: "Attachments", path: files, realpath: files, basename: "files", pathHash: hashPersistentRoomPath(files), source: "room-files", grantedAt: ROOM_FILES_SINCE }],
+		roots: [{ id: "room-files", displayLabel: "Files", path: files, realpath: files, basename: "files", pathHash: hashPersistentRoomPath(files), source: "room-files", grantedAt: ROOM_FILES_SINCE }],
 		modes: { read: true, write: true },
 		allowedToolNames,
 		toolSelection: { kind: "standard" },

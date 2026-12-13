@@ -14,14 +14,14 @@ function maintenanceCredentialLine(detail: string): string | null {
 	// A workspace 400 is always a key.
 	if (anthropicKeyNeedsWorkspace(detail)) {
 		const gone = credentialGoneWords("key-no-workspace");
-		return `The Memory model ${gone.state}. No memory was updated. ${role === "member" ? memberWayOn : `${gone.again} in Settings, AI setup, then run this step again.`}`;
+		return `The Memory model ${gone.state}. No memory was updated. ${role === "member" ? memberWayOn : `${gone.again} in Settings, AI models, then run this step again.`}`;
 	}
 	// A missing or refused key, or an ended sign-in: the runtime says "No API
 	// key found" for a signed-out sign-in too, and the page cannot tell a key
 	// from a sign-in here.
 	if (/^No API key found for/i.test(detail) || signInFailed(detail)) {
 		if (role === "member") return `The Memory model's key is missing or was not accepted. No memory was updated. ${memberWayOn}`;
-		return `The Memory model's key ${role === "admin" ? "" : "or sign-in "}is missing or was not accepted. No memory was updated. Check it in Settings, AI setup, then run this step again.`;
+		return `The Memory model's key ${role === "admin" ? "" : "or sign-in "}is missing or was not accepted. No memory was updated. Check it in Settings, AI models, then run this step again.`;
 	}
 	return null;
 }

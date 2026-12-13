@@ -15,8 +15,9 @@ import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_
 // own room, the first six with one good answer in it:
 //   1. an answer that fails part way keeps its message above, in the reading;
 //   2. an answer the person stops, the same;
-//   3. a message handed back to the box has left the conversation, so the
-//      reading is the one before it; kept above after all, it is in it again;
+//   3. a message the room did not take has left the conversation, held for
+//      its sender as not sent, so the reading is the one before it, and stays
+//      so when the room opens again;
 //   4. a message refused before it was sent changes nothing;
 //   5. right after a shortening the reading is unknown, never the old number;
 //   6. a good answer's reading comes once more at its end, the same one.
@@ -26,7 +27,8 @@ import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_
 // model is sent to its messages, as the model was sent them here:
 //   7. its first answer is stopped, then one succeeds;
 //   8. its first answer fails part way, then one succeeds;
-//   9. its first message is handed back to the box, then kept above after all;
+//   9. its first message is not taken: held as not sent, nothing to read, on
+//      the way out and in;
 //  10. its first message is refused before it was sent.
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-meter-after-failure-home-"));
@@ -241,6 +243,12 @@ async function openRoom(name: string): Promise<Room> {
 	return room;
 }
 
+/** The room did not take the message: every page takes it out of the conversation, and the held list has its words, trimmed, not sent. */
+async function heldNotSent(room: Room, text: string, from: number): Promise<void> {
+	await room.ws.waitFor((frame) => frame.type === "returned_prompt_outcome" && frame.kept === false && frame.held === true, "the message taken out of the conversation", from);
+	await room.ws.waitFor((frame) => frame.type === "held_changed" && (frame.held ?? []).some((message: any) => message.text === text.trim() && message.notSent === true), "the message held, not sent", from);
+}
+
 const send = async (room: Room, text: string): Promise<number> => {
 	const from = room.ws.frames.length;
 	room.ws.send({ type: "prompt", text });
@@ -367,15 +375,16 @@ try {
 		assertOneUsageRow(room);
 	});
 
-	await row("a message handed back leaves the reading at the number before it, and is in it when the page keeps it", async () => {
+	await row("a message not taken leaves the reading at the number before it, held as not sent, and stays out of it when the room opens again", async () => {
 		const room = await openRoom("Handed back");
-		const from = await send(room, `FAILS-AT-ONCE ${LONG_TEXT}`);
-		const returned = await room.ws.waitFor((frame) => frame.type === "prompt_returned", "the message handed back", from);
+		const text = `FAILS-AT-ONCE ${LONG_TEXT}`;
+		const from = await send(room, text);
+		await heldNotSent(room, text, from);
 		const health = await readingAfter(room, from);
 		assert(health.tokens === GOOD_TOKENS, `the message has left the conversation, got ${JSON.stringify(health)}`);
 		await idle(room);
-		room.ws.send({ type: "returned_prompt_handled", kept: true });
-		assertMessageCounted(await readingAfter(room, returned));
+		const reopened = await reopen(room);
+		assert(reopened.tokens === GOOD_TOKENS, `the conversation opens again without it, got ${JSON.stringify(reopened)}`);
 		assertOneUsageRow(room);
 	});
 
@@ -445,17 +454,18 @@ try {
 		await assertNextAnswerClose(room, health.tokens);
 	});
 
-	await row("a first message handed back leaves nothing to read, and the instructions and the tools count when the page keeps it", async () => {
+	await row("a first message not taken leaves nothing to read, held as not sent, on the way out and in", async () => {
 		const room = await openEmptyRoom("First handed back");
-		const from = await send(room, `FAILS-AT-ONCE ${LONG_TEXT}`);
-		await room.ws.waitFor((frame) => frame.type === "prompt_returned", "the message handed back", from);
+		const text = `FAILS-AT-ONCE ${LONG_TEXT}`;
+		const from = await send(room, text);
+		await heldNotSent(room, text, from);
 		const health = await readingAfter(room, from);
 		assert(health.tokens === 0, `the message has left the conversation, got ${JSON.stringify(health)}`);
 		await idle(room);
 		const reopened = await reopen(room);
 		assert(reopened.tokens === 0, `the conversation opens again with nothing in it, got ${JSON.stringify(reopened)}`);
-		room.ws.send({ type: "returned_prompt_handled", kept: true });
-		assertFirstMessageCounted(await readingAfter(room, 0), true);
+		const ready = room.ws.frames.find((frame) => frame.type === "ready");
+		assert((ready?.held ?? []).some((message: any) => message.text === text.trim() && message.notSent === true), `the room opens again with the message held, not sent, got ${JSON.stringify(ready?.held)}`);
 	});
 
 	await row("a first message refused before it was sent leaves nothing to read", async () => {

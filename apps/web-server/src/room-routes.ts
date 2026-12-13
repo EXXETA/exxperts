@@ -1,15 +1,19 @@
+import type { FastifyRequest } from "fastify";
 import { listPersistentAgents, PERSISTENT_AGENT_L1A_DEFAULT_MODE_ID, PERSISTENT_AGENT_L1A_MODES, createPersistentAgentFromScaffoldInput, createPersistentAgentInstance, renamePersistentAgent, archivePersistentAgent, listArchivedPersistentAgents, getPersistentAgentLifecycleCounts, restorePersistentAgent, purgePersistentAgent } from "./persistent-agents.js";
 import { createRoomModelCatalog, resolveAiDefaults } from "./room-models.js";
 import { chooseLocalFolder, folderPickerPrompt, type LocalFolderPickerResult } from "./local-folder-picker.js";
 import { activeRoomLock } from "./server-install-root.js";
-import { detachedCookingRooms, reattachBufferProbe, TEST_INTROSPECTION_ENABLED } from "./room-live-sessions.js";
+import { detachedCookingRooms, reattachBufferProbe, TEST_INTROSPECTION_ENABLED, waitsForAnswerOf } from "./room-live-sessions.js";
 import { app } from "./server-app.js";
 import { isLocalSystemChooseFolderRequest, remoteRoomExposure } from "./request-checks.js";
 import { roomModelsPayload } from "./ai-models.js";
-import { isSharedServer, serverHooks } from "./server-hooks.js";
+import { messageBoxRowOf, unchosenEffortIn } from "./message-box-row.js";
+import { isSharedServer, roomSharingOf, serverHooks } from "./server-hooks.js";
 import { viewerOf } from "./persistent-agent-status.js";
 import { markPersistentAgentCreateAnswered } from "./persistent-agent-create.js";
 import { roomBoxSettled } from "./room-box/box-available.js";
+import { cardNotNow, createRoomFromRoom, newRoomNameTaken, newRoomOffer, NewRoomRefusal, undoRoomFromRoom, useRoomDelete, useRoomExposure, type NewRoomDevice } from "./room-from-room.js";
+import { refuseUnusableRoomFolder } from "./room-settings-routes.js";
 
 // The folder windows open now, each until its person answers: the server's stop closes them.
 const openFolderWindows = new Set<AbortController>();
@@ -42,17 +46,28 @@ app.post("/api/system/choose-folder", async (req, reply) => {
 	return reply.code(statusCode).send({ error: result.error, code: result.code, supported: result.supported, cancelled: result.cancelled });
 });
 
+/** The rooms this request's person may see. Remote devices never see hidden rooms, in listings or anywhere else. */
+export async function listedRoomsFor(req: FastifyRequest): Promise<ReturnType<typeof listPersistentAgents>> {
+	const rows = listPersistentAgents(await viewerOf(req));
+	return (req as any).exxRemoteDevice ? rows.filter((agent) => !remoteRoomExposure.isHidden(agent.id)) : rows;
+}
+
 // `answeringDetached`: the web lock is held by a detached cooking
 // turn with NO client attached, so the launcher card can offer stepping back
 // in; a room genuinely open in another window keeps its lock-and-stay-out.
+// `waitsForYou`: a question of the room's running answer waits for this person's answer (waitsForAnswerOf).
 app.get("/api/persistent-agents", async (req) => {
-	const viewer = await viewerOf(req);
-	// Remote devices never see hidden rooms, in listings or anywhere else.
-	const rows = (req as any).exxRemoteDevice ? listPersistentAgents(viewer).filter((agent) => !remoteRoomExposure.isHidden(agent.id)) : listPersistentAgents(viewer);
+	const rows = await listedRoomsFor(req);
 	// One read of the profiles, sign-ins and AI defaults for every room's model rows.
 	const catalog = createRoomModelCatalog();
 	const aiDefaults = resolveAiDefaults(catalog);
-	return rows.map((agent) => ({ ...agent, models: roomModelsPayload(agent.id, catalog, aiDefaults), activeLock: activeRoomLock(agent.id), answeringDetached: detachedCookingRooms.has(agent.id) }));
+	// Rooms in one folder read its settings once.
+	const efforts = new Map<string, ReturnType<typeof unchosenEffortIn>>();
+	const unchosenEffort = (cwd: string) => efforts.get(cwd) ?? efforts.set(cwd, unchosenEffortIn(cwd)).get(cwd)!;
+	return rows.map((agent) => {
+		const models = roomModelsPayload(agent.id, catalog, aiDefaults);
+		return { ...agent, models, messageBox: messageBoxRowOf(agent.id, agent.activeThread, models.conversation.effective, catalog, unchosenEffort), activeLock: activeRoomLock(agent.id), answeringDetached: detachedCookingRooms.has(agent.id), waitsForYou: waitsForAnswerOf(agent.id, req), ...roomSharingOf(req, agent.id) };
+	});
 });
 
 // Test-only (EXXPERTS_TEST_INTROSPECTION=1): the replay-buffer probe, so the
@@ -137,7 +152,7 @@ app.post("/api/persistent-agents/:id/archive", async (req, reply) => {
 // The archived shadow of the room list: everything GET /api/persistent-agents
 // hides. Counts only, no filesystem paths — the browser never learns roots.
 app.get("/api/persistent-agents/archived", async (req) => {
-	const rows = listArchivedPersistentAgents(await viewerOf(req));
+	const rows = listArchivedPersistentAgents(await viewerOf(req)).map((agent) => ({ ...agent, ...roomSharingOf(req, agent.id) }));
 	return (req as any).exxRemoteDevice ? rows.filter((agent: { id: string }) => !remoteRoomExposure.isHidden(agent.id)) : rows;
 });
 
@@ -194,5 +209,82 @@ app.post("/api/persistent-agents/:id/purge", async (req, reply) => {
 		// just-released lock (worth a short retry) from a genuinely busy room.
 		const reason = (e as any).purgeBusyReason;
 		return reply.code(statusCode).send({ error: message, ...(reason ? { reason } : {}) });
+	}
+});
+
+// New room from this room (room-from-room.ts): what the dialog lists, the name
+// as it is typed, Create, Undo on the new room, and the card's Not now. A phone
+// gets what a phone may carry; a hidden room answers a phone as a room that
+// doesn't exist (the remote guard, by the room in the path).
+useRoomExposure(remoteRoomExposure);
+useRoomDelete((roomId) => {
+	purgePersistentAgent(roomId, { confirmation: `DELETE ${roomId} FOREVER`, detachedCooking: detachedCookingRooms.has(roomId) });
+});
+
+const deviceOf = (req: unknown): NewRoomDevice => ((req as { exxRemoteDevice?: unknown }).exxRemoteDevice ? "phone" : "computer");
+
+function newRoomRefusalReply(reply: any, error: unknown) {
+	// A room that isn't there is answered as every route answers it, so a hidden room reads the same to a phone (the remote guard).
+	if (error instanceof NewRoomRefusal && error.statusCode === 404) return reply.code(404).send({ error: error.message });
+	if (error instanceof NewRoomRefusal) return reply.code(error.statusCode).send({ code: error.code, error: error.message });
+	const statusCode = (error as { statusCode?: unknown })?.statusCode;
+	if (typeof statusCode === "number" && statusCode < 500) return reply.code(statusCode).send({ code: (error as { code?: unknown }).code ?? "refused", error: (error as Error).message });
+	app.log.error({ err: error }, "new room from this room failed");
+	return reply.code(500).send({ code: "failed", error: "Making the new room failed because of a server error. Check the server logs for details." });
+}
+
+app.get("/api/persistent-agents/:id/new-room", async (req, reply) => {
+	const id = String((req.params as { id: string }).id ?? "").trim();
+	try {
+		// The name typed so far, when the dialog asks again: the notes a new room's budget holds depend on it.
+		const name = String((req.query as { name?: unknown } | undefined)?.name ?? "");
+		return { ...newRoomOffer(id, deviceOf(req), remoteRoomExposure.isHidden(id), name), models: roomModelsPayload(id) };
+	} catch (error) {
+		return newRoomRefusalReply(reply, error);
+	}
+});
+
+app.get("/api/persistent-agents/:id/new-room/name-taken", async (req, reply) => {
+	const id = String((req.params as { id: string }).id ?? "").trim();
+	const name = String((req.query as { name?: unknown } | undefined)?.name ?? "");
+	try {
+		// A phone never learns a hidden room's name from it: Create's refusal stays the backstop.
+		return { taken: newRoomNameTaken(id, name, await viewerOf(req), deviceOf(req) === "phone" ? (roomId) => remoteRoomExposure.isHidden(roomId) : () => false) };
+	} catch (error) {
+		return newRoomRefusalReply(reply, error);
+	}
+});
+
+app.post("/api/persistent-agents/:id/new-room", async (req, reply) => {
+	const id = String((req.params as { id: string }).id ?? "").trim();
+	try {
+		// On Windows, whether a new room starts with commands on waits for the check at start.
+		await roomBoxSettled();
+		const created = await createRoomFromRoom(id, req.body, { device: deviceOf(req), viewer: await viewerOf(req), exposure: remoteRoomExposure, checkFolder: refuseUnusableRoomFolder });
+		return reply.code(201).send(created);
+	} catch (error) {
+		return newRoomRefusalReply(reply, error);
+	}
+});
+
+// Undo is asked of the old room, which keeps the record of what it undid: sent again after the new room is gone, it still answers.
+app.post("/api/persistent-agents/:id/new-room/undo", async (req, reply) => {
+	const id = String((req.params as { id: string }).id ?? "").trim();
+	const room = String((req.body as { room?: unknown } | null)?.room ?? "").trim();
+	try {
+		// The new room is named in the body, which the remote guard never reads: one hidden from a phone answers as one that doesn't exist.
+		return await undoRoomFromRoom(room, id, deviceOf(req) === "phone" ? (roomId) => remoteRoomExposure.isHidden(roomId) : undefined, (req.body as { made?: unknown } | null)?.made);
+	} catch (error) {
+		return newRoomRefusalReply(reply, error);
+	}
+});
+
+app.post("/api/persistent-agents/:id/new-room-card/not-now", async (req, reply) => {
+	const id = String((req.params as { id: string }).id ?? "").trim();
+	try {
+		cardNotNow(id, (req.body as { topic?: unknown } | null)?.topic);
+		return { ok: true };
+	} catch (error) {
+		return newRoomRefusalReply(reply, error);
 	}
 });

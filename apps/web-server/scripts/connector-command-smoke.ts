@@ -23,14 +23,14 @@
 //
 // Offline: the program is a script of the smoke's own, run by the Node that
 // runs the smoke, in a folder whose name has a space.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { commandLineOf, CONNECTOR_COMMAND_LINES, readConnectorCommand } from "../src/connector-command.js";
-import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 const failures: string[] = [];
 function check(id: string, ok: boolean, message: string): void {
@@ -117,8 +117,6 @@ for (const [id, platform, command, args, shown] of SHOWN) {
 
 // ── Against a spawned server ────────────────────────────────────────────────
 const tempHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "connector-command-")));
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const webServerDir = path.resolve(scriptDir, "..");
 const agentDir = path.join(tempHome, ".exxperts", "agent");
 const configFile = path.join(agentDir, "mcp.json");
 const checksFile = path.join(agentDir, "mcp-connector-checks.json");
@@ -173,7 +171,7 @@ let server: ChildProcessWithoutNullStreams | null = null;
 const serverOutput: string[] = [];
 try {
 	const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXPERTS_CODING_AGENT_DIR: agentDir, PI_CODING_AGENT_DIR: agentDir, EXXPERTS_SHARED_SERVER: undefined });
-	server = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: env as NodeJS.ProcessEnv });
+	server = startSmokeServer({ env: env as NodeJS.ProcessEnv });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 30_000);

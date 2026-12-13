@@ -29,11 +29,13 @@ import type {
 	ToolResultMessage,
 	Usage,
 } from "../types.js";
+import { CONNECTION_LOST } from "../utils/connection-lost.js";
 import { appendAssistantMessageDiagnostic, createAssistantMessageDiagnostic } from "../utils/diagnostics.js";
 import { addCitation, webLink } from "../utils/citation-offsets.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { headersToRecord } from "../utils/headers.js";
 import { parseJsonWithRepair, parseStreamingJson } from "../utils/json-parse.js";
+import { endArguments, endOpenCalls, readArgumentsPiece } from "../utils/streamed-arguments.js";
 import { fetchWithBoundedRetryDelay, untilStopped } from "../utils/request-stop.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 
@@ -247,6 +249,8 @@ interface ServerSentEvent {
 	event: string | null;
 	data: string;
 	raw: string[];
+	/** The stream ended before the blank line that ends an event. */
+	unfinished?: boolean;
 }
 
 interface SseDecoderState {
@@ -387,7 +391,7 @@ async function* iterateSseMessages(
 
 		const trailingEvent = flushSseEvent(state);
 		if (trailingEvent) {
-			yield trailingEvent;
+			yield { ...trailingEvent, unfinished: true };
 		}
 	} finally {
 		reader.releaseLock();
@@ -423,6 +427,7 @@ async function* iterateAnthropicEvents(
 			}
 			yield event;
 		} catch (error) {
+			if (sse.unfinished) throw new Error(CONNECTION_LOST);
 			const message = error instanceof Error ? error.message : String(error);
 			throw new Error(
 				`Could not parse Anthropic SSE event ${sse.event}: ${message}; data=${sse.data}; raw=${sse.raw.join("\\n")}`,
@@ -431,7 +436,7 @@ async function* iterateAnthropicEvents(
 	}
 
 	if (sawMessageStart && !sawMessageEnd) {
-		throw new Error("Anthropic stream ended before message_stop");
+		throw new Error(`${CONNECTION_LOST} Anthropic stream ended before message_stop`);
 	}
 }
 
@@ -540,11 +545,14 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 				(params as any).tools.some((tool: any) => tool && typeof tool.type === "string" && tool.type !== "custom");
 			let pausedTurns = 0;
 			let started = false;
+			// The safety check that declined, kept on the message only when the call ends as that refusal: a stream that
+			// breaks after it ends as a lost connection, whose words would no longer say it was declined.
+			let refusedBy: string | undefined;
 			// Usage arrives per response, so a continuation's numbers are added to
 			// what the turn has already spent instead of replacing it. That sum is
 			// what the turn COST, and every request in it resent the whole
 			// conversation, so it is not what the turn left behind.
-			const usageBase = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
+			const usageBase: TurnUsageBase = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 			// What the turn leaves behind is measured from the first request's
 			// prompt AS SUBMITTED, which is the one the next turn will resend.
 			//
@@ -676,7 +684,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 						output.usage.totalTokens =
 							output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
 						refreshContextTokens();
-						calculateCost(model, output.usage);
+						priceTurn(model, output.usage, usageBase);
 						recordInputTransformations(output, model, event.message);
 					} else if (event.type === "content_block_start") {
 						if (event.content_block.type === "text") {
@@ -800,7 +808,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 							const block = blocks[index];
 							if (block && block.type === "toolCall") {
 								block.partialJson += event.delta.partial_json;
-								block.arguments = parseStreamingJson(block.partialJson);
+								readArgumentsPiece(block, event.delta.partial_json);
 								stream.push({
 									type: "toolcall_delta",
 									contentIndex: index,
@@ -842,7 +850,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 									partial: output,
 								});
 							} else if (block.type === "toolCall") {
-								block.arguments = parseStreamingJson(block.partialJson);
+								endArguments(block, block.partialJson);
 								// Finalize in-place and strip the scratch buffer so replay only
 								// carries parsed arguments.
 								delete (block as { partialJson?: string }).partialJson;
@@ -862,7 +870,8 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 							// It maps to "error", and without a sentence here the caller
 							// would only see the generic message from the throw below.
 							if (event.delta.stop_reason === "refusal" && output.errorMessage === undefined) {
-								output.errorMessage = "the model refused to answer this request";
+								refusedBy = refusalCategory(event.delta.stop_details);
+								output.errorMessage = `the model refused to answer this request${refusedBy ? ` (safety check: ${refusedBy.replaceAll("_", " ")})` : ""}`;
 							}
 						}
 						// Only update usage fields if present (not null).
@@ -884,7 +893,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 						output.usage.totalTokens =
 							output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
 						refreshContextTokens();
-						calculateCost(model, output.usage);
+						priceTurn(model, output.usage, usageBase);
 					}
 				}
 
@@ -927,6 +936,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 				usageBase.cacheRead = output.usage.cacheRead;
 				usageBase.cacheWrite = output.usage.cacheWrite;
 				usageBase.cacheWrite1h = output.usage.cacheWrite1h ?? 0;
+				usageBase.cost = { ...output.usage.cost };
 				// The turn resumes as new blocks, so the last thing written before the
 				// pause and the first thing written after it would otherwise run
 				// together into one word. The break belongs at the START of the
@@ -949,6 +959,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 			} // end of the pause_turn continuation loop
 
 			if (output.stopReason === "aborted" || output.stopReason === "error") {
+				if (refusedBy) output.errorType = refusedBy;
 				throw new Error(output.errorMessage ?? "An unknown error occurred");
 			}
 
@@ -960,13 +971,13 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 				output.rawContent = turnRawContent;
 			}
 
+			endOpenCalls(output.content);
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (error) {
+			endOpenCalls(output.content);
 			for (const block of output.content) {
 				delete (block as { index?: number }).index;
-				// partialJson is only a streaming scratch buffer; never persist it.
-				delete (block as { partialJson?: string }).partialJson;
 			}
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
@@ -1286,9 +1297,10 @@ function buildParams(
 	options?: AnthropicOptions,
 ): MessageCreateParamsStreaming {
 	const { cacheControl } = getCacheControl(model, options?.cacheRetention);
+	const { messages, hasSearchNotes } = convertMessages(context.messages, model, isOAuthToken, cacheControl);
 	const params: MessageCreateParamsStreaming = {
 		model: model.id,
-		messages: convertMessages(context.messages, model, isOAuthToken, cacheControl),
+		messages,
 		max_tokens: options?.maxTokens || (model.maxTokens / 3) | 0,
 		stream: true,
 	};
@@ -1318,6 +1330,12 @@ function buildParams(
 				...(cacheControl ? { cache_control: cacheControl } : {}),
 			},
 		];
+	}
+
+	// In an assistant message alone the note reads like another claim to check.
+	if (hasSearchNotes) {
+		const text = 'In your earlier messages, a line in square brackets such as [A web search ran here for "..."] is written by the app, not by you. The search it names did run and returned results at the time; only those results are left out of this conversation now, to save space.';
+		params.system = [...(Array.isArray(params.system) ? params.system : []), { type: "text", text }];
 	}
 
 	// Temperature is incompatible with extended thinking (adaptive or budget-based).
@@ -1403,18 +1421,53 @@ function normalizeToolCallId(id: string): string {
 	return id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
 }
 
+// A search and its results can straddle a client tool call. Walk each earlier
+// turn backwards so only a search with actual results gets a note, even then.
+// A note during the answer itself can prompt a second search.
+function earlierSearches(messages: Message[], model: Model<"anthropic-messages">): Map<AssistantMessage, AssistantMessage["content"]> {
+	const noted = new Map<AssistantMessage, AssistantMessage["content"]>();
+	const results = new Set<string>();
+	let earlier = false;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i];
+		if (msg.role === "user") {
+			earlier = true;
+			results.clear();
+			continue;
+		}
+		if (!earlier || msg.role !== "assistant" || msg.provider !== model.provider || msg.api !== model.api || !Array.isArray(msg.rawContent)) continue;
+		let at = msg.content.length;
+		for (let j = msg.rawContent.length - 1; j >= 0; j--) {
+			const block = msg.rawContent[j] as Record<string, any>;
+			if (PARSED_ANTHROPIC_BLOCK_TYPES.has(block?.type)) at = Math.max(0, at - 1);
+			if (block?.type === "web_search_tool_result" && typeof block.tool_use_id === "string" && Array.isArray(block.content) && block.content.length) {
+				results.add(block.tool_use_id);
+			}
+			if (block?.type !== "server_tool_use" || block.name !== "web_search" || !results.delete(block.id)) continue;
+			const query = block.input?.query;
+			if (typeof query !== "string" || !query.trim()) continue;
+			const content = noted.get(msg) ?? msg.content.slice();
+			content.splice(at, 0, { type: "text", text: `[A web search ran here for ${JSON.stringify(query)}. Its results are no longer attached.]` });
+			noted.set(msg, content);
+		}
+	}
+	return noted;
+}
+
 function convertMessages(
 	messages: Message[],
 	model: Model<"anthropic-messages">,
 	isOAuthToken: boolean,
 	cacheControl?: CacheControlEphemeral,
-): MessageParam[] {
+): { messages: MessageParam[]; hasSearchNotes: boolean } {
 	const params: MessageParam[] = [];
+	let hasSearchNotes = false;
 	// Where the room-state messages landed in params, for the role pass below.
 	const roomStateIndexes = new Set<number>();
 
 	// Transform messages for cross-provider compatibility
 	const transformedMessages = transformMessages(messages, model, normalizeToolCallId);
+	const noted = earlierSearches(transformedMessages, model);
 
 	// The one assistant message the API still validates verbatim: during a tool
 	// loop, the message whose tool calls are being answered. Everything before
@@ -1495,7 +1548,9 @@ function convertMessages(
 			}
 			const blocks: ContentBlockParam[] = [];
 
-			for (const block of msg.content) {
+			const withNotes = noted.get(msg);
+			if (withNotes) hasSearchNotes = true;
+			for (const block of withNotes ?? msg.content) {
 				if (block.type === "text") {
 					if (block.text.trim().length === 0) continue;
 					blocks.push({
@@ -1621,7 +1676,7 @@ function convertMessages(
 		}
 	}
 
-	return params;
+	return { messages: params, hasSearchNotes };
 }
 
 /**
@@ -1689,7 +1744,9 @@ function convertTools(
 	if (!tools) return [];
 
 	return tools.map((tool, index) => {
-		const schema = tool.parameters as { properties?: unknown; required?: string[] };
+		const schema = tool.parameters as { properties?: unknown; required?: string[]; $defs?: unknown; definitions?: unknown; $schema?: unknown; additionalProperties?: unknown };
+		// A property may point at a shared definition. The definitions are read by the schema's own dialect, and `additionalProperties` may point at one too.
+		const shared = schema.$defs || schema.definitions ? { $defs: schema.$defs, definitions: schema.definitions, $schema: schema.$schema, additionalProperties: schema.additionalProperties } : {};
 
 		return {
 			name: isOAuthToken ? toClaudeCodeName(tool.name) : tool.name,
@@ -1699,6 +1756,7 @@ function convertTools(
 				type: "object",
 				properties: schema.properties ?? {},
 				required: schema.required ?? [],
+				...shared,
 			},
 			...(cacheControl && index === tools.length - 1 ? { cache_control: cacheControl } : {}),
 		};
@@ -1846,6 +1904,31 @@ function recordInputTransformations(output: AssistantMessage, model: Model<"anth
 	);
 }
 
+/** What a paused turn's earlier responses counted and cost, which the response under way adds to. */
+type TurnUsageBase = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cost"> & { cacheWrite1h: number };
+
+/**
+ * Prices the response under way on its own and adds what the turn's earlier
+ * responses cost: a price can hang on one request's prompt (calculateCost),
+ * and `usage` holds the whole turn's tokens.
+ */
+function priceTurn(model: { cost: Model<Api>["cost"] }, usage: Usage, base: TurnUsageBase): void {
+	const own = calculateCost(model, {
+		input: usage.input - base.input,
+		output: usage.output - base.output,
+		cacheRead: usage.cacheRead - base.cacheRead,
+		cacheWrite: usage.cacheWrite - base.cacheWrite,
+		cacheWrite1h: (usage.cacheWrite1h ?? 0) - base.cacheWrite1h,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	});
+	usage.cost.input = base.cost.input + own.input;
+	usage.cost.output = base.cost.output + own.output;
+	usage.cost.cacheRead = base.cost.cacheRead + own.cacheRead;
+	usage.cost.cacheWrite = base.cost.cacheWrite + own.cacheWrite;
+	usage.cost.total = base.cost.total + own.total;
+}
+
 /**
  * Records how many of the written tokens were written for one hour, which is
  * billed at a higher rate than the five-minute write. The rest of
@@ -1941,6 +2024,12 @@ function finalizeRawAnthropicBlocks(rawBlocks: Map<number, Record<string, any>>)
 		content.push(rest);
 	}
 	return content;
+}
+
+/** Which safety check declined ("cyber"): its code alone, since the explanation beside it can quote the person. */
+function refusalCategory(details: { category?: unknown } | null | undefined): string | undefined {
+	const category = details?.category;
+	return typeof category === "string" && /^[a-z][a-z_]{0,39}$/.test(category) ? category : undefined;
 }
 
 function mapStopReason(reason: Anthropic.Messages.StopReason | string): StopReason {

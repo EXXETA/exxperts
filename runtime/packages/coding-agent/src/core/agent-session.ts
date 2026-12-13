@@ -25,7 +25,7 @@ import type {
 	ThinkingLevel,
 } from "@exxeta/exxperts-core";
 import { createStrategyStopHook } from "@exxeta/exxperts-core";
-import type { AssistantMessage, ImageContent, Message, Model, TextContent } from "@exxeta/exxperts-ai";
+import type { AssistantMessage, ImageContent, Message, Model, TextContent, Usage } from "@exxeta/exxperts-ai";
 import {
 	clampThinkingLevel,
 	cleanupSessionResources,
@@ -131,6 +131,8 @@ export type AgentSessionEvent =
 			followUp: readonly string[];
 	  }
 	| { type: "compaction_start"; reason: "manual" | "threshold" | "overflow" }
+	/** One summary call's usage as the provider reported it, on the model that made it. */
+	| { type: "compaction_usage"; usage: Usage; model: Model<any> }
 	| { type: "session_info_changed"; name: string | undefined }
 	| { type: "thinking_level_changed"; level: ThinkingLevel }
 	| {
@@ -1910,15 +1912,17 @@ export class AgentSession {
 				details = extensionCompaction.details;
 			} else {
 				// Generate compaction result (includes per-agent preserve instructions)
+				const summaryModel = this.model;
 				const result = await compact(
 					preparation,
-					this.model,
+					summaryModel,
 					apiKey,
 					headers,
 					effectiveInstructions,
 					this._compactionAbortController.signal,
 					this.thinkingLevel,
 					this.agent.metadata,
+					(usage) => this._emit({ type: "compaction_usage", usage, model: summaryModel }),
 				);
 				summary = result.summary;
 				firstKeptEntryId = result.firstKeptEntryId;
@@ -2189,15 +2193,17 @@ export class AgentSession {
 				details = extensionCompaction.details;
 			} else {
 				// Generate compaction result (pass per-agent preserve instructions if set)
+				const summaryModel = this.model;
 				const compactResult = await compact(
 					preparation,
-					this.model,
+					summaryModel,
 					apiKey,
 					headers,
 					agentPreserve,
 					this._autoCompactionAbortController.signal,
 					this.thinkingLevel,
 					this.agent.metadata,
+					(usage) => this._emit({ type: "compaction_usage", usage, model: summaryModel }),
 				);
 				summary = compactResult.summary;
 				firstKeptEntryId = compactResult.firstKeptEntryId;

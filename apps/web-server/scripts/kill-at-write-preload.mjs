@@ -12,6 +12,8 @@
 // KILL_STEP   the step to die at; unset or 0 only traces
 // KILL_HOW    before: the step never happens. after: it happens in full.
 //             torn-empty, torn-half: a write gets none or half of its bytes.
+//             fail: the step never happens and its call throws an I/O error,
+//             as a full or failing disk would; the process goes on.
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
@@ -55,6 +57,7 @@ function count(op, target, tear, from) {
 	step += 1;
 	if (traceFile) real.appendFileSync(traceFile, `${JSON.stringify({ step, op, target: String(target), bytes: tear !== undefined, ...(from ? { from: String(from) } : {}) })}\n`);
 	if (step !== killStep) return false;
+	if (how === "fail") throw Object.assign(new Error(`i/o error at ${op}`), { code: "EIO" });
 	if (how === "after") return true;
 	if (how !== "before" && tear) tear();
 	die();

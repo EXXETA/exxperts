@@ -30,6 +30,21 @@ try {
 	assert(modelGroupOf({ model: "claude-opus-4-8" }).name === "Claude Opus 4.8", "group renders the canonical name");
 	assert(modelGroupOf({ model: "claude-sonnet-4-5-20250929" }).key !== modelGroupOf({ model: "claude-sonnet-4-5" }).key && modelGroupOf({ model: "claude-sonnet-4-5-20250929" }).name === "Claude Sonnet 4.5", "a dated snapshot keeps its own row, under its plain name");
 	assert(modelGroupOf({ model: "gpt-5.5" }).key === modelGroupOf({ model: "gpt-5.5", modelLabel: "ChatGPT Plus/Pro — GPT-5.5" }).key, "label eras share a group");
+	// One model, one row, however it was reached: each row carries the label a request records, and OpenRouter's names the vendor ("OpenAI: GPT-6.3 Astra").
+	const { getWebChatModelRegistry, webChatModelLabel } = await import("../src/ai-models.js");
+	const recorded = (provider: string, id: string) => {
+		const model = getWebChatModelRegistry().find(provider, id);
+		assert(model, `${provider}/${id} is in the catalogue`);
+		return modelGroupOf({ model: id, modelLabel: webChatModelLabel(provider, model), provider });
+	};
+	for (const [id, name] of [["gpt-6.3-astra", "GPT-6.3 Astra"], ["gpt-6.2-astra", "GPT-6.2 Astra"], ["gpt-6.2-sol", "GPT-6.2 Sol"]]) {
+		const groups = [recorded("openai", id), recorded("openai-codex", id), recorded("github-copilot", id), recorded("openrouter", `openai/${id}`)];
+		assert(groups.every((group) => group.key === groups[0].key && group.name === name), `${name}: one row on the OpenAI key, ChatGPT, Copilot and OpenRouter, got ${groups.map((group) => group.name).join(", ")}`);
+		assert(recorded("openrouter", `openai/${id}:batch`).key !== groups[0].key, `${name}: OpenRouter's batch price keeps a row of its own`);
+	}
+	// A model of no family the names know keeps the name OpenRouter gives it.
+	const unknown = getWebChatModelRegistry().getAll().find((model) => model.provider === "openrouter" && model.id.startsWith("thinkingmachines/") && !model.id.includes(":"));
+	assert(unknown && recorded("openrouter", unknown.id).name === unknown.name, `an unknown family keeps OpenRouter's name, got ${unknown && recorded("openrouter", unknown.id).name}`);
 
 	// --- ledger append + chronological load --------------------------------
 	const now = Date.now();
@@ -40,7 +55,7 @@ try {
 	// Gateway turns on API keys, all recorded at zero. On the legacy gateway: one
 	// that moved tokens on a model nothing prices even today, one that moved
 	// none at all (an aborted turn: nothing to price; older builds wrote such
-	// rows, the app no longer does, and the Wallet still reads the ones on
+	// rows, the app no longer does, and /api/usage still reads the ones on
 	// disk). On a live gateway whose
 	// model has a price on file now: a turn from before the price was read. On
 	// a gateway that was removed since: a turn whose model nobody answers for.
@@ -138,7 +153,7 @@ try {
 	assert(fooModel && Math.abs(fooModel.cost - fooEstimate) < 1e-9 && fooModel.estimatedTurns === 1, `the estimate lands on the model row, got ${JSON.stringify(fooModel)}`);
 	const roomA = usage.byAgent.find((a: any) => a.agent === "room-a");
 	assert(roomA && roomA.retired === false, "live room not marked retired");
-	assert(usage.agentNames["room-a"] === "Room A", "live room display name exposed for the Wallet");
+	assert(usage.agentNames["room-a"] === "Room A", "live room display name exposed for the usage rows");
 	assert(roomA.kinds.cli?.turns === 1 && roomA.kinds.scheduled?.turns === 1, "kind split per agent");
 	const roomB = usage.byAgent.find((a: any) => a.agent === "room-b");
 	assert(roomB && Math.abs(roomB.cost - fooEstimate) < 1e-9 && roomB.estimatedTurns === 1 && roomB.unpricedTurns === 1, `the estimate lands on the room row with its counts, got ${JSON.stringify(roomB)}`);
@@ -165,7 +180,7 @@ try {
 	const lines = String(csv).trim().split("\n");
 	assert(lines.length === 9 && lines[0].startsWith("ts,iso,agent"), "csv has header plus one line per row");
 	assert(replyHeaders["content-disposition"]?.includes("exxperts-usage.csv"), "csv download disposition");
-	// The export carries the same effective cost the wallet shows, and says
+	// The export carries the same effective cost /api/usage gives, and says
 	// per row whether it was stored at the turn, priced today, or never.
 	const columns = lines[0].split(",");
 	const col = (line: string, name: string) => line.split(",")[columns.indexOf(name)];
@@ -240,10 +255,10 @@ try {
 	assert(modelNamed("Claude Sonnet 4.5 (29 Sep 2025)").length === 1 && modelNamed("Claude Sonnet 4.5").length === 1, `a dated snapshot reads with its date beside its undated name, got ${labels}`);
 	assert(modelNamed("Claude Sonnet 4.5 (29 Sep 2025)")[0].turns === 3 && modelNamed("Sonnet EU").length === 0, `a Bedrock gateway's region copies join the dated snapshot's row, got ${labels}`);
 	assert(modelNamed("Claude Opus 4.6").length === 1 && modelNamed("Claude Opus 4.6")[0].turns === 3, `Bedrock's Opus 4.6 ids join the Claude key's row, got ${labels}`);
-	// Recent turns name each turn's model as the Wallet's rows do.
+	// Recent turns name each turn's model as the usage rows do.
 	const recentKimi = byName.recent.find((r: any) => r.model === "kimi-k2.5");
 	const recentSonnet = byName.recent.find((r: any) => r.model === "eu.anthropic.claude-sonnet-4-5-20250929-v1:0");
-	assert(recentKimi?.modelName === "Kimi K2.5" && recentSonnet?.modelName === "Claude Sonnet 4.5", `a recent turn carries its Wallet model name, got ${recentKimi?.modelName} and ${recentSonnet?.modelName}`);
+	assert(recentKimi?.modelName === "Kimi K2.5" && recentSonnet?.modelName === "Claude Sonnet 4.5", `a recent turn carries its model name, got ${recentKimi?.modelName} and ${recentSonnet?.modelName}`);
 
 	// --- a start reads only the session files that changed since they were reconciled ---
 	const reconciledFile = path.join(tempHome, ".exxperts", "app", "usage-reconciled.json");
@@ -269,7 +284,7 @@ try {
 	start();
 	const quiet = start();
 	assert(quiet.rows === 0 && quiet.reads.length === 0, `a start with no session file changed reads none, got ${said(quiet)}`);
-	assert(said((await handlers.get("/api/usage")!({ query: {} })).totals) === walletBefore, "the Wallet's totals stay the same across starts on an unchanged ledger");
+	assert(said((await handlers.get("/api/usage")!({ query: {} })).totals) === walletBefore, "/api/usage's totals stay the same across starts on an unchanged ledger");
 
 	// A CLI turn written straight to its session file: that file alone is read, and its row comes back once.
 	fs.appendFileSync(cliFile, assistant("cli-new", now - 1000, 1501, 11));
@@ -509,6 +524,51 @@ try {
 	} finally {
 		(gateway as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
 		gateway.close();
+	}
+
+	// --- one long request to Claude Haiku 5.5 is priced as Anthropic bills it ---
+	{
+		// A Haiku 5.5 request whose prompt is over 100,000 tokens pays five times every price, output included. Two rows
+		// stored at zero, priced today with the catalogue's price as the server looks it up: one just over, one just under.
+		const { getWebChatModelRegistry } = await import("../src/ai-models.js");
+		fs.rmSync(ledgerFile, { force: true });
+		const haikuRow = (agent: string, cacheRead: number) => appendUsage({ ts: Date.now(), agent, persona: "business", model: "claude-haiku-5-5", provider: "anthropic-api-key", authType: "api_key", kind: "chat", input: 5, output: 400, cacheRead, cacheWrite: 0, cost: 0 });
+		haikuRow("room-long", 100_000);
+		haikuRow("room-short", 99_995);
+		const routes = new Map<string, (req: unknown, reply?: unknown) => Promise<any>>();
+		registerUsageApi({ get: (route: string, handler: (req: unknown, reply?: unknown) => Promise<any>) => routes.set(route, handler) } as any, {
+			findModel: (provider, modelId) => getWebChatModelRegistry().find(provider, modelId) ?? undefined,
+			liveAgents: () => new Map(),
+			roomNames: async () => ({ live: new Map(), archived: new Map() }),
+			providerDisplayName: () => undefined,
+		});
+		const page = await routes.get("/api/usage")!({ query: {} });
+		const roomCost = (agent: string) => page.byAgent.find((row: any) => row.agent === agent)?.cost;
+		const over = (5 * 0.5 + 100_000 * 0.05 + 400 * 2.5) / 1e6;
+		const under = (5 * 0.1 + 99_995 * 0.01 + 400 * 0.5) / 1e6;
+		assert(Math.abs(roomCost("room-long") - over) < 1e-12, `a request one token over 100,000 shows at the higher prices: ${over}, got ${roomCost("room-long")}`);
+		assert(Math.abs(roomCost("room-short") - under) < 1e-12, `a request of 100,000 shows at today's prices: ${under}, got ${roomCost("room-short")}`);
+		assert(Math.abs(page.totals.cost.billed - (over + under)) < 1e-12, `the total adds both, got ${page.totals.cost.billed}`);
+		// What reading from the cache saved against sending the same tokens as input, at the prices each request paid.
+		const saved = (100_000 * (0.5 - 0.05) + 99_995 * (0.1 - 0.01)) / 1e6;
+		assert(Math.abs(page.totals.cacheSavedEst - saved) < 1e-12, `the cache's saving counts the long request at its higher prices: ${saved}, got ${page.totals.cacheSavedEst}`);
+
+		// The Usage page reads the sums. A long request's cost as its call stored it, priced by the catalogue's price, shows
+		// as it is. A sum adds up requests, so the tokens it holds stored at zero are priced under the size: two of 60,000
+		// in one hour never show as one of 120,000, and a single long one shows no more than it cost.
+		const { calculateCost, getModel } = await import("@exxeta/exxperts-ai");
+		const longCall = { input: 5, output: 400, cacheRead: 100_000, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+		const stored = calculateCost(getModel("anthropic-api-key" as "anthropic", "claude-haiku-5-5"), longCall).total;
+		appendUsage({ ts: Date.now(), agent: "room-stored", persona: "business", model: "claude-haiku-5-5", provider: "anthropic-api-key", authType: "api_key", kind: "chat", input: 5, output: 400, cacheRead: 100_000, cacheWrite: 0, cost: stored });
+		haikuRow("room-pair", 60_000);
+		haikuRow("room-pair", 60_000);
+		const sums = await routes.get("/api/usage/sums")!({ query: {} });
+		const sumOf = (agent: string) => sums.sums.filter((sum: number[]) => sums.rooms[sum[1]]?.id === agent).reduce((total: number, sum: number[]) => total + sum[5], 0);
+		assert(Math.abs(sumOf("room-stored") - over) < 1e-12, `a long request stored at its call's cost shows at the higher prices on the Usage page: ${over}, got ${sumOf("room-stored")}`);
+		const pair = (2 * (5 * 0.1 + 60_000 * 0.01 + 400 * 0.5)) / 1e6;
+		assert(Math.abs(sumOf("room-pair") - pair) < 1e-12, `two requests of 60,000 stored at zero show at today's prices: ${pair}, got ${sumOf("room-pair")}`);
+		const longUnder = (5 * 0.1 + 100_000 * 0.01 + 400 * 0.5) / 1e6;
+		assert(Math.abs(sumOf("room-long") - longUnder) < 1e-12, `a long request stored at zero shows at the prices under the size in a sum: ${longUnder}, got ${sumOf("room-long")}`);
 	}
 
 	console.log("usage ledger smoke passed");

@@ -9,13 +9,13 @@
 //   1. "auto-compaction failed": the summary call refused by a content filter;
 //      the words still reach the page: its Details shows them and the
 //      conversation it saves keeps them (in Chromium, skipped without it);
-//   2. "the provider refused the consulted room's Memory model": a consult on
-//      a Memory model the provider no longer serves;
+//   2. "the provider refused the consulted room's model": a consult on
+//      a model the provider no longer serves;
 //   3. "memory ask failed": HiveMind's question refused with a 400;
 //   4. the failed retry of an assessment draft: its warn line, while the
 //      warning the person sees keeps the words.
 // Offline: the provider is a local fake.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -23,7 +23,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -214,12 +216,15 @@ try {
 		pass("a draft's failed retry logs its codes, the provider's beneath an unreachable model too, never the provider's words; the person's warning keeps them");
 	}
 
-	// Rooms for the consult and HiveMind: memory to answer from, on the Memory model each row names.
+	// Rooms for the consult and HiveMind: memory to answer from, on the model each row names.
 	const agents = await import("../src/persistent-agents.js");
 	const roomModels = await import("../src/room-models.js");
-	function roomWithMemory(displayName: string, memory: { provider: string; model: string }): string {
+	// The runtime condenses a conversation outside one chat (a shared server's, or a desktop room's before its update): in
+	// one chat the room's own shortening cuts it, with no summary call. The condensing's rooms leave one chat.
+	const { setOneChat } = await import("../src/one-chat-switch.js");
+	function roomWithMemory(displayName: string, picks: { conversation: typeof NARROW; memory?: typeof NARROW }): string {
 		const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
-		roomModels.writeRoomModels(agentId, { conversation: NARROW, memory });
+		roomModels.writeRoomModels(agentId, picks);
 		const l1bPath = path.join(agentsRoot, agentId, "L1b", "current.md");
 		const text = fs.readFileSync(l1bPath, "utf-8");
 		const active = /^##\s+Active Items\s*$/m.exec(text)!;
@@ -227,24 +232,22 @@ try {
 		fs.writeFileSync(l1bPath, `${text.slice(0, active.index)}${note}${text.slice(active.index)}`, "utf-8");
 		return agentId;
 	}
-	const consultedRoom = roomWithMemory("Consulted Room", GONE);
-	const askedRoom = roomWithMemory("Asked Room", ASK);
+	const consultedRoom = roomWithMemory("Consulted Room", { conversation: GONE });
+	const askedRoom = roomWithMemory("Asked Room", { conversation: NARROW, memory: ASK });
 	// A room with one earlier exchange, for the page to resume.
 	const PAGE_ROOM = "Shortening Room";
 	const pageConversation = "c_shortening";
 	const pageRoom = (() => {
 		const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: PAGE_ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 		roomModels.writeRoomModels(agentId, { conversation: NARROW, memory: NARROW });
+		setOneChat(agentId, false);
 		agents.writePersistentAgentThread(agentId, pageConversation, { state: "standby", origin: "home", model: NARROW, items: [{ kind: "user", id: "u1", text: "Earlier question." }, { kind: "assistant", id: "a1", text: "Earlier answer." }] }, {
 			createRuntime: ({ model }) => agents.createPersistentAgentPiSessionJsonlThreadRuntime({ agentId, threadId: pageConversation, model, cwd: threadCwd }),
 		});
 		return agentId;
 	})();
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		// The warn lines are the assertion; the launcher's production default keeps them.
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, LOG_LEVEL: "warn", ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined }) as NodeJS.ProcessEnv,
 	});
@@ -255,6 +258,7 @@ try {
 	const created = await api("/api/persistent-agents", { method: "POST", body: { displayName: "Chat Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" } });
 	const chatRoom = String(created.body?.agent?.id ?? "");
 	assert(created.status === 201 && chatRoom, `the chat room is made, got ${created.status} ${JSON.stringify(created.body)}`);
+	setOneChat(chatRoom, false);
 	const conversationId = "c_provider_words";
 	const thread = await api(`/api/persistent-agents/${chatRoom}/threads/${conversationId}`, { method: "PUT", body: { state: "active", origin: "launcher", model: NARROW, items: [] } });
 	assert(thread.status === 200, `the conversation is made, got ${thread.status} ${JSON.stringify(thread.body)}`);
@@ -277,17 +281,17 @@ try {
 	pass("a refused condensing logs its codes, never the provider's words; the notice keeps them for the page");
 	await settled();
 
-	// --- 2. A consult on a Memory model the provider no longer serves ----------------------
+	// --- 2. A consult on a model the provider no longer serves ----------------------
 	const consultId = "consult_provider_words";
 	room.send({ type: "consult", consultId, targetRoomId: consultedRoom, question: "What did we settle?" });
 	await waitUntil(() => room.frames.some((frame) => (frame.type === "consult_error" || frame.type === "consult_end") && frame.consultId === consultId), "the consult ends", 30_000);
 	const ended = room.frames.find((frame) => (frame.type === "consult_error" || frame.type === "consult_end") && frame.consultId === consultId);
 	assert(ended.type === "consult_error" && /no longer offered/.test(String(ended.message)) && !String(ended.message).includes(MARKER), `the consult ends with the plain line, got ${JSON.stringify(ended)}`);
-	await codesOnly("the provider refused the consulted room's Memory model", { cause: "unreachable:not-offered", status: 404 });
-	pass("a consult on a Memory model no longer served logs its codes, never the provider's words");
+	await codesOnly("the provider refused the consulted room's model", { cause: "unreachable:not-offered", status: 404 });
+	pass("a consult on a model no longer served logs its codes, never the provider's words");
 
 	// --- 3. HiveMind's question refused ------------------------------------------------------
-	const asked = await api("/api/memory/ask", { method: "POST", body: { question: "When do invoices go out?", rooms: [askedRoom] }, timeoutMs: 70_000 });
+	const asked = await api("/api/memory/ask", { method: "POST", body: { question: "When do invoices go out?", rooms: [askedRoom], model: ASK }, timeoutMs: 70_000 });
 	assert(asked.body?.ok === false && asked.body?.reason === "error" && !JSON.stringify(asked.body).includes(MARKER), `HiveMind answers with its own line, got ${asked.status} ${JSON.stringify(asked.body)}`);
 	await codesOnly("memory ask failed", { cause: "other", status: 400, errorType: "invalid_request_error" });
 	pass("a refused HiveMind question logs its codes, never the provider's words");
@@ -300,11 +304,8 @@ try {
 		const browser = await chromium.launch();
 		try {
 			const ui = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-			await ui.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await ui.waitForLoadState("networkidle");
-			const dismiss = ui.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await ui.locator(".persistent-agent-card").filter({ hasText: PAGE_ROOM }).getByRole("button", { name: "Resume" }).click();
+			await openAppHome(ui, baseUrl);
+			await ui.locator(".persistent-agent-card").filter({ hasText: PAGE_ROOM }).getByRole("link").click();
 			await ui.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
 			// One exchange in this visit first: the condensing has it to shorten.
 			await ui.locator("textarea").first().fill("Say something short.");

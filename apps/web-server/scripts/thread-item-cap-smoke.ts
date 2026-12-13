@@ -1,15 +1,16 @@
-// A long conversation keeps its newest items. Past the item cap the oldest are
+// A long conversation outside one chat keeps its newest items. Past the item cap the oldest are
 // cut, one notice stands at the head, and the notice never doubles when the
 // browser sends it back. An answer the room lands while nobody is in it is
 // stored on a full conversation, and survives a later save from a browser that
 // has not seen it. Boots the real server against an isolated HOME with a real
 // room; the landing is written the way the server's own landing writes it.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -36,6 +37,7 @@ process.env.HOME = tempHome;
 process.env.USERPROFILE = tempHome;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = tempAgentsRoot;
 const { createPersistentAgentFromScaffoldInput, getPersistentAgentThread, writePersistentAgentThread } = await import("../src/persistent-agents.js");
+const { setOneChat } = await import("../src/one-chat-switch.js");
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
@@ -65,10 +67,10 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
 	const roomId = createPersistentAgentFromScaffoldInput({ displayName: "Long Conversation Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.id;
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	// The cap is for a conversation outside one chat (a shared server's, or a desktop room's before its update): in one chat
+	// a full part closes instead (room-segment-close.ts storageCloseDue).
+	setOneChat(roomId, false);
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,

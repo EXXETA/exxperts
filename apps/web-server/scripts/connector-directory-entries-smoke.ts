@@ -13,9 +13,10 @@
 // the connector's entry, and the expired sign-in is a synthetic one in the
 // connector library's own store. Throwaway HOME.
 import fs from "node:fs";
+import path from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { agentDir, assert, baseUrl, openRoom, requestJson, startRoomStateServer, stopRoomStateServer } from "./room-state-setup.js";
-import { SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
+import { clickSidebarGear, openAppHome, openRoomSettings } from "./smoke-open-app.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { CONNECTOR_WORDS } from "../../web-ui/src/connector-rows.js";
 import { CONNECTOR_ICONS } from "../../web-ui/src/connector-icons.js";
@@ -35,16 +36,16 @@ const ROOM = "Connector Room";
 /** A signed-in page on Home; with `remote`, the page takes itself for a remote device. */
 async function signedIn(browser: Browser, remote = false, phone = false): Promise<Page> {
 	const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 900 } });
+	// The Connectors page checks a connector it hasn't checked yet; Atlassian's check is answered here, so nothing reaches the service.
+	await context.route("**/api/mcp/servers/atlassian/test", (route) => route.fulfill({ json: { ok: false, needsAuth: true } }));
 	if (remote) await context.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
 	const page = await context.newPage();
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	if (await page.locator(".whats-new-close").count()) await page.locator(".whats-new-close").click();
+	await openAppHome(page, baseUrl);
 	return page;
 }
 
 async function openRoomConnectors(page: Page) {
-	await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).locator(".card-gear-btn").click();
+	await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: ROOM }));
 	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 	const pane = page.locator(".room-connectors-section");
 	await pane.waitFor({ timeout: 15_000 });
@@ -59,16 +60,15 @@ try {
 	// Added from the directory's old HubSpot card, which filled in the custom form with the person's own sign-in app.
 	const hubspot = await requestJson("/api/mcp/servers", { method: "POST", body: JSON.stringify({ name: "HubSpot", url: "https://mcp.hubspot.com", oauth: { clientId: "synthetic-client", clientSecret: "synthetic-secret" } }) });
 	assert(hubspot.status === 200 || hubspot.status === 201, `hubspot should add, got ${hubspot.status} ${JSON.stringify(hubspot.body)}`);
-	// With no room yet the page opens on its first-run guide, over the sidebar.
 	await openRoom(ROOM);
 	browser = await chromium.launch({ headless: true });
 	const page = await signedIn(browser);
-	await page.locator(".product-sidebar-footer button").first().click();
+	await clickSidebarGear(page);
 	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 	await page.locator(".settings-dialog-nav button").filter({ hasText: "Connectors" }).first().click();
 
 	const directory = page.getByLabel("Connector directory", { exact: true });
-	await directory.getByText("Apps you can add. Each one says what it needs to connect.", { exact: true }).waitFor({ timeout: 15_000 });
+	await directory.getByText(CONNECTOR_WORDS.appsToAdd, { exact: true }).waitFor({ timeout: 15_000 });
 	const rowNames = () => directory.locator(".connector-dir-row .settings-row-label").evaluateAll((els) => els.map((el) => el.firstChild?.textContent ?? ""));
 	const listed = await rowNames();
 	assert(JSON.stringify(listed) === JSON.stringify(OFFERED), `the directory should offer ${JSON.stringify(OFFERED)}, got ${JSON.stringify(listed)}`);
@@ -90,7 +90,8 @@ try {
 	const glyph = await hubspotRow.locator(".connector-avatar path").getAttribute("d");
 	assert(glyph === CONNECTOR_ICONS.hubspot, `the HubSpot connector should keep its icon, got ${glyph?.slice(0, 20)}`);
 	const tags = await hubspotRow.locator(".connector-dir-kind").allInnerTexts();
-	assert(JSON.stringify(tags) === JSON.stringify([CONNECTOR_WORDS.tagCustom]), `the HubSpot connector should be tagged custom, got ${JSON.stringify(tags)}`);
+	// In the new look a row names no Custom tag: every connector the person added is theirs.
+	assert(JSON.stringify(tags) === "[]", `the HubSpot connector's row should carry no tag, got ${JSON.stringify(tags)}`);
 	assert((await hubspotRow.locator(".connector-item-status").innerText()) === `${CONNECTOR_WORDS.status.notConnected} · ${CONNECTOR_WORDS.roomsInLine(0)}`, "the HubSpot connector should wait for its sign-in, with how many rooms it is on in");
 	// Its own page is HubSpot's, by name and icon (its description stays in the Directory), and shows its address with
 	// Change address, and Remove says the address is needed again.
@@ -109,7 +110,9 @@ try {
 	assert(JSON.stringify(ask) === JSON.stringify(expectedAsk), `removing HubSpot should ask ${JSON.stringify(expectedAsk)}, got ${JSON.stringify(ask)}`);
 	await dialog.getByRole("button", { name: CONNECTOR_WORDS.button.remove, exact: true }).click();
 	await hubspotPage.waitFor({ state: "detached", timeout: 15_000 });
-	await list.getByText(CONNECTOR_WORDS.noneYet, { exact: false }).waitFor({ timeout: 15_000 });
+	// With none left the page offers the first one: the apps to add, and the other ways under them.
+	await page.locator(".connector-other-ways").waitFor({ timeout: 15_000 });
+	assert((await list.locator(".connector-list").count()) === 0, "with none left there is no list of the person's connectors");
 	const afterRemove = await requestJson("/api/mcp/status");
 	assert(!afterRemove.body.servers.some((server: { name: string }) => server.name === "hubspot"), "the HubSpot connector should be removed");
 
@@ -137,17 +140,26 @@ try {
 	assert((await blank.getByRole("link").count()) === 0, "the web address form should link no guide");
 	await page.locator(".settings-dialog-close").first().click();
 
-	// Atlassian is added but not on in the room: its row is there, off, and the pane's lead links to the Connectors page.
+	// Atlassian is added but not on in the room: its row is there, off, and Manage on the title line opens the Connectors page.
 	let pane = await openRoomConnectors(page);
 	const atlassianRow = (on: Locator) => on.locator(".room-skills-row").filter({ hasText: "Atlassian" });
 	await atlassianRow(pane).locator("input[role=switch]:not(:checked)").waitFor({ timeout: 15_000 });
-	assert(await pane.locator(".pane-lead").getByRole("button", { name: CONNECTOR_WORDS.room.manage, exact: true }).isVisible(), "with a connector off the pane should lead to the Connectors page");
+	assert(await pane.locator(".pane-head-actions").getByRole("button", { name: CONNECTOR_WORDS.room.manage, exact: true }).isVisible(), "with a connector off the page's title line should offer Manage");
 	await pane.getByRole("switch", { name: "Atlassian", exact: true }).click();
 	await atlassianRow(pane).locator("input[role=switch]:checked:enabled").waitFor({ timeout: 15_000 });
-	// Every connector on, the pane's lead still links there.
-	await pane.locator(".pane-lead").getByRole("button", { name: CONNECTOR_WORDS.room.manage, exact: true }).click();
+	// Every connector on, Manage stays on the title line.
+	await pane.locator(".pane-head-actions").getByRole("button", { name: CONNECTOR_WORDS.room.manage, exact: true }).click();
 	await page.locator(".rs-shell").waitFor({ state: "detached", timeout: 15_000 });
 	await page.getByLabel("Connector directory", { exact: true }).waitFor({ timeout: 15_000 });
+
+	// Atlassian's tools and instructions kept, as a first conversation keeps them, so going into the room, as the next page does, connects nothing.
+	const cacheMod = await import("pi-mcp-adapter/metadata-cache.ts" as string);
+	const atlassianDefinition = JSON.parse(fs.readFileSync(path.join(agentDir, "mcp.json"), "utf-8")).mcpServers?.atlassian;
+	assert(atlassianDefinition, "[setup] Atlassian is in the connectors' file");
+	const cacheFile = path.join(agentDir, "mcp-cache.json");
+	const kept = fs.existsSync(cacheFile) ? JSON.parse(fs.readFileSync(cacheFile, "utf-8")) : { version: 1, servers: {} };
+	kept.servers = { ...kept.servers, atlassian: { configHash: cacheMod.computeServerHash(atlassianDefinition), cachedAt: Date.now(), resources: [], tools: [], instructions: "" } };
+	fs.writeFileSync(cacheFile, JSON.stringify(kept));
 
 	// On a remote device the Connectors page adds nothing, so the pane offers no way there; its switch still turns a connector off and on.
 	const remote = await signedIn(browser, true);
@@ -167,7 +179,7 @@ try {
 	const authStore = await import("pi-mcp-adapter/mcp-auth.ts" as string);
 	authStore.updateTokens("notion", { accessToken: "synthetic-expired", expiresAt: Math.floor(Date.now() / 1000) - 3600 }, notionUrl);
 	const phone = await signedIn(browser, false, true);
-	await phone.locator(".product-sidebar-footer button, .home-gear, button[aria-label='Settings']").first().click();
+	await clickSidebarGear(phone);
 	await phone.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 	await phone.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 	const row = (name: string) => phone.locator(".connector-item").filter({ has: phone.locator(".connector-item-name-text", { hasText: new RegExp(`^${name}$`) }) });

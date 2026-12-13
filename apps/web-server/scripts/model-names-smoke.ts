@@ -59,6 +59,14 @@ const NAME_CASES: Array<{ model?: string; modelLabel?: string; provider?: string
 	{ model: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
 	{ model: "claude-haiku-5-5", provider: "anthropic", name: "Claude Haiku 5.5", providerName: "Claude" },
 	{ model: "gpt-6-sol", name: "GPT-6 Sol" },
+	{ model: "gpt-6.2-astra", name: "GPT-6.2 Astra" },
+	// GPT-6.3 Astra: the catalogue's name on ChatGPT, OpenAI and Copilot, and a gateway's spelling of its id.
+	{ model: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+	{ model: "gpt-6.3-astra", provider: "openai-codex", name: "GPT-6.3 Astra", providerName: "ChatGPT Plus/Pro" },
+	{ model: "gpt-6.3-astra", modelLabel: "GitHub Copilot \u2014 GPT-6.3 Astra", name: "GPT-6.3 Astra", providerName: "GitHub Copilot" },
+	{ model: "gpt-6.3-astra", modelLabel: "OpenAI \u2014 GPT-6.3 Astra", name: "GPT-6.3 Astra", providerName: "OpenAI" },
+	{ model: "openai/gpt-6.3-astra", name: "GPT-6.3 Astra" },
+	{ model: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
 	{ model: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
 	{ model: "gpt-6.1-terra", name: "GPT-6.1 Terra" },
 	{ model: "gpt-6-luna", name: "GPT-6 Luna" },
@@ -100,6 +108,12 @@ const SAME_GROUP: Array<Array<{ model?: string; modelLabel?: string }>> = [
 	[
 		{ model: "gpt-5.5" },
 		{ model: "gpt-5.5", modelLabel: "ChatGPT Plus/Pro — GPT-5.5" },
+	],
+	[
+		{ model: "gpt-6.3-astra" },
+		{ model: "gpt-6.3-astra", modelLabel: "ChatGPT Plus/Pro \u2014 GPT-6.3 Astra" },
+		{ model: "gpt-6.3-astra", modelLabel: "GitHub Copilot \u2014 GPT-6.3 Astra" },
+		{ model: "gpt-6.3-astra", modelLabel: "OpenAI \u2014 GPT-6.3 Astra" },
 	],
 	[
 		{ model: "claude-haiku-4.5", modelLabel: "GitHub Copilot — Claude Haiku 4.5 (latest)" },

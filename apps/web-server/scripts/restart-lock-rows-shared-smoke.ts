@@ -24,7 +24,7 @@ function deadPid(): number {
 const LEFT_NOTE = "tmp-1-1-left";
 const ownerNote = (pid: number) => JSON.stringify({ pid, host: hostname(), run: "a-run-a-kill-ended", note: LEFT_NOTE });
 
-const AUTH_CODE = `const { AuthStorage } = await import("@exxeta/exxperts-runtime"); const auth = AuthStorage.create(process.env.AUTH_FILE); console.log(JSON.stringify({ errors: auth.drainErrors().map((error) => error.code), key: auth.get("fake-gpt")?.key }));`;
+const AUTH_CODE = `const { AuthStorage } = await import("@exxeta/exxperts-runtime"); const started = Date.now(); const auth = AuthStorage.create(process.env.AUTH_FILE); const errors = auth.drainErrors().map((error) => error.code); const key = auth.get("fake-gpt")?.key; console.log(JSON.stringify({ errors, key, took: Date.now() - started }));`;
 
 /** Runs code that reads auth.json in a process of its own; `killing` loads the kill preload. */
 function authChild(file: string, code: string, env: Record<string, string> = {}, killing = false): Promise<{ stdout: string; stderr: string; signal: NodeJS.Signals | null; exitCode: number | null }> {
@@ -62,7 +62,8 @@ async function clearingKillRows(): Promise<string[]> {
 	const steps = fs.readFileSync(trace, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as TraceStep).filter((step) => step.op !== "fsyncSync");
 	// The first link meets the left lock and lands nothing, so it has no "after".
 	const refusedLink = steps.find((step) => step.op === "linkSync" && path.basename(step.target) === "auth.json.lock");
-	const jobs = steps.flatMap((step) => (step.bytes ? ["before", "after", "torn-empty", "torn-half"] : step === refusedLink ? ["before"] : ["before", "after"]).map((how) => ({ step, how })));
+	// A kill before a step leaves the disk the kill after the step before it left, so only the first step is killed before too.
+	const jobs = steps.flatMap((step, at) => [...(at === 0 ? ["before"] : []), ...(step === refusedLink ? [] : ["after"]), ...(step.bytes ? ["torn-empty", "torn-half"] : [])].map((how) => ({ step, how })));
 	const problems: string[] = [];
 	await pool(jobs, lanes, async ({ step, how }) => {
 		const folder = path.join(root, `k-${step.step}-${how}`);
@@ -71,9 +72,9 @@ async function clearingKillRows(): Promise<string[]> {
 		// Windows ends a killed process with exit code 1 and names no signal.
 		const landed = killed.signal === "SIGKILL" || (process.platform === "win32" && killed.exitCode === 1);
 		if (!landed) problems.push(`clearing k=${step.step} ${how}: the kill never came`);
-		const started = Date.now();
 		const read = await authChild(left, AUTH_CODE);
-		const took = Date.now() - started;
+		// The read times itself: starting a process takes seconds on a busy computer.
+		const took = Number(/"took":(\d+)/.exec(read.stdout)?.[1] ?? Infinity);
 		if (fs.existsSync(`${left}.lock.${LEFT_NOTE}`)) problems.push(`clearing k=${step.step} ${how} [${step.op} ${path.basename(step.target)}]: the left lock's note is still there`);
 		if (!read.stdout.includes('"errors":[],"key":"kept-key"') || took >= AT_ONCE_MS) problems.push(`clearing k=${step.step} ${how} [${step.op} ${path.basename(step.target)}]: the next read gave ${read.stdout.trim() || read.stderr.slice(-200)} in ${took} ms`);
 	});

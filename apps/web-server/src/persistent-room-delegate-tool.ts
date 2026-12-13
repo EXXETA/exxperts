@@ -39,10 +39,11 @@ export function userAuthoredPromptText(wireText: string): string {
 	// boundary and must not close the note early. The note of a skill the
 	// person picked (skill-pick.ts) stands in front of the message, behind the
 	// cut and edit notes when there are any: it is one more layer, cut where it is met.
-	const openFence = /^\[(CONSULT HANDOFF FROM|SPECIALIST RESULT:|ANSWER CUT OFF(?=\]))[^\]\n]*\]$/;
-	const closeFence = /^\[\/(CONSULT HANDOFF FROM|SPECIALIST RESULT:|ANSWER CUT OFF(?=\]))[^\]\n]*\]$/;
-	// One line of the server's own: a message sent while the room worked, and who sent a message (cut-answer-note.ts).
-	const oneLineFence = /^\[(SENT WHILE YOU WORKED|MESSAGE FROM)\].*\[\/\1\]$/;
+	// Colleagues' notes in front of a message (cut-answer-note.ts, withRoomNotes) are a block of the same kind.
+	const openFence = /^\[(CONSULT HANDOFF FROM|SPECIALIST RESULT:|ANSWER CUT OFF(?=\])|NOTES IN THE CONVERSATION(?=\]))[^\]\n]*\]$/;
+	const closeFence = /^\[\/(CONSULT HANDOFF FROM|SPECIALIST RESULT:|ANSWER CUT OFF(?=\])|NOTES IN THE CONVERSATION(?=\]))[^\]\n]*\]$/;
+	// One line of the server's own: a message sent while the room worked, who sent a message, and what changed in memory (cut-answer-note.ts).
+	const oneLineFence = /^\[(SENT WHILE YOU WORKED|MESSAGE FROM|MEMORY CHANGED)\].*\[\/\1\]$/;
 	// Deliberately unanchored at the tail: a note line that somehow lost its
 	// closing bracket must still strip (stripping MORE is the safe direction —
 	// it can only shrink what counts as consent).

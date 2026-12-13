@@ -383,6 +383,103 @@ const drawn = (view: { order: { mode: RoomOrderMode } | null; lastUsed: Times })
 	assert(drawn(h.controller.getView()) === "bca", "the next arrival draws the order as it is by then");
 }
 {
+	// The room an arrival opens (the row just clicked) keeps the time frozen
+	// before, so it stays under the pointer; the next change of screen moves it up.
+	const h = harness();
+	h.controller.arrive();
+	await settle();
+	h.take("read").resolve(answer("recent"));
+	h.take("refresh").resolve(times({ a: T(10), b: T(5), c: T(3) }));
+	await settle();
+	assert(drawn(h.controller.getView()) === "abc", "first drawn by the times as fetched");
+	h.controller.leave();
+	h.controller.arrive("c");
+	await settle();
+	h.take("read").resolve(answer("recent"));
+	h.take("refresh").resolve(times({ a: T(10), b: T(5), c: T(20) }));
+	await settle();
+	assert(drawn(h.controller.getView()) === "abc", "the room just opened keeps its place, though opening it made it the last used");
+	assert(shown(h.controller.getView()) === "a=10,b=5,c=3", "with the time frozen before, the others' times fresh");
+	h.controller.leave();
+	h.controller.arrive("a");
+	await settle();
+	h.take("read").resolve(answer("recent"));
+	h.take("refresh").resolve(times({ a: T(21), b: T(5), c: T(20) }));
+	await settle();
+	assert(drawn(h.controller.getView()) === "cab", "the next change of screen moves it up, and holds the room opened then where it was");
+}
+{
+	// A time frozen on an earlier visit, before a spell in another order, is not
+	// held: Last used chosen in that room draws it where its own time puts it.
+	const h = harness();
+	h.controller.arrive();
+	await settle();
+	h.take("read").resolve(answer("recent"));
+	h.take("refresh").resolve(times({ a: T(10), b: T(5), c: T(3) }));
+	await settle();
+	h.controller.leave();
+	h.controller.arrive();
+	await settle();
+	h.take("read").resolve(answer("name-asc"));
+	h.take("refresh").resolve(times({ a: T(10), b: T(5), c: T(3) }));
+	await settle();
+	h.controller.leave();
+	h.controller.arrive("c");
+	await settle();
+	h.take("read").resolve(answer("name-asc"));
+	h.take("refresh").resolve(times({ a: T(10), b: T(5), c: T(20) }));
+	await settle();
+	const chosen = h.controller.choose({ mode: "recent" });
+	h.take("save").resolve(answer("recent"));
+	assert(await chosen === true, "Last used is saved");
+	await settle();
+	assert(drawn(h.controller.getView()) === "cab", `the room opened is drawn by its own time, not one frozen two visits back (drawn ${drawn(h.controller.getView())})`);
+}
+{
+	// A pass through All rooms whose read had not settled when the next screen
+	// came (a row clicked in one room for another) draws nothing, so the room
+	// opened next still keeps the time frozen before.
+	const h = harness();
+	h.controller.arrive();
+	await settle();
+	h.take("read").resolve(answer("recent"));
+	h.take("refresh").resolve(times({ a: T(10), b: T(5), c: T(3) }));
+	await settle();
+	h.controller.leave();
+	h.controller.arrive();
+	await settle();
+	const passRead = h.take("read");
+	const passRefresh = h.take("refresh");
+	h.controller.leave();
+	h.controller.arrive("c");
+	await settle();
+	passRead.resolve(answer("recent"));
+	passRefresh.resolve(times({ a: T(10), b: T(5), c: T(20) }));
+	h.take("read").resolve(answer("recent"));
+	h.take("refresh").resolve(times({ a: T(10), b: T(5), c: T(20) }));
+	await settle();
+	assert(drawn(h.controller.getView()) === "abc", `the room opened past an undrawn pass keeps its place (drawn ${drawn(h.controller.getView())})`);
+}
+{
+	// What the sidebar draws (`listed`): nothing until a first read has settled,
+	// then the last order drawn, kept while a later arrival's read runs.
+	const h = harness();
+	assert(h.controller.getView().listed === null, "before any read: nothing listed");
+	h.controller.arrive();
+	await settle();
+	assert(h.controller.getView().listed === null, "the first arrival lists nothing until its read settles");
+	h.take("read").resolve(answer("name-desc"));
+	await settle();
+	assert(h.controller.getView().listed?.mode === "name-desc", "then lists what it draws");
+	h.controller.leave();
+	h.controller.arrive();
+	await settle();
+	assert(h.controller.getView().order === null && h.controller.getView().listed?.mode === "name-desc", "a later arrival withholds the order, and the list keeps the last one drawn");
+	h.take("read").resolve(answer("name-asc"));
+	await settle();
+	assert(h.controller.getView().listed?.mode === "name-asc", "and lists the new one once drawn");
+}
+{
 	// The refresh answers first, and the app has not caught up with it yet: the
 	// times in hand are behind. What the refresh fetched is what is frozen.
 	const h = harness();

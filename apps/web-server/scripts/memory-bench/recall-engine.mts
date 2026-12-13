@@ -309,6 +309,8 @@ export function prepareBenchHome(label = "recall-bench"): BenchHome {
 	fs.mkdirSync(threadCwd, { recursive: true });
 	process.env.HOME = home;
 	process.env.USERPROFILE = home;
+	// A state home set in the shell would put the bench's rooms and usage in the person's own profile.
+	process.env.EXXPERTS_STATE_HOME = home;
 	process.env.EXXPERTS_CODING_AGENT_DIR = benchAgentDir(home);
 	process.env.EXXETA_PERSISTENT_AGENTS_ROOT = root;
 	benchHome = { home, root, threadCwd };

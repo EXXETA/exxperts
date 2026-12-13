@@ -1,14 +1,17 @@
-// A room holding as many remembered conversations as it can is refused at the
-// chat socket with a coded frame and one plain sentence, not a bare close (which
-// the client reads as a lost connection and redials forever). A room one short
-// of the cap still opens. Boots the real server against an isolated HOME with
+// On a shared server, a room holding as many remembered conversations as it can
+// is refused at the chat socket with a coded frame and one plain sentence, not a
+// bare close (which the client reads as a lost connection and redials forever).
+// A room one short of the cap still opens. On the desktop the room is one
+// continuous chat whose saved conversations are its earlier parts, so the same
+// full room opens. Boots the real server against an isolated HOME with
 // real rooms, opened the way the web UI opens them.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { smokeServerArgs } from "./smoke-server-start.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -39,8 +42,8 @@ const { createPersistentAgentFromScaffoldInput, createPersistentAgentInstance, g
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
-const port = await freePort();
-const baseUrl = `http://127.0.0.1:${port}`;
+let port = 0;
+let baseUrl = "";
 
 function setRecentContextEntries(agentId: string, count: number): void {
 	const instance = createPersistentAgentInstance(agentId);
@@ -78,6 +81,30 @@ async function openRoom(roomId: string, threadId: string, timeoutMs = 8000, item
 
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
+const sharedServerEntry = pathToFileURL(path.join(scriptDir, "kill-at-write-shared-server.ts")).href;
+
+/** The real server on a new port; shared, with the entry that registers the hooks, none filled, before the server's own. */
+async function startServer(shared: boolean): Promise<ChildProcessWithoutNullStreams> {
+	port = await freePort();
+	baseUrl = `http://127.0.0.1:${port}`;
+	const env = {
+		...process.env,
+		HOME: tempHome, USERPROFILE: tempHome,
+		PORT: String(port),
+		...SMOKE_SERVER_AUTH_ENV,
+		EXXETA_HOME: repoRoot,
+		EXXPERTS_CODING_AGENT_DIR: tempAgentRuntimeRoot,
+		EXXETA_PERSISTENT_AGENTS_ROOT: tempAgentsRoot,
+	} as NodeJS.ProcessEnv;
+	delete env.EXXPERTS_SERVER_BUNDLE;
+	const args = smokeServerArgs(repoRoot, env);
+	if (shared) args.splice(args.length - 1, 0, "--import", sharedServerEntry);
+	const started = spawn(process.execPath, args, { ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env }) as ChildProcessWithoutNullStreams;
+	started.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
+	started.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
+	await waitForServer(started, baseUrl, 15000);
+	return started;
+}
 try {
 	const fullRoom = createPersistentAgentFromScaffoldInput({ displayName: "Nordwind Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.id;
 	const nearRoom = createPersistentAgentFromScaffoldInput({ displayName: "Almost Full Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.id;
@@ -86,23 +113,7 @@ try {
 	setRecentContextEntries(busyFullRoom, 20);
 	setRecentContextEntries(nearRoom, 19);
 	assert(getPersistentAgentStatus(fullRoom).recentContext?.fullEntries === 20, "the full room should hold 20 remembered conversations");
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: {
-			...process.env,
-			HOME: tempHome, USERPROFILE: tempHome,
-			PORT: String(port),
-			...SMOKE_SERVER_AUTH_ENV,
-			EXXETA_HOME: repoRoot,
-			EXXPERTS_CODING_AGENT_DIR: tempAgentRuntimeRoot,
-			EXXETA_PERSISTENT_AGENTS_ROOT: tempAgentsRoot,
-		},
-	});
-	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
-	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
-	await waitForServer(server, baseUrl, 15000);
+	server = await startServer(true);
 
 	// 1. The full room: a coded frame with one plain sentence, then the close.
 	const full = await openRoom(fullRoom, "pi_full_room_0001");
@@ -136,6 +147,13 @@ try {
 	const busy = await openRoom(busyFullRoom, "pi_busy_full_0001", 20000, turns);
 	assert(busy.frames.some((frame) => frame.type === "ready") && !busy.frames.some((frame) => frame.code === "room_full"), `a full room with messages: expected ready, got ${JSON.stringify(busy.frames)} (closed ${busy.closed})`);
 	console.log("  ok  a room at 20 whose conversation has messages opens");
+
+	// 5. On the desktop the same full room opens.
+	await stopSmokeServer(server);
+	server = await startServer(false);
+	const desktop = await openRoom(fullRoom, "pi_full_room_0001", 20000);
+	assert(desktop.frames.some((frame) => frame.type === "ready") && !desktop.frames.some((frame) => frame.code === "room_full"), `the full room on the desktop: expected ready, got ${JSON.stringify(desktop.frames)} (closed ${desktop.closed})`);
+	console.log("  ok  on the desktop a room at 20 opens");
 
 	console.log("room-full-socket smoke: PASS");
 } catch (error) {

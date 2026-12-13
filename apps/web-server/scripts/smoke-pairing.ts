@@ -3,7 +3,7 @@
 import http from "node:http";
 import { authedFetch } from "./smoke-server-process.js";
 
-export interface RemoteAnswer { status: number; body: string; setCookie: string }
+export interface RemoteAnswer { status: number; body: string; setCookie: string; headers: http.IncomingHttpHeaders }
 
 // One request from the remote address. Its own connection each time: a
 // capability flip destroys the device's sockets, and a kept-alive one reused
@@ -16,7 +16,7 @@ export function remoteRequest(port: number, pathname: string, options: { method?
 				const chunks: Buffer[] = [];
 				res.on("data", (chunk) => chunks.push(chunk as Buffer));
 				res.on("error", reject);
-				res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), setCookie: ([] as string[]).concat(res.headers["set-cookie"] ?? []).join("; ") }));
+				res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), setCookie: ([] as string[]).concat(res.headers["set-cookie"] ?? []).join("; "), headers: res.headers }));
 			},
 		);
 		req.on("error", reject);

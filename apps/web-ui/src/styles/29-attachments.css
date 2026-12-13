@@ -11,22 +11,22 @@
 .composer-staged {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: flex-end;
+	align-items: stretch;
 	gap: 8px;
-	/* Headroom for the tile's ✕, which overhangs the top edge by 8px. */
-	padding: 8px 8px 0 0;
-	margin: 0 0 8px;
+	/* Headroom for the tile's ✕, which overhangs the top edge; the files start where the text does. */
+	padding: 6px 8px 0 6px;
+	margin: 0 0 10px;
 }
 .composer-staged-tile,
 .composer-staged-card {
 	position: relative;
-	border: 1px solid var(--exx-border-soft);
-	border-radius: 8px;
-	background: var(--exx-surface-inset);
+	border: 1px solid transparent;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--exx-text) 7%, transparent);
 }
 .composer-staged-tile.failed,
 .composer-staged-card.failed {
-	border-color: var(--danger, #d33);
+	border-color: color-mix(in srgb, var(--exx-danger) 55%, transparent);
 }
 /* The image tile: a square card on the inset ground with the whole picture
    CONTAINED inside it (a screenshot is never cropped to a corner). No overflow
@@ -35,9 +35,8 @@
 .composer-staged-tile {
 	display: block;
 	flex: none;
-	width: 120px;
-	height: 120px;
-	border-radius: 12px;
+	width: 64px;
+	height: 48px;
 }
 /* The frame is a button once the upload has landed (the picture opens the
    viewer) and a plain span before that; both fill the tile identically. */
@@ -45,7 +44,7 @@
 	display: block;
 	width: 100%;
 	height: 100%;
-	padding: 6px;
+	padding: 0;
 	box-sizing: border-box;
 	border: 0;
 	border-radius: inherit;
@@ -55,8 +54,7 @@
 	font: inherit;
 }
 button.composer-staged-tile-frame { cursor: pointer; }
-/* The same hover edge as a bubble thumbnail: this is the same act. */
-.composer-staged-tile:has(button.composer-staged-tile-frame:hover) { border-color: var(--exx-plan); }
+.composer-staged-tile:has(button:hover) { border-color: color-mix(in srgb, var(--exx-text) 30%, transparent); }
 button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-plan); outline-offset: 2px; }
 .composer-staged-tile-img {
 	display: block;
@@ -91,9 +89,12 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 .composer-staged-card {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	max-width: 100%;
-	padding: 6px 8px;
+	gap: 10px;
+	/* The cap sits on the chip, not its note, so chips whose notes wrap share one width whatever their badge. */
+	max-width: min(100%, 340px);
+	min-height: 48px;
+	box-sizing: border-box;
+	padding: 6px 10px;
 	font-size: 12px;
 }
 .composer-staged-card-text {
@@ -103,19 +104,19 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	line-height: 1.3;
 }
 .composer-staged-name {
-	font-weight: 600;
+	font-size: 13px;
+	font-weight: 500;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	max-width: 200px;
+	max-width: 220px;
 }
+/* A note is a whole sentence at times (why the room can't read a file), so it
+   wraps rather than being cut off. */
 .composer-staged-note {
 	color: var(--exx-text-muted);
-	font-size: 11px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	max-width: 200px;
+	font-size: 12px;
+	overflow-wrap: anywhere;
 }
 .composer-staged-card.failed .composer-staged-note {
 	color: var(--danger, #d33);
@@ -127,27 +128,29 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	color: var(--exx-text-muted);
 	cursor: pointer;
 	font-size: 12px;
-	padding: 0 2px;
+	/* A hit area past the glyph, without moving it. */
+	padding: 6px;
+	margin: -6px -6px -6px -4px;
 	line-height: 1;
 }
 .composer-staged-remove:hover {
 	color: var(--exx-text);
 }
-/* On a tile the ✕ is a round button riding the top-right corner, painted in
-   the composer box's own ground so it reads as sitting on the card's edge.
+/* On a tile the ✕ is a round button riding the top-right corner, in the muted
+   ink so it stands on any picture.
    Always visible: a control that only appears on hover is invisible to touch
    and easy to miss, and the corner placement keeps it off the picture. */
 .composer-staged-tile .composer-staged-remove {
 	position: absolute;
-	top: -8px;
-	right: -8px;
-	width: 22px;
-	height: 22px;
-	border: 1px solid var(--exx-border);
+	top: -7px;
+	right: -7px;
+	width: 20px;
+	height: 20px;
+	margin: 0;
 	border-radius: 50%;
-	background: var(--panel-2);
-	color: var(--exx-text-muted);
-	font-size: 11px;
+	background: var(--exx-text-muted);
+	color: var(--exx-canvas);
+	font-size: 10px;
 	line-height: 1;
 	padding: 0;
 	display: flex;
@@ -155,16 +158,18 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	justify-content: center;
 }
 .composer-staged-tile .composer-staged-remove:hover {
-	color: var(--exx-text);
-	border-color: var(--exx-text);
+	background: var(--exx-text);
+	color: var(--exx-canvas);
 }
 .composer-attach-input {
 	display: none;
 }
 /* Attachment chips inside a sent user bubble — same grammar as task chips. */
 .user-attachment-strip {
-	margin-top: 6px;
+	gap: 6px;
+	margin-top: 10px;
 }
+.bubble.user > .user-attachment-strip:first-child { margin-top: 0; }
 /* An image attachment shows its picture above the chip strip: what the room
    was shown, at a glance, capped in height so a tall screenshot never takes
    the bubble over and never wider than the bubble. Rounded like the chips;
@@ -204,25 +209,26 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
    file that is gone — kept visible as the honest record that it rode with this
    message, but muted and inert so it never promises a click it cannot keep. */
 .user-attachment-chip {
+	height: 34px;
+	box-sizing: border-box;
+	padding: 0 12px 0 10px;
+	border: 0;
+	background: color-mix(in srgb, var(--exx-text) 6%, transparent);
+	color: inherit;
 	cursor: pointer;
 	font: inherit;
+	font-size: 13.5px;
 	text-align: left;
 }
+.user-attachment-chip.openable:hover { background: color-mix(in srgb, var(--exx-text) 11%, transparent); }
+.user-attachment-chip .task-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-attachment-chip.gone,
 .user-attachment-chip:not(.openable) {
 	cursor: default;
 }
-.user-attachment-chip.gone {
-	opacity: .55;
-	border-style: dashed;
-}
-.user-attachment-chip.gone:hover { border-color: var(--exx-border-soft); }
+.user-attachment-chip.gone { color: var(--exx-text-muted); }
+.user-attachment-chip.gone .file-glyph { color: inherit; }
 .user-attachment-chip.openable:focus-visible { outline: 2px solid var(--exx-plan); outline-offset: 2px; }
-/* Footer split (files UI slice): the spacer pushes the quiet snapshot actions
-   to the right of the one primary verb. */
-.asset-viewer-footer-spacer {
-	flex: 1;
-}
 /* Checkpoint honesty notices (§2.3) — never a gate, just the truth about a
    running or un-entered consult. */
 .checkpoint-consult-notices {
@@ -236,4 +242,19 @@ button.composer-staged-tile-frame:focus-visible { outline: 2px solid var(--exx-p
 	padding-left: 12px;
 }
 
-
+/* A file held over the room: where it will go. */
+:root[data-drop="message"] .composer .composer-box { border-color: var(--exx-plan-shape); }
+:root[data-drop="files"] .attachments-panel { box-shadow: inset 0 0 0 1.5px var(--exx-plan-shape); }
+:root[data-drop="message"] .composer-box::after {
+	content: "Drop to add to your message";
+	position: absolute;
+	inset: 0;
+	z-index: 3;
+	display: grid;
+	place-items: center;
+	border-radius: inherit;
+	background: color-mix(in srgb, var(--exx-plan-shape) 9%, var(--exx-surface));
+	color: var(--exx-text);
+	font-size: 14px;
+	pointer-events: none;
+}

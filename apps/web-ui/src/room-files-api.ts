@@ -1,3 +1,5 @@
+import type { ShelfUnreadable } from "../../web-server/src/shelf-file-unreadable";
+import type { FolderEntry } from "../../web-server/src/room-folder-shapes";
 import { apiFetch, fetchJson } from "./api";
 
 /**
@@ -14,15 +16,20 @@ export interface RoomShelfFile {
 	madeAt?: string;
 	pages: number | null;
 	extension: string;
+	/** Why the room can't read it, when it can't. */
+	unreadable?: ShelfUnreadable;
+	/** At the computer: the program a fresh copy of it opens in. */
+	opens?: FolderEntry["opens"];
 }
 
 export interface RoomFileUploadResult {
 	name: string;
 	bytes: number;
-	kind: "text" | "pdf" | "docx" | "xlsx" | "image";
+	kind: "text" | "pdf" | "docx" | "xlsx" | "pptx" | "image" | "unreadable";
 	extension: string;
 	pages?: number;
 	parseNote?: string;
+	unreadable?: ShelfUnreadable;
 }
 
 export async function listRoomFiles(roomId: string): Promise<RoomShelfFile[]> {

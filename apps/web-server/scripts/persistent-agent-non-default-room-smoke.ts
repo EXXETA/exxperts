@@ -149,6 +149,8 @@ try {
 	assert(readJson(roomRuntimeFile).state === "standby", "runtime file should persist standby state under selected root");
 	assertNoControlRuntimeWrites(controlRoot);
 
+	// Only a conversation with nothing in it is deleted, as leaving an empty one does.
+	writePersistentAgentThread(agentId, threadId, { state: "standby", origin: "home", model: threadModel, items: [] });
 	const deleteResult = deletePersistentAgentThread(agentId, threadId);
 	assert(deleteResult.ok === true, "delete should report ok");
 	assert(deleteResult.runtime.agentId === agentId, "delete runtime response should belong to selected room");

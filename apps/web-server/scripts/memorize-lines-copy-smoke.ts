@@ -42,7 +42,7 @@ const app = fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", "A
 const errors = fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", "maintenance-errors.ts"), "utf8");
 const screens = fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", "components", "maintain-workflow-screens.tsx"), "utf8");
 // App.tsx and the files its top-level code moved into: a check that the page never says something reads them all.
-const PAGE_FILES = ["App.tsx", "maintain-workflow-state.ts", "maintenance-errors.ts", "components/maintain-workflow-screens.tsx", "components/remember-dialog.tsx", "components/landing.tsx", "components/ai-profile-switcher.tsx", "components/memory-shell.tsx", "components/room-file-dialogs.tsx", "components/task-store-gc.tsx", "room-thread-items.ts"];
+const PAGE_FILES = ["App.tsx", "maintain-workflow-state.ts", "maintenance-errors.ts", "components/maintain-workflow-screens.tsx", "components/remember-dialog.tsx", "components/landing.tsx", "components/ai-profile-switcher.tsx", "components/memory-home.tsx", "components/memory-ask.tsx", "components/room-file-dialogs.tsx", "components/task-store-gc.tsx", "room-thread-items.ts"];
 const pageText = PAGE_FILES.map((file) => fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", file), "utf8")).join("\n");
 
 check("a page placed as one note reads Memorized with its counts, and no one-note line is left", () => {
@@ -90,7 +90,7 @@ check("the discussion's limit line", () => {
 });
 
 check("no raw error text, status code or Details reaches a Memorize card", () => {
-	assert(!/HTTP \$\{|Details: \$\{|maintenance model|in AI setup|AI profile is not|room's AI profile/.test(errors.slice(errors.indexOf("function formatMaintenanceRequestError"))), "the maintenance formatters carry no raw text and no old names");
+	assert(!/HTTP \$\{|Details: \$\{|maintenance model|in AI models|AI profile is not|room's AI profile/.test(errors.slice(errors.indexOf("function formatMaintenanceRequestError"))), "the maintenance formatters carry no raw text and no old names");
 	assert(!/ \u2014 the discussion itself/.test(pageText), "no em dash in the too-large sentence");
 	const workflow = errors.slice(errors.indexOf("function formatAbsorbWorkflowError"), errors.indexOf("// The unavailable screens"));
 	assert(workflow.length > 0 && !/\treturn message;\n\}/.test(workflow), "an unknown Memorize error is never shown as it came");

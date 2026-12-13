@@ -1,11 +1,11 @@
-import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // Two state trees on one machine, and neither may write a byte into the other.
 //
@@ -121,10 +121,7 @@ async function runWritingLeg(profile: string | null): Promise<void> {
 	legCount += 1;
 	const roomName = `Leakage Smoke Room ${legCount}`;
 	const tree = profile === null ? stateProfiles.standardTree(loginHome) : stateProfiles.profileTree(loginHome, profile);
-	const server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	const server = startSmokeServer({
 		env: legEnv(profile),
 	});
 	try {

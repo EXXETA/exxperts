@@ -1,10 +1,12 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, symlinkOrSkip, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { accountHomeStandIn } from "./account-home-stand-in.mjs";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, symlinkOrSkip, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // Pins the in-app move of the exxperts home (Settings → Profiles → Move):
 //
@@ -24,7 +26,10 @@ import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAW
 //   removes the pointer;
 // - adopt mode uses the target's data as-is and moves NOTHING;
 // - a pointer naming a missing folder fails resolution loudly (a synced
-//   drive that is not there must not silently look like data loss).
+//   drive that is not there must not silently look like data loss);
+// - a server a test starts writes a move's intent in the test's own home,
+//   never in the home of the account the test runs under, where the
+//   installed app would carry it out at its next start.
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -271,10 +276,7 @@ function legEnv(): Record<string, string | undefined> {
 }
 
 function spawnServer(): ChildProcessWithoutNullStreams {
-	return spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	return startSmokeServer({
 		env: legEnv(),
 	});
 }
@@ -288,7 +290,7 @@ async function api(route: string, init: AuthedFetchInit = {}): Promise<{ status:
 }
 
 // Apply a move and wait for the sentinel exit, like the switch smoke does.
-async function applyAndAwaitExit(server: ChildProcessWithoutNullStreams, dir: string): Promise<void> {
+async function applyAndAwaitExit(server: ChildProcessWithoutNullStreams, dir: string, intentHome = loginHome): Promise<void> {
 	const exited = new Promise<number | null>((resolve) => server.once("exit", (code) => resolve(code)));
 	const response = await api("/api/settings/state-home/apply", { method: "POST", body: JSON.stringify({ dir }) });
 	assert(response.status === 200 && response.body?.restarting === true, `apply: expected restarting reply, got ${response.status} ${JSON.stringify(response.body)}`);
@@ -296,7 +298,7 @@ async function applyAndAwaitExit(server: ChildProcessWithoutNullStreams, dir: st
 	let exitTimer: NodeJS.Timeout | undefined;
 	const code = await Promise.race([exited, new Promise<never>((_, reject) => { exitTimer = setTimeout(() => reject(new Error("server did not exit after apply")), 15000); })]).finally(() => clearTimeout(exitTimer));
 	assert(code === stateProfiles.SWITCH_EXIT_CODE, `server must exit with the sentinel code, got ${code}`);
-	assert(fs.existsSync(stateProfiles.homeMoveIntentPath(loginHome)), "the move intent must be recorded for the supervisor");
+	assert(fs.existsSync(stateProfiles.homeMoveIntentPath(intentHome)), "the move intent must be recorded for the supervisor");
 }
 
 const newHome = path.join(tempRoot, "new-home");
@@ -355,6 +357,45 @@ try {
 	assert(fs.readFileSync(path.join(standardApp, "smoke-sentinel.txt"), "utf8") === "my precious data", "an adopt must move nothing out of the old home");
 	assert(fs.readFileSync(path.join(synced, ".exxperts", "app", "theirs.txt"), "utf8") === "from the other computer", "an adopt must leave the target's data as it is");
 	assert(stateProfiles.resolveStateHome(loginHome, {}).home === synced, "the pointer must now name the adopted folder");
+
+	// 6. A test's server, started the way smokes start one and naming no login
+	// home, takes the test's own home as its login home. Unnamed, a server
+	// takes the account's home (os.userInfo), whatever HOME says. Here that is
+	// a stand-in this smoke made (account-home-stand-in.mjs), so a server that
+	// would reach the real one reaches the stand-in, and this row never
+	// touches the real one, red or green.
+	const accountHome = path.join(tempRoot, "account-home");
+	fs.mkdirSync(accountHome);
+	// A data folder the smoke's own environment names, as a developer's exported
+	// one would: the row's servers move the test's home, never that one.
+	const inheritedHome = path.join(tempRoot, "inherited-real-home");
+	const inheritedSentinel = path.join(inheritedHome, ".exxperts", "app", "sentinel.txt");
+	fs.mkdirSync(path.dirname(inheritedSentinel), { recursive: true });
+	fs.writeFileSync(inheritedSentinel, "someone's data");
+	process.env.EXXPERTS_REAL_HOME = inheritedHome;
+	// A launcher, or a server started without startSmokeServer, gets its login home from smokeHomeEnv alone.
+	assert(smokeHomeEnv(path.join(tempRoot, "test-home")).EXXPERTS_LOGIN_HOME === path.join(tempRoot, "test-home"), "smokeHomeEnv must name the test's own home as the login home");
+	const starts: Array<[string, (home: string) => Record<string, string | undefined>]> = [
+		["smokeHomeEnv", (home) => smokeHomeEnv(home)],
+		["a smoke's own env", (home) => ({ ...process.env, HOME: home, USERPROFILE: home, EXXPERTS_DATA_DIR: undefined, EXXPERTS_STATE_HOME: undefined, EXXPERTS_REAL_HOME: undefined })],
+	];
+	for (const [index, [how, envFor]] of starts.entries()) {
+		const testHome = path.join(tempRoot, `test-home-${index}`);
+		const target = path.join(tempRoot, `test-moved-${index}`);
+		fs.mkdirSync(path.join(testHome, ".exxperts", "app"), { recursive: true });
+		const env: Record<string, string | undefined> = { ...envFor(testHome), PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_SWITCH_SUPERVISED: "1", EXXPERTS_HOME_MOVE_SUPERVISED: "1" };
+		env.NODE_OPTIONS = accountHomeStandIn(env.NODE_OPTIONS, accountHome);
+		server = startSmokeServer({ env });
+		await waitForServer(server, baseUrl, 30000);
+		const home = (await api("/api/settings/state-profile")).body?.home;
+		assert(home?.defaultDir === testHome, `${how}: the server's login home must be the test's own home ${testHome}, got ${JSON.stringify(home)}`);
+		await applyAndAwaitExit(server, target, testHome);
+		server = null;
+		assert(stateProfiles.performPendingHomeMove(testHome)?.to === target, `${how}: the supervisor must find the move in the test's home`);
+		assert(stateProfiles.resolveStateHome(testHome, {}).home === target, `${how}: the pointer must be written in the test's home`);
+		assert(fs.readdirSync(accountHome).length === 0, `${how}: nothing may reach the account's home, found ${fs.readdirSync(accountHome).join(", ")}`);
+		assert(fs.existsSync(inheritedSentinel), `${how}: the data folder the smoke's environment names must stay where it is`);
+	}
 
 	console.log("state-home-move smoke: OK");
 } finally {

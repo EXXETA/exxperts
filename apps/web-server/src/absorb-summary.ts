@@ -9,13 +9,13 @@
 //     the title its one top-level bullet and the rest nested under it, so it
 //     reads as one note, apart from the next, wherever memory is shown;
 //   - each Body line marked **must-keep** leaves that note and is filed as its
-//     own note, which the applier pins, so the summary note is never pinned;
+//     own note, pinned by no one but her, so the summary note keeps none;
 //   - each Parked line becomes an open item, unless Parked says None;
 //   - a block written by hand, without those fields, becomes one note.
 // The ops are made here and go straight to the applier: the fold's rules are
 // for a model's reply, and this note is long by design.
 
-import { applyFoldOps, type AppliedFold, type FoldOp } from "./absorb-ops.js";
+import { applyFoldOps, type AppliedFold, type FoldApplyContext, type FoldOp } from "./absorb-ops.js";
 import { findStructuralLine, hasMustKeepMarker, withoutMustKeepMarkers, type MemoryDocument } from "./memory-entries.js";
 
 /** The topic a summary note is filed under, until a later Memorize or Review sorts it. */
@@ -105,6 +105,92 @@ function pageFields(text: string): PageFields {
 	};
 }
 
+/** A summary's own lines, as its notes would read them: no heading, comment, field label or empty Parked. */
+export function summaryLines(text: string): string[] {
+	const fields = pageFields(text);
+	return [...fields.arc, ...fields.body, ...fields.parked.filter((line) => !NOTHING_PARKED.test(line.replace(BULLET, "").trim()))];
+}
+
+/** A bullet of a summary with the lines that continue it, the heading above it, and whether it is parked. */
+export interface SummaryGroup {
+	lines: string[];
+	parked: boolean;
+	heading?: string;
+	/** A table's rows, its header row first and its ruling gone. */
+	table?: boolean;
+}
+
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_RULING = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-*:?\s*\|?\s*$/;
+const cellsOf = (row: string) => row.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.replace(/\*\*/g, "").trim());
+
+/**
+ * A summary's Body and Parked lines as the move of saved summaries reads them (memory-summaries-to-notes.ts): each
+ * bullet with the deeper-indented lines that continue it, under the heading (a heading line, or a bold label alone on
+ * its line) it sits below. A heading, a field label, a bullet that is a label alone ("Revised path:") and an empty
+ * Parked are no group; a table is one group of its rows. The arc is not among them.
+ */
+export function summaryGroups(text: string): SummaryGroup[] {
+	const fields = pageFields(text);
+	const headings = new Set(text.split(/\r?\n/).flatMap((line) => {
+		const heading = /^\s*#{1,6}\s+(.+?)\s*$/.exec(line);
+		return heading && !RC_HEADING.test(line) ? [heading[1].trim()] : [];
+	}));
+	const isHeading = (line: string) => !BULLET.test(line) && (headings.has(line.trim()) || /^\s*\*\*[^*]+\*\*:?\s*$/.test(line));
+	// A bullet that only names what follows ("Revised path (month-end):") heads the lines after it.
+	const isLabel = (group: string[]) => group.length === 1 && BULLET.test(group[0]) && /:\s*$/.test(group[0]) && !TABLE_ROW.test(group[0]);
+	const out: SummaryGroup[] = [];
+	const take = (lines: string[], parked: boolean, under: string | undefined): void => {
+		let heading = under;
+		for (const group of bulletGroups(lines)) {
+			if (TABLE_ROW.test(group[0])) {
+				const rows = group.filter((line) => TABLE_ROW.test(line) && !TABLE_RULING.test(line));
+				const last = out[out.length - 1];
+				if (last?.table && last.heading === heading && last.parked === parked) last.lines.push(...rows);
+				else if (rows.length > 0) out.push({ lines: rows, parked, table: true, ...(heading ? { heading } : {}) });
+				continue;
+			}
+			if (isHeading(group[0]) || isLabel(group)) {
+				if (isLabel(group)) {
+					heading = group[0].replace(BULLET, "").replace(/\*\*/g, "").replace(/:\s*$/, "").trim();
+					continue;
+				}
+				heading = group[0].replace(/\*\*/g, "").replace(/:\s*$/, "").trim();
+				// Lines indented under a heading are its bullets, each a group of its own.
+				if (group.length > 1) take(group.slice(1), parked, heading);
+				continue;
+			}
+			if (parked && NOTHING_PARKED.test(group[0].replace(BULLET, "").trim())) continue;
+			out.push({ lines: group, parked, ...(heading ? { heading } : {}) });
+		}
+	};
+	take(fields.body, false, undefined);
+	take(fields.parked, true, undefined);
+	return out;
+}
+
+/**
+ * A group's words as notes would read them: its label (the bullet, or what a table is about) and its items (the lines
+ * that continue the bullet, or the table's rows as "Nov 2026: 6.1k"). A plain bullet is its label alone.
+ */
+function groupParts(group: SummaryGroup): { label: string; items: string[] } {
+	const plain = (line: string) => line.replace(BULLET, "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+	if (group.table) {
+		const [header, ...rows] = group.lines.map(cellsOf);
+		const items = rows.map((cells) => `${cells[0]}: ${cells.slice(1).map((cell, at) => (header[at + 1] && rows.length > 0 && cells.length > 2 ? `${header[at + 1]} ${cell}` : cell)).join(", ")}`);
+		return { label: group.heading ?? header.join(", "), items };
+	}
+	const [head, ...rest] = group.lines.map(plain).filter(Boolean);
+	return { label: (head ?? "").replace(/[:;]\s*$/, ""), items: rest.map((line) => line.replace(/[.;,]\s*$/, "")) };
+}
+
+/** A group's words on one line, as a note would read them: its label, then its items after a colon. */
+export function groupWords(group: SummaryGroup): string {
+	const { label, items } = groupParts(group);
+	if (items.length === 0) return label;
+	return `${label}: ${items.join("; ")}.`;
+}
+
 /**
  * The must-keep lines, each with the deeper-indented lines that continue it,
  * taken out of the lines they sat in. What is left is the summary note's. A
@@ -140,15 +226,17 @@ function oneBlock(head: string, lines: string[]): string {
 	return [`- ${head}`, ...nested].join("\n");
 }
 
-/** The ops that file one page as its summary under `topic`: made by code, never by a model. */
-export function summaryFilingOps(page: SummaryPage, topic = SUMMARY_TOPIC): FoldOp[] {
-	const fields = pageFields(page.text);
+/** The ops that file one page as its summary under `topic`, without the lines `leaveOut` names: made by code, never by a model. */
+export function summaryFilingOps(page: SummaryPage, topic = SUMMARY_TOPIC, leaveOut: (line: string) => boolean = () => false): FoldOp[] {
+	const read = pageFields(page.text);
+	const kept = (lines: string[]) => lines.filter((line) => !leaveOut(line));
+	const fields = { arc: kept(read.arc), body: kept(read.body), parked: kept(read.parked) };
 	const arc = splitMustKeep(fields.arc);
 	const body = splitMustKeep(fields.body);
 	// The title is made plain like every line, and never carries a must-keep
 	// marker: that would pin the summary note.
 	const rawTitle = page.title.replace(/\*\*must-keep\b[^*\n]*\*\*\s*[:\u2014-]?\s*/gi, "").replace(/\*\*must-keep\b/gi, "").trim();
-	const title = rawTitle && rawTitle !== page.id ? (plainLine(rawTitle) ?? "").trim() : "";
+	const title = rawTitle && rawTitle !== page.id && !leaveOut(rawTitle) ? (plainLine(rawTitle) ?? "").trim() : "";
 	const content = [...arc.rest.map((line) => line.trim()), ...body.rest];
 	// One item per Parked bullet, its continuation lines kept inside it.
 	const parked = bulletGroups(fields.parked)
@@ -166,6 +254,11 @@ export function summaryFilingOps(page: SummaryPage, topic = SUMMARY_TOPIC): Fold
 	for (const line of [...arc.mustKeep, ...body.mustKeep]) ops.push({ op: "add", topic, kind: "fact", text: line });
 	for (const line of parked) ops.push({ op: "add", topic, kind: "item", text: `- ${line}` });
 	return ops;
+}
+
+/** The page in the words its notes would have, for a person to read. */
+export function summaryPageWords(page: SummaryPage): string {
+	return summaryFilingOps(page).flatMap((op) => (op.op === "add" ? [op.text] : [])).join("\n");
 }
 
 /**
@@ -204,17 +297,22 @@ export function summaryPageHead(page: SummaryPage): string {
 /** A line that would still read as structure (one the cleaning above cannot see, after a rare line break) is escaped, as a fold's is. */
 const STRUCTURAL_AFTER_BREAK = /(^|\r\n|[\n\r\u2028\u2029])([ \t]*)(?=#+(?:\s|$)|<!--)/g;
 
+/** A note's words with any line the memory file would read as structure escaped. */
+export function noteWordsOnly(text: string): string {
+	return findStructuralLine(text) === null ? text : text.replace(STRUCTURAL_AFTER_BREAK, "$1$2\\");
+}
+
 /**
  * Files one page as its summary into a copy of the working document. The
  * note that holds the page is marked `summary`, so a later re-read can find
  * it. Throws only when the applier throws; the caller then leaves the page
  * waiting.
  */
-export function fileSessionAsSummary(doc: MemoryDocument, page: SummaryPage, ctx: { savedDate: string; nextEntryNumber: number; sessionDate?: string; topic?: string }): AppliedFold & { summaryNoteId?: string } {
+export function fileSessionAsSummary(doc: MemoryDocument, page: SummaryPage, ctx: { savedDate: string; nextEntryNumber: number; sessionDate?: string; topic?: string; leaveOut?: (line: string) => boolean } & Pick<FoldApplyContext, "evidence" | "parts">): AppliedFold & { summaryNoteId?: string } {
 	// The backstop: a line the memory file would read as structure never
 	// reaches the applier as structure. It is escaped, so the page is filed.
-	const ops = summaryFilingOps(page, ctx.topic).map((op) => (op.op === "add" && findStructuralLine(op.text) !== null ? { ...op, text: op.text.replace(STRUCTURAL_AFTER_BREAK, "$1$2\\") } : op));
-	const applied = applyFoldOps(doc, ops, { sessionId: page.id, savedDate: ctx.savedDate, nextEntryNumber: ctx.nextEntryNumber, ...(ctx.sessionDate ? { sessionDate: ctx.sessionDate } : {}) });
+	const ops = summaryFilingOps(page, ctx.topic, ctx.leaveOut).map((op) => (op.op === "add" ? { ...op, text: noteWordsOnly(op.text) } : op));
+	const applied = applyFoldOps(doc, ops, { sessionId: page.id, savedDate: ctx.savedDate, nextEntryNumber: ctx.nextEntryNumber, ...(ctx.sessionDate ? { sessionDate: ctx.sessionDate } : {}), ...(ctx.evidence ? { evidence: ctx.evidence } : {}), ...(ctx.parts ? { parts: ctx.parts } : {}) });
 	const first = ops[0];
 	const summaryNote = first && first.op === "add" && first.kind !== "item" && !hasMustKeepMarker(first.text) ? applied.record.added[0] : undefined;
 	if (summaryNote) {

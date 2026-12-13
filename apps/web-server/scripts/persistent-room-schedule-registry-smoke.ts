@@ -119,6 +119,65 @@ try {
 	expectThrow(() => parsePersistentRoomSchedule("0 99 7 * * *", "cron", { now }), "invalid cron field");
 	expectThrow(() => parsePersistentRoomSchedule("2000-01-01T00:00:00.000Z", "once", { now }), "past once schedule");
 
+	// Each Create a room carried out is kept apart from its tasks, by who sent it. Each row reports on its own.
+	const failed: string[] = [];
+	const row = (name: string, check: () => void) => {
+		try {
+			check();
+			console.log(`  ok  ${name}`);
+		} catch (error) {
+			failed.push(`${name}: ${error instanceof Error ? error.message : error}`);
+		}
+	};
+	row("a Create sent again by another person, or one a shared server can't name, is a new Create's", () => {
+		const recorded = "schedule-record-room";
+		const ann = { person: "ann", space: "team" }, bob = { person: "bob", space: "team" };
+		const create = (requestId: string, sender: "local" | "unknown" | { person: string; space: string }, at = now) => addPersistentRoomScheduleJob(recorded, { name: "recorded", type: "once", schedule: "+30m", prompt: "Look it up.", now: at, requestId, sender });
+		const first = create("req-a", ann);
+		assert(create("req-a", ann).id === first.id, "the same Create again from the same person gets the task it made");
+		const unknown = create("req-never-seen", bob), other = create("req-a", bob);
+		assert(other.id !== first.id, "another person's Create with the same id is not a replay");
+		assert(JSON.stringify(Object.keys(other).sort()) === JSON.stringify(Object.keys(unknown).sort()) && other.name === unknown.name && other.enabled === unknown.enabled, `another person with the same id gets what an unknown id gets, got ${JSON.stringify(other)}`);
+		assert(create("req-a", "unknown").id !== first.id, "a person a shared server can't name gets no replay");
+		removePersistentRoomScheduleJob(recorded, { jobId: first.id });
+		let gone: unknown;
+		try {
+			create("req-a", ann);
+		} catch (error) {
+			gone = error;
+		}
+		assert((gone as { code?: unknown } | undefined)?.code === scheduleModule.SCHEDULE_CREATED_THEN_GONE_CODE, `the same Create again after its task was moved or deleted makes none, got ${gone ?? "a task"}`);
+		assert(listPersistentRoomScheduleJobs(recorded).every((job) => job.id !== first.id) && listPersistentRoomScheduleJobs(recorded).length === 3, "and nothing more is made");
+	});
+
+	row("a Create's record is kept 30 days", () => {
+		const aged = "schedule-record-aged";
+		const old = addPersistentRoomScheduleJob(aged, { name: "old", type: "once", schedule: "+30m", prompt: "Look it up.", now, requestId: "req-old", sender: "local" });
+		removePersistentRoomScheduleJob(aged, { jobId: old.id });
+		const month = new Date(now.getTime() + 31 * 24 * 60 * 60 * 1000);
+		addPersistentRoomScheduleJob(aged, { name: "new", type: "once", schedule: "+30m", prompt: "Look it up.", now: month, requestId: "req-fresh", sender: "local" });
+		const agedRecords = (readPersistentRoomScheduleStore(aged).creates ?? []).map((record) => record.requestId);
+		assert(JSON.stringify(agedRecords) === JSON.stringify(["req-fresh"]), `a record older than 30 days is gone, the new one kept, got ${JSON.stringify(agedRecords)}`);
+	});
+
+	row("a burst past the cap drops only records older than a day, so a lost Create from inside the day still finds its own", () => {
+		const busy = "schedule-record-burst";
+		for (let n = 0; n < 5; n += 1) addPersistentRoomScheduleJob(busy, { name: `older ${n}`, type: "once", schedule: "+30m", prompt: "Look it up.", now: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000), requestId: `req-older-${n}`, sender: "local" });
+		const lost = addPersistentRoomScheduleJob(busy, { name: "lost", type: "once", schedule: "+30m", prompt: "Look it up.", now, requestId: "req-lost", sender: "local" });
+		removePersistentRoomScheduleJob(busy, { jobId: lost.id });
+		for (let n = 0; n < 520; n += 1) addPersistentRoomScheduleJob(busy, { name: `burst ${n}`, type: "once", schedule: "+30m", prompt: "Look it up.", now: new Date(now.getTime() + n * 1000), requestId: `req-burst-${n}`, sender: "local" });
+		const burstRecords = readPersistentRoomScheduleStore(busy).creates ?? [];
+		assert(burstRecords.length === 521 && burstRecords.every((record) => !record.requestId.startsWith("req-older")), `past the cap, only records older than a day go, got ${burstRecords.length}`);
+		let stillGone: unknown;
+		try {
+			addPersistentRoomScheduleJob(busy, { name: "lost", type: "once", schedule: "+30m", prompt: "Look it up.", now: new Date(now.getTime() + 2 * 60 * 60 * 1000), requestId: "req-lost", sender: "local" });
+		} catch (error) {
+			stillGone = error;
+		}
+		assert((stillGone as { code?: unknown } | undefined)?.code === scheduleModule.SCHEDULE_CREATED_THEN_GONE_CODE, `a lost Create from inside the day still finds its record after a burst, got ${stillGone ?? "a task"}`);
+	});
+	if (failed.length) throw new Error(`a Create's record: ${failed.length} failed: ${failed.join("; ")}`);
+
 	const escapedOutside = path.join(tempHome, ".exxperts", "app", "escape");
 	assert(!fs.existsSync(escapedOutside), "unsafe room id must not create escaped schedule paths");
 

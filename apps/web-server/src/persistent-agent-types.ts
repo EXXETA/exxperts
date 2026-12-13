@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { PersistentRoomScheduleSummary } from "../../../pi-package/extensions/schedule-prompt/index.js";
 import type { L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
 import type { PersistentAgentInstance } from "./persistent-agent-store.js";
+import type { CardClosing } from "./thread-items-by-id.js";
 
 const REQUIRED_L1B_SECTIONS = ["Chronos", "Deep Memory", "Active Items", "Recent Context"] as const;
 
@@ -78,6 +79,14 @@ export interface PiSessionCheckpointTranscriptSourceMetadata extends BaseCheckpo
 	bootPromptSha256: string;
 	leafId: string | null;
 	runtimeL1bFingerprint: L1bSourceFingerprint;
+	/** The parts Remember read, each by its first and last session entry (note-provenance.ts); absent on a proposal from before. */
+	parts?: RememberReadPart[];
+}
+
+/** One part of a conversation Remember read: its first and last session entry, both on the conversation's path. */
+export interface RememberReadPart {
+	first: string;
+	last: string;
 }
 
 export interface LegacyCheckpointTranscriptSourceMetadata extends BaseCheckpointTranscriptSourceMetadata {
@@ -88,6 +97,8 @@ export type CheckpointTranscriptSourceMetadata = PiSessionCheckpointTranscriptSo
 
 export interface CheckpointTranscriptSourceResult {
 	items: CheckpointTranscriptItem[];
+	/** The session entry each item was read from, by position; absent for a conversation with no session file. Kept off the items, so their fingerprint stays what it was. */
+	entryIds?: string[];
 	source: CheckpointTranscriptSourceMetadata;
 }
 
@@ -214,6 +225,20 @@ export interface PersistentAgentThreadRecord {
 	 * Omitted when empty.
 	 */
 	editedAway?: string[];
+	/**
+	 * On the desktop, the transfer ids (consult-handoff blocks' hashes) of the
+	 * answers that joined and were taken back out before a message carried
+	 * them. A save that still holds one never queues it again. Kept for the
+	 * conversation's life, as `editedAway` is. Omitted when empty.
+	 */
+	removedHandoffs?: string[];
+	/**
+	 * On a shared server, how each card the server saw answered or chosen
+	 * closed, by request id. Every write of the conversation puts it on the
+	 * card as `closed`, so a page's save that carries the card still open never
+	 * leaves it open. Omitted when empty.
+	 */
+	answeredCards?: Record<string, CardClosing>;
 	createdAt: number;
 	updatedAt: number;
 }
@@ -279,10 +304,16 @@ export interface PersistentAgentActiveThreadSummary {
 	runtime: PersistentAgentThreadRuntime;
 	itemCount: number;
 	hasUserVisibleTurns: boolean;
+	/** A message of the person's with words in it, Remember's rule (thread-items-by-id.ts hasUserMessage). */
+	hasUserMessage: boolean;
 	preparedByBoundary: PersistentAgentRuntimeBoundaryReason | null;
 	preparedByCheckpoint: boolean;
 	/** Still empty, so its first message runs on the room's conversation pick (emptyPersistentAgentThreadModelTarget's rule). */
 	followsConversationPick: boolean;
+	/** The last thing said, as one short line; on the desktop the person's own starts with "You: ". */
+	lastLine?: string;
+	/** What the conversation runs on. */
+	model: { provider: string; model: string };
 	activeTurn: PersistentAgentActiveTurnState;
 	inFlight: boolean;
 	working: boolean;
@@ -311,10 +342,16 @@ export interface PersistentAgentStatus {
 	archivedAt?: number;
 	archivedBy?: string;
 	archivedReason?: string;
-	/** When a turn last started in this room, through any door (persistent-room-last-used.ts), or the estimate below; null when the room has neither (never used, or archived before it was given an estimate). The home screen's "Recently used" order reads this and nothing else. */
+	/** When the room at this address was made: a room made again at a gone room's address has a new one. */
+	createdAt?: number;
+	/** When a turn last started in this room, through any door (persistent-room-last-used.ts), or the estimate below; null when the room has neither (never used, or archived before it was given an estimate). The home screen's "Recently used" order and each door's "Used" line read it. */
 	lastUsedAt: string | null;
 	/** True while `lastUsedAt` is an estimate rather than a turn's stamp: the newest change of any conversation somebody spoke in, given once to a room that was in use before stamps existed. The room's first turn replaces it. */
 	lastUsedIsEstimate: boolean;
+	/** The room is one continuous chat (its one-chat switch): deleting messages is offered there. False on a shared server. */
+	oneChat?: boolean;
+	/** The last message the person put out of view with Clear screen (cleared-screen.ts). */
+	clearedUpTo?: string;
 	l1a: { path: string; exists: boolean; bytes?: number };
 	l1b: { path: string; exists: boolean; bytes?: number; sections: string[]; missingSections: string[] };
 	sectionRegistry: { path: string; exists: boolean; missingSections: string[] };
@@ -335,6 +372,8 @@ export interface PersistentAgentStatus {
 		/** Notes Memorize has work for with no conversation waiting (notesToSortCount): Memorize stays open for them. */
 		notesToSort: number;
 	};
+	/** How many open items the room's memory holds (open-items.ts). */
+	openItems?: number;
 	scheduleSummary: PersistentRoomScheduleSummary;
 	promptBudget?: PersistentAgentPromptBudget;
 	memoryBudgetTokens?: number;

@@ -8,7 +8,7 @@
 // elements with the switch on and off. With the switch on, in both themes:
 // provider rows 64 tall, a dot per state beside words that are never
 // coloured, the fix buttons ending at one x, "N room models" starting at one
-// x, ··· 28 px, each control's hover, pressed and keyboard ring; Add provider
+// x with its chevron right while shut and down while open, ··· 28 px, each control's hover, pressed and keyboard ring; Add provider
 // the page's one ink button, giving way while a form shows its own; the
 // loading card's grey bars after 300 ms; the status words with a capital;
 // the phone's three lines; the error and a key's notice as inline messages.
@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Locator, type Page, type Route } from "playwright";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
 import { answered, assert, DARK, desktop, goToPage, installColourTools, installReach, LIGHT, LOOK_FILE, lookPages, nearColour, notLookPageFilesAfterLook, phone, requestsFromNow, rulesOutsideRoots, same, SWITCH_CLASS } from "./settings-look-smoke-parts.js";
+import { clickSidebarGear } from "./smoke-open-app.js";
 
 {
 	const p = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -100,8 +101,8 @@ const DOT: Record<Status | "signing-in", "ring" | "ok" | "warn" | "spin"> = {
 };
 /** The look's colours. */
 const COLOUR = {
-	[LIGHT]: { text: "#171717", soft: "#34312d", muted: "#6d675f", ink: "#111111", ok: "#357a42", warn: "#9a650f", card: "#ffffff" },
-	[DARK]: { text: "#f2f0ec", soft: "#d5d0c8", muted: "#aaa39a", ink: "#f4f1ec", ok: "#6bc77a", warn: "#e8a838", card: "#373737" },
+	[LIGHT]: { text: "#171717", soft: "#313131", muted: "#646464", ink: "#111111", ok: "#357a42", warn: "#9a650f", card: "#ffffff" },
+	[DARK]: { text: "#f0f0f0", soft: "#d1d1d1", muted: "#a4a4a4", ink: "#f1f1f1", ok: "#6bc77a", warn: "#e8a838", card: "#2a2a2a" },
 };
 
 type Scene = {
@@ -113,8 +114,12 @@ type Scene = {
 	refuseSignIn?: boolean;
 	/** A shared server, read by its admin. */
 	shared?: boolean;
+	/** A saved key with no provider row of its own, which makes the list long enough for its filter. */
+	savedKey?: boolean;
 	/** A line from the status under the list. */
 	stateMessage?: string;
+	/** The page's reads of the default models, answered here. */
+	defaults?: (route: Route) => Promise<void>;
 };
 
 type Profile = { id: string; label: string; kind: string; ready: boolean; provider: Record<string, unknown>; runsIn?: string; processes?: { persistentRoom: { ready: boolean; models: unknown[] } } };
@@ -158,6 +163,7 @@ async function answer(page: Page, scene: Scene): Promise<void> {
 		const real = await serverAnswer<{ profiles: Profile[]; state: Record<string, unknown> }>(route);
 		if (real) await route.fulfill({ json: scene.states ? withStates(real, scene) : real }).catch(() => {});
 	});
+	if (scene.defaults) await page.route("**/api/ai/defaults", scene.defaults);
 	if (!scene.states) return;
 	await page.route("**/api/auth/status", async (route) => {
 		const real = await serverAnswer<{ providers: Array<Record<string, unknown>> }>(route);
@@ -172,7 +178,7 @@ async function answer(page: Page, scene: Scene): Promise<void> {
 		if (!real) return;
 		const providers = [...real.providers, { id: idOf(KEY_ROW), name: STATES[KEY_ROW].name, authTypes: ["api_key"], configured: true, profileId: idOf(KEY_ROW) }];
 		// A saved key with no provider of its own: on a shared server its row offers Remove key…
-		if (scene.shared) providers.push({ id: "look-saved-key", name: "Look saved key", authTypes: ["api_key"], configured: true, profileId: null });
+		if (scene.shared || scene.savedKey) providers.push({ id: "look-saved-key", name: "Look saved key", authTypes: ["api_key"], configured: true, profileId: null });
 		await route.fulfill({ json: { providers } }).catch(() => {});
 	});
 	await page.route("**/api/auth/login", async (route) => {
@@ -212,14 +218,14 @@ async function openAiSetup(page: Page, scene: Scene = {}): Promise<Locator> {
 	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 	await installColourTools(page);
 	requestsFromNow(page);
-	await page.locator("button.sidebar-config-gear").filter({ visible: true }).first().click();
+	await clickSidebarGear(page);
 	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 	await page.waitForSelector(".settings-overlay", { timeout: 10000 });
-	await goToPage(page, "AI setup");
+	await goToPage(page, "AI models");
 	if (!scene.hold) {
 		await section(page).locator(".ai-profile-row").first().waitFor({ timeout: 15000 });
 		if (scene.states) await rowOf(page, "signed-in").waitFor({ timeout: 15000 });
-		await answered(page, "AI setup");
+		await answered(page, "AI models");
 	}
 	await page.mouse.move(5, 5);
 	return section(page);
@@ -259,6 +265,8 @@ async function checkRulesUnderSwitch(browser: Browser): Promise<void> {
 		const sheet = new CSSStyleSheet();
 		sheet.replaceSync(text);
 		const found: string[] = [];
+		// A rule's own selector is read whether or not it holds nested rules; those nested rules are relative to it, so they
+		// name the section through it and are not read again.
 		const walk = (rules: CSSRuleList) => {
 			for (const rule of rules) {
 				if (rule instanceof CSSStyleRule) found.push(...rule.selectorText.split(/,(?![^(]*\))/).map((one) => one.trim()).filter((one) => !one.includes(`${section}`) || !new RegExp(`\\s${section.replace(".", "\\.")}(?![\\w-])`).test(one)));
@@ -268,10 +276,13 @@ async function checkRulesUnderSwitch(browser: Browser): Promise<void> {
 		walk(sheet.cssRules);
 		return found;
 	}, { text, section: SECTION });
-	same(await outsideSection(css), [], `rules in ${PAGE_FILE} that do not name ${SECTION}`);
-	// The checks themselves: a rule outside the switch or the section is found, in a media query too, and a longer name is not the section.
+	// One rule is let through by name: its parent selector does not name the section, but both places that draw
+	// .add-provider-instructions sit inside it (ai-profile-switcher.tsx, add-provider-panel.tsx).
+	same(await outsideSection(css), [":root:root:root .settings-dialog.settings-look-next"], `rules in ${PAGE_FILE} that do not name ${SECTION}`);
+	// The checks themselves: a rule outside the switch or the section is found, in a media query too and when it holds
+	// nested rules, and a longer name is not the section.
 	same(await rulesOutsideRoots(page, `.ai-profile-row { color: red; } @media (max-width: 760px) { ${SWITCH_CLASS} .a, .ai-profile-sub { color: red; } }`, [SWITCH_CLASS]), [".ai-profile-row", ".ai-profile-sub"], "the switch check's own probe");
-	same(await outsideSection(`${SWITCH_CLASS} .ai-setup-section .ai-profile-row { color: red; } @media (max-width: 760px) { ${SWITCH_CLASS} ${SECTION}-more .a, ${SWITCH_CLASS} ${SECTION} .b { color: red; } }`), [`${SWITCH_CLASS} .ai-setup-section .ai-profile-row`, `${SWITCH_CLASS} ${SECTION}-more .a`], "the section check's own probe");
+	same(await outsideSection(`${SWITCH_CLASS} .ai-setup-section .ai-profile-row { color: red; } @media (max-width: 760px) { ${SWITCH_CLASS} ${SECTION}-more .a, ${SWITCH_CLASS} ${SECTION} .b { color: red; } } ${SWITCH_CLASS} .ai-setup-section { & .c { color: red; } } ${SWITCH_CLASS} ${SECTION} { & .d { color: red; } }`), [`${SWITCH_CLASS} .ai-setup-section .ai-profile-row`, `${SWITCH_CLASS} ${SECTION}-more .a`, `${SWITCH_CLASS} .ai-setup-section`], "the section check's own probe");
 	const imports = [...fs.readFileSync(path.join(repoRoot, "apps", "web-ui", "src", "styles.css"), "utf8").matchAll(/@import "\.\/styles\/([^"]+)";/g)].map((match) => match[1]);
 	same(notLookPageFilesAfterLook(imports), [], `the style files after ${LOOK_FILE} that are not the look's page files`);
 	assert(imports.indexOf(PAGE_FILE) > imports.indexOf(LOOK_FILE), `${PAGE_FILE} loads after ${LOOK_FILE}`);
@@ -300,31 +311,39 @@ async function readAsItIs(root: Locator) {
 
 async function checkOff(browser: Browser): Promise<void> {
 	const reading: Record<string, unknown> = {};
+	const scenes: string[] = [];
+	// Every element's computed style, read only to be kept or compared: a run that does neither finds the scene's root instead.
+	const reads = Boolean(process.env.LOOK_OFF_READING || process.env.LOOK_OFF_BASE);
+	const atScene = async (name: string, root: Locator) => {
+		scenes.push(name);
+		if (reads) reading[name] = await settledRead(() => readAsItIs(root));
+		else await root.waitFor({ state: "attached" });
+	};
 	for (const [where, options] of [["1440 light", desktop(1440, 900, LIGHT)], ["390 light", phone(LIGHT)]] as const) {
 		const page = await lookPages({ baseUrl, room: ROOM }).openPage(browser, options, "off");
 		let opened = await openAiSetup(page, { states: true });
 		same(await page.locator(".settings-look-next").count(), 0, `${where}, switch off: elements with the look's class`);
 		same(await opened.locator("[data-status], .ai-profile-card-loading, .ai-profile-loading-row").count(), 0, `${where}, switch off: the look's own marks`);
-		reading[`${where}, every state`] = await settledRead(() => readAsItIs(opened));
+		await atScene(`${where}, every state`, opened);
 		await startSignIn(page);
-		reading[`${where}, a sign-in waiting`] = await settledRead(() => readAsItIs(opened));
+		await atScene(`${where}, a sign-in waiting`, opened);
 		await rowOf(page, "signed-out").getByRole("button", { name: "Cancel", exact: true }).click();
 		await rowOf(page, "key-saved").locator(".ai-profile-models-toggle").click();
 		await opened.locator(".ai-profile-models").waitFor();
 		await page.mouse.move(5, 5);
-		reading[`${where}, the models opened`] = await settledRead(() => readAsItIs(opened));
+		await atScene(`${where}, the models opened`, opened);
 		await rowOf(page, KEY_ROW).getByRole("button", { name: "Add API key", exact: true }).click();
 		await opened.locator(".ai-profile-key-form").waitFor();
-		reading[`${where}, a row's key form`] = await settledRead(() => readAsItIs(opened));
+		await atScene(`${where}, a row's key form`, opened);
 		await opened.locator(".ai-profile-key-form").getByRole("button", { name: "Cancel", exact: true }).click();
 		await opened.locator(".add-provider-toggle").click();
 		await opened.locator(".add-provider-block .settings-row").first().waitFor({ timeout: 15000 });
 		await answered(page, `${where}, the panel`);
 		await page.mouse.move(5, 5);
-		reading[`${where}, the panel`] = await settledRead(() => readAsItIs(opened));
+		await atScene(`${where}, the panel`, opened);
 		await opened.locator(".add-provider-block").getByRole("button", { name: "Add key", exact: true }).first().click();
 		await opened.locator(".add-provider-row-key-form").waitFor();
-		reading[`${where}, the panel's key form`] = await settledRead(() => readAsItIs(opened));
+		await atScene(`${where}, the panel's key form`, opened);
 		await closePage(page);
 	}
 	if (process.env.LOOK_OFF_READING) fs.writeFileSync(process.env.LOOK_OFF_READING, JSON.stringify(reading, null, 1));
@@ -338,7 +357,7 @@ async function checkOff(browser: Browser): Promise<void> {
 		}
 		console.log(`  ..  the switch-off reading matches ${path.basename(process.env.LOOK_OFF_BASE)}: ${Object.keys(reading).length} scenes`);
 	}
-	console.log(`  ok  switch off: ${Object.keys(reading).join("; ")}: read whole, markup and computed styles`);
+	console.log(`  ok  switch off: ${scenes.join("; ")}${reads ? ": read whole, markup and computed styles" : ""}`);
 }
 
 // --- The pinned selectors ------------------------------------------------------------------
@@ -346,9 +365,9 @@ async function checkOff(browser: Browser): Promise<void> {
 /** The selectors shared-server-page-smoke.ts pins on AI setup. */
 const PINNED = [".add-provider-toggle", ".ai-profile-row-group[data-provider-id]", ".ai-profile-sub", ".ai-profile-menu-btn", ".ai-profile-menu-item", ".ai-defaults-group .room-model-pick", ".add-provider-block", ".add-provider-remove-confirm", ".settings-row-sub", ".models-run-in"];
 
-/** For each pinned selector, each element it finds: its tag and its words, in lower case (the look starts the status words with a capital). */
+/** For each pinned selector, each element it finds: its tag and its words, in lower case (the look starts the status words with a capital). The default models' own lines and the second of them are left out: the look says what each is for, and has the Memory model on a shared server alone. */
 async function readPinned(page: Page) {
-	return page.evaluate((selectors) => Object.fromEntries(selectors.map((selector) => [selector, [...document.querySelectorAll(selector)].filter((element) => !element.closest(".settings-dialog") || element.closest(".ai-profile-switcher-section")).map((element) => `${element.tagName.toLowerCase()} ${(element.textContent ?? "").trim().slice(0, 40).toLowerCase()}`)])), PINNED);
+	return page.evaluate((selectors) => Object.fromEntries(selectors.map((selector) => [selector, [...document.querySelectorAll(selector)].filter((element) => !element.closest(".settings-dialog") || element.closest(".ai-profile-switcher-section")).filter((element, i) => (selector === ".settings-row-sub" ? !element.closest(".ai-defaults-group") : selector !== ".ai-defaults-group .room-model-pick" || i === 0)).map((element) => `${element.tagName.toLowerCase()} ${(element.textContent ?? "").trim().replace("room models", "models").slice(0, 40).toLowerCase()}`)])), PINNED);
 }
 
 async function checkHostedSelectors(browser: Browser): Promise<void> {
@@ -553,7 +572,10 @@ async function checkProviderRows(browser: Browser): Promise<void> {
 		await readOpened(opened, idOf("refused"), c, at, "Environment variable: SYNTHETIC_KEY");
 		await outside.click();
 		await toggle.click();
-		same(await settledRead(() => toggle.evaluate((element) => getComputedStyle(element.querySelector(".disclosure-chevron")!).transform)), "matrix(0, -1, 1, 0, 0, 0)", `${at}: the chevron points up while open`);
+		// The shared disclosure chevron: right while shut, turned a quarter to point down while open, at its own pace.
+		const chevron = (models: Locator) => models.evaluate((element) => { const style = getComputedStyle(element.querySelector(".disclosure-chevron")!); return [style.transform, style.transitionDuration]; });
+		same(await settledRead(() => chevron(outside)), ["none", "0.12s"], `${at}: the chevron points right while shut`);
+		same(await settledRead(() => chevron(toggle)), ["matrix(0, 1, -1, 0, 0, 0)", "0.12s"], `${at}: the chevron points down while open`);
 		if (shots) await page.screenshot({ path: path.join(shots, `rows-${theme}.png`) });
 		await closePage(page);
 	}
@@ -593,7 +615,7 @@ async function inkButtons(page: Page, ink: string): Promise<string[]> {
 async function checkInk(browser: Browser): Promise<void> {
 	for (const theme of [LIGHT, DARK] as const) {
 		const page = await lookPages({ baseUrl, room: ROOM }).openPage(browser, desktop(1440, 900, theme), "on");
-		const opened = await openAiSetup(page, { states: true });
+		const opened = await openAiSetup(page, { states: true, savedKey: true });
 		const ink = COLOUR[theme].ink;
 		const add = opened.locator(".add-provider-toggle");
 		same(await settledRead(() => inkButtons(page, ink)), [], `${theme}: the ink buttons`);
@@ -765,6 +787,37 @@ async function readLine(locator: Locator) {
 	});
 }
 
+// Default models that could not be read say so with Try again; a Try again that reads them leaves no line behind.
+async function checkDefaultsRetry(browser: Browser): Promise<void> {
+	const page = await lookPages({ baseUrl, room: ROOM }).openPage(browser, desktop(1440, 900, LIGHT), "on");
+	// Every read fails until Try again is pressed: the group reads again whenever the providers change.
+	let readable = false;
+	let readsAfter = 0;
+	const opened = await openAiSetup(page, {
+		defaults: async (route) => {
+			if (route.request().method() !== "GET") return route.fallback();
+			if (readable) {
+				readsAfter++;
+				return route.fallback();
+			}
+			await route.fulfill({ status: 500, json: { error: "The default models could not be read." } });
+		},
+	});
+	const group = opened.locator(".ai-defaults-group");
+	const error = group.locator(".room-model-error");
+	await error.getByRole("button", { name: "Try again", exact: true }).waitFor();
+	same(await error.locator("span").innerText(), "The default models could not be read.", "a failed read of the default models: its line");
+	same(await group.locator(".room-model-pick").count(), 0, "a failed read of the default models: no picker stands for them");
+	readable = true;
+	await error.getByRole("button", { name: "Try again", exact: true }).click();
+	await group.locator(".room-model-pick").first().waitFor();
+	await page.waitForLoadState("networkidle");
+	same(readsAfter, 1, "Try again reads the default models once more");
+	same(await error.count(), 0, "after Try again reads the default models, the line that they could not be read");
+	await closePage(page);
+	console.log("  ok  Default models that could not be read say so with Try again, and a Try again that reads them leaves no line behind");
+}
+
 async function checkLines(browser: Browser): Promise<void> {
 	for (const theme of [LIGHT, DARK] as const) {
 		const c = COLOUR[theme];
@@ -777,11 +830,11 @@ async function checkLines(browser: Browser): Promise<void> {
 		await error.waitFor();
 		const red = await readLine(error);
 		nearColour(red.words, c.text, `${theme}: the error's words`);
-		same([red.size, red.radius, red.edge, red.dot.slice(0, 2)], ["13px/18px", "12px", "none", ["8px", "8px"]], `${theme}: the error, an inline message`);
+		same([red.size, red.radius, red.edge, red.dot.slice(0, 2)], ["13.5px/20px", "16px", "solid", ["8px", "8px"]], `${theme}: the error, a card of its own`);
 		assert(red.contrast >= 4.5, `${theme}: the error's words at ${red.contrast}:1`);
 		const redHue = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return r - Math.max(g, b); };
 		assert(redHue(red.dot[2]) > 60, `${theme}: the error's dot is red (${red.dot[2]})`);
-		assert(red.fill !== c.card && red.fill !== (await opened.evaluate((element) => (window as any).__fill(element.closest(".settings-dialog-pane")))), `${theme}: the error on the strip's own fill (${red.fill})`);
+		assert(red.fill !== (await opened.evaluate((element) => (window as any).__fill(element.closest(".settings-dialog-pane")))), `${theme}: the error on the card's own fill (${red.fill})`);
 		const muted = await readLine(opened.locator(":scope > .cli-note").first());
 		nearColour(muted.words, c.muted, `${theme}: a line under the list, muted`);
 		same(muted.size, "13px/18px", `${theme}: a line under the list's size`);
@@ -910,7 +963,7 @@ try {
 	try {
 		const failed: string[] = [];
 		const only = process.env.LOOK_ROWS?.split(",");
-		for (const check of [checkRulesUnderSwitch, checkOff, checkHostedSelectors, checkProviderRows, checkInk, checkLoading, checkStatusWords, checkPhone, checkLines, checkPictures]) {
+		for (const check of [checkRulesUnderSwitch, checkOff, checkHostedSelectors, checkProviderRows, checkInk, checkLoading, checkStatusWords, checkPhone, checkLines, checkDefaultsRetry, checkPictures]) {
 			if (only && !only.includes(check.name)) continue;
 			try {
 				await check(browser);

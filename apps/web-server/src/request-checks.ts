@@ -87,7 +87,7 @@ p { line-height: 1.5; }
 <main>
 <h1>This device is not paired with Exxperts</h1>
 <p>On the computer running Exxperts, generate a pairing code and scan it with this device. Pairing needs an approval on the computer; after that this device stays signed in.</p>
-<p>If this phone was already paired, open exactly the address shown in the app's Remote access settings. Pairing is tied to that exact address, so another spelling of the same machine will not be recognized.</p>
+<p>If this phone was already paired, open exactly the address shown in the app's Phone access settings. Pairing is tied to that exact address, so another spelling of the same machine will not be recognized.</p>
 <p>A device is also signed out when it is removed in those settings or has gone unused for a month. Pairing again once after that is normal.</p>
 </main>
 </body>
@@ -189,14 +189,16 @@ app.addHook("onRequest", async (req, reply) => {
 		// correctness must not be observable in any refusal.
 		const device = remoteDevices.authenticate(cookieValue(req.headers.cookie, REMOTE_DEVICE_COOKIE_NAME));
 		if (!device) {
-			// Auth failures on the tunnel are logged and audited (redacted: no
-			// key material, query strings stripped) and rate limited; today's
-			// loopback listener has neither, and the tunnel is where they
-			// become mandatory.
-			app.log.warn({ listener: "tunnel", path: tunnelPathname, method: req.method }, "remote device auth failed");
-			remoteAudit("device_auth_failed", { method: req.method, path: tunnelPathname.slice(0, 200) });
+			// Auth failures on the tunnel are logged and audited and rate
+			// limited; today's loopback listener has neither, and the tunnel is
+			// where they become mandatory. They name the matched route's
+			// pattern, never the path asked, which can carry any text; an
+			// address no route matches names none. No key material either.
+			const route = req.routeOptions.url;
+			app.log.warn({ listener: "tunnel", route, method: req.method }, "remote device auth failed");
+			remoteAudit("device_auth_failed", { method: req.method, path: route });
 			if (!remoteAuthFailureLimiter()) {
-				remoteAudit("rate_limited", { path: tunnelPathname.slice(0, 200) });
+				remoteAudit("rate_limited", { path: route });
 				return reply.code(429).send({ error: "Too many failed attempts. Wait a minute and try again.", code: "remote_rate_limited" });
 			}
 			if (req.method === "GET" && (tunnelPathname === "/" || String(req.headers.accept ?? "").includes("text/html"))) {
@@ -490,4 +492,52 @@ const ARTIFACT_SECURITY_HEADERS: Record<string, string> = {
 	"cache-control": "no-store",
 };
 
-export { ARTIFACT_SECURITY_HEADERS, REMOTE_DEVICE_COOKIE_MAX_AGE_S, REMOTE_DEVICE_COOKIE_NAME, enrollBeginLimiter, enrollStatusLimiter, isLocalPromptDiagnosticsRequest, isLocalSystemChooseFolderRequest, isLoopbackAddress, isLoopbackOrLocalhostOrigin, isPromptDiagnosticsEnabled, refuseRemoteAdminFromTunnel, registeredRouteInventory, remoteAudit, remoteDevices, remoteMode, remoteRoomExposure, requestRemoteAddresses, staticSecurityHeadersFor };
+// The sealed frame an Office engine runs in (apps/web-ui/src/components/file-previews/office/engine-frame.html),
+// served from the app's own files. The engine reads a chat file's bytes, so its frame gets an opaque origin, even when
+// opened directly (the sandbox directive), runs only its own inline script (by hash) and the engine it is handed as a
+// blob worker, may compile WebAssembly, and connects nowhere: no fetch, socket, picture, font or form leaves it. Only
+// the app's page may frame it. The page's own policy above is unchanged.
+function officeFrameSecurityHeaders(scriptHash: string): Record<string, string> {
+	return {
+		"content-security-policy": [
+			"sandbox allow-scripts",
+			"default-src 'none'",
+			`script-src 'sha256-${scriptHash}' 'wasm-unsafe-eval'`,
+			"worker-src blob:",
+			"connect-src 'none'",
+			"base-uri 'none'",
+			"form-action 'none'",
+			"frame-ancestors 'self'",
+		].join("; "),
+		"x-content-type-options": "nosniff",
+		"referrer-policy": "no-referrer",
+	};
+}
+
+// The sealed frame a web page of the room's files runs in (apps/web-ui/src/components/file-previews/page-frame.html).
+// The page is model-made or anyone's, and its scripts run: in an opaque origin, even when the frame is opened directly
+// (the sandbox directive), with no sign-in, no fetch, socket, form or window, so nothing in it reaches the app or the
+// room's files. From the internet it loads only scripts, styles and fonts, and only from the few sites charts and page
+// tools are loaded from. Such an address can itself carry words to those sites, and so can WebRTC to any address: no
+// browser's policy closes it, so the page only loses it (scripted-page.ts).
+const PAGE_FRAME_TOOLS = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.plot.ly https://d3js.org https://code.jquery.com https://cdn.tailwindcss.com";
+const PAGE_FRAME_SECURITY_HEADERS: Record<string, string> = {
+	"content-security-policy": [
+		"sandbox allow-scripts",
+		"default-src 'none'",
+		`script-src 'unsafe-inline' 'unsafe-eval' ${PAGE_FRAME_TOOLS}`,
+		`style-src 'unsafe-inline' ${PAGE_FRAME_TOOLS}`,
+		"img-src data: blob:",
+		`font-src data: ${PAGE_FRAME_TOOLS}`,
+		"media-src data: blob:",
+		"connect-src 'none'",
+		"base-uri 'none'",
+		"form-action 'none'",
+		"frame-ancestors 'self'",
+	].join("; "),
+	"x-content-type-options": "nosniff",
+	"x-dns-prefetch-control": "off",
+	"referrer-policy": "no-referrer",
+};
+
+export { ARTIFACT_SECURITY_HEADERS, PAGE_FRAME_SECURITY_HEADERS, officeFrameSecurityHeaders, REMOTE_DEVICE_COOKIE_MAX_AGE_S, REMOTE_DEVICE_COOKIE_NAME, enrollBeginLimiter, enrollStatusLimiter, isLocalPromptDiagnosticsRequest, isLocalSystemChooseFolderRequest, isLoopbackAddress, isLoopbackOrLocalhostOrigin, isPromptDiagnosticsEnabled, refuseRemoteAdminFromTunnel, registeredRouteInventory, remoteAudit, remoteDevices, remoteMode, remoteRoomExposure, requestRemoteAddresses, staticSecurityHeadersFor };

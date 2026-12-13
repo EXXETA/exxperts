@@ -98,10 +98,24 @@ try {
 		// user-configured content of arbitrary length, so the org variant is
 		// held to the same ceiling plus whatever the org section itself costs.
 		// The ceiling moved from 2100 to 2200 on purpose, for the Rendering
-		// line that teaches the chart block (about 92 estimated tokens).
+		// line that teaches the chart block (about 92 estimated tokens), and
+		// from 2200 to 2500 for the one rule for sending, which says what
+		// counts as the user's words and what never does, with the rules
+		// marker, the lawyer clause and saying why a rule stops the room
+		// (about 270 estimated tokens).
 		const kernelTokens = estimateTextTokens(kernel);
 		const orgSectionTokens = label === "org kernel" ? estimateTextTokens(kernelWithOrg) - estimateTextTokens(kernelWithoutOrg) : 0;
-		assert(kernelTokens <= 2200 + orgSectionTokens, `${label} should estimate at most 2200 tokens of product-owned text, got ${kernelTokens - orgSectionTokens}`);
+		assert(kernelTokens <= 2500 + orgSectionTokens, `${label} should estimate at most 2500 tokens of product-owned text, got ${kernelTokens - orgSectionTokens}`);
+
+		// 12. The rules: one row for sending, no legal-text row, the lawyer
+		// clause, saying plainly when a rule stops the room, and the marker
+		// that tells an open conversation which rules it booted on.
+		assert(kernel.split("\n")[2] === "<!-- exxeta:persistent-agent:kernel rules_version=2 -->", `${label} should carry the rules marker right after its heading`);
+		assert(countOccurrences(kernel, "| Sending outside |") === 1 && !kernel.includes("| External messages |"), `${label} should carry the Sending outside row in place of External messages`);
+		assert(!kernel.includes("| Legal text |") && !kernel.includes("non-binding"), `${label} should no longer carry the Legal text row`);
+		assert(kernel.includes("Never present yourself as a lawyer, or a document as legally checked or valid."), `${label} should end the provenance line with the lawyer clause`);
+		assert(kernel.includes("that it is a fixed rule of exxperts and not a fault") && !kernel.includes("Do not attribute your behavior"), `${label} should say plainly when a rule stops the room, in place of the old silence about rules`);
+		assert(!kernel.includes("unless strictly required and explicitly confirmed"), `${label} should give confidential data the Sending outside test`);
 
 		// 10. Every tool name the kernel utters exists; workspace advice has left.
 		assert(!kernel.includes("grep"), `${label} should no longer mention grep (workspace advice lives in L2 now)`);
@@ -116,7 +130,7 @@ try {
 			PERSISTENT_ROOM_BASH_TOOL_NAME,
 			READ_SKILL_TOOL_NAME,
 		]);
-		const mentionedToolNames = new Set<string>(kernel.match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g) ?? []);
+		const mentionedToolNames = new Set<string>(kernel.replace(/<!--[\s\S]*?-->/g, "").match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g) ?? []);
 		if (kernel.includes("`mcp`")) mentionedToolNames.add("mcp");
 		assert(mentionedToolNames.has("web_search"), `${label} should still mention web_search`);
 		assert(mentionedToolNames.has("read_skill"), `${label} should mention read_skill in the capabilities section`);

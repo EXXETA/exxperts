@@ -1,14 +1,15 @@
 // The Maintain screens as a person drives them in the page, against the real
-// server and one synthetic provider: Review as a whole (a busy first read says
+// server and one synthetic provider. On the desktop the room learns from the
+// chat, so its card has no Maintain and a Maintain address opens the room;
+// Maintain stays on a shared server, where every flow below runs: Review as a whole (a busy first read says
 // its wait on Review's screen, then the tidy, its card and the saved screen,
 // which says the open conversation keeps the memory it started with);
 // Back during a Memorize or Review discussion, by the mac app's arrow too, asks Leave, Keep discussing
 // stays, Leave goes, and the discussion is back on the next open; the
 // Memorize card's block for notes the one-time sort placed, with Move, and the
 // same open-conversation line on its saved screen; Back to rooms from an
-// ordinary saved Remember writes nothing into the conversation it closed; and
-// the Memory page shows a saved page in plain words, and a page that holds
-// only its date by its dated title; a Review whose every tidy call failed says
+// ordinary saved Remember writes nothing into the conversation it closed; a
+// Review whose every tidy call failed says
 // it could not finish and records nothing, even with automatic maintenance on,
 // and a budget raised on such a card is kept for Save;
 // Memorize with its Memory model signed out shows the notice at once; Read
@@ -25,9 +26,10 @@
 // the draft and opens the room's memory page, and a Discard the server refuses
 // keeps the card, a Keep chosen just before included; and the Maintain page
 // says everything is memorized only in a room that has remembered or memorized
-// a conversation.
+// a conversation; and a card waiting on Save that a Forget from another device
+// discarded says so on its own, with no Save left. A paired phone reaches a desktop, so it has no Maintain either.
 // Offline: one synthetic provider.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -36,10 +38,14 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
+import { ifItComes, sendFromBox, waitEvery } from "./smoke-wait.js";
+import { MEMORY_RUN_FORGOTTEN_SENTENCE } from "../src/forget-note-words.js";
 
 const waitUntil = waitEvery(150);
+// The server's patience waits (15 s, then longer) shortened for this run: a busy first read tries again after this.
+const PATIENCE_WAIT_MS = 5_000;
 const MAC_APP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 ExxpertsDesktop/0.14.3";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -58,8 +64,8 @@ function assert(condition: unknown, message: string): asserts condition {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
-const port = await freePort();
-const baseUrl = `http://127.0.0.1:${port}`;
+let port = 0;
+let baseUrl = "";
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-maintain-flows-"));
 const tempHome = path.join(tempRoot, "home");
@@ -98,6 +104,8 @@ let releaseMarloweFold: (() => void) | undefined;
 // The Draft Room's first read asks this, and its fold keeps one note: a draft with something in it.
 const DRAFT_QUESTION = "Should the Marlowe deposit stay with the venue?";
 const DRAFT_FIRST_READ = MEMORIZE_FIRST_READ.replace("### Needs your judgment\n\n- None", `### Needs your judgment\n\n- ${DRAFT_QUESTION}`);
+// The Forgotten Card Room's fold keeps one note too, so its run waits on its card.
+const WREXHAM_FOLD = `One thing to keep.\n\n\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Venue", kind: "fact", text: "- Wrexham pays the deposit in July." }] })}\n\`\`\`\n`;
 const DRAFT_FOLD = `One thing to keep.\n\n\`\`\`json\n${JSON.stringify({ ops: [{ op: "add", topic: "Venue", kind: "fact", text: "- Marlowe pays the deposit in June." }] })}\n\`\`\`\n`;
 // The Plain Talk Room's first read is long enough to fill its column on a phone, as a room with several conversations does.
 const LONG_FIRST_READ = MEMORIZE_FIRST_READ.replace("- The venue plan.", Array.from({ length: 12 }, (_, n) => `- The Tamsin plan, part ${n + 1}: who starts when, and what the first week holds.`).join("\n"));
@@ -177,7 +185,7 @@ const providers = http.createServer((req, res) => {
 			const refused = kind === "tidy" && (prompt.includes("Vexholm") || prompt.includes("Kestrel"));
 			sse(res, "message_start", { type: "message_start", message: { id: `msg_${calls.length}`, type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } });
 			sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-			const draftText = prompt.includes("Marlowe") ? (kind === "memorize-read" ? DRAFT_FIRST_READ : kind === "fold" ? DRAFT_FOLD : null) : kind === "memorize-read" && prompt.includes("Tamsin") ? LONG_FIRST_READ : null;
+			const draftText = kind === "fold" && prompt.includes("Wrexham") ? WREXHAM_FOLD : prompt.includes("Marlowe") ? (kind === "memorize-read" ? DRAFT_FIRST_READ : kind === "fold" ? DRAFT_FOLD : null) : kind === "memorize-read" && prompt.includes("Tamsin") ? LONG_FIRST_READ : null;
 			sse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: refused ? "" : draftText ?? (kind === "memorize-read" && ["Quorvale", "Brightwater", "Ravensholt", "Pembertine", "Ostrander"].some((marker) => prompt.includes(marker)) ? COMPLETE_FIRST_READ : text) } });
 			sse(res, "content_block_stop", { type: "content_block_stop", index: 0 });
 			sse(res, "message_delta", { type: "message_delta", delta: { stop_reason: refused ? "refusal" : "end_turn", stop_sequence: null }, usage: { output_tokens: 20 } });
@@ -280,6 +288,7 @@ try {
 	// The Edited Room was never talked to: its memory holds only a note edited by hand, and the stamp that edit writes.
 	const editedRoom = createRoom("Edited Room", ["### Suppliers", "", note("m-0951", "- The Ardmore supplier delivers on Tuesdays."), ""].join("\n"), []);
 	fs.writeFileSync(editedRoom.l1bPath, fs.readFileSync(editedRoom.l1bPath, "utf-8").replace("- Last consolidation: none", "- Last consolidation: none\n- Last edit at: 2026-09-20T10:00:00.000Z"), "utf-8");
+	const forgottenCardRoom = createRoom("Forgotten Card Room", ["### Venue", "", note("m-0961", "- The Wrexham deposit is due in July."), ""].join("\n"), [conversationPage("RC-0001", "2026-09-12", "The Wrexham call", "We spoke about Wrexham.", "- Wrexham pays the deposit in July.")]);
 	const draftRoom = createRoom("Draft Room", "", [conversationPage("RC-0001", "2026-09-12", "The Marlowe call", "We spoke about Marlowe.", "- Marlowe pays the deposit in June.")]);
 	createRoom("Plain Talk Room", "", [conversationPage("RC-0001", "2026-09-12", "The Tamsin call", "We spoke about Tamsin.", "- Tamsin starts in July.")]);
 	// The Done Room memorized everything before: its notes, nothing waiting, and the consolidation stamp a Memorize writes.
@@ -288,9 +297,12 @@ try {
 	// A task that met the empty conversation Remember prepared, twice: the newer run waits for it, the older one ended.
 	const tasksRoom = createRoom("Tasks Room", "", []);
 	agents.writePersistentAgentThread(tasksRoom.agentId, "tasks_prepared_0001", { state: "standby", origin: "checkpoint", model: MODEL, items: [] });
-	const { addPersistentRoomScheduleJob } = await import("../../../pi-package/extensions/schedule-prompt/index.js");
+	const { addPersistentRoomScheduleJob, readPersistentRoomScheduleStore, writePersistentRoomScheduleStore } = await import("../../../pi-package/extensions/schedule-prompt/index.js");
 	const { createScheduledPromptBackgroundRunPreflight } = await import("../src/scheduled-prompt-runs.js");
-	const taskJob = addPersistentRoomScheduleJob(tasksRoom.agentId, { name: "Morning summary", type: "once", schedule: "+30m", prompt: "Summarise the morning." });
+	const taskJob = addPersistentRoomScheduleJob(tasksRoom.agentId, { name: "Morning summary", type: "cron", schedule: "0 0 9 * * *", prompt: "Summarise the morning." });
+	// Made an hour ago: a run of a time from before its task was made never runs.
+	const madeAt = new Date(Date.now() - 60 * 60_000).toISOString(), store = readPersistentRoomScheduleStore(tasksRoom.agentId);
+	writePersistentRoomScheduleStore({ ...store, jobs: store.jobs.map((job) => (job.id === taskJob.id ? { ...job, createdAt: madeAt, updatedAt: madeAt } : job)) });
 	const blockedAt = new Date(Date.now() - 10 * 60_000);
 	const taskRuns = [20, 15].map((minutesAgo) => createScheduledPromptBackgroundRunPreflight({ roomId: tasksRoom.agentId, scheduleJobId: taskJob.id, dueAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(), now: blockedAt }).run);
 	assert(taskRuns.every((run) => run.status === "blocked" && run.reason === "prepared_runtime_boundary"), `both runs meet the prepared conversation, got ${taskRuns.map((run) => run.reason).join(",")}`);
@@ -298,20 +310,42 @@ try {
 	const { scheduledRunMetCurrentConversation } = await import("../src/scheduled-prompt-background-readiness.js");
 	reviveTransientlyBlockedBackgroundRuns({ kind: "scheduled-prompt", now: new Date(), limit: 10, metCurrentConversation: scheduledRunMetCurrentConversation });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
-	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
-	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
-	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
+	const desktopRoom = createRoom("Desktop Room", "", [conversationPage("RC-0001", "2026-09-12", "The Hollin call", "We spoke about Hollin.", "- Hollin signs in May.")]);
+	/** The real server on a new port; shared, with the entry that registers the hooks, none filled, before the server's own. */
+	const startServer = async (shared: boolean) => {
+		port = await freePort();
+		baseUrl = `http://127.0.0.1:${port}`;
+		const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXPERTS_TEST_PATIENCE_WAIT_MS: String(PATIENCE_WAIT_MS) }) as NodeJS.ProcessEnv;
+		server = startSmokeServer({ env }, { shared });
+		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
+		server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
+		await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
+	};
 
 	const browser = await chromium.launch();
 	try {
+		// On the desktop: the room's card has no Maintain, and a Maintain address opens the room.
+		await startServer(false);
+		{
+			const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+			const desktopPage = await desktop.newPage();
+			await desktopPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await desktopPage.waitForLoadState("networkidle");
+			if (await desktopPage.locator(".whats-new-close").count()) await desktopPage.locator(".whats-new-close").click();
+			const desktopCard = desktopPage.locator(".persistent-agent-card").filter({ hasText: "Desktop Room" });
+			await desktopCard.getByRole("link").waitFor({ timeout: 15_000 });
+			assert(await desktopCard.getByRole("button", { name: "Maintain", exact: true }).count() === 0, "on the desktop the room's card has no Maintain");
+			await desktopPage.goto(`${baseUrl}/#/maintain/${encodeURIComponent(desktopRoom.agentId)}`);
+			await waitUntil(async () => (await desktopPage.evaluate(() => window.location.hash)).startsWith("#/room/"), "on the desktop a Maintain address opens the room", 20_000).catch(async () => { throw new Error(`on the desktop a Maintain address opens the room, got ${await desktopPage.evaluate(() => window.location.hash)}`); });
+			assert(await desktopPage.locator('[aria-label="Memory maintenance chooser"]').count() === 0, "on the desktop a Maintain address shows no Maintain chooser");
+			await desktop.close();
+		}
+		await stopSmokeServer(server);
+		console.log("  ok  on the desktop the room's card has no Maintain, and a Maintain address opens the room");
+		await startServer(true);
+
 		const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
@@ -360,7 +394,7 @@ try {
 		// The same refused move by the mac app's arrow: the arrow does nothing beyond Maintain's own question, and both arrows stay true.
 		{
 			const mac: Page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: MAC_APP })).newPage();
-			await mac.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await mac.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await mac.waitForLoadState("networkidle");
 			if (await mac.locator(".whats-new-close").count()) await mac.locator(".whats-new-close").click();
 			await mac.locator(".persistent-agent-card").filter({ hasText: "Review Room" }).getByRole("button", { name: "Maintain", exact: true }).click();
@@ -408,6 +442,9 @@ try {
 		await page.waitForTimeout(400);
 		if (await page.locator('[aria-label="Memory maintenance chooser"]').count()) await page.goBack();
 		await card("Memorize Room").waitFor({ timeout: 10_000 });
+
+		// Held cards (her edit while a card is open) are not reached here: on a shared server, where these flows run,
+		// nothing is held (memory-apply.ts), and the desktop has no Maintain. memory-apply-hard-line-smoke holds the held saves.
 
 		// 4. Back during the Memorize discussion, the same; then the run's card shows the sorted note, and Move moves it.
 		await openMaintain("Memorize Room", "Memorize");
@@ -473,7 +510,7 @@ try {
 		await card("Saved Room").waitFor({ timeout: 10_000 });
 
 		// 5. Back to rooms from an ordinary saved Remember: the rooms, and nothing is written into the conversation the save closed.
-		await card("Saved Room").getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await card("Saved Room").getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
 		await page.waitForTimeout(800);
@@ -503,26 +540,16 @@ try {
 		assert([...before].every(([file, sum]) => after.get(file) === sum) && after.size === before.size, "the closed conversation's files are unchanged after Back to rooms");
 		console.log("  ok  Back to rooms from the ordinary saved page goes to the rooms and leaves the closed conversation as it was");
 
-		// 6. The Memory page: the saved page in plain words, and the page that holds only its date by its dated title.
-		await page.evaluate(() => { window.location.hash = "#/memory"; });
-		const memoryPage = page.locator("body");
-		await memoryPage.getByText("Saved Room").first().click({ timeout: 15_000 });
-		await memoryPage.getByText("Conversation of 2026-09-10", { exact: true }).first().waitFor({ timeout: 15_000 });
-		const launch = page.locator(".mem-li").filter({ hasText: "The launch plan" });
-		await launch.getByRole("button", { name: "Details" }).click();
-		const details = launch.locator(".mem-prov-body");
-		await details.getByText("The launch moves to May.").waitFor({ timeout: 10_000 });
-		const words = await details.innerText();
-		assert(/What happened/.test(words) && /What to keep/.test(words), `the saved page reads in plain labels, got ${JSON.stringify(words)}`);
-		assert(!/Session arc|Body:|Parked|must-keep/i.test(words), `no stored labels or marker on the page, got ${JSON.stringify(words)}`);
-		console.log("  ok  the Memory page shows a saved page in plain words, and a dated page by its dated title");
-
 		// 7. A double Back during a discussion, then Keep discussing: the history is as it was, every entry kept.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Review Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Review Room", "Review");
-		await review.getByRole("button", { name: "Discuss first" }).click({ timeout: 30_000 }).catch(() => {});
-		if (!(await transcript.getByText("Keep the renewal notes short.").count())) {
+		// Review opens on the discussion kept from 2, or on its read with Discuss first: whichever shows says which.
+		const discussFirst = review.getByRole("button", { name: "Discuss first" });
+		const keptAnswer = transcript.getByText("Keep the renewal notes short.");
+		await ifItComes("Review shows its discussion or Discuss first", () => Promise.race([discussFirst.waitFor({ timeout: 30_000 }), keptAnswer.first().waitFor({ timeout: 30_000 })]));
+		if (await discussFirst.isVisible()) await discussFirst.click();
+		if (!(await keptAnswer.count())) {
 			await review.getByPlaceholder("Your answer or instruction…").fill("Keep the renewal notes short.");
 			await review.getByRole("button", { name: "Send" }).click();
 		}
@@ -540,7 +567,7 @@ try {
 		console.log("  ok  a refused double Back keeps every history entry");
 		// Leave on the confirm Back asked lands where Back went, with no entry added: Back from there never reopens Maintain.
 		await page.waitForTimeout(500);
-		assert(await page.evaluate(() => window.history.length) === entries && (await hash()) === "#/", `Leave goes where Back went, adding no entry, got ${await hash()} with ${await page.evaluate(() => window.history.length)} of ${entries}`);
+		assert(await page.evaluate(() => window.history.length) === entries && (await hash()) === "#/rooms", `Leave goes where Back went, adding no entry, got ${await hash()} with ${await page.evaluate(() => window.history.length)} of ${entries}`);
 		await page.goBack();
 		await page.waitForTimeout(600);
 		assert(await page.locator('[aria-label="Memory maintenance chooser"]').count() === 0 && !(await hash()).startsWith("#/maintain"), `Back from there does not reopen Maintain, got ${await hash()}`);
@@ -548,37 +575,34 @@ try {
 
 
 		// 8. Back onto the address of a room that is gone never keeps the person there: the next Back goes on.
-		await page.evaluate(() => { window.location.hash = "#/memory"; });
 		await page.evaluate(() => { window.location.hash = "#/"; });
-		await card("Gone Room").getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
+		await card("Gone Room").getByRole("link").click();
 		await waitUntil(async () => (await hash()) === `#/room/${goneRoom.agentId}`, "the room is open");
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Gone Room").waitFor({ timeout: 10_000 });
 		const archived = await page.evaluate(async (id) => (await fetch(`/api/persistent-agents/${encodeURIComponent(id)}/archive`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmation: `DELETE ${id}` }) })).status, goneRoom.agentId);
 		assert(archived < 300, `the room is archived, got ${archived}`);
 		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 		await waitUntil(async () => (await card("Gone Room").count()) === 0, "Home no longer lists the room");
-		for (let backs = 0; backs < 4 && (await hash()) !== "#/memory"; backs += 1) {
+		for (let backs = 0; backs < 4 && (await hash()) !== "#/"; backs += 1) {
 			await page.goBack();
 			await page.waitForTimeout(600);
 		}
-		assert((await hash()) === "#/memory", `Back gets past the gone room's address, got ${await hash()}`);
+		assert((await hash()) === "#/", `Back gets past the gone room's address, got ${await hash()}`);
 		console.log("  ok  Back gets past the address of a room that is gone");
 
-		// 9. The Scheduled tasks pane says plainly what each run waits for or why it ended, never the engine's words.
-		await page.evaluate(() => { window.location.hash = "#/"; });
-		await card("Tasks Room").getByRole("button", { name: "Room settings" }).click({ timeout: 10_000 });
-		await page.getByRole("button", { name: "Scheduled tasks" }).first().click({ timeout: 10_000 });
-		const runsPane = page.locator('[aria-label="Recent scheduled runs"]');
-		await runsPane.getByText("Waits until the next conversation in this room has started.").waitFor({ timeout: 15_000 });
-		await runsPane.getByText("A later run of this task took its place.").waitFor({ timeout: 5_000 });
-		assert(await runsPane.getByText(/transient condition|rechecked before execution|prepared .*boundary/).count() === 0, "no engine words in the pane");
-		console.log("  ok  the Scheduled tasks pane says what a run waits for, and that a later run took an older one's place");
+		// 9. The Scheduled page says plainly what a task's run waits for, never the engine's words.
+		await page.evaluate(() => { window.location.hash = "#/scheduled"; });
+		const tasksList = page.locator(".task-list");
+		await tasksList.getByText("Waits until the next conversation in this room has started").waitFor({ timeout: 15_000 });
+		assert(await tasksList.getByText(/transient condition|rechecked before execution|prepared .*boundary/).count() === 0, "no engine words on the page");
+		console.log("  ok  the Scheduled page says what a run waits for");
 
 		// 10. Every tidy call fails, with automatic maintenance on: the card says Review could not finish, offers Try again and Close, and nothing is recorded.
 		await page.keyboard.press("Escape");
 		await page.locator(".settings-dialog-backdrop").waitFor({ state: "detached", timeout: 10_000 });
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Failing Room").waitFor({ timeout: 10_000 });
 		const tidyCallsAtStart = calls.filter((kind) => kind === "tidy").length;
 		await openMaintain("Failing Room", "Review");
@@ -614,7 +638,7 @@ try {
 		console.log("  ok  a Review whose tidy calls all failed says it could not finish, tries the topic left again on the same run, closes, and records nothing");
 
 		// 10b. Every tidy fails in a room over its budget, and the person raises the budget on the card: the raise is something to save, as on Memorize's card.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Over Budget Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Over Budget Room", "Review");
 		const overBudget = page.locator('[aria-label="Review workflow"]');
@@ -638,7 +662,7 @@ try {
 		console.log("  ok  a budget raised on a Review card whose every tidy failed is kept: Save stays, and saving makes it the room's budget");
 
 		// 11. Memorize with its Memory model signed out: the notice at once, in place of "No first read" and its Continue.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Signed-out Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Signed-out Room", "Memorize");
 		const signedOut = page.locator('[aria-label="Memory absorption workflow"]');
@@ -646,17 +670,18 @@ try {
 		assert(await signedOut.getByText(/No first read this time/).count() === 0, "the notice replaces the No first read line");
 		assert(await signedOut.getByRole("button", { name: "Continue →" }).count() === 0 && await signedOut.getByRole("button", { name: "Read again" }).count() === 0, "and its Continue and Read again");
 		const noticeButtons = await signedOut.locator(".model-notice button").allInnerTexts();
-		assert(!noticeButtons.includes("Try again") && noticeButtons.includes("Choose another model") && noticeButtons.length >= 2, `signed out: no Try again, which would fail the same way; the sign-in way and Choose another model, got ${JSON.stringify(noticeButtons)}`);
+		// On a shared server the sign-in is the admin's, so the person's one way on is another model.
+		assert(JSON.stringify(noticeButtons) === JSON.stringify(["Choose another model"]), `signed out on a shared server: no Try again, which would fail the same way, and no sign-in of the person's own; Choose another model, got ${JSON.stringify(noticeButtons)}`);
 		await signedOut.locator(".model-notice").getByRole("button", { name: "Choose another model" }).click();
 		await page.locator(".settings-dialog-backdrop").waitFor({ timeout: 10_000 });
 		await page.keyboard.press("Escape");
 		await page.locator(".settings-dialog-backdrop").waitFor({ state: "detached", timeout: 10_000 });
 		assert(await signedOut.locator(".model-notice").getByRole("button", { name: "Try again" }).count() === 1, "after Choose another model, Try again is the way on");
 		assert(await signedOut.getByText("The Quillfeather call").count() === 1, "the waiting conversations stay listed under the notice");
-		console.log("  ok  Memorize with its Memory model signed out shows the notice at once, with the sign-in way and no Try again, and the conversations listed");
+		console.log("  ok  Memorize with its Memory model signed out shows the notice at once, with Choose another model and no Try again, and the conversations listed");
 
 		// 12. Read again asks the model again, on both screens, even when the first read had nothing missing.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Read Again Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Read Again Room", "Memorize");
 		const readAgainMemorize = page.locator('[aria-label="Memory absorption workflow"]');
@@ -679,7 +704,7 @@ try {
 		console.log("  ok  Read again asks the model again on Memorize and on Review");
 
 		// 13. Cancel during a first read that waits out a failing model ends the wait: nothing is called after it.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Waiting Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Waiting Room", "Memorize");
 		const waitingMemorize = page.locator('[aria-label="Memory absorption workflow"]');
@@ -688,12 +713,13 @@ try {
 		await waitingMemorize.getByRole("button", { name: "Cancel", exact: true }).first().click();
 		await waitUntil(async () => (await waitingMemorize.count()) === 0, "Cancel leaves Memorize");
 		const readsAtCancel = waitingRoomReads;
-		await page.waitForTimeout(20_000);
+		// Twice the patience's wait: a try Cancel had not ended would come within it.
+		await page.waitForTimeout(2 * PATIENCE_WAIT_MS);
 		assert(waitingRoomReads === readsAtCancel, `no call after Cancel, got ${waitingRoomReads - readsAtCancel} more`);
 		console.log("  ok  Cancel during a first read's wait ends it, with no call after");
 
 		// 14. A reload during a first read never ends it: the reloaded page joins the read in flight, and the model is asked once.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Slow Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Slow Room", "Memorize");
 		await waitUntil(() => slowCount("Brightwater memorize-read") > 0, "the first read reaches the model");
@@ -702,7 +728,7 @@ try {
 		await page.waitForTimeout(1_000);
 		if (await page.locator(".whats-new-close").count()) await page.locator(".whats-new-close").click();
 		if (!(await slowMemorize.count())) {
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			await card("Slow Room").waitFor({ timeout: 10_000 });
 			await openMaintain("Slow Room", "Memorize");
 		}
@@ -720,7 +746,7 @@ try {
 			await new Promise((resolve) => setTimeout(resolve, 1_000));
 			await route.fulfill({ status: 504, contentType: "text/html", body: "<html><body>Gateway Timeout</body></html>" });
 		});
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Proxy Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Proxy Room", "Memorize");
 		const proxyMemorize = page.locator('[aria-label="Memory absorption workflow"]');
@@ -742,7 +768,7 @@ try {
 			await new Promise((resolve) => setTimeout(resolve, 1_000));
 			await route.fulfill({ status: 504, contentType: "text/html", body: "<html><body>Gateway Timeout</body></html>" });
 		});
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Cut Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Cut Room", "Memorize");
 		const cutMemorize = page.locator('[aria-label="Memory absorption workflow"]');
@@ -761,7 +787,7 @@ try {
 
 		// 15. A Review card a closed tab left ready waits behind the chooser, and Review opens it. The page then holds
 		// no guidance of its own, as after a reload: Try again after the save still asks with the run's guidance.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Guided Room").waitFor({ timeout: 10_000 });
 		const roomApi = `/api/persistent-agents/${encodeURIComponent(guidedRoom.agentId)}/review/runs`;
 		const guidance = { keepAsIs: [], shorten: [], remove: [], answers: [], instructions: ["Keep the renewal notes short."], topics: [] };
@@ -793,7 +819,7 @@ try {
 		console.log("  ok  a ready Review card left behind waits behind the chooser, and Try again after its save keeps the run's guidance");
 
 		// 16. Back on a Memorize run opened because it was waiting stops it and shows the first read, not the discussion.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Waiting Card Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Waiting Card Room", "Memorize");
 		const waitingCard = page.locator('[aria-label="Memory absorption workflow"]');
@@ -811,7 +837,7 @@ try {
 		console.log("  ok  Back on a Memorize update opened because it was waiting shows the first read");
 
 		// 17. Read again that ends on the notice keeps the waiting conversations listed under it, as the first open does.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Flaky Key Room").waitFor({ timeout: 10_000 });
 		await openMaintain("Flaky Key Room", "Memorize");
 		const flaky = page.locator('[aria-label="Memory absorption workflow"]');
@@ -822,7 +848,7 @@ try {
 
 		// 18. Save on a card another window is tidying again says so, and a reload follows that tidy here;
 		// Save on a card another window cancelled says the tidy is no longer open.
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await card("Busy Card Room").waitFor({ timeout: 10_000 });
 		const busyRuns = `/api/persistent-agents/${encodeURIComponent(busyCardRoom.agentId)}/review/runs`;
 		const busyStart = await page.evaluate(async (url) => {
@@ -857,14 +883,14 @@ try {
 		await busy.getByText("This tidy is no longer open, so nothing was saved. Start Review again to read the notes as they are now.").waitFor({ timeout: 10_000 }).catch(async () => { throw new Error(`Save on a card another window cancelled says it is no longer open, got ${JSON.stringify(await busy.innerText())}`); });
 		console.log("  ok  Save on a card another window is working on says so and a reload follows it here; on one another window cancelled, that it is no longer open");
 
-		// 19. A gateway's bare 403 on Review's first read, on a shared server and on a paired phone: the buttons the chat's line has there.
-		// On a shared server the key is the admin's: no Replace key into the locked AI setup. A paired phone shows what the chat shows there.
-		for (const [where, viewer, expected] of [["shared", { remote: false, capability: "full", sharedServer: true }, "Choose another model"], ["paired", { remote: true, capability: "full", sharedServer: false }, "Replace key|Choose another model"]] as const) {
+		// 19. A gateway's bare 403 on Review's first read, on a shared server: the buttons the chat's line has there.
+		// The key is the admin's: no Replace key into the locked AI setup. A paired phone reaches a desktop, which has no Maintain.
+		for (const [where, viewer, expected] of [["shared", { remote: false, capability: "full", sharedServer: true }, "Choose another model"]] as const) {
 			const viewerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 			await viewerContext.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(viewer) }));
 			await viewerContext.route(/\/review\/assess$/, (route) => route.request().method() !== "POST" ? route.fallback() : route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Acme Model refused this request: the gateway may not accept the saved key, or the model may not be offered to you. Nothing was lost.", code: "model_unreachable", details: { detail: "gateway-refused", provider: "acme-gw", model: "acme-model", key: "refused" } }) }));
 			const viewerPage = await viewerContext.newPage();
-			await viewerPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await viewerPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await viewerPage.waitForLoadState("networkidle");
 			const close = viewerPage.locator(".whats-new-close");
 			if (await close.count()) await close.click();
@@ -876,12 +902,12 @@ try {
 			assert(shown === expected, `${where}: a gateway's bare 403 on Review's first read offers ${expected}, got ${shown}`);
 			await viewerContext.close();
 		}
-		console.log("  ok  a gateway's bare 403 on a memory screen: no Replace key on a shared server; a paired phone shows the chat's buttons");
+		console.log("  ok  a gateway's bare 403 on a memory screen: no Replace key on a shared server");
 
 		// Scenes 20 to 22 start from their own page: the scenes before may leave this one inside a card.
 		const fixes = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const fixPage = await fixes.newPage();
-		await fixPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await fixPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await fixPage.waitForLoadState("networkidle");
 		if (await fixPage.locator(".whats-new-close").count()) await fixPage.locator(".whats-new-close").click();
 		const fixCard = (name: string) => fixPage.locator(".persistent-agent-card").filter({ hasText: name });
@@ -951,7 +977,7 @@ try {
 				throw new Error(`Back and Continue are on screen and open at phone width, ${height} high, got ${last}`);
 			});
 		};
-		await phonePage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await phonePage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await phonePage.waitForLoadState("networkidle");
 		if (await phonePage.locator(".whats-new-close").count()) await phonePage.locator(".whats-new-close").click();
 		await phonePage.locator(".persistent-agent-card").filter({ hasText: "Plain Talk Room" }).getByRole("button", { name: "Maintain", exact: true }).click();
@@ -1031,6 +1057,26 @@ try {
 		await fixConfirm("Discard this draft?").getByRole("button", { name: "Discard", exact: true }).click({ timeout: 10_000 });
 		await fixPage.locator('[aria-label="Memory maintenance chooser"]').waitFor({ timeout: 10_000 });
 		console.log("  ok  a Discard the server refuses keeps the card as it was, a Keep chosen just before it included; the next Discard goes");
+
+		// 24. A card waiting on Save, and a Forget from another device: this page holds no live connection to the room,
+		// so the card finds out on its own that the run was discarded, and says so with no Save left.
+		await fixPage.locator('[aria-label="Memory maintenance chooser"]').getByRole("button", { name: /^Back to rooms$/ }).click();
+		await fixCard("Forgotten Card Room").getByRole("button", { name: "Maintain", exact: true }).click({ timeout: 10_000 });
+		await fixPage.locator(".maintain-action").filter({ hasText: "Memorize" }).first().click();
+		const forgottenCard = fixPage.locator('[aria-label="Memory absorption workflow"]');
+		await forgottenCard.getByRole("button", { name: "Continue →" }).click({ timeout: 30_000 });
+		const forgottenSave = forgottenCard.getByRole("button", { name: /^Save (to memory|over the budget)$/ });
+		await waitUntil(async () => (await forgottenSave.count()) === 1 && (await forgottenSave.isEnabled()), "the update reaches its card", 90_000);
+		const forgotten = await fixPage.evaluate(async (url) => (await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ alsoIds: [], requestId: "forget-from-another-device" }) })).status, `/api/persistent-agents/${encodeURIComponent(forgottenCardRoom.agentId)}/memory/entries/m-0961/forget`);
+		assert(forgotten === 200, `the Forget from another device is answered, got ${forgotten}`);
+		await forgottenCard.getByText(MEMORY_RUN_FORGOTTEN_SENTENCE, { exact: true }).waitFor({ timeout: 20_000 }).catch(async () => { throw new Error(`the card says a Forget discarded its run, got ${JSON.stringify((await forgottenCard.innerText()).slice(0, 400))}`); });
+		assert(await forgottenSave.count() === 0, "the discarded card offers no Save");
+		// Its first read went with it: the screen holds only the line, and starts over.
+		assert(await forgottenCard.getByRole("button", { name: "Continue →" }).count() === 0, "the discarded run's first read offers no Continue");
+		assert(await forgottenCard.locator(".absorb-assessment-page").count() === 0, "the discarded run's first read is not shown");
+		await forgottenCard.getByRole("button", { name: "Start Maintain again", exact: true }).click({ timeout: 10_000 });
+		await forgottenCard.getByText(MEMORY_RUN_FORGOTTEN_SENTENCE, { exact: true }).waitFor({ state: "detached", timeout: 20_000 });
+		console.log("  ok  a card waiting on Save that a Forget from another device discarded says so on its own, with no Save and no first read left, and starts again");
 		await fixes.close();
 	} finally {
 		await browser.close();

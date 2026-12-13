@@ -6,9 +6,12 @@ import { fetchSkills, type SkillListItem } from "../skills-api";
 import { sharedServerNonAdmin, useRemoteClientContext } from "../remote-client-context";
 import { OPEN_SKILL, ROOM_SKILL_GROUPS, ROOM_SKILL_UNREADABLE_LINE, ROOM_SKILLS_EMPTY_LIBRARY, ROOM_SKILLS_LEAD, ROOM_SKILLS_MANAGE, ROOM_SKILLS_SEARCH, roomListOnCount, roomSkillsNoMatch, roomSkillSwitchFailedLine, roomSkillSwitchName, SKILL_INSTRUCTIONS_ONLY_LINES, SKILL_SCRIPTS_READ_ONLY_LINE, skillNameTakenByOtherLine, skillPickHowLine } from "../skill-source-copy";
 import { GroupHeader, PaneHeader } from "./pane-header";
+import { SettingsEmpty } from "./settings-empty";
+import { SETTINGS_ICONS } from "./settings-icons";
 import { SkillByHandTag, SkillFilesAt } from "./skill-facts";
 import { useSettingsLookNext } from "../settings-look";
 import { ROOM_SKILL_FILES_LINES } from "../../../web-server/src/room-box/card-text";
+import { useRoomReadOnly } from "../room-read-only";
 
 /** One library skill as this room has it. */
 interface RoomSkillRow {
@@ -77,15 +80,18 @@ type Placement = ReadonlyMap<string, boolean>;
  * page beside it changes that.
  */
 export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { status: PersistentAgentStatus; /** The page is the one shown in Room settings. */ visible: boolean; /** Opens Settings, Skills, at a skill's page when given its name. */ onOpenSkillsLibrary?: (skillName?: string) => void }) {
+	const readOnly = useRoomReadOnly();
 	const [library, setLibrary] = useState<SkillListItem[] | null>(null);
 	const [enabled, setEnabled] = useState<PersistentRoomEnabledSkillStatus[] | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
+	const [loadAttempt, setLoadAttempt] = useState(0);
 	const [skillFiles, setSkillFiles] = useState<PersistentRoomSkillSettingsResponse["skillFiles"]>(undefined);
 	// A switch being saved, shown at the place it was moved to until the room's answer comes back.
 	const [saving, setSaving] = useState<{ name: string; on: boolean } | null>(null);
 	// A switch that did not take; `line` is the server's own sentence when a remote device may not save here.
 	const [failed, setFailed] = useState<{ name: string; on: boolean; line?: string } | null>(null);
 	const [query, setQuery] = useState("");
+	// A long list starts with its first rows.
 	const idBase = useId();
 	const [placement, setPlacement] = useState<Placement | null>(null);
 	// The switch to give the keyboard back to once its save is done, or its name when that switch can't be used.
@@ -128,7 +134,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 		return () => {
 			cancelled = true;
 		};
-	}, [status.id]);
+	}, [status.id, loadAttempt]);
 
 	// Shown again after another page: the Folder page may have changed what the skills can do, so only the files line is read again and no row moves.
 	const shownBefore = useRef(visible);
@@ -261,7 +267,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 						type="checkbox"
 						role="switch"
 						checked={checked}
-						disabled={saving !== null || (!row.on && row.unreadable)}
+						disabled={readOnly || saving !== null || (!row.on && row.unreadable)}
 						data-skill={row.name}
 						onChange={() => void flip(row.name, !row.on)}
 						aria-label={roomSkillSwitchName(row.label)}
@@ -279,8 +285,9 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 			? [{ id: "on", kicker: ROOM_SKILL_GROUPS.on, rows: shown.filter(placedOn) }, { id: "off", kicker: ROOM_SKILL_GROUPS.off, rows: shown.filter((row) => !placedOn(row)) }].filter((group) => group.rows.length > 0)
 			: [{ id: "all", kicker: null, rows: shown }];
 	const onCount = lookNext && rows && rows.length > 0 ? roomListOnCount(rows.filter((row) => row.on).length, rows.length) : null;
+	const none = rows !== null && rows.length === 0;
 	const manage = lookNext && canAddSkills && onOpenSkillsLibrary
-		? <>{" "}<button type="button" className="rs-text-btn pane-lead-link" onClick={() => onOpenSkillsLibrary()}>{ROOM_SKILLS_MANAGE}</button></>
+		? <button type="button" className="rs-btn rs-btn-sm" aria-label={none ? "Add a skill" : ROOM_SKILLS_MANAGE} onClick={() => onOpenSkillsLibrary()}>{none ? "Add a skill" : "Manage"}</button>
 		: null;
 
 	return (
@@ -289,11 +296,13 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 			<PaneHeader
 				title="Skills"
 				beside={onCount}
-				line={<>{ROOM_SKILLS_LEAD}{manage}{filesLine && <>{lookNext ? " " : <br />}<span className="room-skills-files">{remoteClient.remote ? filesLine.what : `${filesLine.what} ${filesLine.how}`}</span></>}</>}
+				actions={lookNext && none ? undefined : manage}
+				line={lookNext && (none || !filesLine) ? undefined : <>{lookNext ? "" : ROOM_SKILLS_LEAD}{filesLine && <>{lookNext ? " " : <br />}<span className="room-skills-files">{remoteClient.remote ? filesLine.what : `${filesLine.what} ${filesLine.how}`}</span></>}</>}
 			/>
-			{loadError && <div className="checkpoint-proposal-error">{loadError}</div>}
-			{!rows && loadError === null && <p className="ai-setup-copy">Loading skills…</p>}
-			{rows && rows.length === 0 && (
+			{lookNext && none && <SettingsEmpty icon={SETTINGS_ICONS.skills} line={<>{remoteClient.sharedServer ? ROOM_SKILLS_EMPTY_LIBRARY.company : `A skill shows a room how you do something, like your monthly report${filesLine ? "." : ""}`}{filesLine && <> <span className="room-skills-files">{remoteClient.remote ? filesLine.what : `${filesLine.what} ${filesLine.how}`}</span></>}</>}>{manage}</SettingsEmpty>}
+			{loadError && <div className="checkpoint-proposal-error"><span>{loadError}</span>{lookNext && <button type="button" className="rs-btn" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Try again</button>}</div>}
+			{!rows && loadError === null && <p className="ai-setup-copy loads-late">Loading…</p>}
+			{!lookNext && none && (
 				<p className="settings-empty">
 					{remoteClient.sharedServer ? ROOM_SKILLS_EMPTY_LIBRARY.company : ROOM_SKILLS_EMPTY_LIBRARY.line}
 					{/* The new look's way there is at the end of the lead. */}
@@ -302,7 +311,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 			)}
 			{rows && rows.length > 0 && (
 				<>
-					<input
+					{(!lookNext || rows.length > 8) && <input
 						type="search"
 						className="room-skills-search"
 						placeholder={ROOM_SKILLS_SEARCH}
@@ -312,7 +321,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 							setQuery(e.target.value);
 							if (rows) setPlacement(placeRows(rows));
 						}}
-					/>
+					/>}
 					{shown.length === 0 && <p className="ai-setup-copy room-skills-empty">{roomSkillsNoMatch(query.trim())}</p>}
 					{shown.length > 0 && groups.map((group) => (
 						<div key={group.id} className="settings-group room-skills-group">

@@ -27,12 +27,23 @@ export interface ComposerHintState {
 	stepAsks: boolean;
 	/** The room writes, thinks or runs a step. */
 	answering: boolean;
+	/** On a shared server, the answer running is another person's, by their name (null when it names nobody): only they add to it. */
+	answeringFor?: { readonly name: string | null };
+	/** On a shared server, messages wait in the room's line: nothing goes ahead of them, so the chord sends nothing now. */
+	lineWaits?: boolean;
 	/** How this computer writes the keys: no chord on a touch screen. */
 	keys: "mac" | "windows" | "touch";
+	/** The box's own words for "Ask {room}…", by the room's name, where they differ. */
+	askRoom?: (room: string) => string;
+	/** The box's own words while another person's answer runs, by their name, where they differ (a room that takes notes). */
+	whileAnswering?: (name: string | null) => string;
 }
 
+/** The box's hint while another person's answer runs: a message sent now waits in the room's line for an answer of its own. */
+export const answeringSomeoneElseHint = (name: string | null): string => `The assistant is answering ${name ?? "someone else"}. Your message will wait its turn.`;
+
 /** Where the message goes: the room on the box's label, else this room. */
-const ask = (state: ComposerHintState) => `Ask ${state.asking ?? state.room}…`;
+const ask = (state: ComposerHintState) => (state.asking === null && state.askRoom ? state.askRoom(state.room) : `Ask ${state.asking ?? state.room}…`);
 
 /**
  * The box's greyed hint says what Enter does in each state. One ordered
@@ -49,7 +60,8 @@ const COMPOSER_HINTS: ReadonlyArray<{ when: (state: ComposerHintState) => boolea
 	{ when: (state) => state.roomAsk === "here", words: () => SENDING_COUNTS_AS_NOT_NOW },
 	{ when: (state) => state.roomAsk === "at-computer", words: () => SENDING_ENDS_QUESTION },
 	{ when: (state) => state.stepAsks, words: (state) => (state.keys === "touch" ? "Sending denies the step above" : "Sending a message denies the step above") },
-	{ when: (state) => state.answering, words: (state) => (state.keys === "mac" ? "Queue a message, ⌘↵ sends now" : state.keys === "windows" ? "Queue a message, Ctrl+Enter sends now" : "Queue a message") },
+	{ when: (state) => state.answering && state.answeringFor !== undefined, words: (state) => (state.whileAnswering ?? answeringSomeoneElseHint)(state.answeringFor!.name) },
+	{ when: (state) => state.answering, words: (state) => (state.lineWaits ? "Queue a message" : state.keys === "mac" ? "Queue a message, ⌘↵ sends now" : state.keys === "windows" ? "Queue a message, Ctrl+Enter sends now" : "Queue a message") },
 	{ when: () => true, words: ask },
 ];
 

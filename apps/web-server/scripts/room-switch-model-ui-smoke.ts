@@ -5,7 +5,9 @@
 // message goes out on the new model over the same socket. A conversation whose
 // only message failed (its key refused) keeps its model too: "Choose another
 // model" on the notice opens the message box's model panel, which switches
-// it, and the message sent again runs on the new model.
+// it, and the message sent again runs on the new model. Both run at desktop
+// width by mouse, and on a phone by touch, where the control sits under the
+// room's name in the header and its panel is a bottom sheet.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -13,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium, type BrowserContextOptions, type Locator, type Page } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
@@ -91,15 +93,59 @@ const providers = http.createServer((req, res) => {
 	});
 });
 
+// Each case runs once per screen, in rooms of its own: at desktop width the
+// control sits under the message box and is clicked; on a phone it sits under
+// the room's name in the header, opens a bottom sheet, and is tapped.
+type Screen = {
+	phone: boolean;
+	context: BrowserContextOptions;
+	trigger: string;
+	panel: string;
+	rooms: { switching: string; stuck: string };
+	ok: { switching: string; stuck: string };
+};
+const SCREENS: Screen[] = [
+	{
+		phone: false,
+		context: { viewport: { width: 1280, height: 900 } },
+		trigger: ".model-pick-trigger",
+		panel: ".model-pick-panel",
+		rooms: { switching: "Switch UI Room", stuck: "Stuck Room" },
+		ok: {
+			switching: "a conversation with messages switches over the same socket, and its next message runs on the new model",
+			stuck: "a conversation whose only message failed: Choose another model opens the model panel, and the message sent again runs on the new model",
+		},
+	},
+	{
+		phone: true,
+		context: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+		trigger: ".model-pick-in-header .model-pick-trigger",
+		panel: ".model-pick-sheet",
+		rooms: { switching: "Phone Switch", stuck: "Phone Refused" },
+		ok: {
+			switching: "on the phone, a model picked in the sheet switches a conversation with messages over the same socket, and its next message runs on the new model",
+			stuck: "on the phone, a conversation whose only message failed: Choose another model opens the sheet, and the message sent again runs on the new model",
+		},
+	},
+];
+
+/** A conversation as the server saved it: its model and its lines. */
+type SavedConversation = { thread?: { model?: { model?: string }; items?: Array<{ kind?: string; text?: string }> } };
+
+/** A press as the screen's person makes it: a tap on the phone, a click at desktop width. */
+function press(screen: Screen, target: Locator): Promise<void> {
+	return screen.phone ? target.tap() : target.click();
+}
+
 // Picks a model in the model panel: open, to the models view when the panel
 // opens on the effort view, then the row.
-async function pickInPanel(page: import("playwright").Page, name: string, opened = false): Promise<void> {
-	if (!opened) await page.locator(".model-pick-trigger").first().click();
-	const panel = page.locator(".model-pick-panel");
+async function pickInPanel(page: Page, screen: Screen, name: string, opened = false): Promise<void> {
+	if (!opened) await press(screen, page.locator(screen.trigger).first());
+	const panel = page.locator(screen.panel);
 	await panel.waitFor({ timeout: 10000 });
 	const toModels = panel.locator(".model-pick-effort-model");
-	if (await toModels.count()) await toModels.click();
-	await panel.locator(".model-pick-row").filter({ hasText: name }).click();
+	if (await toModels.count()) await press(screen, toModels);
+	await press(screen, panel.locator(".model-pick-row").filter({ hasText: name }));
 }
 
 let server: ChildProcessWithoutNullStreams | undefined;
@@ -123,10 +169,12 @@ try {
 
 	const agents = await import("../src/persistent-agents.js");
 	const roomModels = await import("../src/room-models.js");
-	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Switch UI Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
-	roomModels.writeRoomModels(agentId, { conversation: CLAUDE });
-	const stuckId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Stuck Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
-	roomModels.writeRoomModels(stuckId, { conversation: CLAUDE });
+	const roomIds = new Map<string, string>();
+	for (const displayName of SCREENS.flatMap((screen) => [screen.rooms.switching, screen.rooms.stuck])) {
+		const id = agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
+		roomModels.writeRoomModels(id, { conversation: CLAUDE });
+		roomIds.set(displayName, id);
+	}
 
 	server = spawn("npx", ["tsx", "src/index.ts"], {
 		shell: process.platform === "win32",
@@ -140,81 +188,97 @@ try {
 
 	const browser = await chromium.launch();
 	try {
-		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-		const page = await ctx.newPage();
-		const roomDials: string[] = [];
-		page.on("websocket", (ws) => { if (ws.url().includes("persistentAgentId=")) roomDials.push(ws.url()); });
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		for (const screen of SCREENS) {
+			const ctx = await browser.newContext(screen.context);
+			const agentId = roomIds.get(screen.rooms.switching)!;
+			const stuckId = roomIds.get(screen.rooms.stuck)!;
+			const page = await ctx.newPage();
+			const roomDials: string[] = [];
+			page.on("websocket", (ws) => { if (ws.url().includes("persistentAgentId=")) roomDials.push(ws.url()); });
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await page.waitForLoadState("networkidle");
+			const dismiss = page.locator(".whats-new-close");
+			if (await dismiss.count()) await press(screen, dismiss);
 
-		await page.locator(".persistent-agent-card").filter({ hasText: "Switch UI Room" }).getByRole("button", { name: "Enter" }).click();
-		const composer = page.locator("textarea").first();
-		await composer.waitFor({ timeout: 15000 });
-		await composer.fill("First question on Claude.");
-		await sendFromBox(page);
-		await page.getByText("Answer from claude-fake.").waitFor({ timeout: 20000 });
-		const status = await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/status`)).json() as { runtime?: { activeThreadId?: string } };
-		const conversationId = String(status.runtime?.activeThreadId ?? "");
-		assert(conversationId, "the room has an open conversation");
-		// Entering dials (and once more as the new conversation is saved), all
-		// before Send lights; what counts is that nothing after this point dials again.
-		const dialsBefore = roomDials.length;
-		assert(dialsBefore >= 1, "the room has its socket");
+			await press(screen, page.locator(".persistent-agent-card").filter({ hasText: screen.rooms.switching }).getByRole("link"));
+			const composer = page.locator("textarea").first();
+			await composer.waitFor({ timeout: 15000 });
+			await composer.fill("First question on Claude.");
+			await sendFromBox(page);
+			await page.getByText("Answer from claude-fake.").waitFor({ timeout: 20000 });
+			const status = await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/status`)).json() as { runtime?: { activeThreadId?: string } };
+			const conversationId = String(status.runtime?.activeThreadId ?? "");
+			assert(conversationId, "the room has an open conversation");
+			// Entering dials (and once more as the new conversation is saved), all
+			// before Send lights; what counts is that nothing after this point dials again.
+			const dialsBefore = roomDials.length;
+			assert(dialsBefore >= 1, "the room has its socket");
 
-		// The model panel under the box: pick GPT for the open conversation.
-		await pickInPanel(page, "GPT Fake");
-		await page.getByText("Continued on GPT Fake", { exact: true }).waitFor({ timeout: 10000 });
+			// The model panel (under the box, or the phone's sheet): pick GPT for the open conversation.
+			await pickInPanel(page, screen, "GPT Fake");
+			await page.getByText("Continued on GPT Fake", { exact: true }).waitFor({ timeout: 10000 });
 
-		// The next message goes out on GPT over the same socket. A full turn after
-		// the switch, a second dial or a second line would be there to count.
-		await composer.fill("Second question, now on GPT.");
-		await sendFromBox(page);
-		await page.getByText("Answer from gpt-fake.").waitFor({ timeout: 20000 });
-		assert(requests[requests.length - 1]?.model === "gpt-fake", `the next turn runs on GPT, got ${requests[requests.length - 1]?.model}`);
-		assert(roomDials.length === dialsBefore, `the switch and the next answer keep the room's socket, got ${roomDials.length - dialsBefore} new dials`);
-		assert((await page.getByText(/^Continued on /).count()) === 1, `the transcript shows the line once, got ${await page.getByText(/^Continued on /).count()}`);
+			// The next message goes out on GPT over the same socket. A full turn after
+			// the switch, a second dial or a second line would be there to count.
+			await composer.fill("Second question, now on GPT.");
+			await sendFromBox(page);
+			await page.getByText("Answer from gpt-fake.").waitFor({ timeout: 20000 });
+			assert(requests[requests.length - 1]?.model === "gpt-fake", `the next turn runs on GPT, got ${requests[requests.length - 1]?.model}`);
+			assert(roomDials.length === dialsBefore, `the switch and the next answer keep the room's socket, got ${roomDials.length - dialsBefore} new dials`);
+			assert((await page.getByText(/^Continued on /).count()) === 1, `the transcript shows the line once, got ${await page.getByText(/^Continued on /).count()}`);
 
-		// The saved conversation holds the line exactly once.
-		let saved: Array<{ kind?: string; text?: string }> = [];
-		await waitUntil(async () => {
-			const body = await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/threads/${conversationId}`)).json() as { thread?: { items?: Array<{ kind?: string; text?: string }> } };
-			saved = body.thread?.items ?? [];
-			return saved.some((item) => item.kind === "assistant" && /Answer from gpt-fake/.test(String(item.text)));
-		}, "the conversation is saved with the second answer");
-		const lines = saved.filter((item) => item.kind === "system" && /^Continued on /.test(String(item.text)));
-		assert(lines.length === 1 && lines[0]!.text === "Continued on GPT Fake", `the saved conversation holds the server's line once, got ${JSON.stringify(lines)}`);
-		console.log("  ok  a conversation with messages switches over the same socket, and its next message runs on the new model");
+			// The saved conversation holds the line exactly once.
+			let saved: Array<{ kind?: string; text?: string }> = [];
+			let savedModel: string | undefined;
+			await waitUntil(async () => {
+				const body = await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/threads/${conversationId}`)).json() as SavedConversation;
+				saved = body.thread?.items ?? [];
+				savedModel = body.thread?.model?.model;
+				return saved.some((item) => item.kind === "assistant" && /Answer from gpt-fake/.test(String(item.text)));
+			}, "the conversation is saved with the second answer");
+			assert(savedModel === "gpt-fake", `the saved conversation runs on GPT, got ${savedModel}`);
+			const lines = saved.filter((item) => item.kind === "system" && /^Continued on /.test(String(item.text)));
+			assert(lines.length === 1 && lines[0]!.text === "Continued on GPT Fake", `the saved conversation holds the server's line once, got ${JSON.stringify(lines)}`);
+			console.log(`  ok  ${screen.ok.switching}`);
 
-		// A conversation whose only message failed on its refused key.
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		await page.locator(".persistent-agent-card").filter({ hasText: "Stuck Room" }).getByRole("button", { name: "Enter" }).click();
-		await composer.waitFor({ timeout: 15000 });
-		const question = "A question the key refuses.";
-		refuseClaude = true;
-		const refusedBefore = requests.length;
-		await composer.fill(question);
-		await sendFromBox(page);
-		const notice = page.locator(".room-model-notice");
-		await notice.getByRole("button", { name: "Choose another model" }).waitFor({ timeout: 20000 });
-		refuseClaude = false;
-		assert(requests.length > refusedBefore && requests.slice(refusedBefore).every((request) => request.model === "claude-fake"), `the refused send went to Claude, got ${JSON.stringify(requests.slice(refusedBefore))}`);
-		const stuck = await (await authedFetch(`${baseUrl}/api/persistent-agents/${stuckId}/status`)).json() as { runtime?: { state?: string; activeThreadId?: string | null }; activeThread?: { hasUserVisibleTurns?: boolean; followsConversationPick?: boolean } };
-		assert(stuck.runtime?.state !== "idle" && stuck.runtime?.activeThreadId, `after the refused send the conversation is still open, got ${JSON.stringify(stuck.runtime)}`);
-		assert(stuck.activeThread?.followsConversationPick === false, `the failed conversation keeps its model, got ${JSON.stringify(stuck.activeThread)}`);
-		await notice.getByRole("button", { name: "Choose another model" }).click();
-		await pickInPanel(page, "GPT Fake", true);
-		await page.getByText("Continued on GPT Fake", { exact: true }).waitFor({ timeout: 10000 });
-		// The message is back in the box: sent again, it runs on GPT.
-		await waitUntil(async () => (await composer.inputValue()) === question, "the refused message is back in the box");
-		const resentBefore = requests.length;
-		await sendFromBox(page);
-		await page.getByText("Answer from gpt-fake.").waitFor({ timeout: 20000 });
-		assert(requests.length > resentBefore && requests[requests.length - 1]?.model === "gpt-fake", `the message sent again runs on GPT, got ${JSON.stringify(requests.slice(resentBefore))}`);
-		console.log("  ok  a conversation whose only message failed: Choose another model opens the model panel, and the message sent again runs on the new model");
-		await ctx.close();
+			// A conversation whose only message failed on its refused key.
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await page.waitForLoadState("networkidle");
+			await press(screen, page.locator(".persistent-agent-card").filter({ hasText: screen.rooms.stuck }).getByRole("link"));
+			await composer.waitFor({ timeout: 15000 });
+			const question = "A question the key refuses.";
+			refuseClaude = true;
+			const refusedBefore = requests.length;
+			await composer.fill(question);
+			await sendFromBox(page);
+			const notice = page.locator(".room-model-notice");
+			await notice.getByRole("button", { name: "Choose another model" }).waitFor({ timeout: 20000 });
+			refuseClaude = false;
+			assert(requests.length > refusedBefore && requests.slice(refusedBefore).every((request) => request.model === "claude-fake"), `the refused send went to Claude, got ${JSON.stringify(requests.slice(refusedBefore))}`);
+			const stuck = await (await authedFetch(`${baseUrl}/api/persistent-agents/${stuckId}/status`)).json() as { runtime?: { state?: string; activeThreadId?: string | null }; activeThread?: { hasUserVisibleTurns?: boolean; followsConversationPick?: boolean } };
+			assert(stuck.runtime?.state !== "idle" && stuck.runtime?.activeThreadId, `after the refused send the conversation is still open, got ${JSON.stringify(stuck.runtime)}`);
+			assert(stuck.activeThread?.followsConversationPick === false, `the failed conversation keeps its model, got ${JSON.stringify(stuck.activeThread)}`);
+			await press(screen, notice.getByRole("button", { name: "Choose another model" }));
+			await pickInPanel(page, screen, "GPT Fake", true);
+			await page.getByText("Continued on GPT Fake", { exact: true }).waitFor({ timeout: 10000 });
+			// The message follows the room into the conversation on GPT, once below, not sent, never in the box: its Try again runs it on GPT.
+			const notSent = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: question }) });
+			await waitUntil(async () => (await notSent.count()) === 1 && (await composer.inputValue()) === "", `the refused message shows once, not sent, with the box empty`);
+			const resentBefore = requests.length;
+			await press(screen, notSent.getByRole("button", { name: "Try again" }));
+			await page.getByText("Answer from gpt-fake.").waitFor({ timeout: 20000 });
+			assert(requests.length > resentBefore && requests[requests.length - 1]?.model === "gpt-fake", `the message sent again runs on GPT, got ${JSON.stringify(requests.slice(resentBefore))}`);
+			const resent = await (await authedFetch(`${baseUrl}/api/persistent-agents/${stuckId}/status`)).json() as { runtime?: { activeThreadId?: string } };
+			let resentModel: string | undefined;
+			await waitUntil(async () => {
+				const body = await (await authedFetch(`${baseUrl}/api/persistent-agents/${stuckId}/threads/${resent.runtime?.activeThreadId}`)).json() as SavedConversation;
+				resentModel = body.thread?.model?.model;
+				return (body.thread?.items ?? []).some((item) => item.kind === "assistant" && /Answer from gpt-fake/.test(String(item.text)));
+			}, "the conversation is saved with the answer to the message sent again");
+			assert(resentModel === "gpt-fake", `the saved conversation runs on GPT, got ${resentModel}`);
+			console.log(`  ok  ${screen.ok.stuck}`);
+			await ctx.close();
+		}
 	} finally {
 		await browser.close();
 	}

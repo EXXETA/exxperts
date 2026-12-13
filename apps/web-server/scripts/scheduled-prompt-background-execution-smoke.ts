@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -546,6 +548,413 @@ try {
 	for (const run of allRuns) assertRunNoPromptLeak(run, `stored run ${run.runId}`);
 	assert(listFilesRecursive(tempHome).some((file) => file.endsWith(".jsonl")), "smoke should create Pi JSONL runtime session files for executed runs");
 	assert(!fs.existsSync(path.join(tempHome, ".exxeta")), "scheduled execution smoke must not create legacy ~/.exxeta state");
+
+	// -----------------------------------------------------------------------
+	// A run's questions, in real runs: a gateway plays the model, a web connector counts what reaches it, a connector
+	// program asks a form, and a page lies outside the room's sites. A run's question waits in the scheduled run's
+	// store only once a smoke sets a wait; until then (a running app) each is declined at once, as before.
+	// -----------------------------------------------------------------------
+	{
+		const { markedConnector } = await import("./smoke-marked-connector.js");
+		const { waitEvery } = await import("./smoke-wait.js");
+		const { declinedQuestionNoteText } = await import("../src/thread-items-by-id.js");
+		const { ANSWER_FLOOR_MS, NOBODY_TO_OPEN_PAGE } = await import("../src/room-box/card-text.js");
+		const { SCHEDULED_QUESTION_DECLINED, scheduledPromptBackgroundDeclinedQuestionItemIdPrefix, scheduledPromptBackgroundFailureItemId } = executionAdapter;
+		const { grantPersistentRoomMcpConnector } = await import("../src/persistent-room-mcp-settings.js");
+		const { readConnectorToolChoices, setConnectorToolChoices } = await import("../src/connector-tool-choices.js");
+		const waitUntil = waitEvery(25, 30_000);
+		const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+		// The gateway: each leg of the script makes its calls, then the model answers in words.
+		type Call = { name: string; arguments: Record<string, unknown> };
+		let script: Call[][] = [];
+		let toolResults: string[] = [];
+		let modelCalls = 0;
+		const sse = (payload: unknown) => `data: ${JSON.stringify(payload)}\n\n`;
+		const gateway = http.createServer((req, res) => {
+			let body = "";
+			req.on("data", (chunk) => { body += chunk; });
+			req.on("end", () => {
+				modelCalls += 1;
+				const parsed = JSON.parse(body || "{}");
+				const messages: any[] = Array.isArray(parsed.messages) ? parsed.messages : [];
+				const userAt = messages.map((message) => message?.role).lastIndexOf("user");
+				toolResults = messages.slice(userAt + 1).filter((message) => message?.role === "tool").map((message) => (typeof message.content === "string" ? message.content : message.content.map((part: any) => String(part?.text ?? "")).join("")));
+				const leg = script[messages.slice(userAt + 1).filter((message) => message?.role === "assistant").length];
+				res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+				const base = { id: "cmpl", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: String(parsed.model ?? "gpt-5.5") };
+				if (leg && (parsed.tools ?? []).length > 0) {
+					const tool_calls = leg.map((call, index) => ({ index, id: `call_${modelCalls}_${index}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments) } }));
+					res.write(sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls }, finish_reason: null }] }));
+					res.write(sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }));
+				} else {
+					res.write(sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "That is as far as I got." }, finish_reason: null }] }));
+					res.write(sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 150, completion_tokens: 12, total_tokens: 162 } }));
+				}
+				res.write("data: [DONE]\n\n");
+				res.end();
+			});
+		});
+		const connector = markedConnector();
+		connector.tools = [{ name: "delete_project" }];
+		const deletes = () => connector.called.filter((name) => name === "delete_project").length;
+		const deleteProject = (project: string): Call => ({ name: "mcp", arguments: { tool: "asana_delete_project", args: JSON.stringify({ project }) } });
+		const ASK_TITLE = "Use Delete project in Asana?";
+		const standInLog = path.join(tmp, "stand-in.log");
+		try {
+			await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => connector.server.listen(0, "127.0.0.1", resolve));
+			await connector.proxyHere();
+			writeJson(modelsJsonPath, { providers: { "openai-compatible": { name: "Synthetic Gateway", baseUrl: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/v1`, api: "openai-completions", models: [{ id: "gpt-5.5", name: "GPT 5.5", contextWindow: 200000, maxTokens: 4096 }] } } });
+			writeJson(path.join(tempAgentRuntimeRoot, "mcp.json"), { mcpServers: { asana: { url: connector.webUrl() }, toyspace: { command: process.execPath, args: [path.join(scriptDir, "connector-form-stand-in.mjs")], env: { STAND_IN_LOG: standInLog }, displayName: "Toy space" } } });
+			// The rows below run every run the tick finds: none is left from the rows above.
+			for (const run of listBackgroundRuns({ kind: "scheduled-prompt", limit: 1000 })) if (!["succeeded", "failed", "cancelled"].includes(run.status)) cancelRun(run.runId);
+
+			const questionRoom = (name: string, connectors: string[]) => {
+				const roomId = createRoom(name);
+				for (const connectorName of connectors) assert(grantPersistentRoomMcpConnector(roomId, connectorName, ["asana", "toyspace"]).ok, `${name}: ${connectorName} is on in the room`);
+				return roomId;
+			};
+			/** Starts a task's run in the room with the model's legs; `tick` settles when the tick ends, which sets the run aside while its card waits, and `done` when the run has ended. */
+			const startRun = (roomId: string, taskName: string, legs: Call[][]) => {
+				const job = addSchedule(roomId, taskName, { prompt: "Tidy up." });
+				const run = preflight(roomId, job.id, String(job.nextRunAt));
+				script = legs;
+				const tick = processScheduledPromptBackgroundRunExecutionOnce({ workerId: `scheduler-execution:smoke:${taskName}`, now: dueNow, limit: 1, leaseMs: 60_000, heartbeatMs: 1_000 });
+				const done = tick.then(async (summary) => {
+					await Promise.all(summary.parked.map((parked) => parked.ended));
+					return summary;
+				});
+				return { run, tick, done };
+			};
+			/** The tick's summary once it has ended, failing when it still runs after five seconds. */
+			const tickEnded = async <T>(tick: Promise<T>, label: string): Promise<T> => {
+				let ended: { summary: T } | undefined;
+				void tick.then((summary) => { ended = { summary }; });
+				await waitUntil(() => ended !== undefined, label, 5_000);
+				return ended!.summary;
+			};
+			const threadItems = (roomId: string, runId: string): any[] => getPersistentAgentThread(roomId, scheduledPromptBackgroundThreadId(runId))?.items ?? [];
+			const notesOf = (roomId: string, runId: string) => threadItems(roomId, runId).filter((item) => String(item?.id ?? "").startsWith(scheduledPromptBackgroundDeclinedQuestionItemIdPrefix(runId))).map((item) => item.text);
+			const failureOf = (roomId: string, runId: string) => threadItems(roomId, runId).find((item) => item?.id === scheduledPromptBackgroundFailureItemId(runId))?.text;
+			const roomFree = (roomId: string) => {
+				const owner = { surface: "web", connectionId: `after-${roomId}`, pid: process.pid, label: "after the run" };
+				const taken = roomLock.tryAcquire(roomId, owner).ok;
+				if (taken) roomLock.release(roomId, owner);
+				return taken;
+			};
+			const billedFor = (runId: string) => loadUsage().filter((row: any) => row.runId === runId);
+
+			// --- Today's wait: a connector action, a connector's form and a page outside the room's sites are each declined
+			// at once, with the same notes in the landing, word for word, and the same refusal for the page.
+			{
+				const roomId = questionRoom("Questions Today Room", ["asana", "toyspace"]);
+				const { run, done } = startRun(roomId, "today's questions", [[deleteProject("Q3")], [{ name: "mcp", arguments: { tool: "toyspace_ask", args: JSON.stringify({ label: "today", form: "one" }) } }], [{ name: "fetch_url", arguments: { url: "https://news.example.org/today" } }]]);
+				await done;
+				assert(readBackgroundRun(run.runId).status === "succeeded", `today's run completes, got ${readBackgroundRun(run.runId).status}/${readBackgroundRun(run.runId).reason} ${readBackgroundRun(run.runId).message}`);
+				assert(deletes() === 0, `nothing reached the connector, got ${JSON.stringify(connector.called)}`);
+				const notes = notesOf(roomId, run.runId);
+				assert(JSON.stringify(notes) === JSON.stringify([declinedQuestionNoteText(ASK_TITLE, true), declinedQuestionNoteText("MCP Input Request\nServer: toyspace\n\nWhich city?")]), `the landing's notes, word for word, got ${JSON.stringify(notes)}`);
+				assert(toolResults[0]?.startsWith(`${SCHEDULED_QUESTION_DECLINED} Nothing was sent to Asana.`) && toolResults[2] === NOBODY_TO_OPEN_PAGE, `the model is told each was declined, got ${JSON.stringify(toolResults)}`);
+				console.log("ok: with today's wait, a run's connector, form and page questions are declined at once, with the same notes");
+			}
+
+			const questions = await import("../src/scheduled-run-questions.js");
+			const { answerScheduledQuestion, notNowScheduledQuestion, scheduledQuestionsOf, waitScheduledQuestionsForSmoke, NOT_NOW_STOPPED_RUN_SENTENCE, unansweredStoppedRunSentence } = questions;
+			const { waitsForAnswerOf } = await import("../src/room-live-sessions.js");
+			const desk = {} as any;
+			const owner = { device: "computer", person: undefined, role: "owner" } as const;
+			const cardIn = async (roomId: string, label: string, notId?: string) => {
+				await waitUntil(() => scheduledQuestionsOf(roomId, owner).some((question) => question.card.id !== notId), label);
+				return scheduledQuestionsOf(roomId, owner).find((question) => question.card.id !== notId)!;
+			};
+
+			// --- With a wait, the card is held: the room, the run, the task's name, when it was asked and the exact call.
+			// Nothing reaches the connector before a yes, a yes runs that call alone, and the next call asks again.
+			waitScheduledQuestionsForSmoke(10 * 60_000, { checkEveryMs: 50 });
+			{
+				const roomId = questionRoom("Questions Held Room", ["asana"]);
+				const before = Date.now();
+				const { run, done } = startRun(roomId, "weekly tidy", [[deleteProject("Q3")], [deleteProject("Q4")]]);
+				const held = await cardIn(roomId, "the run's card is held");
+				assert(held.runId === run.runId && held.taskName === "weekly tidy" && held.askedAt >= before && held.askedAt <= Date.now(), `the card's run, task and time, got ${JSON.stringify({ runId: held.runId, taskName: held.taskName, askedAt: held.askedAt - before })}`);
+				assert(held.card.kind === "connector" && held.card.title === ASK_TITLE && held.card.sent === `{"project":"Q3"}` && held.card.lasting === true, `the exact call, got ${JSON.stringify(held.card)}`);
+				assert(waitsForAnswerOf(roomId, desk) === true, "the rooms' status says a card waits for whoever opens the room");
+				await pause(300);
+				assert(deletes() === 0 && readBackgroundRun(run.runId).status === "running", `nothing ran while the card waited, got ${JSON.stringify(connector.called)}`);
+				await pause(ANSWER_FLOOR_MS + 50);
+				assert(answerScheduledQuestion(roomId, held.card.id, "once", owner) === "answered", "the yes is taken");
+				const next = await cardIn(roomId, "the next call asks again", held.card.id);
+				assert(deletes() === 1 && next.card.sent === `{"project":"Q4"}`, `the yes ran that call alone, got ${JSON.stringify(connector.called)}, then ${JSON.stringify(next.card.sent)}`);
+				assert(answerScheduledQuestion(roomId, held.card.id, "once", owner) === "gone", "a second answer to the first card finds none");
+				await pause(ANSWER_FLOOR_MS + 50);
+				assert(answerScheduledQuestion(roomId, next.card.id, "once", owner) === "answered", "the second yes is taken");
+				await done;
+				assert(readBackgroundRun(run.runId).status === "succeeded" && deletes() === 2, `the run completes with both calls, got ${readBackgroundRun(run.runId).status}, ${JSON.stringify(connector.called)}`);
+				assert(waitsForAnswerOf(roomId, desk) === false && scheduledQuestionsOf(roomId, owner).length === 0, "once the run ended, nothing waits");
+				console.log("ok: with a wait, a run's card is held with its room, run, task, time and exact call; a yes runs that call alone");
+			}
+
+			// --- On the desktop a run's form card is the room's own person's to answer, and their answer reaches the connector.
+			{
+				const roomId = questionRoom("Questions Form Room", ["toyspace"]);
+				const { run, done } = startRun(roomId, "desktop form", [[{ name: "mcp", arguments: { tool: "toyspace_ask", args: JSON.stringify({ label: "desktop form", form: "one" }) } }]]);
+				const held = await cardIn(roomId, "the run's form card is held");
+				assert(held.card.kind === "form" && held.mayAllow, `the form card is the desktop's own to answer, got ${JSON.stringify({ kind: held.card.kind, mayAllow: held.mayAllow })}`);
+				await pause(ANSWER_FLOOR_MS + 50);
+				assert(answerScheduledQuestion(roomId, held.card.id, { values: { city: "Lisbon" } }, owner) === "answered", "the desktop's answer to the form is taken");
+				await done;
+				const forms = readText(standInLog).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { event?: string; label?: string; action?: string; content?: { city?: string } }).filter((entry) => entry.event === "form" && entry.label === "desktop form");
+				assert(readBackgroundRun(run.runId).status === "succeeded" && forms.length === 1 && forms[0]!.action === "accept" && forms[0]!.content?.city === "Lisbon", `the form's answer reaches the connector once, got ${readBackgroundRun(run.runId).status}, ${JSON.stringify(forms)}`);
+				console.log("ok: on the desktop a run's form card is the room's own person's to answer, and the answer reaches the connector");
+			}
+
+			// --- Not now declines the card and stops the run at once, billed for what it spent, the room released.
+			{
+				const roomId = questionRoom("Questions Not Now Room", ["asana"]);
+				const { run, done } = startRun(roomId, "not now", [[deleteProject("Q3")], [deleteProject("Q4")]]);
+				const held = await cardIn(roomId, "the not-now card is held");
+				assert(notNowScheduledQuestion(roomId, held.card.id, { ...owner, role: "member" }) === "gone" && readBackgroundRun(run.runId).status === "running" && scheduledQuestionsOf(roomId, owner).length === 1, "a member's Not now finds no card, and the run goes on");
+				const pressedAt = Date.now();
+				assert(notNowScheduledQuestion(roomId, held.card.id, owner) === "answered", "Not now is taken");
+				await done;
+				const ended = readBackgroundRun(run.runId);
+				assert(Date.now() - pressedAt < 5_000 && ended.status === "failed" && ended.reason === "question_not_now" && ended.message === NOT_NOW_STOPPED_RUN_SENTENCE, `the run stops at once with its line, got ${Date.now() - pressedAt} ms, ${ended.status}/${ended.reason}: ${ended.message}`);
+				assert(failureOf(roomId, run.runId) === NOT_NOW_STOPPED_RUN_SENTENCE, `the room says so, got ${JSON.stringify(failureOf(roomId, run.runId))}`);
+				assert(deletes() === 2 && scheduledQuestionsOf(roomId, owner).length === 0, `nothing ran, got ${JSON.stringify(connector.called)}`);
+				assert(billedFor(run.runId).length === 1 && billedFor(run.runId)[0].input === 100, `what it spent is billed, got ${JSON.stringify(billedFor(run.runId))}`);
+				assert(roomFree(roomId) && waitsForAnswerOf(roomId, desk) === false, "the room is released");
+				assert(notNowScheduledQuestion(roomId, held.card.id, owner) === "gone", "a second Not now finds no card");
+				console.log("ok: Not now declines the card and stops the run at once, billed, the room released, with its line");
+			}
+
+			// --- The ceiling declines the card once the wait has passed on the wall clock, and stops the run the same way.
+			waitScheduledQuestionsForSmoke(400, { checkEveryMs: 50 });
+			{
+				const roomId = questionRoom("Questions Ceiling Room", ["asana"]);
+				const { run, done } = startRun(roomId, "ceiling", [[deleteProject("Q3")]]);
+				await cardIn(roomId, "the ceiling's card is held");
+				await done;
+				const ended = readBackgroundRun(run.runId);
+				assert(ended.status === "failed" && ended.reason === "question_unanswered" && ended.message === unansweredStoppedRunSentence(400) && failureOf(roomId, run.runId) === ended.message, `the run stops with the ceiling's line, got ${ended.status}/${ended.reason}: ${ended.message}`);
+				assert(deletes() === 2 && billedFor(run.runId)[0]?.input === 100 && roomFree(roomId), "nothing ran, what it spent is billed, and the room is released");
+				console.log("ok: the ceiling declines the card and stops the run, billed, the room released, with its line");
+			}
+			// A computer that slept through the wait: the timers didn't count it, the wall clock did, and the first check stops the run.
+			let slept = 0;
+			waitScheduledQuestionsForSmoke(10 * 60_000, { checkEveryMs: 50, clock: () => Date.now() + slept });
+			{
+				const roomId = questionRoom("Questions Slept Room", ["asana"]);
+				const { run, done } = startRun(roomId, "slept", [[deleteProject("Q3")]]);
+				await cardIn(roomId, "the slept run's card is held");
+				await pause(300);
+				assert(readBackgroundRun(run.runId).status === "running", "inside the wait, the card still waits");
+				slept = 11 * 60_000;
+				await done;
+				const ended = readBackgroundRun(run.runId);
+				assert(ended.reason === "question_unanswered" && ended.message === unansweredStoppedRunSentence(10 * 60_000), `on waking the run stops, got ${ended.status}/${ended.reason}: ${ended.message}`);
+				console.log("ok: a computer that slept through the wait stops the run on waking");
+			}
+			// A yes that comes after the wait ran out on the wall clock, before the next check, runs nothing: it stops the run as the check would.
+			slept = 0;
+			waitScheduledQuestionsForSmoke(10 * 60_000, { checkEveryMs: 60_000, clock: () => Date.now() + slept });
+			{
+				const roomId = questionRoom("Questions Late Yes Room", ["asana"]);
+				const { run, done } = startRun(roomId, "late yes", [[deleteProject("Q3")]]);
+				const held = await cardIn(roomId, "the late yes's card is held");
+				await pause(ANSWER_FLOOR_MS + 50);
+				slept = 11 * 60_000;
+				const late = answerScheduledQuestion(roomId, held.card.id, "once", owner);
+				await done;
+				const ended = readBackgroundRun(run.runId);
+				assert(late === "expired" && deletes() === 2 && ended.reason === "question_unanswered" && ended.message === unansweredStoppedRunSentence(10 * 60_000), `a late yes runs nothing and the run stops with the ceiling's line, got ${late}, ${JSON.stringify(connector.called)}, ${ended.status}/${ended.reason}: ${ended.message}`);
+				console.log("ok: a yes after the wait ran out runs nothing, and the run stops with the ceiling's line");
+			}
+			slept = 0;
+			{
+				const roomId = questionRoom("Questions Late Not Now Room", ["asana"]);
+				const { run, done } = startRun(roomId, "late not now", [[deleteProject("Q3")]]);
+				const held = await cardIn(roomId, "the late Not now's card is held");
+				slept = 11 * 60_000;
+				const late = notNowScheduledQuestion(roomId, held.card.id, owner);
+				await done;
+				const ended = readBackgroundRun(run.runId);
+				assert(late === "expired" && deletes() === 2 && ended.reason === "question_unanswered" && ended.message === unansweredStoppedRunSentence(10 * 60_000), `a late Not now stops the run with the ceiling's line, got ${late}, ${ended.status}/${ended.reason}: ${ended.message}`);
+				console.log("ok: a Not now after the wait ran out stops the run with the ceiling's line");
+			}
+
+			// --- Only a computer's yes lasts: a phone's runs the call once, a member's finds no card, and the computer's Always allow stays.
+			waitScheduledQuestionsForSmoke(10 * 60_000, { checkEveryMs: 50 });
+			{
+				const roomId = questionRoom("Questions Lasting Room", ["asana"]);
+				const lasting = () => {
+					const read = readConnectorToolChoices();
+					return read.readable ? read.connectors.asana?.delete_project?.choice : "unreadable";
+				};
+				const { run, done } = startRun(roomId, "lasting", [[deleteProject("Q3")], [deleteProject("Q4")], [deleteProject("Q5")]]);
+				const first = await cardIn(roomId, "the lasting card is held");
+				assert(scheduledQuestionsOf(roomId, { ...owner, device: "phone" })[0]?.card.lasting === false && first.card.lasting === true, "a phone is offered no Always allow, the computer is");
+				await pause(ANSWER_FLOOR_MS + 50);
+				assert(answerScheduledQuestion(roomId, first.card.id, "room", { ...owner, role: "member" }) === "gone" && deletes() === 2 && scheduledQuestionsOf(roomId, owner).length === 1, "a member's answer finds no card, and the card waits");
+				assert(answerScheduledQuestion(roomId, first.card.id, "room", { ...owner, device: "phone" }) === "answered", "the phone's yes is taken");
+				const second = await cardIn(roomId, "the call after the phone's yes asks again", first.card.id);
+				assert(deletes() === 3 && lasting() === undefined, `the phone's yes ran the call once and stored nothing, got ${JSON.stringify(connector.called)}, ${JSON.stringify(lasting())}`);
+				await pause(ANSWER_FLOOR_MS + 50);
+				assert(answerScheduledQuestion(roomId, second.card.id, "room", owner) === "answered", "the computer's yes is taken");
+				await done;
+				assert(readBackgroundRun(run.runId).status === "succeeded" && deletes() === 5 && lasting() === "allow", `the computer's Always allow lasts: the next call ran with no card, got ${readBackgroundRun(run.runId).status}, ${JSON.stringify(connector.called)}, ${JSON.stringify(lasting())}`);
+				setConnectorToolChoices("asana", { delete_project: null });
+				console.log("ok: only a computer's yes lasts; a phone's runs the call once and a member's finds no card");
+			}
+
+			// --- The two routes: the read gives the room's cards with the task's name, when each was asked and the card as
+			// the device shows it; a yes runs that call alone, a phone's Allow for this room counts for this time only, a
+			// second answer says it was already answered as an unknown id does, and Not now stops the run.
+			{
+				await import("../src/room-schedule-routes.js");
+				const { app, AUTH_HEADER_NAME, AUTH_TOKEN } = await import("../src/server-app.js");
+				// Stands in for phone mode's check (request-checks.ts), which marks a phone's request with its device.
+				app.addHook("onRequest", async (req) => {
+					if (req.headers["x-smoke-device"] === "phone") (req as { exxRemoteDevice?: unknown }).exxRemoteDevice = { id: "smoke-phone", capability: "full" };
+				});
+				const route = (roomId: string, options: { id?: string; payload?: unknown; phone?: boolean } = {}) => app.inject({
+					method: options.id === undefined ? "GET" : "POST",
+					url: `/api/persistent-agents/${roomId}/scheduled-questions${options.id === undefined ? "" : `/${options.id}`}`,
+					headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN, ...(options.phone ? { "x-smoke-device": "phone" } : {}) },
+					...(options.payload === undefined ? {} : { payload: options.payload as Record<string, unknown> }),
+				});
+				const lasting = () => {
+					const read = readConnectorToolChoices();
+					return read.readable ? read.connectors.asana?.delete_project?.choice : "unreadable";
+				};
+				const roomId = questionRoom("Questions Routes Room", ["asana"]);
+				const before = Date.now();
+				const { run, done } = startRun(roomId, "routes", [[deleteProject("Q3")], [deleteProject("Q4")], [deleteProject("Q5")]]);
+				const first = await cardIn(roomId, "the routes' card is held");
+				const read = await route(roomId);
+				const [shown] = read.json().questions ?? [];
+				assert(read.statusCode === 200 && read.json().questions.length === 1 && shown.taskName === "routes" && shown.askedAt >= before && shown.askedAt <= Date.now() && shown.mayAllow === true, `the read gives the card with its task and time, got ${read.statusCode} ${read.body}`);
+				assert(shown.card.id === first.card.id && shown.card.kind === "connector" && shown.card.title === ASK_TITLE && shown.card.sent === `{"project":"Q3"}` && shown.card.lasting === true, `the read gives the exact call as a computer shows it, got ${JSON.stringify(shown.card)}`);
+				const onPhone = (await route(roomId, { phone: true })).json().questions?.[0];
+				assert(onPhone?.card.id === first.card.id && onPhone.card.lasting === false, `a phone is shown the card with no Allow for this room, got ${JSON.stringify(onPhone)}`);
+				await pause(ANSWER_FLOOR_MS + 50);
+				const phoneYes = await route(roomId, { id: first.card.id, payload: { value: "room" }, phone: true });
+				assert(phoneYes.statusCode === 200 && phoneYes.json().outcome === "answered", `the phone's Allow for this room is taken, got ${phoneYes.statusCode} ${phoneYes.body}`);
+				const second = await cardIn(roomId, "the call after the phone's yes asks again", first.card.id);
+				assert(deletes() === 6 && lasting() === undefined, `the phone's Allow for this room ran that call once and kept nothing, got ${JSON.stringify(connector.called)}, ${JSON.stringify(lasting())}`);
+				const again = await route(roomId, { id: first.card.id, payload: { value: "once" } });
+				const unknown = await route(roomId, { id: "ui_00000000-0000-4000-8000-000000000000", payload: { value: "once" } });
+				assert(again.statusCode === 404 && again.json().code === "already_answered" && again.statusCode === unknown.statusCode && again.body === unknown.body, `a second answer says it was already answered, as an unknown id does, got ${again.statusCode} ${again.body} and ${unknown.statusCode} ${unknown.body}`);
+				const both = await route(roomId, { id: second.card.id, payload: { value: "once", notNow: true } });
+				assert(both.statusCode === 400 && deletes() === 6, `an answer that is both a value and Not now is refused and runs nothing, got ${both.statusCode} ${both.body}`);
+				await pause(ANSWER_FLOOR_MS + 50);
+				const yes = await route(roomId, { id: second.card.id, payload: { value: "once" } });
+				const third = await cardIn(roomId, "the third call asks again", second.card.id);
+				assert(yes.statusCode === 200 && yes.json().outcome === "answered" && deletes() === 7 && third.card.sent === `{"project":"Q5"}`, `the yes ran that call alone, got ${yes.statusCode} ${yes.body}, ${JSON.stringify(connector.called)}`);
+				const notNow = await route(roomId, { id: third.card.id, payload: { notNow: true } });
+				await done;
+				const ended = readBackgroundRun(run.runId);
+				assert(notNow.statusCode === 200 && notNow.json().outcome === "answered" && ended.reason === "question_not_now" && ended.message === NOT_NOW_STOPPED_RUN_SENTENCE && deletes() === 7, `Not now stops the run and runs nothing, got ${notNow.statusCode} ${notNow.body}, ${ended.status}/${ended.reason}, ${JSON.stringify(connector.called)}`);
+				const after = await route(roomId);
+				assert(after.statusCode === 200 && after.body === JSON.stringify({ questions: [] }), `once the run ended, the read gives no card, got ${after.body}`);
+				console.log("ok: the two routes read the cards with their task, time and shape per device, and answer them: a yes runs that call alone, a phone's Allow for this room counts once, a second answer says it was already answered, Not now stops the run");
+			}
+
+			// --- Others go on: while one room's run waits on its card, the tick sets it aside. Another room's task runs and
+			// finishes meanwhile; a task due in the waiting room is put off as room in use, and runs once the run has ended.
+			{
+				const waitingRoom = questionRoom("Questions Waiting Room", ["asana"]);
+				const otherRoom = questionRoom("Questions Other Room", []);
+				const { run, tick, done } = startRun(waitingRoom, "waits", [[deleteProject("Q3")]]);
+				const held = await cardIn(waitingRoom, "the waiting run's card is held");
+				const parkedTick = await tickEnded(tick, "the tick ends while the run's card waits");
+				assert(parkedTick.parked.map((parked) => parked.runId).join() === run.runId && parkedTick.processed.length === 0 && readBackgroundRun(run.runId).status === "running", `the tick set the run aside, still running, got ${JSON.stringify(parkedTick.counts)}, ${readBackgroundRun(run.runId).status}`);
+				const other = startRun(otherRoom, "goes on", []);
+				await tickEnded(other.done, "the other room's task runs while the first room's card waits");
+				assert(readBackgroundRun(other.run.runId).status === "succeeded" && scheduledQuestionsOf(waitingRoom, owner).length === 1, `the other room's task finished while the card still waits, got ${readBackgroundRun(other.run.runId).status}/${readBackgroundRun(other.run.runId).reason}`);
+				const secondJob = addSchedule(waitingRoom, "second in the waiting room", { prompt: "Tidy up again." });
+				const second = preflight(waitingRoom, secondJob.id, String(secondJob.nextRunAt));
+				await tickEnded(processScheduledPromptBackgroundRunExecutionOnce({ workerId: "scheduler-execution:smoke:second", now: dueNow, limit: 1, leaseMs: 60_000, heartbeatMs: 1_000 }), "the waiting room's second task is tried");
+				assert(readBackgroundRun(second.runId).status === "deferred" && readBackgroundRun(second.runId).reason === "room_in_use" && readBackgroundRun(run.runId).status === "running", `the waiting room's second task is put off as room in use, got ${readBackgroundRun(second.runId).status}/${readBackgroundRun(second.runId).reason}`);
+				await pause(ANSWER_FLOOR_MS + 50);
+				assert(answerScheduledQuestion(waitingRoom, held.card.id, "once", owner) === "answered", "the waiting run's yes is taken");
+				await done;
+				assert(readBackgroundRun(run.runId).status === "succeeded" && !readBackgroundRun(run.runId).lease && billedFor(run.runId).length === 1, `the run set aside ends as before, billed once, got ${readBackgroundRun(run.runId).status}, ${billedFor(run.runId).length} row(s)`);
+				await processScheduledPromptBackgroundRunExecutionOnce({ workerId: "scheduler-execution:smoke:second", now: dueNow, limit: 1, leaseMs: 60_000, heartbeatMs: 1_000 });
+				assert(readBackgroundRun(second.runId).status === "succeeded" && billedFor(run.runId).length === 1, `once the run ended, the waiting room's second task runs, got ${readBackgroundRun(second.runId).status}/${readBackgroundRun(second.runId).reason}`);
+				console.log("ok: while one room's run waits on its card, another room's task runs; the waiting room's next task waits as room in use and runs after it");
+			}
+
+			// --- A server stop with a card waiting declines it; the run is cancelled, and nothing runs it again after the start.
+			// The run is set aside by the scheduler's loop, which the stop waits for until the run has recorded its end.
+			// Last but one, since the stop stays installed here and takes over process.exit.
+			{
+				const { installServerStop } = await import("../src/server-stop.js");
+				const { startScheduledPromptBackgroundExecutionLoop } = await import("../src/scheduled-prompt-background-execution-loop.js");
+				const roomId = questionRoom("Questions Stop Room", ["asana"]);
+				const job = addSchedule(roomId, "stopped", { prompt: "Tidy up." });
+				const run = preflight(roomId, job.id, String(job.nextRunAt));
+				script = [[deleteProject("Q3")]];
+				const loop = startScheduledPromptBackgroundExecutionLoop({ enabled: false, leaseMs: 60_000, heartbeatMs: 1_000, now: () => dueNow });
+				const ticked = await tickEnded(loop.runOnce(), "the loop's tick ends while the stopped run's card waits");
+				await cardIn(roomId, "the stopped run's card is held");
+				assert(ticked.counts.parked === 1 && loop.isRunning(), `the loop still counts the run it set aside as running, got ${JSON.stringify(ticked.counts)}, ${loop.isRunning()}`);
+				const realExit = process.exit;
+				let exited = false;
+				let statusAtExit = "";
+				try {
+					process.exit = (() => {
+						exited = true;
+						statusAtExit = readBackgroundRun(run.runId).status;
+					}) as typeof process.exit;
+					installServerStop({
+						app: { close: async () => {}, server: { closeAllConnections: () => {} } } as unknown as Parameters<typeof installServerStop>[0]["app"],
+						sharedServer: false,
+						waitSeconds: () => 0,
+						turnsRunning: () => 0,
+						specialistTasksRunning: () => 0,
+						abortSpecialistTasks: () => {},
+						schedulerTickRunning: () => loop.isRunning(),
+						stopLoops: () => loop.stop(),
+					});
+					process.emit("SIGTERM", "SIGTERM");
+					await waitUntil(() => exited, "the stop ran to its end");
+				} finally {
+					process.exit = realExit;
+				}
+				const ended = readBackgroundRun(run.runId);
+				assert(statusAtExit === "cancelled" && !loop.isRunning(), `the stop waited for the run to record its end, got ${statusAtExit} at the exit`);
+				assert(ended.status === "cancelled" && ended.reason === "server_stopped" && !ended.lease, `the run is cancelled, its lease cleared, got ${ended.status}/${ended.reason}`);
+				assert(deletes() === 8 && scheduledQuestionsOf(roomId, owner).length === 0 && waitsForAnswerOf(roomId, desk) === false, "the card was declined, nothing ran");
+				assert(!backgroundRuns.claimableNewestScheduledPromptRuns({ now: new Date() }).some((candidate) => candidate.runId === run.runId), "nothing runs it again after the start");
+				console.log("ok: a server stop declines the waiting card; the run is cancelled and not run again");
+			}
+
+			// --- The status flag on a shared server: true for the owner and editors while a run's card waits, false for a
+			// member, false once it ends. Last: it makes this process a shared server.
+			{
+				const { registerServerHooks } = await import("../src/server-hooks.js");
+				registerServerHooks({ roomSharing: (req: any) => ({ yourRole: req.role, ownerName: null, isNew: false, withOthers: true }) });
+				const roomId = createRoom("Questions Flag Room");
+				let opened = 0;
+				const asked = questions.openScheduledRunQuestions({ roomId, runId: "flag-run", asks: { taskName: "flag", account: "nobody", stop: () => {}, cardOpened: () => { opened += 1; } }, onAutoDecline: () => {} });
+				const confirm = asked.ui.confirm("Send the summary?", "To the team.").catch(() => undefined);
+				const second = asked.ui.input("Which team?", "team").catch(() => undefined);
+				await waitUntil(() => scheduledQuestionsOf(roomId, owner).length === 2, "the flag run's cards are held");
+				assert(opened === 1, `the run's first card is signalled once, got ${opened}`);
+				const flags = () => ["owner", "editor", "member"].map((role) => waitsForAnswerOf(roomId, { role } as any));
+				assert(JSON.stringify(flags()) === JSON.stringify([true, true, false]), `while it waits: the owner and editors, not a member, got ${JSON.stringify(flags())}`);
+				asked.endAll("The run ended.");
+				await Promise.all([confirm, second]);
+				assert(JSON.stringify(flags()) === JSON.stringify([false, false, false]), `once it ends, nobody, got ${JSON.stringify(flags())}`);
+				asked.close();
+				console.log("ok: the status flag is the owner's and editors' while a run's card waits, never a member's, and goes when it ends");
+			}
+		} finally {
+			gateway.close();
+			connector.server.close();
+		}
+	}
 
 	console.log("scheduled-prompt background execution smoke passed");
 } finally {

@@ -22,9 +22,10 @@ import type {
 	Tool,
 	ToolCall,
 } from "../types.js";
+import { CONNECTION_LOST, stopsInsideCall } from "../utils/connection-lost.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { shortHash } from "../utils/hash.js";
-import { parseStreamingJson } from "../utils/json-parse.js";
+import { endArguments, endOpenCalls, readArgumentsPiece } from "../utils/streamed-arguments.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { buildBaseOptions } from "./simple-options.js";
 import { transformMessages } from "./transform-messages.js";
@@ -92,10 +93,7 @@ export const streamMistral: StreamFunction<"mistral-conversations", MistralOptio
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (error) {
-			for (const block of output.content) {
-				// partialArgs is only a streaming scratch buffer; never persist it.
-				delete (block as { partialArgs?: string }).partialArgs;
-			}
+			endOpenCalls(output.content);
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = formatMistralError(error);
 			Object.assign(output, providerErrorFields(error));
@@ -313,6 +311,7 @@ async function consumeChatStream(
 		}
 	};
 
+	let ended = false;
 	for await (const event of mistralStream) {
 		const chunk = event.data;
 		// Mistral's streamed CompletionChunk carries an id field. Keep the first non-empty one,
@@ -333,6 +332,7 @@ async function consumeChatStream(
 		if (!choice) continue;
 
 		if (choice.finishReason) {
+			ended = true;
 			output.stopReason = mapChatStopReason(choice.finishReason);
 		}
 
@@ -439,7 +439,7 @@ async function consumeChatStream(
 					? toolCall.function.arguments
 					: JSON.stringify(toolCall.function.arguments || {});
 			block.partialArgs = (block.partialArgs || "") + argsDelta;
-			block.arguments = parseStreamingJson<Record<string, unknown>>(block.partialArgs);
+			readArgumentsPiece(block, argsDelta);
 			stream.push({
 				type: "toolcall_delta",
 				contentIndex: toolBlocksByKey.get(key)!,
@@ -449,12 +449,14 @@ async function consumeChatStream(
 		}
 	}
 
+	if (!ended && stopsInsideCall(blocks)) throw new Error(CONNECTION_LOST);
+
 	finishCurrentBlock(currentBlock);
 	for (const index of toolBlocksByKey.values()) {
 		const block = output.content[index];
 		if (block.type !== "toolCall") continue;
 		const toolBlock = block as ToolCall & { partialArgs?: string };
-		toolBlock.arguments = parseStreamingJson<Record<string, unknown>>(toolBlock.partialArgs);
+		endArguments(toolBlock, toolBlock.partialArgs);
 		// Finalize in-place and strip the scratch buffer so replay only
 		// carries parsed arguments.
 		delete toolBlock.partialArgs;

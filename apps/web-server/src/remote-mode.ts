@@ -184,6 +184,8 @@ export interface RemoteModeManager {
 	registerDeviceSocket(socket: unknown, deviceId: string): void;
 	/** Destroy every live socket bound to this device. */
 	closeDeviceSockets(deviceId: string): void;
+	/** Destroy every paired device's live sockets, such as when a room is hidden: each device dials again through the door. */
+	closeAllDeviceSockets(): void;
 	/**
 	 * Persist the keep-awake preference and apply it now: while remote is
 	 * enabled, turning it on holds the sleep assertion and turning it off
@@ -524,7 +526,7 @@ export function createRemoteModeManager(options: {
 			if (state.kind === "malformed") {
 				// Fail to OFF, never to a failed boot: local use must survive a
 				// corrupt remote state file.
-				degradedReason = `state file malformed (${state.reason}); remote stays off. Turn it on again in Settings, Remote access to rewrite it.`;
+				degradedReason = `state file malformed (${state.reason}); remote stays off. Turn it on again in Settings, Phone access to rewrite it.`;
 				log.warn(`remote mode: ${degradedReason}`);
 				return;
 			}
@@ -589,7 +591,9 @@ export function createRemoteModeManager(options: {
 				set.add(typed);
 				typed.on("close", () => {
 					set.delete(typed);
-					if (set.size === 0) deviceSockets.delete(deviceId);
+					// A cut empties the list before its sockets' closes are heard, and the device may have opened a new
+					// socket in between: only this set's own entry goes, never the one that lists the new socket.
+					if (set.size === 0 && deviceSockets.get(deviceId) === set) deviceSockets.delete(deviceId);
 				});
 			}
 		},
@@ -599,6 +603,11 @@ export function createRemoteModeManager(options: {
 			if (!set) return;
 			for (const socket of [...set]) socket.destroy();
 			deviceSockets.delete(deviceId);
+		},
+
+		closeAllDeviceSockets(): void {
+			for (const set of [...deviceSockets.values()]) for (const socket of [...set]) socket.destroy();
+			deviceSockets.clear();
 		},
 
 		setKeepAwake(value: boolean): boolean {

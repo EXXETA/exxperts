@@ -48,6 +48,8 @@ export const CONNECTOR_WORDS = {
 	/** The Add connector menu's three ways, in order. */
 	addWays: { directory: "From the directory", web: "By web address", program: "Program on this computer" },
 	noneYet: "No connectors yet.",
+	/** The list of apps has one name in the new look: over it, and in the Add connector menu. */
+	appsToAdd: "Apps you can add",
 	empty: { before: "Add one from the ", link: "directory below", after: ", or by its web address." },
 	setUpOnComputer: "Connectors are set up and signed in on the computer itself.",
 	loadAgain: "Try again",
@@ -68,6 +70,9 @@ export const CONNECTOR_WORDS = {
 		addressNotFound: "Address not found",
 		cantConnect: "Can't connect",
 		cantStart: "Can't start",
+		/** A program never checked: its Runs row says where it runs. */
+		notChecked: "Not checked yet",
+		/** Where a program runs, said in a room's Connectors section where an address would be. */
 		program: "Runs on this computer",
 		programRemote: "Runs on the computer itself",
 		checking: "Checking…",
@@ -82,7 +87,7 @@ export const CONNECTOR_WORDS = {
 		reconnect: "Reconnect",
 		tryAgain: "Try again",
 		cancel: "Cancel",
-		keep: "Keep",
+		keep: "Cancel",
 		remove: "Remove",
 		save: "Save",
 		changeAddress: "Change address",
@@ -150,7 +155,6 @@ export const CONNECTOR_WORDS = {
 		programStopped: line("It stopped right after starting.", "Check its command, then try again."),
 		programTooSlow: line("It took too long to start.", "Try again."),
 		notAConnector: line("It started, but it isn't a connector.", "Check its command."),
-		cantStart: (room: string) => line(`The room "${room}" can change the files this connector runs from, so it can't start.`, "Move the connector's files out of that room's folders, or make those folders read-only in the room's settings."),
 	},
 	/** A sign-in that failed, by why; the service's own words go to Technical details. */
 	signInFailed: {
@@ -199,15 +203,15 @@ export const CONNECTOR_WORDS = {
 	},
 	/** Under a row getting ready, where the status has room for its first words only. */
 	gettingReadyNote: "The first time can take a few minutes.",
-	addressSaved: "Saved. Rooms use the new address the next time you open them.",
-	keySaved: "Saved. Rooms use the new key the next time you open them.",
+	addressSaved: "Saved. Rooms use the new address from their next answer.",
+	keySaved: "Saved. Rooms use the new key from their next answer.",
 
 	tools: {
 		title: "Tools",
 		readOnly: "Read-only tools",
 		change: "Tools that may change things",
-		notChecked: "Its tools show here once you check its connection.",
-		notConnected: "Its tools show here once it connects.",
+		notChecked: "Its tools show here once you check its connection",
+		notConnected: "Its tools show here once it connects",
 		none: "It has no tools.",
 		/** Above the tools, where each one's choice is shown. */
 		applies: "Your choices count in every room where this connector is on, also when you're away. A room on Auto with protection off never asks.",
@@ -271,7 +275,7 @@ export const CONNECTOR_WORDS = {
 		removeHeader: (n: number) => `Remove header ${n}`,
 		addHeader: "Add another header",
 		command: "Command",
-		commandHint: "Copy it from the connector's setup instructions.",
+		commandHint: "Copy it from the connector's setup instructions",
 		settings: "Settings it needs (optional)",
 		settingName: (n: number) => `Setting ${n} name`,
 		settingValue: (n: number) => `Setting ${n} value`,
@@ -380,7 +384,6 @@ export type RowState =
 	| { kind: "cant-connect-now"; cause: CantConnectNowCause; check: McpConnectorCheck }
 	| { kind: "cant-connect"; cause: CantConnectCause; check: McpConnectorCheck }
 	| { kind: "program" }
-	| { kind: "cant-start"; room: string }
 	| { kind: "program-failed"; failure: ProgramStartFailure; check: McpConnectorCheck }
 	| { kind: "checking" }
 	| { kind: "getting-ready" }
@@ -388,8 +391,8 @@ export type RowState =
 	| { kind: "sign-in-failed"; error?: string; cause?: McpLoginFailure; detail?: string; checkWantsSignIn?: boolean };
 
 /** A finished check, in the shape the server keeps it. */
-export function checkOf(result: { ok: boolean; needsAuth?: boolean; httpStatus?: number; reach?: ConnectorReach; error?: string; startRefused?: McpConnectorCheck["startRefused"]; programFailure?: ProgramStartFailure }): McpConnectorCheck {
-	return { at: Date.now(), ok: result.ok, ...(result.needsAuth ? { needsAuth: true } : {}), ...(result.httpStatus === undefined ? {} : { httpStatus: result.httpStatus }), ...(result.reach ? { reach: result.reach } : {}), ...(result.error ? { error: result.error } : {}), ...(result.startRefused ? { startRefused: result.startRefused } : {}), ...(result.programFailure ? { programFailure: result.programFailure } : {}) };
+export function checkOf(result: { ok: boolean; needsAuth?: boolean; httpStatus?: number; reach?: ConnectorReach; error?: string; programFailure?: ProgramStartFailure }): McpConnectorCheck {
+	return { at: Date.now(), ok: result.ok, ...(result.needsAuth ? { needsAuth: true } : {}), ...(result.httpStatus === undefined ? {} : { httpStatus: result.httpStatus }), ...(result.reach ? { reach: result.reach } : {}), ...(result.error ? { error: result.error } : {}), ...(result.programFailure ? { programFailure: result.programFailure } : {}) };
 }
 
 /**
@@ -428,9 +431,6 @@ export function connectorRowState(server: McpConnectorStatus, check: McpConnecto
 	}
 	if (activity) return activity;
 	if (server.transport !== "http") {
-		// Said by the server at each read, or by this page's last check, whatever an earlier check found.
-		const refused = server.startRefused ?? check?.startRefused;
-		if (refused) return { kind: "cant-start", room: refused.roomName };
 		if (check && !check.ok) return failedCheckState(server, check);
 		return server.tools || check?.ok ? { kind: "connected" } : { kind: "program" };
 	}
@@ -477,12 +477,11 @@ export function waitsForSignIn(server: McpConnectorStatus): boolean {
 
 export type DotLook = "ok" | "wait" | "warn" | "err" | "ring" | "busy";
 
-/** How the row reads: its status words, its dot, whether the words take the body colour, and its one button. */
 /** The one button a row can show. */
 export type RowButton = "connect" | "reconnect" | "tryAgain" | "cancel" | "checkConnection";
 
-/** remote: read over remote access, where "this computer" would be the device in hand. */
-export function rowLook(state: RowState, remote: boolean): { status: string; dot: DotLook; broken: boolean; button: RowButton | null } {
+/** How the row reads: its status words, its dot, whether the words take the body colour, and its one button. */
+export function rowLook(state: RowState): { status: string; dot: DotLook; broken: boolean; button: RowButton | null } {
 	const words = CONNECTOR_WORDS.status;
 	switch (state.kind) {
 		case "connected":
@@ -498,9 +497,7 @@ export function rowLook(state: RowState, remote: boolean): { status: string; dot
 		case "cant-connect":
 			return { status: words.cantConnect, dot: "err", broken: true, button: null };
 		case "program":
-			return { status: remote ? words.programRemote : words.program, dot: "ring", broken: false, button: null };
-		case "cant-start":
-			return { status: words.cantStart, dot: "err", broken: true, button: null };
+			return { status: words.notChecked, dot: "ring", broken: false, button: null };
 		case "program-failed":
 			if (state.failure.cause === "too-slow") return { status: words.notAnswering, dot: "err", broken: true, button: "tryAgain" };
 			return { status: state.failure.cause === "not-a-connector" ? words.cantConnect : words.cantStart, dot: "err", broken: true, button: null };
@@ -640,7 +637,6 @@ export function wentWrongLine(server: McpConnectorStatus, state: RowState, remot
 				return remote ? { line: words.programRemote, button: null } : { line: words.program, button: "tryAgain" };
 		}
 	}
-	if (state.kind === "cant-start") return { line: words.cantStart(state.room), button: null };
 	if (state.kind === "program-failed") return programFailedLine(state.failure, remote, place);
 	if (state.kind === "sign-in-failed") {
 		const failed = CONNECTOR_WORDS.signInFailed;
@@ -700,7 +696,7 @@ export const isUnderWay = (state: RowState) => state.kind === "checking" || stat
  */
 export function rowFix(server: McpConnectorStatus, state: RowState, readOnly: boolean): RowButton | WentWrongButton | null {
 	if (readOnly) return null;
-	return rowLook(state, readOnly).button ?? wentWrongLine(server, state, readOnly)?.button ?? (state.kind === "program" ? "checkConnection" : null);
+	return rowLook(state).button ?? wentWrongLine(server, state, readOnly)?.button ?? (state.kind === "program" ? "checkConnection" : null);
 }
 
 /**

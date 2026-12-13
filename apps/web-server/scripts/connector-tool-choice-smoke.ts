@@ -105,7 +105,7 @@ try {
 	const settingsStore = await import("../src/persistent-room-mcp-settings.js");
 	const choicesStore = await import("../src/connector-tool-choices.js");
 	const { createWebUiContext } = await import("../src/web-ui-context.js");
-	const { createHeadlessUiContext } = await import("../src/persistent-room-background-execution.js");
+	const { openScheduledRunQuestions } = await import("../src/scheduled-run-questions.js");
 	const { createRoomScopedMcpExtension } = await import("../../../pi-package/extensions/mcp/index.js");
 	const { connectorPlacesReader, roomScopedMcpToolRegistration } = await import("../../../pi-package/extensions/mcp/room-scope.js");
 	const { getMcpConnectorsStatus } = await import("../src/mcp-status.js");
@@ -171,7 +171,7 @@ try {
 	};
 	const scheduled = () => {
 		const notes: Array<{ title: string; lasting?: boolean }> = [];
-		return { ctx: { ...fakeCtx, ui: createHeadlessUiContext(undefined, (question) => notes.push(question)) }, notes };
+		return { ctx: { ...fakeCtx, ui: openScheduledRunQuestions({ roomId: roomA, runId: "tool-choice-run", onAutoDecline: (question) => notes.push(question) }).ui }, notes };
 	};
 	const askedYet = async (asked: Asked[], label: string) => {
 		const deadline = Date.now() + 15_000;

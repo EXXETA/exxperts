@@ -32,7 +32,7 @@ import { effectiveGatewayModel, GATEWAY_EFFORT_INTENSITIES, type EffectiveGatewa
  * Cost is owned for the same reason maxTokens is: it is a fact the gateway
  * publishes about itself, refreshed on every reload, and the ledger multiplies
  * every turn by it. A gateway that stops publishing a price must leave the
- * model with no price, so the wallet says "no price on file" rather than
+ * model with no price, so the Usage page says "No price" rather than
  * billing this year's turns at last year's number. The trade is that a cost
  * somebody typed into this file by hand for a silent gateway is cleared on the
  * next save, exactly as a hand-set maxTokens is.

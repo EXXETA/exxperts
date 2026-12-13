@@ -117,6 +117,8 @@ export interface RememberPromptContext {
 export interface RememberStretch {
 	items: CheckpointCompressionTranscriptItem[];
 	firstIndex: number;
+	/** The transcript item its last piece is from, when a long item was cut into pieces; absent, every item is whole and the last is firstIndex + items.length - 1. */
+	lastIndex?: number;
 }
 
 export interface RememberPartsPlan {
@@ -172,6 +174,12 @@ interface Unit {
 	firstIndex: number;
 	tokens: number;
 	startsTurn: boolean;
+}
+
+/** Units read as one stretch: a piece of a long item is one item of the stretch, so the last item it reads is named apart. */
+function stretchOf(units: Unit[]): RememberStretch {
+	const last = units[units.length - 1]!;
+	return { items: units.flatMap((unit) => unit.items), firstIndex: units[0]!.firstIndex, lastIndex: last.firstIndex + last.items.length - 1 };
 }
 
 function unitsOf(items: CheckpointCompressionTranscriptItem[]): Unit[] {
@@ -258,7 +266,7 @@ function packParts(units: Unit[], maxTokens: number): RememberStretch[] {
 	let currentTokens = 0;
 	const close = () => {
 		if (current.length === 0) return;
-		parts.push({ items: current.flatMap((unit) => unit.items), firstIndex: current[0]!.firstIndex });
+		parts.push(stretchOf(current));
 		current = [];
 		currentTokens = 0;
 	};
@@ -304,8 +312,7 @@ export function splitRememberStretch(stretch: RememberStretch): [RememberStretch
 		tokens += units[cut]!.tokens;
 		cut += 1;
 	}
-	const half = (from: typeof units): RememberStretch => ({ items: from.flatMap((unit) => unit.items), firstIndex: from[0]!.firstIndex });
-	return [half(units.slice(0, cut)), half(units.slice(cut))];
+	return [stretchOf(units.slice(0, cut)), stretchOf(units.slice(cut))];
 }
 
 /** The newest units whose total stays under `maxTokens`, never splitting a unit. */

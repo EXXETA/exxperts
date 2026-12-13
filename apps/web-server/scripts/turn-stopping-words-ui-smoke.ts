@@ -1,8 +1,9 @@
 // A room whose last answer is still stopping says so in plain words, in every
 // place the server refuses for it: Home's banner after leaving the room, after
-// opening it, the Archive or delete pane
-// and Home's banner when it is archived or deleted from inside, and the
-// message sent meanwhile. Nowhere is the server's own error text shown.
+// opening it, the Archive or delete pane (from the gear of its door, while
+// its model is gone) and Home's banner when it is archived or deleted from inside, and the
+// message sent meanwhile, which shows below, not sent, never back in the box.
+// Nowhere is the server's own error text shown.
 //
 // The turn is a real one: a real server, a gateway that begins an answer and
 // never ends it, and a preload only this smoke writes, which holds the Stop of
@@ -23,8 +24,9 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Page } from "playwright";
 import { homeTurnRunningLine, isTurnRunningRefusal, removalTurnRunningLine, ROOM_TURN_RUNNING_LINE, TURN_RUNNING_LINE } from "../../web-ui/src/turn-running-words.js";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, authedFetch, freePort, smokeHomeEnv, stopSmokeServer, waitForServer, withoutSignInTokens } from "./smoke-server-process.js";
+import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, askForget, authedFetch, freePort, smokeHomeEnv, stopSmokeServer, waitForServer, withoutSignInTokens } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { openAllRooms } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(150);
 
@@ -149,9 +151,14 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 	const browser = await chromium.launch();
 	try {
 		const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		// The ready frames the page's room connections received: a room's page catches up until its ready comes.
+		let readies = 0;
+		page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
+			try { if (JSON.parse(String(payload)).type === "ready") readies++; } catch {}
+		}));
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		const card = (name: string) => page.locator(".persistent-agent-card").filter({ hasText: name });
-		const door = (name: string) => card(name).getByRole("button", { name: /^(Enter|Resume)$/ });
+		const door = (name: string) => card(name).getByRole("link");
 		const alert = page.locator(".home-resume-error");
 		await card("Harbor").waitFor({ timeout: 20_000 });
 		const dismiss = page.locator(".whats-new-close");
@@ -188,14 +195,14 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 		};
 		const archive = () => page.locator(".room-danger-zone").getByRole("button", { name: "Archive", exact: true }).click();
 		const remove = async (name: string) => {
-			await page.locator(".room-danger-zone").getByRole("button", { name: "Delete room", exact: true }).click();
+			await page.locator(".room-danger-zone").getByRole("button", { name: "Delete", exact: true }).click();
 			await page.getByRole("alertdialog", { name: `Delete ${name}?` }).getByRole("button", { name: "Delete room", exact: true }).click();
 		};
 		const closeSettings = async () => {
 			await page.keyboard.press("Escape");
 			await page.locator(".settings-dialog").waitFor({ state: "detached" });
 		};
-		// The conversation's state on disk, as the server reads it: a parked conversation with a turn in it is refused at the door.
+		// The conversation's state on disk, as the server reads it: a parked conversation with a stopping turn in it is refused at the door.
 		const setThreadState = (id: string, threadId: string, state: "active" | "standby") => {
 			const file = agents.createPersistentAgentInstance(id).runtimeThreadPath(threadId);
 			fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), state }, null, 2));
@@ -214,6 +221,19 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 			assert(await alert.count() === 0, "opening it again says nothing");
 		});
 
+		await row("N1b", "the Delete question counts the room's notes as notes", async () => {
+			await openRoom("Quiet");
+			await openDanger(page.locator(".topbar-actions"));
+			await page.locator(".room-danger-zone").getByRole("button", { name: "Delete", exact: true }).click();
+			const question = page.getByRole("alertdialog", { name: "Delete Quiet?" });
+			await waitUntil(async () => /are deleted\./.test(await question.innerText()), "the question counts what goes");
+			const words = await question.innerText();
+			assert(/\d+ notes?, \d+ conversations?, /.test(words) && !/memor/i.test(words), `the question counts notes, got ${JSON.stringify(words)}`);
+			await question.getByRole("button", { name: "Cancel", exact: true }).click();
+			await closeSettings();
+			await leave("Quiet");
+		});
+
 		await openRoom("Harbor");
 		await send(`A question ${HELD}`);
 		await page.getByText(FIRST_WORDS).first().waitFor({ timeout: 20_000 });
@@ -227,6 +247,11 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 		});
 		await lockFree(harbor);
 
+		// Room settings from the gear of a door that can't open: Harbor's model is gone for these two.
+		const harborModel = (conversation: { provider: string; model: string }) => roomModels.writeRoomModels(harbor, { conversation });
+		harborModel({ provider: "gone-provider", model: "gone-model" });
+		await page.reload();
+		await card("Harbor").and(page.locator(".cant-open")).waitFor({ timeout: 20_000 });
 		for (const [id, removal, press] of [["A1", "archived", archive], ["D1", "deleted", () => remove("Harbor")]] as const) {
 			await row(id, `${removal} from Home: the pane`, async () => {
 				await openDanger(card("Harbor"));
@@ -238,6 +263,8 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 				}
 			});
 		}
+
+		harborModel({ provider: "fake-gpt", model: "gpt-fake" });
 
 		await row("R", "opening it while it is parked: Home's banner", async () => {
 			// Leaving says the same line: a fresh page has none.
@@ -253,11 +280,13 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 			}
 		});
 
-		await row("S", "a message sent in it: the line in the conversation, the message back in the box", async () => {
+		await row("S", "a message sent in it: the line in the conversation, the message once below, not sent, and the box empty", async () => {
 			await openRoom("Harbor");
 			await send("Another question.");
 			await says(page.getByText(TURN_RUNNING_LINE), TURN_RUNNING_LINE);
-			await waitUntil(async () => (await page.locator("textarea").first().inputValue()) === "Another question.", "the message is back in the box");
+			const notSent = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: "Another question." }) });
+			await waitUntil(async () => (await notSent.count()) === 1 && (await page.locator(".bubble-row.user:not(.queued)", { hasText: "Another question." }).count()) === 0, `the message shows once below, not sent, its bubble gone`);
+			assert((await page.locator("textarea").first().inputValue()) === "", `its words are never put back in the box, got ${JSON.stringify(await page.locator("textarea").first().inputValue())}`);
 		});
 
 		await row("A2", "archiving it from inside: Home's banner", async () => {
@@ -267,7 +296,9 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 		});
 		await row("D2", "deleting it from inside: Home's banner", async () => {
 			await lockFree(harbor);
+			const readiesBefore = readies;
 			await openRoom("Harbor");
+			await waitUntil(() => readies > readiesBefore, "Harbor's room has sent its ready");
 			await openDanger(page.locator(".topbar-actions"));
 			await remove("Harbor");
 			await says(alert, removalTurnRunningLine("deleted", "Harbor"));
@@ -290,7 +321,7 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 			await answered("Meadow");
 			await leave("Meadow");
 			await lockFree(meadow);
-			const forgot = await authedFetch(`${baseUrl}/api/persistent-agents/${meadow}/memento`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: (await statusOf(meadow)).runtime.activeThreadId }) });
+			const forgot = await (await askForget(`${baseUrl}/api/persistent-agents/${meadow}/memento`, (await statusOf(meadow)).runtime.activeThreadId ?? ""))();
 			assert(forgot.ok, `Forget prepares Meadow's next conversation, got ${forgot.status}`);
 			await page.reload();
 			await card("Meadow").waitFor({ timeout: 20_000 });
@@ -299,19 +330,35 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 				await says(alert, homeTurnRunningLine("Meadow"));
 			});
 		});
+		// A door opens a room as its address does, retiring an empty prepared conversation on the way in; the page
+		// stays on one only where it opens the room as it is: its model gone.
 		await row("P2", "leaving it: Home's banner", async () => {
-			await page.goto(`${baseUrl}/`);
-			await openRoom("Meadow");
-			await refuseDiscard(async () => {
-				await leave("Meadow");
-				await says(alert, homeTurnRunningLine("Meadow"));
-			});
+			roomModels.writeRoomModels(meadow, { conversation: { provider: "gone-provider", model: "gone-model" } });
+			try {
+				await openAllRooms(page, baseUrl);
+				await openRoom("Meadow");
+				await refuseDiscard(async () => {
+					await leave("Meadow");
+					await says(alert, homeTurnRunningLine("Meadow"));
+				});
+			} finally {
+				roomModels.writeRoomModels(meadow, { conversation: { provider: "fake-gpt", model: "gpt-fake" } });
+			}
 		});
 
-		await row("N2", "a room with no answer running is archived", async () => {
-			await openDanger(card("Quiet"));
+		await row("N2", "a room with no answer running is archived from inside", async () => {
+			await openAllRooms(page, baseUrl);
+			await openRoom("Quiet");
+			await openDanger(page.locator(".topbar-actions"));
+			// Leaving the room frees its lock as the archive goes out: a refusal for that lock is asked again by the page, so
+			// what counts is an archive the server takes.
+			const archived = page.waitForResponse((response) => response.request().method() === "POST" && /\/archive$/.test(new URL(response.url()).pathname) && response.ok(), { timeout: 15_000 });
 			await archive();
-			await card("Quiet").waitFor({ state: "detached", timeout: 15_000 });
+			await archived.catch(() => { throw new Error("N2: Quiet's archive was refused"); });
+			// Inside the room its door is out of sight anyway: All rooms, loaded anew, shows the others and not Quiet.
+			await openAllRooms(page, baseUrl);
+			await card("Harbor").waitFor({ timeout: 15_000 });
+			if (await card("Quiet").count()) throw new Error("N2: Quiet is still among All rooms");
 		});
 	} finally {
 		await browser.close();

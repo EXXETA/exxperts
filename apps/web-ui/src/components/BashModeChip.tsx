@@ -4,13 +4,14 @@ import { fetchPersistentRoomBashSettings, type PersistentRoomBashSettingsRespons
 import { useRemoteClientContext } from "../remote-client-context";
 import type { PersistentAgentId, PersistentRoomProtection } from "../types";
 import { confirmDialog } from "./confirm-dialog";
+import { CheckIcon } from "./icons";
 
 /** What the chip last read: the stored mode, and the protection it was read in, which a write is given in. */
 type ChipRead = { mode: CommandMode; protection: PersistentRoomProtection };
 
 /** The mode as the server stored it. No protection in the answer (a shared or older server): nothing the chip can show or write. */
-function chipReadOf(response: PersistentRoomBashSettingsResponse): ChipRead | null {
-	if (!response.protection) return null;
+function chipReadOf(response: Pick<PersistentRoomBashSettingsResponse, "settings" | "protection"> | null | undefined): ChipRead | null {
+	if (!response?.protection) return null;
 	return { mode: commandModeOf(response.settings, response.protection.state === "on"), protection: response.protection };
 }
 
@@ -24,7 +25,7 @@ function selectorOf(protection: PersistentRoomProtection, remote: boolean): { it
 }
 
 /**
- * The room's command-mode chip: under the message box beside the model
+ * The room's command-mode chip, mounted anew for each room (its key): under the message box beside the model
  * control, or inside the box before Remember on the phone. Visible only in
  * rooms whose workspace policy has Bash enabled, it names the room's mode:
  * Ask, Semi or Auto in a protected room, Ask or Auto in one without
@@ -41,8 +42,8 @@ function selectorOf(protection: PersistentRoomProtection, remote: boolean): { it
  * (`connected`), since protection can be turned off in another window meanwhile.
  * The protection it read decides the selector and goes with each write.
  *
- * It shows only a mode the server returned: none before the first good read,
- * none after a failed one, and none after a write whose answer didn't come,
+ * It shows only a mode the server returned: the room list's before its own
+ * first read, none after a failed one, and none after a write whose answer didn't come,
  * until a read says what is stored. The server's refusal of a write with no
  * protection backs it.
  *
@@ -50,14 +51,16 @@ function selectorOf(protection: PersistentRoomProtection, remote: boolean): { it
  * disabled: the PUT is loopback-only on the server, so offering the switch
  * would only manufacture an error.
  */
-export function BashModeChip({ agentId, bashEnabled, settingsOpen = false, connected = true }: {
+export function BashModeChip({ agentId, bashEnabled, listed, settingsOpen = false, connected = true }: {
 	agentId: PersistentAgentId;
 	bashEnabled: boolean;
+	/** What the room list last said, shown until the chip's own first read. */
+	listed?: Pick<PersistentRoomBashSettingsResponse, "settings" | "protection"> | null;
 	settingsOpen?: boolean;
 	/** The room's live connection: its coming back reads the room again. */
 	connected?: boolean;
 }) {
-	const [read, setRead] = useState<ChipRead | null>(null);
+	const [read, setRead] = useState<ChipRead | null>(() => chipReadOf(listed));
 	const [open, setOpen] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
@@ -89,13 +92,6 @@ export function BashModeChip({ agentId, bashEnabled, settingsOpen = false, conne
 			});
 		return () => { cancelled = true; };
 	}, [agentId, bashEnabled, refetchTick]);
-
-	// Room switch: drop any open selector and show no mode until the new room's answer lands, so the previous room's mode never shows on it.
-	useEffect(() => {
-		setOpen(false);
-		setRead(null);
-		setSaveError(null);
-	}, [agentId]);
 
 	// Settings-window close is a moment the stored value may have changed.
 	const prevSettingsOpenRef = useRef(settingsOpen);
@@ -231,6 +227,7 @@ export function BashModeChip({ agentId, bashEnabled, settingsOpen = false, conne
 								<span className="bash-mode-option-name">{MODE_NAMES[item.mode]}</span>
 								<span className="bash-mode-option-line">{item.line}</span>
 							</span>
+							{item.mode === shown.mode && <CheckIcon size={14} />}
 						</button>
 					))}
 					<p className="bash-mode-menu-line">{selector.note}</p>

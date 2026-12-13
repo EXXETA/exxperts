@@ -1,7 +1,7 @@
 // Room shelf core smoke (files core slice): shelf identity + collision rule,
 // manifest section (header, list, cap), read_file/search_file fences and
-// paging, content sniffing + honest refusals, docx/pdf extraction through the
-// isolated worker, and the reading cache. Offline, deterministic, isolated
+// paging, content sniffing + the reason a file can't be read, docx/pdf/pptx
+// extraction through the isolated worker, and the reading cache. Offline, deterministic, isolated
 // HOME + agents root — set BEFORE any src import reads the roots.
 import fs from "node:fs";
 import os from "node:os";
@@ -37,7 +37,8 @@ const {
 	validateShelfFilename,
 	PersistentRoomShelfError,
 } = await import("../src/persistent-room-shelf.js");
-const { cachedShelfPageCount, readShelfFileText, sniffShelfFileBuffer } = await import("../src/persistent-room-shelf-reading.js");
+const { readShelfFileText, shelfFileReading, sniffShelfFileBuffer } = await import("../src/persistent-room-shelf-reading.js");
+const { SHELF_UNREADABLE_LINE } = await import("../src/shelf-file-unreadable.js");
 const { createPersistentRoomShelfTools } = await import("../src/persistent-room-shelf-tools.js");
 const { createTaskLedgerRecord, finalizeTaskLedgerRecord, appendTaskLedgerExport, listTaskLedgerRecords } = await import("../src/persistent-room-task-ledger.js");
 const { PERSISTENT_ROOM_SHELF_TOOL_NAMES, getPersistentRoomToolPolicy } = await import("../src/persistent-room-tool-policy.js");
@@ -118,6 +119,29 @@ async function minimalDocx(): Promise<Buffer> {
 	return zip.generateAsync({ type: "nodebuffer" });
 }
 
+/**
+ * A deck shaped as PowerPoint writes one: the slides' files numbered in one
+ * order and listed in presentation.xml in another, a title placeholder, a
+ * text box, a picture, and speaker notes reached through the slide's own
+ * relationships.
+ */
+async function minimalPptx(pilot = "Ship the pilot"): Promise<Buffer> {
+	const { default: JSZip } = await import("jszip");
+	const zip = new JSZip();
+	const ns = `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`;
+	const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+	const sp = (text: string, placeholder?: string) => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Shape"/><p:cNvSpPr/><p:nvPr>${placeholder ? `<p:ph type="${placeholder}"/>` : ""}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-GB"/><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+	const slide = (shapes: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld ${ns}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${shapes}</p:spTree></p:cSld></p:sld>`;
+	zip.file("[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>`);
+	zip.file("ppt/presentation.xml", `<?xml version="1.0"?><p:presentation ${ns}><p:sldIdLst><p:sldId id="256" r:id="rId7"/><p:sldId id="257" r:id="rId3"/></p:sldIdLst></p:presentation>`);
+	zip.file("ppt/_rels/presentation.xml.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId3" Type="${rel}/slide" Target="slides/slide1.xml"/><Relationship Id="rId7" Type="${rel}/slide" Target="slides/slide2.xml"/></Relationships>`);
+	zip.file("ppt/slides/slide2.xml", slide(`${sp("Quarterly review", "ctrTitle")}${sp("Revenue up &amp; costs flat")}<p:pic><p:nvPicPr><p:cNvPr id="4" name="Chart"/></p:nvPicPr></p:pic>`));
+	zip.file("ppt/slides/_rels/slide2.xml.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="${rel}/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>`);
+	zip.file("ppt/notesSlides/notesSlide1.xml", `<?xml version="1.0"?><p:notes ${ns}><p:cSld><p:spTree>${sp("", "sldImg")}${sp("Mention the hiring freeze", "body")}${sp("1", "sldNum")}</p:spTree></p:cSld></p:notes>`);
+	zip.file("ppt/slides/slide1.xml", slide(`${sp("Next steps", "title")}${sp(pilot)}`));
+	return zip.generateAsync({ type: "nodebuffer" });
+}
+
 try {
 	// ---- Identity + collision rule -------------------------------------------
 	assert(validateShelfFilename("report.html") === "report.html", "plain name must validate");
@@ -132,6 +156,8 @@ try {
 	}
 	assert(sanitizeShelfFilename("../../etc/passwd") === "passwd", "sanitize must strip path components");
 	assert(sanitizeShelfFilename("...") === "file", "dot-only names must fall back");
+	assert(sanitizeShelfFilename("invoice\u202Efdp.exe") === "invoicefdp.exe", "a direction override must come out of a name");
+	assert(sanitizeShelfFilename("\u2067notes\u2069.txt") === "notes.txt", "a direction isolate must come out of a name");
 	assert(isShelfRelativePath("files/deck.html"), "files/deck.html must be shelf-relative");
 	assert(!isShelfRelativePath("files/a/b.html"), "nested shelf paths do not exist");
 	assert(!isShelfRelativePath("tasks/tsk-1/deck.html"), "store paths are not shelf paths");
@@ -175,7 +201,7 @@ try {
 	createTaskLedgerRecord({ taskId: "tsk-shelf01", roomId, conversationId: "conv-1", templateId: "deck", templateVersion: 1, title: "Deck" }, {}, new Date("2026-07-20T09:00:00.000Z"));
 	finalizeTaskLedgerRecord(roomId, "tsk-shelf01", { outcome: "ok", summary: "made notes", artifacts: [{ relativePath: "files/notes.md", bytes: 10, extension: ".md" }] }, {}, new Date("2026-07-21T09:00:00.000Z"));
 	const manifest = buildShelfManifestSection(roomId) ?? "";
-	assert(manifest.includes("## Attachments in this room"), "manifest must carry its section header");
+	assert(manifest.includes("## Files in this room"), "manifest must carry its section header");
 	assert(manifest.includes("- notes.md ·"), "manifest must list notes.md");
 	assert(!manifest.includes(".internal"), "dotfiles never reach the manifest");
 
@@ -189,10 +215,24 @@ try {
 	// ---- Sniffing + refusals -------------------------------------------------
 	assert(sniffShelfFileBuffer(Buffer.from("%PDF-1.4 rest"), "x.bin").kind === "pdf", "pdf sniffs by magic, not extension");
 	assert(sniffShelfFileBuffer(Buffer.from("plain text"), "x.pdf").kind === "text", "a text file named .pdf is text");
-	assert(sniffShelfFileBuffer(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0, 0]), "old.doc").kind === "refused", "OLE legacy office is refused");
+	const reasonOf = (head: Buffer, name: string) => {
+		const sniffed = sniffShelfFileBuffer(head, name);
+		return sniffed.kind === "unreadable" ? sniffed.reason : null;
+	};
+	const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0, 0]);
+	assert(reasonOf(ole, "old.doc") === "old_doc" && reasonOf(ole, "old.ppt") === "old_ppt" && reasonOf(ole, "old.xls") === "old_xls", "an old Office file names its format");
+	assert(reasonOf(ole, "setup.msi") === "kind", "another file in the same container is a kind the room can't read");
+	assert(reasonOf(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0]), "photos.zip") === "archive", "a zip says how to get at what is inside");
+	assert(reasonOf(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0]), "tool.jar") === "kind", "another file in a zip's container is a kind the room can't read");
+	assert(sniffShelfFileBuffer(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0]), "deck.pptx").kind === "pptx", "a zip named .pptx is a deck");
 	assert(sniffShelfFileBuffer(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]), "pic.png").kind === "image", "png sniffs as image");
 	fs.writeFileSync(path.join(shelfDir, "blob.bin"), Buffer.from([0x00, 0x01, 0x02, 0x00, 0x55]));
 	await expectShelfError(() => readShelfFileText(roomId, "blob.bin"), "unsupported_format", "binary refusal");
+	const readBlob = await createPersistentRoomShelfTools({ roomId })[0]!.execute("smoke-blob", { name: "blob.bin" }, undefined as any, undefined as any, undefined as any).then(() => "", (error: Error) => error.message);
+	assert(readBlob === SHELF_UNREADABLE_LINE.kind, `read_file answers with the card's reason (got: ${readBlob})`);
+	const manifestWithBlob = buildShelfManifestSection(roomId) ?? "";
+	assert(manifestWithBlob.includes(`blob.bin · 5 B · added by you`) && manifestWithBlob.includes(`· ${SHELF_UNREADABLE_LINE.kind}`), `the assistant's list says the room can't read it (got: ${manifestWithBlob})`);
+	assert(!/notes\.md · [^\n]*can't read/.test(manifestWithBlob), "a file the room reads carries no reason");
 	fs.rmSync(path.join(shelfDir, "blob.bin"));
 
 	// ---- Tools: read_file paging + fence, search_file across files -----------
@@ -241,12 +281,62 @@ try {
 	assert(pdf.text.includes("[page 1]"), "pdf text must carry page markers");
 	assert(pdf.text.includes("payment terms are 60 days"), `pdf text layer must extract (got: ${pdf.text})`);
 
+	// A deck reads as slide text in the deck's order: titles, text, notes, and where pictures are not read.
+	fs.writeFileSync(path.join(shelfDir, "review.pptx"), await minimalPptx());
+	const deck = await readShelfFileText(roomId, "review.pptx");
+	assert(deck.kind === "pptx" && deck.slides === 2, `a deck reads as two slides (got: ${deck.kind}, ${deck.slides})`);
+	const expectedDeck = [
+		"[slide 1] Quarterly review",
+		"Revenue up & costs flat",
+		"[1 picture on this slide is not read]",
+		"Speaker notes: Mention the hiring freeze",
+		"",
+		"[slide 2] Next steps",
+		"Ship the pilot",
+		"",
+		"[Pictures in slides are not read yet: this deck has 1.]",
+	].join("\n");
+	assert(deck.text === expectedDeck, `the deck's text (got: ${JSON.stringify(deck.text)})`);
+	const deckRead = resultText(await readFileTool!.execute("smoke-pptx", { name: "review.pptx" }, undefined as any, undefined as any, undefined as any));
+	assert(deckRead.includes("Speaker notes: Mention the hiring freeze") && deckRead.includes("2-slide deck"), `read_file gives the assistant the deck (got: ${deckRead})`);
+	// Text a writer wraps as CDATA, beside a comment holding a ">", reads the same.
+	fs.writeFileSync(path.join(shelfDir, "review-cdata.pptx"), await minimalPptx("<!-- a > b --><![CDATA[Ship the pilot]]>"));
+	const cdataDeck = await readShelfFileText(roomId, "review-cdata.pptx");
+	assert(cdataDeck.text === expectedDeck, `a deck's CDATA text reads as its plain text (got: ${JSON.stringify(cdataDeck.text)})`);
+	fs.rmSync(path.join(shelfDir, "review-cdata.pptx"));
+	const deckAgain = await readShelfFileText(roomId, "review.pptx");
+	assert(deckAgain.text === expectedDeck && deckAgain.slides === 2, "a second read of the deck comes from the cache whole");
+	const deckSearch = resultText(await searchFileTool!.execute("smoke-pptx-search", { query: "hiring freeze" }, undefined as any, undefined as any, undefined as any));
+	assert(deckSearch.includes("review.pptx:4:"), `search_file finds a deck's notes (got: ${deckSearch})`);
+	fs.rmSync(path.join(shelfDir, "review.pptx"));
+
+	// A file named as a deck that isn't one is kept and says so, to the assistant and in its list, read after read.
+	const { default: JSZip } = await import("jszip");
+	const notADeck = new JSZip();
+	notADeck.file("readme.txt", "not a deck");
+	fs.writeFileSync(path.join(shelfDir, "not-a-deck.pptx"), await notADeck.generateAsync({ type: "nodebuffer" }));
+	for (const time of ["first", "second"]) {
+		const said = await readFileTool!.execute("smoke-not-a-deck", { name: "not-a-deck.pptx" }, undefined as any, undefined as any, undefined as any).then(() => "", (error: Error) => error.message);
+		assert(said === SHELF_UNREADABLE_LINE.damaged, `read_file says the room can't read a broken deck, the ${time} time (got: ${said})`);
+	}
+	const manifestWithBroken = buildShelfManifestSection(roomId) ?? "";
+	assert(/not-a-deck\.pptx · [^\n]*· /.test(manifestWithBroken) && manifestWithBroken.includes(`· ${SHELF_UNREADABLE_LINE.damaged}`), `the assistant's list says the room can't read the broken deck (got: ${manifestWithBroken})`);
+	fs.rmSync(path.join(shelfDir, "not-a-deck.pptx"));
+	// The same for one named as a workbook: the spreadsheet engine finds no workbook in it.
+	fs.writeFileSync(path.join(shelfDir, "not-a-book.xlsx"), await notADeck.generateAsync({ type: "nodebuffer" }));
+	for (const time of ["first", "second"]) {
+		const said = await readFileTool!.execute("smoke-not-a-book", { name: "not-a-book.xlsx" }, undefined as any, undefined as any, undefined as any).then(() => "", (error: Error) => error.message);
+		assert(said === SHELF_UNREADABLE_LINE.damaged, `read_file says the room can't read a broken workbook, the ${time} time (got: ${said})`);
+	}
+	assert((buildShelfManifestSection(roomId) ?? "").includes(`not-a-book.xlsx · 128 B · added by you, `) && /not-a-book\.xlsx [^\n]*It may be damaged\./.test(buildShelfManifestSection(roomId) ?? ""), "the assistant's list says the room can't read the broken workbook");
+	fs.rmSync(path.join(shelfDir, "not-a-book.xlsx"));
+
 	// Cache: entry exists, page lookup answers from meta, second read hits it.
 	const cacheDir = persistentRoomReadingCacheDirPath(roomId);
 	assert(fs.readdirSync(cacheDir).some((name) => name.endsWith(".json")), "reading cache must hold meta files");
 	const pdfEntry = listShelfFiles(roomId).find((entry) => entry.name === "terms.pdf")!;
-	assert(cachedShelfPageCount(roomId, "terms.pdf", pdfEntry) === 1, "the Attachments panel's page lookup must answer from cache");
-	assert(cachedShelfPageCount(roomId, "terms.pdf", { ...pdfEntry, bytes: pdfEntry.bytes + 1 }) === null, "stale size must miss the cache");
+	assert(shelfFileReading(roomId, pdfEntry).pages === 1, "the Attachments panel's page lookup must answer from cache");
+	assert(shelfFileReading(roomId, { ...pdfEntry, bytes: pdfEntry.bytes + 1 }).pages === null, "stale size must miss the cache");
 	const pdfAgain = await readShelfFileText(roomId, "terms.pdf");
 	assert(pdfAgain.text === pdf.text, "second read must reproduce the cached extraction");
 	// The model's list keeps the size once a file is parsed; only the Attachments panel shows pages.
@@ -276,9 +366,11 @@ try {
 		assert(workbookReadText.includes("| Bob | 250 |"), "read_file must return the rendered preview");
 		fs.rmSync(path.join(shelfDir, "book.xlsx"));
 
-		// Legacy .xls (OLE compound file) stays refused.
+		// Legacy .xls (OLE compound file) is kept and can't be read, and says how to fix it.
 		fs.writeFileSync(path.join(shelfDir, "old.xls"), Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]));
 		await expectShelfError(() => readShelfFileText(roomId, "old.xls"), "unsupported_format", "legacy xls refusal");
+		const oldXls = await readShelfFileText(roomId, "old.xls").then(() => "", (error: Error) => error.message);
+		assert(oldXls === SHELF_UNREADABLE_LINE.old_xls, `the old format's reason (got: ${oldXls})`);
 		fs.rmSync(path.join(shelfDir, "old.xls"));
 	}
 
@@ -379,7 +471,7 @@ try {
 	assert(renamedOrigin?.origin === "room", "the origin story survives the rename (ledger join by the new name)");
 	// The reading cache re-keyed: the new name answers page counts with no re-parse.
 	const renamedEntry = listShelfFiles(roomId).find((entry) => entry.name === "quarterly terms.pdf")!;
-	assert(cachedShelfPageCount(roomId, "quarterly terms.pdf", renamedEntry) === 1, "the re-keyed cache answers under the new name");
+	assert(shelfFileReading(roomId, renamedEntry).pages === 1, "the re-keyed cache answers under the new name");
 	// Rename to a taken name allocates the collision name; no-op rename says so.
 	fs.writeFileSync(path.join(shelfDir, "other.md"), "other");
 	const collideRename = renameShelfFile(roomId, "other.md", "quarterly terms.pdf");
@@ -431,6 +523,18 @@ try {
 	assert(listTaskLedgerRecords(roomId).find((r) => r.taskId === "tsk-boot")!.artifacts?.[0]?.relativePath === "files/boot-new.md", "boot heal replays the rename journal");
 	assert(!fs.existsSync(path.join(crashJournalDir, `${bootKey}.json`)), "boot heal clears the journal");
 	assert(!fs.existsSync(path.join(persistentRoomShelfTrashDirPath(roomId), bootTrashTok)), "boot heal finishes an expired staged delete");
+
+	// ---- A private conversation (a linked room on a shared server; last, as the
+	// switch stays on in this process): its list says what the room already found
+	// about one of the room's files, before the conversation reads it itself.
+	const { registerServerHooks } = await import("../src/server-hooks.js");
+	const linkedId = `linked-${"a".repeat(32)}`;
+	registerServerHooks({ contentRoomOf: (id) => (id === linkedId ? roomId : undefined) });
+	fs.mkdirSync(persistentRoomShelfDirPath(linkedId), { recursive: true, mode: 0o700 });
+	fs.writeFileSync(path.join(shelfDir, "room-broken.pptx"), await notADeck.generateAsync({ type: "nodebuffer" }));
+	await readShelfFileText(roomId, "room-broken.pptx").then(() => assert(false, "a broken deck read"), () => undefined);
+	const linkedList = buildShelfManifestSection(linkedId) ?? "";
+	assert(/room-broken\.pptx · [^\n]*· /.test(linkedList) && linkedList.includes(`· ${SHELF_UNREADABLE_LINE.damaged}`), `a private conversation's list says the room can't read the room's broken deck (got: ${linkedList})`);
 
 	console.log("room-shelf smoke: PASS");
 	fs.rmSync(tempHome, { recursive: true, force: true });

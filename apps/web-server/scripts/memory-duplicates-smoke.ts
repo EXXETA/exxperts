@@ -291,4 +291,18 @@ function pairOf(a: Partial<ConflictNotePair["a"]>, b: Partial<ConflictNotePair["
 	check("thirty invoices are no pair either", findNotePairs(docOf([{ title: "Rechnungen", notes: invoices }])).conflicts.length === 0);
 }
 
+
+// A note that opens with a name carries it where the room writes it after a lowercase word; a capital that opens a
+// sentence, a heading or a label does not make its word a name.
+{
+	const { namesMidSentence, noteRepeatValues } = duplicates;
+	const names = namesMidSentence(["- We order boxes from Nordwind every week.", "### RC-0001 | CLOSED | The codes\n\n**Body:**\n- The code came up."]);
+	check(`a name after a lowercase word is known, got ${[...names].join(", ")}`, names.has("Nordwind"));
+	check(`a heading's, a label's and a sentence's first capital are not, got ${[...names].join(", ")}`, !names.has("The") && !names.has("Body") && !names.has("CLOSED"));
+	check("a note opening with a known name carries it", noteRepeatValues("- Nordwind supplies packaging.", names).includes("Nordwind"));
+	check("without the room's names it carries none", !noteRepeatValues("- Nordwind supplies packaging.").includes("Nordwind"));
+	check("a sentence's first word that is no name stays out", !noteRepeatValues("- The code came up.", names).includes("The"));
+	check("an email address in lowercase is a value", noteRepeatValues("- Invoices go to alice.berg@example.com.").includes("alice.berg@example.com"));
+}
+
 finish();

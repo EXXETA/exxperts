@@ -18,14 +18,15 @@
 // the entries store, the undo. The first half runs in-process; the second
 // spawns the web server and reads the same room over HTTP.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { AbsorbRunGenerate } from "../src/absorb-run.js";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "memory-history-diff-smoke-home-"));
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -476,7 +477,7 @@ try {
 	assert(conversations[1].conversation === false && conversations[0].conversation === true, `a deleted transcript is no longer offered, got ${JSON.stringify(conversations)}`);
 
 	// 9. The same room over the real routes.
-	server = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: smokeEnv() });
+	server = startSmokeServer({ env: smokeEnv() });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 30_000);

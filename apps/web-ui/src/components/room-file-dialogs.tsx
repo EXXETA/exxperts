@@ -15,7 +15,7 @@ function ExportCollisionDialog({ collision, onClose }: { collision: ExportCollis
 				<div className="checkpoint-preview-actions">
 					<button className="rs-btn" autoFocus onClick={onClose}>Cancel</button>
 					<button className="rs-btn" onClick={() => { onClose(); collision.onKeepBoth(); }} title="Save with a new name; the existing file stays">Keep both</button>
-					<button className="rs-btn rs-btn-danger" onClick={() => { onClose(); collision.onReplace(); }} title="Overwrite the existing file">Replace</button>
+					<button className="rs-btn rs-btn-primary rs-btn-danger" onClick={() => { onClose(); collision.onReplace(); }} title="Overwrite the existing file">Replace</button>
 				</div>
 			</section>
 		</div>
@@ -33,7 +33,7 @@ function AssetDeleteDialog({ title, onDelete, onCancel }: { title: string; onDel
 				<p>This removes its files for good. Snapshots you downloaded or saved to a folder stay.</p>
 				<div className="checkpoint-preview-actions">
 					<button className="rs-btn" autoFocus onClick={onCancel}>Cancel</button>
-					<button className="rs-btn rs-btn-danger" onClick={onDelete}>Delete</button>
+					<button className="rs-btn rs-btn-primary rs-btn-danger" onClick={onDelete}>Delete</button>
 				</div>
 			</section>
 		</div>
@@ -52,7 +52,7 @@ function FileDeleteDialog({ fileName, reason, onDelete, onCancel }: { fileName: 
 				<p>{reason} Snapshots you downloaded or saved to a folder stay.</p>
 				<div className="checkpoint-preview-actions">
 					<button className="rs-btn" autoFocus onClick={onCancel}>Cancel</button>
-					<button className="rs-btn rs-btn-danger" onClick={onDelete}>Delete</button>
+					<button className="rs-btn rs-btn-primary rs-btn-danger" onClick={onDelete}>Delete</button>
 				</div>
 			</section>
 		</div>

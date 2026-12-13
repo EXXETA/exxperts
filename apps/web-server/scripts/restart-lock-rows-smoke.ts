@@ -25,6 +25,8 @@ const waitUntil = waitEvery(20);
 
 // Past proper-lockfile's default stale time, which the sync path uses, and short of when a slower refresh of the lock's time would first come.
 const PAST_SYNC_STALE_MS = 11_000;
+// A read done later than this proves nothing: a holder back on the default refresh would have touched the lock again at 15 s.
+const READ_PROVES_UNTIL_MS = 14_000;
 
 const expiredSignIn = (home: string) => fs.writeFileSync(path.join(agentDirOf(home), "auth.json"), JSON.stringify({ "fake-gpt": { type: "oauth", refresh: "refresh", access: "expired", expires: Date.now() - 1_000 } }), { mode: 0o600 });
 const refreshesBegun = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf-8").trim().split("\n").length : 0);
@@ -130,6 +132,8 @@ async function liveLockRow(): Promise<string[]> {
 		await new Promise((resolve) => setTimeout(resolve, Math.max(0, PAST_SYNC_STALE_MS - (Date.now() - refreshBegan))));
 		fs.writeFileSync(readerAsk, "");
 		await reader;
+		const readBy = Date.now() - refreshBegan;
+		if (readBy > READ_PROVES_UNTIL_MS) problems.push(`the read past the sync path's stale time ended ${readBy} ms after the refresh began, too late to prove anything`);
 		stillHeld("after a read with the refresh past the sync path's stale time");
 		if (refreshesBegun(seen) !== 1) problems.push(`${refreshesBegun(seen)} refreshes began while the lock was held`);
 		fs.writeFileSync(go, "");
@@ -146,7 +150,7 @@ async function liveLockRow(): Promise<string[]> {
 }
 
 await runRestartParts("restart lock rows", async (part, all) => {
-	await lockParts(part, all, EDITIONS.find((edition) => !edition.sharedServer)!);
+	// The live holder's row mostly waits out the sync path's stale time, so it runs beside the kills.
+	await Promise.all([lockParts(part, all, EDITIONS.find((edition) => !edition.sharedServer)!), part("lock live holder", liveLockRow)]);
 	await part("lock async path", asyncLockRow);
-	await part("lock live holder", liveLockRow);
 });

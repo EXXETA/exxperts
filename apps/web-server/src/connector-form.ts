@@ -24,6 +24,8 @@ export const CONNECTOR_FORM_LINES = {
 	anotherSiteKey: "On another site it keeps only its name and rooms, so enter its key again.",
 	anotherSiteSignIn: "On another site it keeps only its name and rooms, so you'll sign in again.",
 	anotherSiteKeyAndSignIn: "On another site it keeps only its name and rooms, so enter its key and sign in again.",
+	/** A new address on the same site, for a connector whose key can be changed here. */
+	sameSiteKey: "On the same site it keeps its key. To use another, type it below.",
 	cantMoveSite: "This connector can't move to another site here. Remove it, then add it again with the new address.",
 	keyNotChangeable: "This key can't be changed here. Remove this connector and add it again with the new key.",
 	addressNotChangeable: "This connector's address can't be changed here. Change it where it was added.",

@@ -1,5 +1,5 @@
 /* A failed message: a row on the answers' left edge, never centred. The
-   newest is drawn in full; an older one folds to its cause, in grey. */
+   newest is drawn in full; an older one is one quiet word. */
 .system-line.failure-line {
 	display: grid;
 	grid-template-columns: 18px minmax(0, 672px);
@@ -11,13 +11,14 @@
 	line-height: 1.5;
 }
 .failure-mark {
-	width: 18px;
-	height: 18px;
-	margin-top: 1px;
+	width: 16px;
+	height: 16px;
+	box-sizing: border-box;
+	margin-top: 2.5px;
+	border: 1.5px solid var(--exx-danger);
 	border-radius: 50%;
-	background: var(--error);
-	color: var(--bg);
-	font: 700 12px/18px system-ui, sans-serif;
+	color: var(--exx-danger);
+	font: 700 10.5px/13px system-ui, sans-serif;
 	text-align: center;
 	flex-shrink: 0;
 }
@@ -25,7 +26,7 @@
 .failure-body { min-width: 0; }
 .failure-cause {
 	margin: 0;
-	font-weight: 600;
+	font-weight: 500;
 	color: var(--fg);
 	overflow-wrap: anywhere;
 	text-wrap: pretty;
@@ -44,9 +45,8 @@
 	margin-top: 8px;
 }
 .failure-actions .rs-btn + .failure-details-toggle { margin-left: 8px; }
-/* A finger needs a 44px target: on a touch screen a folded line's Details
-   grows to it, as the line's buttons do (01-base.css); with a mouse it keeps
-   its small look. */
+/* A finger needs a 44px target: on a touch screen Details grows to it, as the
+   line's buttons do (01-base.css); with a mouse it keeps its small look. */
 @media (hover: none) {
 	.failure-details-toggle { min-height: 44px; }
 }
@@ -95,39 +95,32 @@
 	color: var(--muted);
 }
 .failure-said-words { display: block; }
+/* An older failure: a quiet word under its message, where the person's own
+   messages end; the newest one says what to do. It stands where the message's
+   buttons come on hover, and makes way for them. */
 .failure-line.is-folded {
-	font-size: 13px;
-	color: var(--muted);
+	width: min(var(--chat-rail-width), 100%);
+	margin: 0;
+	padding-right: 2px;
+	text-align: right;
+	font-size: 12.5px;
+	line-height: 18px;
+	color: var(--exx-text-muted);
+	pointer-events: none;
 }
-.failure-line.is-folded .failure-mark {
-	width: 15px;
-	height: 15px;
-	margin: 2px 0 0 1px;
-	border: 1.5px solid var(--muted);
-	background: transparent;
-	color: var(--muted);
-	font-size: 10px;
-	line-height: 12px;
+.bubble-row.user + .failure-line.is-folded { margin-top: -41px; margin-bottom: 14px; }
+.transcript-turn:is(:hover, :focus-within) > .bubble-row.user + .failure-line.is-folded { visibility: hidden; }
+@media (hover: none) {
+	.bubble-row.user + .failure-line.is-folded { margin: -8px 0 0; visibility: visible; }
 }
-.failure-line.is-folded .failure-body {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	column-gap: 10px;
-}
-.failure-line.is-folded .failure-cause {
-	font-weight: 400;
-	color: var(--muted);
-}
-.failure-line.is-folded .failure-details-toggle { font-size: 12.5px; }
-.failure-line.is-folded .failure-said { flex-basis: 100%; }
 
 .thinking-row {
 	width: min(var(--chat-rail-width), 100%);
 	display: flex;
 	align-items: center;
 	justify-content: flex-start;
-	padding: 2px 0 4px;
+	/* The dot stays where it is when "Thinking" appears beside it. */
+	padding: 8.5px 0 4px;
 }
 .thinking-dot {
 	display: inline-block;
@@ -147,16 +140,13 @@
 	display: inline-block;
 	width: 11px; height: 11px;
 	border-radius: 50%;
-	border: 2px solid var(--border);
-	border-top-color: var(--fg);
-	animation: spin 0.8s linear infinite;
+	border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+	border-top-color: currentColor;
+	animation: spin .7s linear infinite;
 	vertical-align: middle;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.ui-spinner { animation: spin 0.8s linear infinite; flex: 0 0 auto; }
-@media (prefers-reduced-motion: reduce) {
-	.ui-spinner { animation-duration: 2.4s; }
-}
+.ui-spinner { animation: spin .7s linear infinite; flex: 0 0 auto; }
 /* Connection lost: one line above the composer, sized to its content. */
 .connection-banner {
 	align-self: center;

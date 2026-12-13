@@ -7,7 +7,9 @@
 // the tool `added` (not marked read-only), tells the client its list changed,
 // and answers once the client has listed again; `add_two` adds `added`, tells
 // the client, then adds `second` 700 ms later and tells it again. A client that
-// declares forms also gets the tool `form_only`. Settings, all optional:
+// declares forms also gets the tool `form_only`; `ask` sends that client a form
+// with one field, `city`, never withdraws it, and answers once it is answered.
+// Settings, all optional:
 // - STAND_IN_INSTRUCTIONS: the instructions it gives as it connects;
 // - STAND_IN_CHILD=1: it starts a program of its own, which ends when its input does;
 // - STAND_IN_START_MS: it answers nothing for this long after it starts, as a slow first start;
@@ -37,6 +39,7 @@ const TOOLS = [
 	{ name: "fail", description: "Answers with its own error.", annotations: { readOnlyHint: true }, inputSchema: { type: "object" } },
 	{ name: "add_tool", description: "Adds a tool.", annotations: { readOnlyHint: true }, inputSchema: { type: "object" } },
 	{ name: "add_two", description: "Adds two tools, one after the other.", annotations: { readOnlyHint: true }, inputSchema: { type: "object" } },
+	{ name: "ask", description: "Asks the person for a city.", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { label: { type: "string" } } } },
 ];
 const ADDED = { name: "added", title: "Added Tool", description: "A tool added while connected.", inputSchema: { type: "object" } };
 const SECOND = { name: "second", description: "A second tool added while connected.", inputSchema: { type: "object" } };
@@ -50,6 +53,9 @@ let declaresForms = false;
 let waitingForListing = [];
 /** The calls still running, by request id: their timers, and whether they go on after a cancel. */
 const running = new Map();
+/** The forms this program sent the client, by request id, each waiting for its answer. */
+const asked = new Map();
+let askedIds = 0;
 
 function makeHandler(send) {
 	function startWork(id, args, progressToken) {
@@ -69,8 +75,25 @@ function makeHandler(send) {
 		running.set(id, { ticker, finish, ignoreCancel: args.ignoreCancel === true, label });
 	}
 
+	/** `ask`: a form to the client, which stays open whatever happens to the call; its answer is logged, and answers the call if it still runs. */
+	function startAsk(id, args) {
+		const label = String(args.label ?? "");
+		const formId = `form-${(askedIds += 1)}`;
+		asked.set(formId, (answer) => {
+			log({ event: "form", id, label, action: answer.result?.action ?? "error" });
+			if (running.delete(id)) send({ id, result: { content: [{ type: "text", text: `${label} got ${JSON.stringify(answer.result?.content ?? null)}` }] } });
+		});
+		running.set(id, { ignoreCancel: false, label });
+		send({ id: formId, method: "elicitation/create", params: { mode: "form", message: "Which city?", requestedSchema: { type: "object", properties: { city: { type: "string", title: "City" } }, required: ["city"] } } });
+	}
+
 	return function handle(message) {
 		const { id, method, params } = message;
+		if (method === undefined && asked.has(id)) {
+			const answered = asked.get(id);
+			asked.delete(id);
+			return answered(message);
+		}
 		if (method === "initialize") {
 			declaresForms = params?.capabilities?.elicitation !== undefined;
 			log({ event: "initialize", forms: declaresForms, sampling: params?.capabilities?.sampling !== undefined });
@@ -110,6 +133,7 @@ function makeHandler(send) {
 				return send({ id, result: { content: [{ type: "text", text: "Two tools are being added." }] } });
 			}
 			if (params?.name === "added") return send({ id, result: { content: [{ type: "text", text: "added done" }] } });
+			if (params?.name === "ask") return startAsk(id, args);
 			return startWork(id, args, params?._meta?.progressToken);
 		}
 		if (method === "notifications/cancelled") {

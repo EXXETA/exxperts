@@ -16,7 +16,7 @@
 // and one operations block naming entries that prompt actually listed. So every
 // call in this smoke is the real worker path with a scripted reply, and the run
 // is exercised end to end without a provider.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -24,7 +24,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatMaintenanceDraftError } from "../../web-ui/src/maintenance-errors.js";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "absorb-run-route-home-"));
@@ -341,12 +342,10 @@ try {
 		],
 	}, null, 2), { mode: 0o600 });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	// A shared server: the desktop no longer holds the memory budget to a Memory model.
+	server = startSmokeServer({
 		env: smokeEnv(),
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 30_000);
@@ -558,7 +557,7 @@ try {
 	const refusedResume = await requestJson(`${resumeRunUrl}/resume`, jsonBody("POST", {}));
 	const refusedPropose = await requestJson(`${resumeRoom}/absorb/propose`, jsonBody("POST", {}));
 	assert(refusedResume.status >= 400 && refusedResume.status === refusedPropose.status && refusedResume.body?.error === refusedPropose.body?.error && refusedResume.body?.code === refusedPropose.body?.code, `Try again with a signed-out Memory model is refused as Memorize refuses it, got ${JSON.stringify(refusedResume)} and ${JSON.stringify(refusedPropose)}`);
-	assert(/has no key saved/.test(String(refusedResume.body?.error ?? "")) && refusedResume.body?.details?.key === "missing" && !/not answering/i.test(String(refusedResume.body?.error ?? "")), `the refusal says the gateway has no key saved, never the outage, got ${JSON.stringify(refusedResume.body)}`);
+	assert(/isn't available on this server/.test(String(refusedResume.body?.error ?? "")) && refusedResume.body?.details?.key === "missing" && !/not answering/i.test(String(refusedResume.body?.error ?? "")), `the refusal says the gateway isn't available on this server, never the outage, got ${JSON.stringify(refusedResume.body)}`);
 	assert(gatewayCalls.length === callsBeforeRefusal, `a refused Try again reads nothing, got ${JSON.stringify(gatewayCalls.slice(callsBeforeRefusal))}`);
 	const stillStopped = await requestJson(resumeRunUrl);
 	assert(stillStopped.body.state === "ready" && stillStopped.body.stop?.kind === "outage", `a refused Try again leaves the run as it stopped, got ${JSON.stringify({ state: stillStopped.body.state, stop: stillStopped.body.stop })}`);

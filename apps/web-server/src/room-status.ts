@@ -137,6 +137,9 @@ function browserSafeAbsorbApprovalResponse(result: AbsorbRunApprovalResponse & {
 		...(result.openConversationKeepsMemory ? { openConversationKeepsMemory: true } : {}),
 		// A Save sent again for a run that already saved: nothing was written this time.
 		...(result.alreadySaved ? { alreadySaved: true } : {}),
+		// The changes that met a note she changed meanwhile, each waiting for her pick on the card.
+		...(result.held ? { held: result.held } : {}),
+		...(result.heldOnly ? { heldOnly: true } : {}),
 	};
 }
 

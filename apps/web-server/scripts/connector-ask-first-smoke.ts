@@ -1,12 +1,13 @@
 // A connector tool the connector doesn't mark read-only asks first, in a real
 // room: a real server, a gateway that plays the model, real windows and a real
-// connector that counts what reaches it. Allow reaches it once; Deny, Stop,
-// leaving and a scheduled run reach it zero times. A room on Auto still gets
-// the card, a full phone's answer counts, and a view-only phone taking over
-// refuses with the note until the computer is back. Always allow, in a room of
-// its own, runs that tool with no question from then on: live, after the person
-// left and in a scheduled run, until Ask first on the connector's page takes it
-// back. Each refusal sits beside a row that runs. The gate's own rows are in
+// connector that counts what reaches it. Allow reaches it once; Deny, Stop
+// and a scheduled run reach it zero times. A card left, or asked while the
+// person is away, waits: nothing reaches the connector until the person is back
+// and answers. A room on Auto still gets the card, a full phone's answer
+// counts, and a view-only phone taking over answers nothing: the card waits for
+// the computer. Always allow, in a room of its own, runs that tool with no
+// question from then on: live, after the person left and in a scheduled run,
+// until Ask first on the connector's page takes it back. Each refusal sits beside a row that runs. The gate's own rows are in
 // persistent-room-mcp-scope-smoke.ts.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -48,8 +49,9 @@ const AWAY_ROW = declinedQuestionNoteText(ASK_TITLE);
 const waitUntil = waitEvery(25, 30_000);
 
 // --- The gateway plays the model: each leg makes its scripted calls, then it answers in words.
+// A leg with no calls is those words, held by its `before` like any leg.
 type Call = Record<string, unknown>;
-interface Leg { calls: Call[]; before?: () => Promise<void> }
+interface Leg { calls?: Call[]; before?: () => Promise<void> }
 let script: Leg[] = [];
 let toolResults: string[] = [];
 let hookFailure: unknown;
@@ -72,13 +74,13 @@ const gateway = http.createServer((req, res) => {
 		const leg = (parsed.tools ?? []).length > 0 ? script[legsDone] : undefined;
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
 		const base = { id: `cmpl_${legsDone}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: String(parsed.model ?? MODEL.model) };
-		if (leg) {
-			try {
-				await leg.before?.();
-			} catch (error) {
-				hookFailure ??= error;
-				return void res.end();
-			}
+		try {
+			await leg?.before?.();
+		} catch (error) {
+			hookFailure ??= error;
+			return void res.end();
+		}
+		if (leg?.calls) {
 			const tool_calls = leg.calls.map((call, index) => ({ index, id: `call_${legsDone}_${index}`, type: "function", function: { name: "mcp", arguments: JSON.stringify(call) } }));
 			res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls }, finish_reason: null }] }));
 			res.write(sseChunk({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }));
@@ -128,26 +130,58 @@ async function openWindow(conversation: string, deviceCookie?: string) {
 		? new WebSocketImpl(`ws://[::1]:${port}/ws?${query}`, { headers: { Origin: `http://[::1]:${port}`, Cookie: deviceCookie } })
 		: new WebSocketImpl(`ws://127.0.0.1:${port}/ws?${query}`, { headers: { ...SMOKE_AUTH_HEADERS } });
 	const frames: any[] = [];
-	ws.addEventListener("message", (event: any) => { try { frames.push(JSON.parse(String(event.data))); } catch {} });
+	// What the server's answer floor counts from, as this window saw it: when each card came, and when a card last closed.
+	const cameAt = new Map<string, number>();
+	let closedAt = 0;
+	// Answers sent whose card hasn't closed or come again yet.
+	const answering = new Set<string>();
+	ws.addEventListener("message", (event: any) => {
+		let frame: any;
+		try { frame = JSON.parse(String(event.data)); } catch { return; }
+		frames.push(frame);
+		if (frame.type === "ui_request" && typeof frame.id === "string") {
+			cameAt.set(frame.id, Date.now());
+			answering.delete(frame.id);
+		} else if (frame.type === "ui_request_closed") {
+			closedAt = Date.now();
+			answering.delete(frame.id);
+		}
+	});
 	await new Promise<void>((resolve, reject) => { ws.addEventListener("open", () => resolve()); ws.addEventListener("error", () => reject(new Error("websocket failed to connect"))); });
+	// The frames as they are when the wait gives up, not when it began.
+	const withFrames = (error: Error) => { throw new Error(`${error.message}; frames ${frames.map((frame) => frame.type).join(",")}`, { cause: error }); };
 	const seen = async (match: (frame: any) => boolean, label: string): Promise<any> => {
 		await waitUntil(() => {
 			if (hookFailure) throw hookFailure;
 			return frames.some(match);
-		}, `${label}; frames ${frames.map((frame) => frame.type).join(",")}`);
+		}, label).catch(withFrames);
 		return frames.find(match);
 	};
 	const cards = () => frames.filter((frame) => frame.type === "ui_request" && frame.kind === "connector" && frame.again !== true);
+	const send = (id: string, value: string) => {
+		answering.add(id);
+		ws.send(JSON.stringify({ type: "ui_response", id, value }));
+	};
 	return {
 		ws,
 		frames,
 		seen,
 		cards,
-		card: async (count = 1) => { await waitUntil(() => cards().length >= count, `card ${count} came; frames ${frames.map((frame) => frame.type).join(",")}`); return cards()[count - 1]; },
-		// true is Allow this time and false Not now, as the panel sends them; a yes waits out the server's floor, as a person's press does.
+		card: async (count = 1) => { await waitUntil(() => cards().length >= count, `card ${count} came`).catch(withFrames); return cards()[count - 1]; },
+		// true is Allow this time and false Not now, as the panel sends them. A yes waits out the server's floor, as a person's press does:
+		// counted from the card coming and from the last answer the server took, which a busy server can take late, so never from a timer
+		// started here.
 		answer: (id: string, value: boolean | "room") => {
 			const sent = value === true ? "once" : value === false ? "decline" : value;
-			setTimeout(() => ws.send(JSON.stringify({ type: "ui_response", id, value: sent })), sent === "decline" ? 0 : ANSWER_FLOOR_MS + 50);
+			if (sent === "decline") return send(id, sent);
+			// Checked and sent in one step, from a timer: an answer sent right after this call is pending by the first check.
+			const until = Date.now() + 30_000;
+			const yes = () => {
+				if (answering.size === 0 && Date.now() >= Math.max(cameAt.get(id) ?? 0, closedAt) + ANSWER_FLOOR_MS + 50) send(id, sent);
+				else if (Date.now() < until) setTimeout(yes, 25);
+				else hookFailure ??= new Error(`timed out waiting until the floor before the yes to ${id} passed`);
+			};
+			setTimeout(yes, 0);
 		},
 		prompt: (text: string) => ws.send(JSON.stringify({ type: "prompt", text })),
 		ended: () => seen((frame) => frame.type === "event" && frame.event?.type === "agent_end", "the turn ended"),
@@ -174,6 +208,11 @@ async function waitDetached(): Promise<void> {
 		const rooms = await json("/api/persistent-agents");
 		return (rooms.body?.agents ?? rooms.body ?? []).some((row: any) => row.id === room && row.answeringDetached === true);
 	}, "the turn went on with nobody in the room");
+}
+// A card left open waits for the person, so the turn is still answering with nobody in the room when the poll comes.
+async function leave(window: RoomWindow): Promise<void> {
+	window.ws.close();
+	await waitDetached();
 }
 
 try {
@@ -214,7 +253,7 @@ try {
 		window.prompt("Tidy up Asana.");
 		const card = await window.card();
 		assert(card.title === ASK_TITLE, `the card's title, got ${card.title}`);
-		assert(card.connector === "Asana" && card.sent === `{"project":"Q3"}` && card.cut === 0 && card.lasting === true, `the card's fields, with Always allow at the computer, got ${JSON.stringify(card)}`);
+		assert(card.connector === "Asana" && card.sent === `{"project":"Q3"}` && !("cut" in card) && card.lasting === true, `the card's fields, with Always allow at the computer, got ${JSON.stringify(card)}`);
 		assert(callsOf("list_projects") === 1 && window.cards().length === 1, `the marked tool ran with no card of its own, got ${JSON.stringify(connector.called)}, ${window.cards().length} cards`);
 		assert(callsOf("delete_project") === 0, "the unmarked tool waits on its card");
 		window.answer(card.id, true);
@@ -222,6 +261,21 @@ try {
 		assert(callsOf("delete_project") === 1, `Allow reached the connector once, got ${JSON.stringify(connector.called)}`);
 		window.ws.close();
 		console.log("ok 1 the marked tool runs, the unmarked one asks, and Allow reaches the connector once");
+	}
+
+	// --- 1b. A 70,000-character call shows whole on its card, and Allow still reaches the connector once.
+	{
+		const window = await openConversation("conv-long");
+		const body = `${"Steps to reproduce. ".repeat(3_500)}End of body.`;
+		script = [{ calls: [{ tool: "asana_delete_project", args: JSON.stringify({ project: "Q3", body }) }] }];
+		window.prompt("Delete Q3 with this note.");
+		const card = await window.card();
+		assert(card.sent === JSON.stringify({ project: "Q3", body }) && card.sent.length > 70_000 && !("cut" in card), `the card shows all ${JSON.stringify({ project: "Q3", body }).length} characters, got ${card.sent.length}, ending ${JSON.stringify(card.sent.slice(-20))}`);
+		window.answer(card.id, true);
+		await window.ended();
+		assert(callsOf("delete_project") === 1, `Allow on the long card reached the connector once, got ${JSON.stringify(connector.called)}`);
+		window.ws.close();
+		console.log("ok 1b a 70,000-character call shows whole on its card, and Allow reaches the connector once");
 	}
 
 	// --- 2. Deny reaches nothing, and the words say so.
@@ -252,25 +306,37 @@ try {
 		console.log("ok 3 Stop reaches nothing");
 	}
 
-	// --- 4. Leaving reaches nothing and leaves the note.
+	// --- 4. A card left waits: nothing reaches the connector while the person is away, and back in the room their Allow runs it once.
 	{
-		const window = await openConversation("conv-left");
+		const conversation = "conv-left";
+		const window = await openConversation(conversation);
 		script = [{ calls: [deleteProject] }];
 		window.prompt("Delete the Q3 project.");
-		await window.card();
-		window.ws.close();
-		await waitDetached();
+		const card = await window.card();
+		await leave(window);
+		await pause(AWAY_SILENCE_MS * 2);
+		assert(callsOf("delete_project") === 0 && !toolResults.some((result) => result.startsWith("The user left the room")), `leaving reached nothing and the model wasn't told to leave it undone, got ${JSON.stringify(connector.called)}, ${JSON.stringify(toolResults)}`);
+		const waitsForYou = async () => {
+			const rooms = (await json("/api/persistent-agents")).body;
+			return { list: (rooms?.agents ?? rooms ?? []).find((row: any) => row.id === room)?.waitsForYou, status: (await json(`/api/persistent-agents/${encodeURIComponent(room)}/status`)).body?.waitsForYou };
+		};
+		const waiting = await waitsForYou();
+		assert(waiting.list === true && waiting.status === true, `the rooms list and the room's status say a card waits for the person, got ${JSON.stringify(waiting)}`);
+		const back = await openWindow(conversation);
+		const again = await back.seen((frame) => frame.type === "ui_request" && frame.id === card.id && frame.again === true, "the card is sent again on return");
+		assert(again.title === ASK_TITLE && typeof again.askedAt === "number" && again.askedAt === card.askedAt, `the card asks the same, with when it was asked, got ${JSON.stringify({ title: again.title, askedAt: again.askedAt, first: card.askedAt })}`);
+		back.answer(card.id, true);
+		await back.ended();
+		assert(callsOf("delete_project") === 1, `the Allow on return reached the connector once, got ${JSON.stringify(connector.called)}`);
+		back.ws.close();
 		await waitForTurnSettled(json, room, "the left turn landed");
-		assert(callsOf("delete_project") === 0, "leaving reached nothing");
-		assert(toolResults.at(-1)?.startsWith("The user left the room") && toolResults.at(-1)?.endsWith("Nothing was sent to Asana. Leave this undone and say so."), `the room is told to leave it undone, got ${toolResults.at(-1)}`);
-		const leftItems = await threadItems("conv-left");
-		const notes = notesOf(leftItems);
-		assert(notes.includes(AWAY_NOTE), `leaving leaves the note, got ${JSON.stringify(notes)}`);
-		readsNotRun(deleteStepOf(leftItems), AWAY_ROW, "leaving");
-		console.log("ok 4 leaving reaches nothing and leaves the note");
+		assert(notesOf(await threadItems(conversation)).length === 0, "no note: nothing was declined");
+		const answered = await waitsForYou();
+		assert(answered.list === false && answered.status === false, `once answered, nothing waits, got ${JSON.stringify(answered)}`);
+		console.log("ok 4 a card left waits, and the Allow on return runs it once");
 	}
 
-	// --- 4b. The same when the page saved the card before the person left, as the real page does: the card stays and so does the note.
+	// --- 4b. The page saved the card before the person left, as the real page does: the card stays, and Not now on return reaches nothing.
 	{
 		const conversation = "conv-left-kept";
 		const window = await openConversation(conversation);
@@ -278,15 +344,19 @@ try {
 		const ask = "Delete the Q3 project while I close the window.";
 		window.ws.send(JSON.stringify({ type: "prompt", text: ask, id: "kept1", shown: { text: ask, files: [] } }));
 		const card = await window.card();
-		const saved = await json(threadPath(conversation), { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model: MODEL, items: [{ kind: "user", id: "kept1", text: ask }, { kind: "approval", id: "card-kept", requestId: card.id, uiKind: "connector", title: card.title, connector: card.connector, sent: card.sent, cut: card.cut, lasting: card.lasting }] }) });
+		const saved = await json(threadPath(conversation), { method: "PUT", body: JSON.stringify({ state: "active", origin: "launcher", model: MODEL, items: [{ kind: "user", id: "kept1", text: ask }, { kind: "approval", id: "card-kept", requestId: card.id, uiKind: "connector", title: card.title, connector: card.connector, sent: card.sent, lasting: card.lasting }] }) });
 		assert(saved.status === 200, `the page's save with the card is taken, got ${saved.status}`);
-		window.ws.close();
-		await waitDetached();
+		await leave(window);
+		const back = await openWindow(conversation);
+		await back.seen((frame) => frame.type === "ui_request" && frame.id === card.id && frame.again === true, "the kept card is sent again on return");
+		back.answer(card.id, false);
+		await back.ended();
+		back.ws.close();
 		await waitForTurnSettled(json, room, "the kept-card turn landed");
 		const items = await threadItems(conversation);
-		assert(items.some((item) => item.id === "card-kept") && notesOf(items).includes(AWAY_NOTE), `the kept card and the note both stay, got ${JSON.stringify(items.map((item) => `${item.kind}:${item.id}:${item.text ?? ""}`))}`);
-		assert(callsOf("delete_project") === 0, "leaving reached nothing");
-		console.log("ok 4b a card the page kept still leaves the note");
+		assert(items.some((item) => item.id === "card-kept"), `the kept card stays, got ${JSON.stringify(items.map((item) => `${item.kind}:${item.id}:${item.text ?? ""}`))}`);
+		assert(callsOf("delete_project") === 0, "Not now on return reached nothing");
+		console.log("ok 4b a card the page kept stays, and Not now on return reaches nothing");
 	}
 
 	// --- 5. A room on Auto gets the card: Auto is about commands.
@@ -325,6 +395,23 @@ try {
 		assert(JSON.stringify(connector.called) === JSON.stringify(["create_note"]), `only the allowed tool reached the connector, got ${JSON.stringify(connector.called)}`);
 		window.ws.close();
 		console.log("ok 6 two calls at once: each answer reaches its own tool");
+	}
+
+	// --- 6b. The connector moves to another address while its card waits: the card closes at once and nothing reaches it.
+	{
+		const window = await openConversation("conv-moved");
+		script = [{ calls: [deleteProject] }];
+		window.prompt("Delete the Q3 project.");
+		const card = await window.card();
+		const moved = await json("/api/mcp/servers/asana/address", { method: "PUT", body: JSON.stringify({ url: connector.webUrl("/moved") }) });
+		assert(moved.status === 200, `the connector moved, got ${moved.status} ${JSON.stringify(moved.body)}`);
+		await window.seen((frame) => frame.type === "ui_request_closed" && frame.id === card.id, "the card closes when its connector moves");
+		await window.ended();
+		assert(callsOf("delete_project") === 0, `nothing reached the moved connector, got ${JSON.stringify(connector.called)}`);
+		window.ws.close();
+		const back = await json("/api/mcp/servers/asana/address", { method: "PUT", body: JSON.stringify({ url: connector.webUrl() }) });
+		assert(back.status === 200, `the connector moved back, got ${back.status}`);
+		console.log("ok 6b a connector that moves closes its waiting card at once, and nothing reaches it");
 	}
 
 	// --- 16. The question's first line goes by the connector's own marks, as the server sends them and the page reads them:
@@ -374,14 +461,13 @@ try {
 		console.log("ok 7 a full phone's answer counts");
 	}
 
-	// --- 8. The computer, then a view-only phone, then the computer: refused with
-	// the note and no card on the phone; back at the computer a new request asks.
+	// --- 8. The computer, then a view-only phone, then the computer: a card asked while only the view-only phone
+	// watches is shown there and waits, whatever the phone sends; back at the computer, its Allow runs the call once.
 	const viewPhone = await pairDevice(port, "View phone", "read-only");
 	{
 		const conversation = "conv-view";
 		const computer = await openConversation(conversation);
 		let phone: RoomWindow | undefined;
-		let back: RoomWindow | undefined;
 		script = [
 			{
 				calls: [deleteProject],
@@ -392,34 +478,28 @@ try {
 					await phone.seen((frame) => frame.type === "turn_reattach_replay_done", "the view-only phone watches the turn");
 				},
 			},
-			{
-				calls: [deleteProject],
-				before: async () => {
-					assert(toolResults.at(-1)?.startsWith("The user left the room"), `the phone's takeover refused the first ask, got ${toolResults.at(-1)}`);
-					assert(callsOf("delete_project") === 0, "the refused ask reached nothing");
-					assert(phone!.cards().length === 0, "the view-only phone got no card it cannot answer");
-					phone!.ws.close();
-					await waitDetached();
-					back = await openWindow(conversation);
-					await back.seen((frame) => frame.type === "turn_reattach_replay_done", "the computer is back in the turn");
-				},
-			},
 		];
 		computer.prompt("Delete the Q3 project.");
 		await waitUntil(() => {
 			if (hookFailure) throw hookFailure;
-			return back !== undefined;
-		}, "the computer came back");
-		const card = await back!.card();
-		assert(card.title === ASK_TITLE, "a new request can be made at the computer");
-		back!.answer(card.id, true);
-		await back!.ended();
+			return phone !== undefined;
+		}, "the view-only phone took the answer over");
+		const shown = await phone!.seen((frame) => frame.type === "ui_request" && frame.kind === "connector", "the view-only phone is shown the card");
+		// An answer sent from it anyway, past the floor, counts for nothing.
+		phone!.answer(shown.id, true);
+		await pause(ANSWER_FLOOR_MS + 1_000);
+		assert(callsOf("delete_project") === 0 && !phone!.frames.some((frame) => frame.type === "ui_request_closed" && frame.id === shown.id), `the view-only phone's answer counted, got ${JSON.stringify(connector.called)}`);
+		phone!.ws.close();
+		await waitDetached();
+		const back = await openWindow(conversation);
+		await back.seen((frame) => frame.type === "ui_request" && frame.id === shown.id && frame.again === true, "the card waits for the computer");
+		back.answer(shown.id, true);
+		await back.ended();
 		assert(callsOf("delete_project") === 1, `the computer's Allow reached the connector once, got ${JSON.stringify(connector.called)}`);
 		await waitForTurnSettled(json, room, "the view-only turn landed");
-		const notes = notesOf(await threadItems(conversation));
-		assert(notes.includes(AWAY_NOTE), `the refusal left the note, got ${JSON.stringify(notes)}`);
-		back!.ws.close();
-		console.log("ok 8 the computer, a view-only phone, the computer: refused with the note, then a new request asks");
+		assert(notesOf(await threadItems(conversation)).length === 0, "no note: nothing was declined");
+		back.ws.close();
+		console.log("ok 8 the computer, a view-only phone, the computer: the card waits on the phone, and the computer's Allow runs it once");
 	}
 
 	// --- 10 to 13. Always allow, in a room of its own.
@@ -475,15 +555,21 @@ try {
 		const left = await openConversation(conversation);
 		script = [{ calls: [listProjects] }, { calls: [deleteProject, createNote], before: async () => { left.ws.close(); await waitDetached(); } }];
 		left.prompt("Delete Q3 and leave a note while I'm gone.");
+		await waitUntil(() => callsOf("delete_project") === 1, "the allowed tool ran after the person left");
+		// The tool not allowed asked while they were away: its card waits for them, and Not now on return reaches nothing.
+		const back = await openWindow(conversation);
+		const asked = await back.seen((frame) => frame.type === "ui_request" && frame.kind === "connector" && frame.again === true, "the other tool's card waits for the person");
+		assert(asked.title === "Use Create note in Asana?" && callsOf("create_note") === 0, `one card, for the tool not allowed, got ${asked.title}, ${JSON.stringify(connector.called)}`);
+		back.answer(asked.id, false);
+		await back.ended();
+		back.ws.close();
 		await waitForTurnSettled(json, room, "the turn after the person left landed");
 		const leftItems = await threadItems(conversation);
-		const notes = notesOf(leftItems);
-		// The server saved this answer, as nobody was there: the step that ran on Always allow keeps the person's words for its row.
+		// The step that ran on Always allow keeps the person's words for its row.
 		const ranStep = deleteStepOf(leftItems);
 		assert(ranStep && !ranStep.isError && ranStep.details?.use === "Delete project in Asana", `the step that ran on Always allow keeps the person's words, got ${JSON.stringify(ranStep)}`);
 		assert(callsOf("delete_project") === 1 && callsOf("create_note") === 0, `after the person left the allowed tool ran and the other didn't, got ${JSON.stringify(connector.called)}`);
-		assert(JSON.stringify(notes) === JSON.stringify([declinedQuestionNoteText("Use Create note in Asana?", true)]), `one note, for the tool not allowed, naming the way on, got ${JSON.stringify(notes)}`);
-		console.log("ok 12 the allowed tool runs with no question, live and after the person left; another tool asks");
+		console.log("ok 12 the allowed tool runs with no question, live and after the person left; another tool's card waits for them");
 	}
 	{
 		const window = await openConversation("conv-remove");

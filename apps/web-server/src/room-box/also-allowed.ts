@@ -81,6 +81,15 @@ export function sameSite(one: AlsoAllowedSite, other: AlsoAllowedSite): boolean 
 export const coversSite = (sites: readonly AlsoAllowedSite[], site: AlsoAllowedSite): boolean => sites.some((each) => sameSite(each, site));
 
 /**
+ * Python's package site, where pip downloads from: a protected room's commands
+ * reach it without a card, on a Mac and on Windows, before the room's own list.
+ * Each is one site by `sameSite`, as every site a room allows is: its `www.`
+ * name and port 80 are the same site, while its upload and test names, other
+ * names under it and other ports still ask.
+ */
+export const PACKAGE_SITES: readonly AlsoAllowedSite[] = [{ host: "pypi.org", port: 443 }, { host: "files.pythonhosted.org", port: 443 }];
+
+/**
  * The sites one answer was given, whoever gave them, computer or phone, and
  * the page addresses declined in it; nothing here is stored, and it all ends
  * with the answer. A command's Allow this time reaches commands and pages; a

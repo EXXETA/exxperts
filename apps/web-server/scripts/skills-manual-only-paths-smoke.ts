@@ -17,7 +17,7 @@ import path from "node:path";
 import JSZip from "jszip";
 import { chromium, type Page } from "playwright";
 import { agentDir, assert, baseUrl, openRoom, requestJson, startRoomStateServer, stopRoomStateServer, tempHome } from "./room-state-setup.js";
-import { SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
 import * as skillCopy from "../../web-ui/src/skill-source-copy.js";
 import { ADD_SKILL_WAYS, ADD_TO_LIBRARY, REPLACE_SKILL, replaceSkillQuestion, replacesOtherSkillLine, SKILL_BY_HAND_TAG, skillChangedSinceReviewLine, SKILL_FILES_LINES, skillNameTakenByOtherLine, SKILL_PAGE_BACK_NAME, skillPickNameLine, skillScriptsCount, skillTooBigLine } from "../../web-ui/src/skill-source-copy.js";
 import { SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD } from "../../web-ui/src/settings-look.js";
@@ -59,7 +59,7 @@ for (const folder of ["twin-one", "twin-two"]) {
 	fs.mkdirSync(path.join(fixtureDir, folder), { recursive: true });
 	fs.writeFileSync(path.join(fixtureDir, folder, "SKILL.md"), manifest("twin-skill", `Twin body from ${folder}.`));
 }
-const BIG_DATA_BYTES = 8.5 * 1024 * 1024;
+const BIG_DATA_BYTES = skillCopy.SKILL_LIMITS.bytes + 512 * 1024;
 fs.mkdirSync(path.join(fixtureDir, "big-one"), { recursive: true });
 fs.writeFileSync(path.join(fixtureDir, "big-one", "SKILL.md"), manifest("big-one", "Big body."));
 fs.writeFileSync(path.join(fixtureDir, "big-one", "data.txt"), "0".repeat(BIG_DATA_BYTES));
@@ -75,9 +75,19 @@ async function zipOf(name: string, text: string): Promise<Buffer> {
 	return zip.generateAsync({ type: "nodebuffer" });
 }
 
-async function uploadInPage(page: Page, filename: string, content: Buffer, id: string): Promise<void> {
-	await page.getByRole("button", { name: "Add skill" }).click();
+/** The upload dialog: from the Add skill menu, or from the page itself while there is no skill yet. */
+async function openUpload(page: Page): Promise<void> {
+	const first = page.locator(".first-step-ways button").filter({ hasText: ADD_SKILL_WAYS.upload });
+	const menu = page.getByRole("button", { name: "Add skill" });
+	// Add skill shows while the list loads too, and an empty list then puts the ways in its place: wait for the list.
+	await first.or(page.locator(".skill-row")).first().waitFor({ timeout: 15_000 });
+	if (await first.count()) return first.click();
+	await menu.click();
 	await page.getByRole("menuitem", { name: ADD_SKILL_WAYS.upload }).click();
+}
+
+async function uploadInPage(page: Page, filename: string, content: Buffer, id: string): Promise<void> {
+	await openUpload(page);
 	await page.locator(".skill-upload-input").setInputFiles({ name: filename, mimeType: "application/octet-stream", buffer: content });
 	// A zip here carries one script beside SKILL.md: on the computer itself the review says the assistant can run it,
 	// one its author marked for picking by hand included, whose folder opens while it is on.
@@ -139,9 +149,7 @@ try {
 
 	browser = await chromium.launch({ headless: true });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	if (await page.locator(".whats-new-close").count()) await page.locator(".whats-new-close").click();
+	await openAppHome(page, baseUrl);
 	await page.locator(".product-sidebar-footer button").first().click();
 	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 	await page.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();
@@ -185,8 +193,7 @@ try {
 	await uploadInPage(page, "zip-swap.zip", await zipOf("zip-swap", manifest("zip-swap", "First swap body.")), "zip-swap");
 	const swapZip = new JSZip();
 	swapZip.file("zip-swap/SKILL.md", manifest("zip-swap", "Second swap body."));
-	await page.getByRole("button", { name: "Add skill" }).click();
-	await page.getByRole("menuitem", { name: ADD_SKILL_WAYS.upload }).click();
+	await openUpload(page);
 	await page.locator(".skill-upload-input").setInputFiles({ name: "zip-swap.zip", mimeType: "application/octet-stream", buffer: await swapZip.generateAsync({ type: "nodebuffer" }) });
 	await page.getByText(replaceSkillQuestion("zip-swap"), { exact: true }).waitFor({ timeout: 15_000 });
 	assert((await page.getByRole("button", { name: ADD_TO_LIBRARY }).count()) === 0, "the review of a name in the library offers Replace, not Add to library");
@@ -203,17 +210,23 @@ try {
 	};
 	const bigSkill = new JSZip();
 	const bigManifest = manifest("too-big", "Too big body.");
-	const bigData = "0".repeat(8.5 * 1024 * 1024);
+	const bigData = "0".repeat(skillCopy.SKILL_LIMITS.bytes + 512 * 1024);
 	bigSkill.file("too-big/SKILL.md", bigManifest);
 	bigSkill.file("too-big/data.txt", bigData);
-	const bigZip = await bigSkill.generateAsync({ type: "nodebuffer", compression: "STORE" });
-	assert(bigZip.length < 9 * 1024 * 1024, `the too-big zip is small enough to send, got ${bigZip.length}`);
+	const bigZip = await bigSkill.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+	assert(bigZip.length < skillCopy.SKILL_UPLOAD_MAX_BYTES, `the too-big zip is small enough to send, got ${bigZip.length}`);
 	await pickUpload("too-big.zip", bigZip);
 	const measured = skillTooBigLine({ bytes: Buffer.byteLength(bigManifest) + bigData.length });
 	await page.locator(".checkpoint-proposal-error").filter({ hasText: measured }).waitFor({ timeout: 30_000 });
 	assert(!fs.existsSync(path.join(agentDir, "skills", "too-big")), "a refused skill writes nothing");
-	await pickUpload("huge.zip", Buffer.alloc(9 * 1024 * 1024 + 1, 7));
-	await page.locator(".checkpoint-proposal-error").filter({ hasText: skillTooBigLine({ bytes: 9 * 1024 * 1024, over: true }) }).waitFor({ timeout: 15_000 });
+	// A file 1 MB past what an upload may be: refused unsent, with its size and that limit.
+	// Written to a file, as the browser's own picker reads one this large.
+	const hugeFile = path.join(tempHome, "huge.zip");
+	fs.writeFileSync(hugeFile, Buffer.alloc(skillCopy.SKILL_UPLOAD_MAX_BYTES + 1024 * 1024, 7));
+	await page.getByRole("button", { name: "Add skill" }).click();
+	await page.getByRole("menuitem", { name: ADD_SKILL_WAYS.upload }).click();
+	await page.locator(".skill-upload-input").setInputFiles(hugeFile);
+	await page.locator(".checkpoint-proposal-error").filter({ hasText: skillTooBigLine({ fileBytes: skillCopy.SKILL_UPLOAD_MAX_BYTES + 1024 * 1024 }) }).waitFor({ timeout: 15_000 });
 
 	// A written name the standard doesn't allow: the review names the "/" name, the
 	// skill is added under it, and a room's "/" pick finds it there.
@@ -328,9 +341,7 @@ try {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		if (look === "old") await context.addInitScript(([key, old]) => localStorage.setItem(key, old), [SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD]);
 		const lookPage = await context.newPage();
-		await lookPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await lookPage.waitForLoadState("networkidle");
-		if (await lookPage.locator(".whats-new-close").count()) await lookPage.locator(".whats-new-close").click();
+		await openAppHome(lookPage, baseUrl);
 		await lookPage.locator(".product-sidebar-footer button").first().click();
 		await lookPage.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 		await lookPage.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();

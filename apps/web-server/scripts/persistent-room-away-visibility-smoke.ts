@@ -81,8 +81,8 @@ try {
 	const { PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } = await import("../src/room-approval-titles.js");
 	const { ANSWER_FLOOR_MS } = await import("../src/room-box/card-text.js");
 	const executionAdapter = await import("../src/persistent-room-background-execution.js");
+	const { openScheduledRunQuestions } = await import("../src/scheduled-run-questions.js");
 	const {
-		createHeadlessUiContext,
 		scheduledPromptBackgroundAssistantItemId,
 		scheduledPromptBackgroundDeclinedQuestionItemIdPrefix,
 		scheduledPromptBackgroundThreadId,
@@ -249,16 +249,23 @@ try {
 	// -----------------------------------------------------------------------
 	// 3b. The badge only dies where the answer is actually reached.
 	// -----------------------------------------------------------------------
-	const survivalRoom = createRoom("Away Visibility Survival Room");
 	const liveThreadId = "away_survival_live_0001";
 	const scheduledThreadId = "away_survival_scheduled_0001";
-	for (const threadId of [scheduledThreadId, liveThreadId]) {
-		writePersistentAgentThread(survivalRoom, threadId, { state: "standby", origin: "home", model: roomModel, items: [{ kind: "user", id: `${threadId}-user`, text: "prior message" }] }, {
-			createRuntime: ({ instance, threadId: createdThreadId, model }: any) => createPersistentAgentPiSessionJsonlThreadRuntime({ agentId: instance.agentId, threadId: createdThreadId, model, cwd: repoRoot }),
-		});
-	}
 	const scheduledMarker = { threadId: scheduledThreadId, turnId: "scheduled_survival", terminalReason: "completed" as const, origin: "scheduled-run" as const };
-	recordPersistentAgentUnseenLandedAnswer(survivalRoom, scheduledMarker);
+	/** A room with its live conversation open, and a scheduled run's answer badged in a conversation of its own. */
+	function createRoomWithScheduledAnswer(displayName: string): string {
+		const roomId = createRoom(displayName);
+		for (const threadId of [scheduledThreadId, liveThreadId]) {
+			writePersistentAgentThread(roomId, threadId, { state: "standby", origin: "home", model: roomModel, items: [{ kind: "user", id: `${threadId}-user`, text: "prior message" }] }, {
+				createRuntime: ({ instance, threadId: createdThreadId, model }: any) => createPersistentAgentPiSessionJsonlThreadRuntime({ agentId: instance.agentId, threadId: createdThreadId, model, cwd: repoRoot }),
+			});
+		}
+		recordPersistentAgentUnseenLandedAnswer(roomId, scheduledMarker);
+		return roomId;
+	}
+	const survivalRoom = createRoomWithScheduledAnswer("Away Visibility Survival Room");
+	// For the shared-server row at the end: the shared switch is once per process.
+	const sharedRoom = createRoomWithScheduledAnswer("Away Visibility Shared Room");
 
 	// A bind that opens some other conversation never showed the answer.
 	clearPersistentAgentUnseenLandedAnswerForBind(survivalRoom, liveThreadId);
@@ -266,12 +273,18 @@ try {
 	// A live landing must not truncate a scheduled badge for another conversation.
 	recordPersistentAgentUnseenLandedAnswer(survivalRoom, { threadId: liveThreadId, turnId: "detached_survival", terminalReason: "completed" });
 	assert(getPersistentAgentUnseenLandedAnswer(survivalRoom)?.threadId === scheduledThreadId, "a detached-turn landing must not overwrite a still-unseen scheduled marker for another conversation");
-	// A boundary on the live conversation closes that transcript, not this badge.
+	// On the desktop Delete conversation takes every conversation of the room, the scheduled run's with its badge.
 	const boundary = writePersistentAgentMementoBoundary(survivalRoom, liveThreadId, new Date("2026-01-01T02:00:00.000Z"), { runtimeCwd: repoRoot });
 	assert(boundary.postMemento.activeThreadId !== liveThreadId, "the boundary should have moved the room onto a fresh conversation");
-	assert(getPersistentAgentStatus(survivalRoom).unseenLandedAnswer?.threadId === scheduledThreadId, `a boundary on another conversation must not delete the scheduled badge, got ${JSON.stringify(getPersistentAgentStatus(survivalRoom).unseenLandedAnswer)}`);
-	// A boundary DOES take the badge that points at the conversation it closes.
+	const deletedRun = getPersistentAgentThread(survivalRoom, scheduledThreadId);
+	assert(deletedRun?.closedReason === "memento" && deletedRun.items.length === 0, `the delete takes the scheduled run's conversation, got ${JSON.stringify(deletedRun)}`);
+	assert(!getPersistentAgentUnseenLandedAnswer(survivalRoom), `the delete itself takes the scheduled run's badge, got ${JSON.stringify(getPersistentAgentUnseenLandedAnswer(survivalRoom))}`);
+	assert(!getPersistentAgentStatus(survivalRoom).unseenLandedAnswer, `the room shows no badge after the delete, got ${JSON.stringify(getPersistentAgentStatus(survivalRoom).unseenLandedAnswer)}`);
+	// A badge left behind would have kept the next answer in the new conversation from getting its own.
 	const boundaryThreadId = String(boundary.postMemento.activeThreadId);
+	recordPersistentAgentUnseenLandedAnswer(survivalRoom, { threadId: boundaryThreadId, turnId: "detached_after_delete", terminalReason: "completed" });
+	assert(getPersistentAgentStatus(survivalRoom).unseenLandedAnswer?.threadId === boundaryThreadId, `an answer that lands in the new conversation with nobody there gets its badge, got ${JSON.stringify(getPersistentAgentStatus(survivalRoom).unseenLandedAnswer)}`);
+	// A boundary takes the badge that points at the conversation it closes.
 	recordPersistentAgentUnseenLandedAnswer(survivalRoom, { threadId: boundaryThreadId, turnId: "scheduled_boundary", terminalReason: "completed", origin: "scheduled-run" });
 	writePersistentAgentMementoBoundary(survivalRoom, boundaryThreadId, new Date("2026-01-01T02:05:00.000Z"), { runtimeCwd: repoRoot });
 	assert(!getPersistentAgentUnseenLandedAnswer(survivalRoom), "a boundary must still take the badge that points at the conversation it closes");
@@ -283,7 +296,7 @@ try {
 	recordPersistentAgentUnseenLandedAnswer(survivalRoom, { threadId: liveThreadId, turnId: "detached_any_bind", terminalReason: "completed" });
 	clearPersistentAgentUnseenLandedAnswerForBind(survivalRoom, "some_other_thread");
 	assert(!getPersistentAgentUnseenLandedAnswer(survivalRoom), "a detached-turn marker must keep clearing on any bind");
-	console.log("ok: a scheduled badge survives every door that did not show the answer, and dies at the one that did");
+	console.log("ok: a scheduled badge survives every door that did not show the answer, and dies at the one that did or with its conversation when the room's chat is deleted");
 
 	// -----------------------------------------------------------------------
 	// 3c. The mark keeps when the first unopened answer landed and how many
@@ -434,20 +447,20 @@ try {
 	returnBridge.resolveResponse(firstTabCard.id, true);
 	const twoTabDecision = await openRun;
 	assert(!twoTabDecision.allow, `the first answer counts and a second one for the same card is ignored, got ${JSON.stringify(twoTabDecision)}`);
-	// Leaving again declines as before, with the same words.
+	// Once nobody can answer (a forced end, the server's stop), the open card is declined with that end's words.
 	const pendingAtLeave = runCommand("ls leaving");
 	returnBridge.detach(detachMessage);
-	const leaveRejection = await expectRejection(pendingAtLeave, "card open at the second leave");
-	assert(leaveRejection === detachMessage, `a card open when the person leaves again is declined with the leave's words, got ${leaveRejection}`);
+	const leaveRejection = await expectRejection(pendingAtLeave, "card open once nobody can answer");
+	assert(leaveRejection === detachMessage, `a card open once nobody can answer is declined with that end's words, got ${leaveRejection}`);
 	assert(JSON.stringify(returnLog.titles()) === JSON.stringify([PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE]), `the returned person's own answers are never noted as away declines, got ${JSON.stringify(returnLog.titles())}`);
-	console.log("ok: a person who comes back mid-answer gets the command card and their answer reaches the room; away still declines");
+	console.log("ok: a person who comes back mid-answer gets the command card and their answer reaches the room; once nobody can answer, a card is declined");
 
 	// -----------------------------------------------------------------------
-	// 5. The headless background context tells the same story.
+	// 5. A scheduled run with nobody to answer its questions tells the same story.
 	// -----------------------------------------------------------------------
 	const headlessRunId = "run_away_headless";
 	const headlessLog = createPersistentRoomAutoDeclinedQuestionLog();
-	const headlessContext = createHeadlessUiContext(undefined, (question) => headlessLog.note(question));
+	const headlessContext = openScheduledRunQuestions({ roomId: freshRoom, runId: headlessRunId, onAutoDecline: (question) => headlessLog.note(question) }).ui;
 	const headlessTitle = "Send the summary by email?";
 	const headlessRejection = await expectRejection((headlessContext as any).confirm(headlessTitle, "The recipient list is not empty."), "headless confirm");
 	assert(headlessRejection.includes("cannot answer interactive UI requests"), `the headless confirm should still fail the asking tool, got ${headlessRejection}`);
@@ -477,7 +490,20 @@ try {
 	assert(headlessNotes.length === 3, `the headless run should persist one note per distinct question, got ${JSON.stringify(headlessNotes)}`);
 	assert((headlessNotes[0] as any).text.endsWith(headlessTitle), `the first headless note should name its question, got ${JSON.stringify(headlessNotes[0])}`);
 	assert(headlessNotes.every((item: any) => item.level === "info" && String(item.id).startsWith(scheduledPromptBackgroundDeclinedQuestionItemIdPrefix(headlessRunId))), `headless notes should be info items under the run's id prefix, got ${JSON.stringify(headlessNotes)}`);
-	console.log("ok: the headless background context produces the same honest note");
+	console.log("ok: a scheduled run with nobody to answer produces the same honest note");
+
+	// -----------------------------------------------------------------------
+	// 6. On a shared server, Forget closes the live conversation alone. Last:
+	//    the shared switch stays on for the rest of the process.
+	// -----------------------------------------------------------------------
+	const { registerServerHooks } = await import("../src/server-hooks.js");
+	registerServerHooks({});
+	const forget = writePersistentAgentMementoBoundary(sharedRoom, liveThreadId, new Date("2026-01-01T02:00:00.000Z"), { runtimeCwd: repoRoot });
+	assert(forget.postMemento.activeThreadId !== liveThreadId, "Forget moves the shared room onto a fresh conversation");
+	const keptRun = getPersistentAgentThread(sharedRoom, scheduledThreadId);
+	assert(keptRun?.state !== "closed" && keptRun?.items.length === 1, `Forget leaves the scheduled run's conversation whole, got ${JSON.stringify(keptRun)}`);
+	assert(getPersistentAgentStatus(sharedRoom).unseenLandedAnswer?.threadId === scheduledThreadId, `a Forget of another conversation must not delete the scheduled badge, got ${JSON.stringify(getPersistentAgentStatus(sharedRoom).unseenLandedAnswer)}`);
+	console.log("ok: on a shared server, Forget of one conversation leaves another conversation's scheduled badge");
 
 	console.log("persistent-room away visibility smoke passed");
 } catch (error) {

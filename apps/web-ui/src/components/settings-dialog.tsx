@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useEscapeKey } from "./use-escape-key";
+import { containTab } from "./contain-tab";
 import { BackArrowIcon, CloseIcon } from "./icons";
 import { SettingsLookContext, settingsLookOn } from "../settings-look";
 
@@ -54,6 +55,7 @@ export type SettingsDialogNavItem<Id extends string> = {
 	label: string;
 	title?: string;
 	danger?: boolean;
+	icon?: ReactNode;
 };
 
 /**
@@ -69,8 +71,7 @@ export type SettingsDialogNavItem<Id extends string> = {
  * With the new look's switch on (settings-look.ts) the window's name heads
  * the navigation column, the kicker is no longer drawn but still starts the
  * window's spoken name, the close sits on the page's title line (on a phone,
- * one bar holds back, the page's name and close), and the pane marks when it
- * has scrolled, so the page header's hairline shows only then.
+ * one bar holds back, the page's name and close).
  */
 export function SettingsDialog<Id extends string>({
 	className,
@@ -84,6 +85,7 @@ export function SettingsDialog<Id extends string>({
 	active,
 	onSelect,
 	onClose,
+	onEscape,
 	children,
 	initialShowList = false,
 }: {
@@ -100,6 +102,8 @@ export function SettingsDialog<Id extends string>({
 	active: Id;
 	onSelect: (id: Id) => void;
 	onClose: () => void;
+	/** Ends what is begun inside the dialog, if anything that shows is: Escape then does nothing else. */
+	onEscape?: () => boolean;
 	children: ReactNode;
 	/** Phone only: open on the list of panes instead of the active pane. */
 	initialShowList?: boolean;
@@ -115,18 +119,17 @@ export function SettingsDialog<Id extends string>({
 		setShowList(false);
 	}
 	useEscapeKey(() => {
+		if (onEscape?.()) return;
 		if (!showList && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches) setShowList(true);
 		else onClose();
 	});
 	const [lookNext] = useState(settingsLookOn);
 	const kickerId = useId();
 	const paneRef = useRef<HTMLDivElement>(null);
-	const [scrolled, setScrolled] = useState(false);
-	// Room settings keeps every page mounted in this one scroller, so the
-	// hairline is read again whenever the page or the list changes.
+	// Each page opens from its top.
 	useLayoutEffect(() => {
-		if (lookNext) setScrolled((paneRef.current?.scrollTop ?? 0) > 0);
-	}, [lookNext, active, showList]);
+		if (lookNext && paneRef.current) paneRef.current.scrollTop = 0;
+	}, [lookNext, active]);
 	// A row's control sits in the row's middle; a row whose words below its
 	// title run past two lines is marked data-tall, and its control sits on the
 	// title's line instead (44-settings-look.css). Measured, since the words
@@ -157,18 +160,20 @@ export function SettingsDialog<Id extends string>({
 			<SettingsLookContext.Provider value={true}>
 				<div className="settings-dialog-backdrop" onClick={onClose}>
 					<div
-						className={`settings-dialog ${className} settings-look-next${showList ? " show-list" : ""}${scrolled ? " is-scrolled" : ""}`}
+						className={`settings-dialog ${className} settings-look-next${showList ? " show-list" : ""}`}
 						role="dialog"
 						aria-modal="true"
 						aria-label={label}
 						aria-labelledby={labelledBy && kicker ? `${kickerId} ${labelledBy}` : labelledBy}
 						onClick={(e) => e.stopPropagation()}
+						// A menu or question opened from here stands elsewhere in the page and keeps its own Tab.
+						onKeyDown={(e) => { if (!e.defaultPrevented && e.currentTarget.contains(e.target as Node)) containTab(e, e.currentTarget); }}
 					>
 						{kicker && <span id={kickerId} hidden>{kicker}</span>}
 						<div className="settings-dialog-bar">
 							<button type="button" className="settings-dialog-back" aria-label="All settings" onClick={() => setShowList(true)}><BackArrowIcon size={16} /></button>
 							<h2 className="settings-dialog-bar-title">{activeLabel}</h2>
-							<button type="button" className="rs-btn rs-btn-icon rs-btn-sm settings-dialog-close" onClick={onClose} aria-label="Close"><CloseIcon size={16} /></button>
+							<button type="button" className="rs-btn rs-btn-icon settings-dialog-close" onClick={onClose} aria-label="Close" title="Close"><CloseIcon size={16} /></button>
 						</div>
 						<div className="settings-dialog-body">
 							<div className="settings-dialog-side">
@@ -192,12 +197,12 @@ export function SettingsDialog<Id extends string>({
 												setShowList(false);
 											}}
 										>
-											{item.label}
+											{item.icon}{item.label}
 										</button>
 									))}
 								</nav>
 							</div>
-							<div className="settings-dialog-pane" ref={paneRef} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
+							<div className="settings-dialog-pane" ref={paneRef}>
 								{children}
 							</div>
 						</div>
@@ -222,7 +227,7 @@ export function SettingsDialog<Id extends string>({
 						{title}
 						{headNote}
 					</div>
-					<button type="button" className="rs-btn rs-btn-icon settings-dialog-close" onClick={onClose} aria-label="Close"><CloseIcon size={16} /></button>
+					<button type="button" className="rs-btn rs-btn-icon settings-dialog-close" onClick={onClose} aria-label="Close" title="Close"><CloseIcon size={16} /></button>
 				</header>
 				<div className="settings-dialog-body">
 					<nav className="settings-dialog-nav" aria-label={navLabel}>

@@ -3,7 +3,6 @@
 .md p:first-child { margin-top: 0; }
 .md p:last-child { margin-bottom: 0; }
 .md h1, .md h2, .md h3, .md h4 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	letter-spacing: -0.005em;
 	margin: 0.9em 0 0.3em;
 	font-weight: 700;
@@ -487,7 +486,6 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 }
 .mermaid-viewer-head h2 {
 	margin: 0;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 22px;
 	font-weight: 700;
 	letter-spacing: 0;
@@ -721,4 +719,157 @@ g.answer-chart-c1, g.answer-chart-c2, g.answer-chart-c3, g.answer-chart-c4, g.an
 	font-size: 12px;
 	text-align: center;
 }
+
+/* What the room learned: a quiet line that opens the notes under it. */
+.learned-line {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	width: min(var(--chat-rail-width), 100%);
+	color: var(--exx-text-muted);
+	font-size: 13px;
+	line-height: 20px;
+	text-align: center;
+}
+/* The next message stands as far from it as from an answer. */
+.transcript-turn > .learned-line:last-child { margin-bottom: 18px; }
+.learned-line > p { margin: 2px 0 0; }
+.learned-line-head {
+	min-height: 28px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: inherit;
+	font: inherit;
+}
+button.learned-line-head { cursor: pointer; }
+button.learned-line-head:is(:hover, [aria-expanded="true"]) { color: var(--exx-text); }
+.learned-line button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.learned-notes {
+	width: fit-content;
+	min-width: min(300px, 100%);
+	max-width: min(560px, 100%);
+	box-sizing: border-box;
+	margin: 4px 0 2px;
+	padding: 12px 14px 8px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	text-align: left;
+}
+.learned-notes ul {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	padding: 0 0 8px;
+	list-style: none;
+}
+.learned-notes li {
+	color: var(--exx-text-soft);
+	font-size: 13.5px;
+	white-space: pre-line;
+}
+.learned-notes li.is-out { text-decoration: line-through; opacity: 0.7; }
+.learned-notes-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px;
+	margin: 0 -8px;
+}
+.learned-notes-foot button {
+	min-height: 28px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	color: var(--exx-text);
+	font: inherit;
+	font-weight: 500;
+	cursor: pointer;
+}
+.learned-notes-foot button:disabled { cursor: default; }
+.learned-notes-foot span {
+	margin-left: auto;
+	padding: 0 8px;
+	font-size: 12px;
+}
+@media (hover: hover) {
+	.learned-notes-foot button:hover:enabled { background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
+}
+@media (hover: none) {
+	button.learned-line-head,
+	.learned-notes-foot button { min-height: 44px; }
+}
+/* Every memory action's line, closed, is one line, cut at its width (memory-line.tsx). */
+.memory-line .learned-line-head { max-width: 100%; box-sizing: border-box; }
+/* The arrow after the words on a line that opens in place, as on the steps above: right while closed, down while open.
+   A line that leads elsewhere has none. */
+.memory-line .learned-line-head { display: inline-flex; align-items: center; gap: 4px; }
+.memory-line .learned-line-head .memory-line-words { min-width: 0; }
+.memory-line-caret { flex: none; }
+div.learned-line-head .memory-line-caret { visibility: hidden; }
+.memory-line button.learned-line-head:not([aria-expanded="true"]) .memory-line-caret { transform: rotate(0deg); }
+.memory-line-words { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.learned-line-problem { color: var(--danger); }
+
+/* The files an answer made, one quiet card each, between its words and its Copy. */
+.made-files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.made-file {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	box-sizing: border-box;
+	max-width: 100%;
+	min-height: 44px;
+	padding: 0 14px 0 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--exx-surface);
+	color: var(--exx-text);
+	font: inherit;
+	font-size: 14px;
+	text-align: left;
+	cursor: pointer;
+}
+:root[data-theme="dark"] .made-file { background: var(--exx-menu-bg); }
+.made-file:hover:not(:disabled) { background: color-mix(in srgb, var(--exx-text) 5%, var(--exx-surface)); }
+.made-file:disabled { cursor: default; }
+.made-file:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+.made-file .file-glyph { width: 18px; height: 18px; }
+.made-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.made-file-what { color: var(--exx-text-muted); font-size: 12.5px; }
+.made-files-line { width: 100%; margin: 0; color: var(--exx-text-muted); font-size: 13px; }
+
+/* "New", above the first answer that came while the person was away. */
+.new-since {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	width: min(var(--chat-rail-width), 100%);
+	margin: 10px 0 6px;
+	color: color-mix(in srgb, var(--exx-unseen) 72%, var(--exx-text));
+	font-size: 12.5px;
+	font-weight: 500;
+	line-height: 16px;
+}
+.new-since::before,
+.new-since::after {
+	content: "";
+	flex: 1;
+	height: 1.5px;
+	border-radius: 1px;
+	background: linear-gradient(to left, var(--exx-unseen), color-mix(in srgb, var(--exx-unseen) 22%, transparent) 55%, transparent);
+}
+.new-since::after { background: linear-gradient(to right, var(--exx-unseen), color-mix(in srgb, var(--exx-unseen) 22%, transparent) 55%, transparent); }
+
+/* A shared server's row under an answer that took notes out of memory: the notes' words, then Undo and Delete as words in the line. */
+.forgotten-row-notes { margin: 4px 0 0; padding: 0; list-style: none; color: var(--fg-soft); overflow-wrap: anywhere; }
+.forgotten-row-notes li + li { margin-top: 2px; }
+.forgotten-row-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin-top: 6px; }
+.forgotten-row-actions:empty { display: none; }
+/* The Delete question in an opened forget line, or in a shared server's row (forgotten-notes-row.tsx). */
+/* Clear of the chat's fade at its bottom edge (.jump-to-latest-fade) when it scrolls into view. */
+.forgotten-row-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; margin-top: 8px; color: var(--fg-soft); scroll-margin-bottom: 64px; }
+.forgotten-row-confirm span { flex-basis: 100%; }
 

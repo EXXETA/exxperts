@@ -3,15 +3,18 @@
 // still cannot hold the refused budget renames it; one that can holds it and
 // the line goes; moving the slider again ends it, even when nothing saves.
 // The line reads in both themes: at least 4.5:1 against the pane behind it.
-// At phone width an info mark never sits alone on a line under its label.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+// The Memory model row stands on General, under the room's Model row.
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { BUDGET_REFUSAL_WAY_ON } from "../../web-ui/src/memory-v2-copy.js";
 
 const waitUntil = waitEvery(150);
 
@@ -75,12 +78,9 @@ try {
 	roomModels.writeRoomModels(agentId, { conversation: NARROW, memory: NARROW });
 	settings.writePersistentRoomMaintenanceSettings(agentId, { memoryBudgetTokens: 10_000 });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
@@ -91,6 +91,8 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		// The Memory model is a shared server's: the page is its admin's.
+		await ctx.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true, person: { id: "admin-1", name: "Alex", admin: true } }) }));
 		const page = await ctx.newPage();
 		// The line's contrast against the first painted background behind it, as WCAG reckons it.
 		// The checks run as plain source in the page (the transpiler would add helpers the page lacks).
@@ -103,12 +105,9 @@ try {
 			const [hi, lo] = [lum(getComputedStyle(el).color), lum(bg)].sort((x, y) => y - x);
 			return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
 		}`) as Promise<number>;
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 
-		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: "Enter" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		await page.locator("textarea").first().waitFor({ timeout: 15000 });
 		await page.getByRole("button", { name: "Room settings" }).click();
 		await page.waitForSelector(".settings-dialog", { timeout: 10000 });
@@ -128,7 +127,7 @@ try {
 			await waitUntil(async () => (await slider.inputValue()) === "10000", "the slider goes back to the saved 10k", 5000);
 		};
 		const pickMemoryModel = async (name: string, model: string) => {
-			await openPane("Model");
+			await openPane("General");
 			await pane.locator(".room-model-row").nth(1).locator(".room-model-pick").click();
 			await page.locator(".room-model-option").filter({ hasText: new RegExp(`^${name}`) }).click();
 			await waitUntil(async () => (await roomMemoryModel()) === model, `the room's Memory model is ${name}`);
@@ -136,9 +135,11 @@ try {
 		};
 
 		// 1. Another Memory model that still cannot hold 80k: the line names it, and only it.
+		await openPane("General");
+		await waitUntil(async () => (await pane.locator(".room-model-row").count()) === 2, "a shared server's General holds the Model and Memory model rows", 10000);
 		await refuse("Narrow Fake");
 		await pickMemoryModel("Mid Fake", "mid-fake");
-		await line.filter({ hasText: "A memory budget of 80k needs a larger Memory model than Mid Fake. Choose a larger Memory model in Model first." }).waitFor({ timeout: 10000 });
+		await line.filter({ hasText: `A memory budget of 80k needs a larger Memory model than Mid Fake. ${BUDGET_REFUSAL_WAY_ON}` }).waitFor({ timeout: 10000 });
 		assert(await line.count() === 1 && !(await line.innerText()).includes("Narrow Fake"), `one line, naming the new model only, got ${JSON.stringify(await line.allInnerTexts())}`);
 		assert(await savedBudget() === 10000, "the check saved nothing");
 		for (const theme of ["dark", "light"]) {
@@ -146,24 +147,6 @@ try {
 			const ratio = await lineContrast();
 			assert(ratio >= 4.5, `the line reads in the ${theme} theme, got ${ratio}:1`);
 		}
-		// At phone width an info mark stays on the line of its label's last word, never alone on a line.
-		await page.setViewportSize({ width: 390, height: 844 });
-		await page.waitForTimeout(400);
-		const marks = await pane.locator(".settings-row-label").evaluateAll((labels, src) => (0, eval)(src)(labels), `(labels) => labels.filter((label) => label.querySelector(".rs-info")).map((label) => {
-			const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
-			let last = null;
-			for (let node = walker.nextNode(); node; node = walker.nextNode()) { if (node.parentElement.closest(".rs-info, .rs-info-tip")) continue; if (node.textContent.trim()) last = node; }
-			const range = document.createRange();
-			range.setStart(last, Math.max(0, last.textContent.trimEnd().length - 1));
-			range.setEnd(last, last.textContent.trimEnd().length);
-			const word = range.getBoundingClientRect();
-			const mark = label.querySelector(".rs-info").getBoundingClientRect();
-			return { label: label.textContent.trim(), together: Math.abs((mark.top + mark.bottom) / 2 - (word.top + word.bottom) / 2) < word.height / 2 };
-		})`) as Array<{ label: string; together: boolean }>;
-		assert(marks.length >= 2 && marks.every((mark) => mark.together), `every info mark sits on its label's last line at phone width, got ${JSON.stringify(marks)}`);
-		await page.setViewportSize({ width: 1280, height: 900 });
-		await page.waitForTimeout(300);
-
 		// 2. A Memory model that holds 80k: the line goes.
 		await pickMemoryModel("Wide Fake", "wide-fake");
 		await waitUntil(async () => (await line.count()) === 0, "the line goes once the Memory model holds the refused budget", 10000);

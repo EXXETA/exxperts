@@ -28,7 +28,7 @@ npm run doctor             # checks the install and the optional layers
 
 On Windows PowerShell/cmd, use `node scripts\exxeta-web.mjs` (dev web); the bash launcher above also works from Git Bash.
 
-Provider sign-in and OpenAI-compatible gateways are set up in the app, under **Settings, AI setup**; see [`provider-setup.md`](provider-setup.md).
+Provider sign-in and OpenAI-compatible gateways are set up in the app, under **Settings, AI models**; see [`provider-setup.md`](provider-setup.md).
 
 Do not use the globally installed packaged command to validate current-branch behavior unless you have rebuilt, packed, and installed that branch. Global commands may point at an older packaged product.
 
@@ -92,16 +92,19 @@ both panes). No Markdown
 prompt files are involved; the code is the source of truth. See
 [`how-exxperts-works.md`](how-exxperts-works.md) for the layer model.
 
-**Memory lifecycle workers** (checkpoint, shown as “Remember” in the UI; absorb, shown as “Memorize”; the note tidy, shown as “Review”) each carry a
-platform-owned constitution defined next to their prompt assembly:
-`checkpoint-compression.ts`, `absorb-consolidation.ts`, and
-`review-ops.ts` under `apps/web-server/src/`. Review and Memorize are
-RUNS: the server walks the room's notes a group at a time
-(`review-run.ts`, `absorb-run.ts`), so no single call is asked to
-rewrite a whole memory. Workers run as
-isolated, tool-less sessions (`persistent-agent-worker-runtime.ts`)
-on the room's Memory model (`room-models.ts`), drawn from the models
-each provider approves (`persistent-agent-ai-profiles.ts`).
+**Learning from the chat** lives under `apps/web-server/src/`:
+`memory-learn.ts` runs a learn (what it reads, the parts, the save and
+its line in the chat), `memory-pause.ts` times the learn five minutes
+after the last answer, `memory-learn-prompt.ts` holds the instructions a
+learn's call is sent, and `memory-learn-mask.ts` masks secrets before
+a learn's call is sent. A learn asks for a short list of note changes by id,
+never a rewritten memory, and code applies them. Forgetting in the chat
+is `persistent-room-forget-tool.ts` and `forget-note.ts`; the one-time
+update of a room made before learning existed is
+`memory-summaries-to-notes.ts`. Learning calls run as isolated,
+tool-less sessions (`persistent-agent-worker-runtime.ts`) on the
+conversation's own chat model (`memory-learn-model.ts`), drawn from the
+models each provider approves (`persistent-agent-ai-profiles.ts`).
 
 ### Room tool boundary
 

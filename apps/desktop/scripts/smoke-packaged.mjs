@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startTestUpdateFeed } from "./test-update-feed.mjs";
 
 if (process.platform !== "darwin") {
   console.error("[smoke:packaged] only the macOS app can be launched on this host.");
@@ -33,6 +34,10 @@ if (rgProbe.status !== 0) {
   process.exit(1);
 }
 console.log(`[smoke:packaged] bundled ripgrep runs: ${rgProbe.stdout.split("\n")[0]}`);
+// The app's update checks go to a local feed that answers with this build's
+// own version, so the run asks GitHub nothing and finds no update.
+const desktopVersion = JSON.parse(fs.readFileSync(path.join(desktopRoot, "package.json"), "utf8")).version;
+const feed = await startTestUpdateFeed({ version: desktopVersion, label: "smoke:packaged feed" });
 const scratch = path.join(os.homedir(), ".exxperts.desktop-scratch");
 fs.mkdirSync(scratch, { recursive: true });
 const child = spawn(binary, process.argv.slice(2).includes("--hidden") ? ["--hidden"] : [], {
@@ -43,9 +48,11 @@ const child = spawn(binary, process.argv.slice(2).includes("--hidden") ? ["--hid
     EXXPERTS_DESKTOP_PORT: process.env.EXXPERTS_DESKTOP_PORT || "8790",
     EXXPERTS_DESKTOP_SCRATCH_HOME: scratch,
     EXXPERTS_DESKTOP_SMOKE_SHOT: path.join(desktopRoot, "dist-app", "packaged-smoke-shot.png"),
+    EXXPERTS_DESKTOP_UPDATE_FEED: feed.url,
   },
 });
 child.on("exit", (code, signal) => {
+  feed.close();
   // Driver-side leak check, mirroring dev.mjs: no listeners may remain on
   // the smoke port after the app exits.
   const port = process.env.EXXPERTS_DESKTOP_PORT || "8790";

@@ -7,10 +7,12 @@
 // down, so a second edit of the same message tells the model about both.
 
 import { APP_PROMPT_MARK } from "@exxeta/exxperts-runtime";
-import { defangNoteMarkers, withoutAnswerNote, withoutMessageFrom, withoutMessageFromMarkers } from "./cut-answer-note.js";
+import { defangNoteMarkers, withoutAnswerNote, withoutMemoryChanged, withoutMessageFrom, withoutMessageFromMarkers, withoutRoomNotes } from "./cut-answer-note.js";
 import { commandRan } from "./persistent-room-bash-approval.js";
+import { answerGoesOn } from "./answer-goes-on.js";
 import { connectorCallEnd } from "./connector-call-ends.js";
 import { userAuthoredPromptText } from "./persistent-room-delegate-tool.js";
+import { forgottenRowKey, PERSISTENT_ROOM_FORGET_TOOL_NAME } from "./persistent-room-tool-policy.js";
 import type { SessionPathSource } from "./session-path-reader.js";
 import { withoutSkillNote } from "./skill-pick.js";
 import { type MessageAuthor, readMessageAuthor } from "./thread-items-by-id.js";
@@ -34,11 +36,13 @@ interface EditEntry {
 	message?: { role?: string; content?: unknown; toolCallId?: string; isError?: boolean; details?: unknown; stopReason?: string };
 }
 
-/** Why an edit was refused: the page puts everything back and says so. */
-export type EditRefusal = "running" | "held" | "no-message" | "not-typed" | "not-shown" | "shortened" | "cancelled" | "not-yours";
+/** Why an edit was refused: the page puts everything back and says so; `shared`, in its own words (SHARED_ROOM_EDIT_WORDS). */
+/** `in-answer`: the message went into a running answer at a step, and that answer goes on after it (takenIntoAnswer). */
+export type EditRefusal = "running" | "held" | "no-message" | "not-typed" | "not-shown" | "shortened" | "cancelled" | "not-yours" | "shared" | "in-answer";
 
 /** `ran`: what the replaced answer changed, for the line; `kept`: that and what earlier edits of this message had already left, for the model's note. */
-export type EditStepBack = { ok: true; ran: string[]; kept: string[] } | { ok: false; refused: EditRefusal };
+/** `entryId`: the session entry of the message stepped back from, which a learn may have read (memory-learn.ts). */
+export type EditStepBack = { ok: true; ran: string[]; kept: string[]; entryId: string } | { ok: false; refused: EditRefusal };
 
 // A summary of the conversation: stepping back past it would leave the paid summary on an abandoned branch.
 export const SUMMARY_ENTRY_TYPES: ReadonlySet<string> = new Set(["compaction", "branch_summary"]);
@@ -48,6 +52,9 @@ const EDIT_KEPT = "edit-kept-steps";
 // Written right after a person's message on a shared server, naming it by id: who sent it, where no page's save reaches, so an edit goes only to its sender.
 // After it, never before: the runtime's cut for a shortening takes in the marks before a message, and one there would split the turn before it in two.
 const MESSAGE_AUTHOR = "message-author";
+// Written right after a person's message, naming the screen item it shows as: a delete of that item takes exactly this entry.
+// After it, as the sender mark, for the same reason.
+const SCREEN_ITEM = "screen-item";
 
 export const EDITED_MESSAGE_OPEN = "[EDITED MESSAGE]";
 export const EDITED_MESSAGE_CLOSE = "[/EDITED MESSAGE]";
@@ -97,6 +104,56 @@ function stepEndOf(result: EditEntry["message"] | undefined, askedToRun: boolean
 	return commandRan(result.details) ? "ran-and-failed" : "failed";
 }
 
+/** The notes a forget step deleted, from its result: whole, and kept shortened; none when it took nothing out. */
+function notesDeleted(result: EditEntry["message"] | undefined): { whole: number; shortened: number } | undefined {
+	const { outcome, deleted } = (result?.isError ? {} : result?.details ?? {}) as { outcome?: unknown; deleted?: unknown };
+	if (outcome !== "deleted" || !Array.isArray(deleted) || deleted.length === 0) return undefined;
+	const shortened = deleted.filter((note) => typeof (note as { kept?: unknown } | null)?.kept === "string").length;
+	return { whole: deleted.length - shortened, shortened };
+}
+
+/** What steps changed: the other steps' words, without repeats, and the notes forget steps deleted, counted, since the same words can stand for two deletions. */
+interface Changes { things: string[]; forgot: { whole: number; shortened: number } }
+
+function wordsOf({ things, forgot: { whole, shortened } }: Changes): string[] {
+	return [
+		...things,
+		...(whole > 0 ? [`deleted ${whole} ${whole === 1 ? "note" : "notes"} from memory`] : []),
+		...(shortened > 0 ? [`deleted words from ${shortened === 1 ? "a note" : `${shortened} notes`} in memory`] : []),
+	];
+}
+
+function joined(earlier: Changes, later: Changes): Changes {
+	return { things: [...new Set([...earlier.things, ...later.things])], forgot: { whole: earlier.forgot.whole + later.forgot.whole, shortened: earlier.forgot.shortened + later.forgot.shortened } };
+}
+
+function turnChanges(messages: ReadonlyArray<NonNullable<EditEntry["message"]>>, changed: typeof changedThingOf, undone: (callId: string) => boolean): Changes {
+	const results = new Map(messages.filter((message) => message.role === "toolResult" && message.toolCallId).map((message) => [message.toolCallId!, message]));
+	const forgot = { whole: 0, shortened: 0 };
+	const things = messages.flatMap((message) => {
+		if (message.role !== "assistant" || !Array.isArray(message.content)) return [];
+		return message.content
+			.filter((part: any) => part?.type === "toolCall" && typeof part.name === "string")
+			.map((part: any) => {
+				const callId = String(part.id ?? "");
+				if (part.name !== PERSISTENT_ROOM_FORGET_TOOL_NAME) return changed(String(part.name), part.arguments, stepEndOf(results.get(callId), message.stopReason === "toolUse"));
+				const took = undone(callId) ? undefined : notesDeleted(results.get(callId));
+				forgot.whole += took?.whole ?? 0;
+				forgot.shortened += took?.shortened ?? 0;
+				return undefined;
+			});
+	});
+	return { things: [...new Set(things.filter((thing): thing is string => !!thing))], forgot };
+}
+
+/**
+ * What a turn's steps changed, in order and without repeats, from its messages as the session keeps them; then what its
+ * forget steps deleted from memory, counted together, leaving out a step `undone` names by its call (its notes are back).
+ */
+export function changedThings(messages: ReadonlyArray<NonNullable<EditEntry["message"]>>, changed = changedThingOf, undone: (callId: string) => boolean = () => false): string[] {
+	return wordsOf(turnChanges(messages, changed, undone));
+}
+
 /** The entry before this one, passing over what carries no words (a model or thinking change, the room's marks), up to a message or a summary. */
 function wordsBefore(manager: EditingSession["sessionManager"], entry: EditEntry): { at?: EditEntry; marks: EditEntry[] } {
 	const marks: EditEntry[] = [];
@@ -108,9 +165,13 @@ function wordsBefore(manager: EditingSession["sessionManager"], entry: EditEntry
 	return { at, marks };
 }
 
-function readKept(data: unknown): string[] {
-	const kept = (data as { kept?: unknown } | undefined)?.kept;
-	return Array.isArray(kept) ? kept.filter((thing): thing is string => typeof thing === "string" && thing.trim() !== "") : [];
+function readKept(data: unknown): Changes {
+	const { kept, forgot } = (data ?? {}) as { kept?: unknown; forgot?: { whole?: unknown; shortened?: unknown } };
+	const count = (value: unknown) => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : 0);
+	return {
+		things: Array.isArray(kept) ? kept.filter((thing): thing is string => typeof thing === "string" && thing.trim() !== "") : [],
+		forgot: { whole: count(forgot?.whole), shortened: count(forgot?.shortened) },
+	};
 }
 
 /**
@@ -121,16 +182,15 @@ function readKept(data: unknown): string[] {
  * the answer, not the person. `shortened` when a summary lies between, since
  * stepping back past it would throw the summary away.
  */
-function lastMessageOf(manager: EditingSession["sessionManager"]): { entry?: EditEntry; author?: MessageAuthor; ran: string[]; earlier: string[]; shortened: boolean } {
-	const calls: { id: string; name: string; args: unknown; askedToRun: boolean }[] = [];
-	const results = new Map<string, EditEntry["message"]>();
-	let entry = manager.getLeafEntry();
-	let earlier: string[] = [];
+function lastMessageOf(manager: EditingSession["sessionManager"], at?: string, undone?: (callId: string) => boolean): { entry?: EditEntry; author?: MessageAuthor; ran: Changes; earlier: Changes; shortened: boolean } {
+	const turn: NonNullable<EditEntry["message"]>[] = [];
+	let entry = at === undefined ? manager.getLeafEntry() : manager.getEntry(at);
+	let earlier = readKept(undefined);
 	let author: MessageAuthor | undefined;
 	// The room's marks passed on the way back: a message's author mark comes after it.
 	const passed: EditEntry[] = entry?.type === "custom" ? [entry] : [];
 	while (entry) {
-		if (SUMMARY_ENTRY_TYPES.has(entry.type)) return { ran: [], earlier: [], shortened: true };
+		if (SUMMARY_ENTRY_TYPES.has(entry.type)) return { ran: earlier, earlier, shortened: true };
 		const message = entry.type === "message" ? entry.message : undefined;
 		const before = wordsBefore(manager, entry);
 		if (message?.role === "user" && !before.marks.some((mark) => mark.customType === APP_PROMPT_MARK)) {
@@ -140,16 +200,15 @@ function lastMessageOf(manager: EditingSession["sessionManager"]): { entry?: Edi
 			break;
 		}
 		passed.push(...before.marks);
-		if (message?.role === "toolResult" && message.toolCallId) results.set(message.toolCallId, message);
-		if (message?.role === "assistant" && Array.isArray(message.content)) {
-			const askedToRun = message.stopReason === "toolUse";
-			const own = message.content.filter((part: any) => part?.type === "toolCall" && typeof part.name === "string").map((part: any) => ({ id: String(part.id ?? ""), name: String(part.name), args: part.arguments, askedToRun }));
-			calls.unshift(...own);
-		}
+		if (message) turn.unshift(message);
 		entry = before.at;
 	}
-	const ran = [...new Set(calls.map((call) => changedThingOf(call.name, call.args, stepEndOf(results.get(call.id), call.askedToRun))).filter((thing): thing is string => !!thing))];
-	return { entry, ...(author ? { author } : {}), ran, earlier, shortened: false };
+	return { entry, ...(author ? { author } : {}), ran: turnChanges(turn, changedThingOf, undone ?? (() => false)), earlier, shortened: false };
+}
+
+/** Who wrote the conversation's newest message, or the newest up to the entry `at`, by its mark: none for a message from before marks, or one past a shortening. */
+export function lastMessageAuthor(session: Pick<EditingSession, "sessionManager">, at?: string): MessageAuthor | undefined {
+	return lastMessageOf(session.sessionManager, at).author;
 }
 
 /**
@@ -160,22 +219,38 @@ function lastMessageOf(manager: EditingSession["sessionManager"]): { entry?: Edi
  * image), since only typed text can go back into a box.
  */
 export function typedMessageText(content: unknown): string | undefined {
-	const wire = textOnly(content);
-	const sent = wire === undefined ? undefined : withoutMessageFrom(withoutSkillNote(withoutEditNote(withoutAnswerNote(wire))));
+	const sent = sentMessageText(content);
 	if (sent === undefined || !sent.trim() || userAuthoredPromptText(sent).trim() !== sent.trim()) return undefined;
 	return sent.trim();
+}
+
+/** A user message's text as its page sent it, file notes included, without the notes the room puts in front of it; nothing for one with an image. */
+export function sentMessageText(content: unknown): string | undefined {
+	const wire = textOnly(content);
+	return wire === undefined ? undefined : withoutMessageFrom(withoutSkillNote(withoutEditNote(withoutAnswerNote(withoutRoomNotes(withoutMemoryChanged(wire))))));
 }
 
 function typedText(entry: EditEntry): string | undefined {
 	return typedMessageText(entry.message?.content);
 }
 
-/** Whether the conversation's newest message can still be edited: typed text, with no shortening since. */
+/** Whether the conversation's newest message can still be edited: typed text, with no shortening since, that no running answer took in. */
 export function lastMessageEditable(session: Pick<EditingSession, "sessionManager"> | null | undefined): boolean {
 	const manager = session?.sessionManager;
 	if (!manager) return false;
 	const { entry, shortened } = lastMessageOf(manager);
-	return !shortened && !!entry && typedText(entry) !== undefined;
+	return !shortened && !!entry && !takenIntoAnswer(manager, entry) && typedText(entry) !== undefined;
+}
+
+/**
+ * Whether her message went into a running answer at a step (steer-route.ts): it stands right after that step, or after
+ * other messages taken in at the same step, and the answer goes on after it. Stepping back to before it would cut that
+ * answer in two.
+ */
+function takenIntoAnswer(manager: EditingSession["sessionManager"], entry: EditEntry): boolean {
+	let before = wordsBefore(manager, entry).at;
+	while (before?.type === "message" && before.message?.role === "user") before = wordsBefore(manager, before).at;
+	return before?.type === "message" && answerGoesOn(before.message);
 }
 
 /**
@@ -195,12 +270,17 @@ export function notEditableMessageId(session: Pick<EditingSession, "sessionManag
  * typed text, reads as `shown` (the bubble the person edited), and no
  * shortening came after it; answers the steps that had changed something,
  * and writes them down with the earlier edits' ones for the next edit.
+ * `keptOut`: learning keeps out the answer it replaces, so the note on what
+ * that answer did takes the message that carries it out too (editNoteKeptOut). `undone`: the conversation, and the keys
+ * of the forget lines whose Undo was pressed (memory-entries-api.ts undoneInChat): those notes are back, so not named.
  */
-export async function stepBackForEdit(session: EditingSession, shown: string, who?: MessageAuthor): Promise<EditStepBack> {
+export async function stepBackForEdit(session: EditingSession, shown: string, who?: MessageAuthor, keptOut = false, undone?: { conversationId: string; keys: readonly string[] }): Promise<EditStepBack> {
 	const manager = session.sessionManager;
-	const { entry, author, ran, earlier, shortened } = lastMessageOf(manager);
+	const back = undone ? new Set(undone.keys) : undefined;
+	const { entry, author, ran, earlier, shortened } = lastMessageOf(manager, undefined, back && ((callId) => back.has(forgottenRowKey(undone!.conversationId, callId))));
 	if (shortened) return { ok: false, refused: "shortened" };
 	if (!entry) return { ok: false, refused: "no-message" };
+	if (takenIntoAnswer(manager, entry)) return { ok: false, refused: "in-answer" };
 	// A message that names who sent it is theirs to edit; one from before names nobody and stays open to an edit.
 	if (author && (author.person !== who?.person || author.space !== who?.space)) return { ok: false, refused: "not-yours" };
 	const typed = typedText(entry);
@@ -209,10 +289,11 @@ export async function stepBackForEdit(session: EditingSession, shown: string, wh
 	if (withoutMessageFromMarkers(typed) !== withoutMessageFromMarkers(shown.trim())) return { ok: false, refused: "not-shown" };
 	const moved = await session.navigateTree(entry.id);
 	if (moved.cancelled) return { ok: false, refused: "cancelled" };
-	const kept = [...new Set([...earlier, ...ran])];
+	const kept = joined(earlier, ran);
+	const forgot = kept.forgot.whole + kept.forgot.shortened > 0 ? { forgot: kept.forgot } : {};
 	// A custom entry never reaches the model; the next message's note and the next edit read it back.
-	manager.appendCustomEntry(EDIT_KEPT, { kept });
-	return { ok: true, ran, kept };
+	manager.appendCustomEntry(EDIT_KEPT, { kept: kept.things, ...forgot, ...(keptOut ? { out: true } : {}) });
+	return { ok: true, ran: wordsOf(ran), kept: wordsOf(kept), entryId: entry.id };
 }
 
 /**
@@ -222,13 +303,23 @@ export async function stepBackForEdit(session: EditingSession, shown: string, wh
  * it back.
  */
 export function keptBeforeNextMessage(session: Pick<EditingSession, "sessionManager"> | null | undefined): string[] {
+	return wordsOf(readKept(keptMarkBeforeNextMessage(session)));
+}
+
+/** Whether the next message's note tells of what an answer learning keeps out did (stepBackForEdit's `keptOut`). */
+export function editNoteKeptOut(session: Pick<EditingSession, "sessionManager"> | null | undefined): boolean {
+	const mark = keptMarkBeforeNextMessage(session);
+	return wordsOf(readKept(mark)).length > 0 && (mark as { out?: unknown } | undefined)?.out === true;
+}
+
+function keptMarkBeforeNextMessage(session: Pick<EditingSession, "sessionManager"> | null | undefined): unknown {
 	const manager = session?.sessionManager;
 	let at = manager?.getLeafEntry();
 	while (manager && at && at.type !== "message" && !SUMMARY_ENTRY_TYPES.has(at.type)) {
-		if (at.type === "custom" && at.customType === EDIT_KEPT) return readKept(at.data);
+		if (at.type === "custom" && at.customType === EDIT_KEPT) return at.data;
 		at = at.parentId ? manager.getEntry(at.parentId) : undefined;
 	}
-	return [];
+	return undefined;
 }
 
 /** Whether a saved entry is the mark that the prompt after it is the server's own, not the person's. */
@@ -237,11 +328,40 @@ export function isAppPromptMark(entry: { type?: string; customType?: string }): 
 }
 
 /** Marks a person's message as `author`'s once the session has written it, as its newest entry; false when the newest entry is not `message`. */
-export function markMessageAuthor(session: Pick<EditingSession, "sessionManager">, message: unknown, author: MessageAuthor): boolean {
+export function markMessageAuthor(session: Pick<EditingSession, "sessionManager">, message: unknown, author: MessageAuthor, resent?: string): boolean {
 	const saved = session.sessionManager.getLeafEntry();
 	if (!saved || saved.type !== "message" || saved.message !== message) return false;
-	session.sessionManager.appendCustomEntry(MESSAGE_AUTHOR, { person: author.person, space: author.space, for: saved.id });
+	// A held message sent again names its held copy (`resent`): the proof it landed (room-held-words.ts settleResending).
+	session.sessionManager.appendCustomEntry(MESSAGE_AUTHOR, { person: author.person, space: author.space, for: saved.id, ...(resent ? { resent } : {}) });
 	return true;
+}
+
+/** The id of the person's message once the session has written it as its newest entry; none when the newest entry is another. */
+export function savedMessageEntryId(session: Pick<EditingSession, "sessionManager">, message: unknown): string | undefined {
+	const saved = session.sessionManager.getLeafEntry();
+	return saved?.type === "message" && saved.message === message ? saved.id : undefined;
+}
+
+/** Marks the message entry `entryId` as the one the screen shows as `itemId`, so a delete of that item finds it (forget-messages.ts). */
+export function markScreenItem(session: Pick<EditingSession, "sessionManager">, entryId: string, itemId: string): void {
+	session.sessionManager.appendCustomEntry(SCREEN_ITEM, { item: itemId, for: entryId });
+}
+
+/** The screen item a mark names, with the entry it is for; none for any other entry. */
+export function readScreenItemMark(entry: { type?: string; customType?: string; data?: unknown }): { item: string; for: string } | undefined {
+	if (entry.type !== "custom" || entry.customType !== SCREEN_ITEM) return undefined;
+	const { item, for: entryId } = (entry.data ?? {}) as { item?: unknown; for?: unknown };
+	return typeof item === "string" && item && typeof entryId === "string" && entryId ? { item, for: entryId } : undefined;
+}
+
+/** The held copies the messages on the conversation's path were sent again from, as their sender marks name them. */
+export function resentOnPath(manager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> }): Set<string> {
+	const ids = new Set<string>();
+	for (const entry of manager.getBranch()) {
+		const resent = entry.type === "custom" && entry.customType === MESSAGE_AUTHOR ? (entry.data as { resent?: unknown } | undefined)?.resent : undefined;
+		if (typeof resent === "string" && resent) ids.add(resent);
+	}
+	return ids;
 }
 
 /** Marks the next prompt as the server's own, so an edit after it goes to the person's message before it. */

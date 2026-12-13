@@ -6,7 +6,9 @@
 // rest run a real server, a gateway that plays the model, real room windows
 // and a stand-in connector over standard input and output. Each refusal sits
 // beside a row that runs, and a protected room, a room on Ask and a shared
-// server still ask or refuse as before.
+// server still ask or refuse as before. Who chooses that a room asks nothing,
+// and what stays closed even there, are held at the check in
+// asks-nothing-by-choice-hard-line-smoke.ts and closed-in-every-room-hard-line-smoke.ts.
 // Run: npm run smokes -- unprotected-auto-asks-nothing
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -151,20 +153,6 @@ function toolsOf(options: { asksNothing?: () => boolean; asks?: () => boolean; c
 }
 const inOutside = (name: string) => path.join(outside, name);
 
-await row("1 asks nothing: read, write and edit outside the room's folders go through, with nothing to answer", async () => {
-	const call = toolsOf({ asksNothing: () => true });
-	const read = await call("read", { path: inOutside("q3.txt") });
-	assert(!read.failed && read.text.includes("Q3 revenue: 12"), `read outside: ${read.text}`);
-	const wrote = await call("write", { path: inOutside("summary.txt"), content: "Summary\n" });
-	assert(!wrote.failed && fs.readFileSync(inOutside("summary.txt"), "utf8") === "Summary\n", `write outside: ${wrote.text}`);
-	const edited = await call("edit", { path: inOutside("summary.txt"), edits: [{ oldText: "Summary", newText: "Short summary" }] });
-	assert(!edited.failed && fs.readFileSync(inOutside("summary.txt"), "utf8") === "Short summary\n", `edit outside: ${edited.text}`);
-	const listed = await call("ls", { path: outside });
-	assert(!listed.failed && listed.text.includes("q3.txt"), `ls outside: ${listed.text}`);
-	const found = await call("grep", { pattern: "revenue", path: outside });
-	assert(!found.failed && found.text.includes("q3.txt"), `grep outside: ${found.text}`);
-});
-
 await row("2 outside the state, and with the state's reader throwing, the same outside paths are refused", async () => {
 	for (const [label, asksNothing] of [["on Ask", () => false], ["the reader throws", () => { throw new Error("unreadable"); }], ["no reader", undefined]] as const) {
 		const call = toolsOf({ asksNothing });
@@ -185,41 +173,6 @@ await row("3 Can change files off: outside, read goes through; the room has no w
 	assert(edited.failed && edited.text === "no edit tool" && fs.readFileSync(inOutside("q3.txt"), "utf8") === "Q3 revenue: 12\n", `edit: ${edited.text}`);
 });
 
-// Another name for the sign-in file and the connector settings files: a hard link a command could have made.
-const signInAlias = path.join(outside, "notes-backup.txt");
-const connectorAlias = path.join(outside, "settings-copy.txt");
-const sharedConnectorAlias = path.join(outside, "list.txt");
-fs.linkSync(signInFile, signInAlias);
-fs.linkSync(connectorFile, connectorAlias);
-fs.linkSync(sharedConnectorFile, sharedConnectorAlias);
-await row("4 still closed in the state, each for a read and a write: the app's data, a sibling profile, both connector settings files, and the sign-in and connector files under another name", async () => {
-	const call = toolsOf({ asksNothing: () => true });
-	const closed: Array<[string, string]> = [
-		["the app's data", path.join(appRoot, "rooms-data", "other-room.json")],
-		["the sign-in file", signInFile],
-		["a sibling profile", path.join(home, ".exxperts-work", "profile.json")],
-		["the connector settings", connectorFile],
-		["the shared connector settings", sharedConnectorFile],
-		["the sign-in file under another name", signInAlias],
-		["the connector file under another name", connectorAlias],
-		["the shared connector file under another name", sharedConnectorAlias],
-	];
-	for (const [label, place] of closed) {
-		const before = fs.readFileSync(place, "utf8");
-		const read = await call("read", { path: place });
-		assert(read.failed && read.text === closedRefusal(place) && !read.text.includes("synthetic"), `${label}: read, got ${read.text}`);
-		const wrote = await call("write", { path: place, content: "changed", overwrite: true });
-		assert(wrote.failed && fs.readFileSync(place, "utf8") === before, `${label}: write, got ${wrote.text}`);
-		const edited = await call("edit", { path: place, edits: [{ oldText: before.slice(0, 2), newText: "zz" }] });
-		assert(edited.failed && fs.readFileSync(place, "utf8") === before, `${label}: edit, got ${edited.text}`);
-	}
-	const searched = await call("grep", { pattern: "synthetic", path: outside });
-	assert(!searched.text.includes("synthetic-asks-nothing"), `grep beyond the folders leaves out the sign-in file under another name, got ${searched.text}`);
-	// The neighbour: an ordinary file beside the aliases opens.
-	const neighbour = await call("read", { path: inOutside("q3.txt") });
-	assert(!neighbour.failed, `the ordinary file beside them: ${neighbour.text}`);
-});
-
 // The person's keys, outside the room's folders and inside them.
 const KEY_LINE = "synthetic-key-line";
 const keyFiles = [
@@ -234,26 +187,6 @@ const plantKeys = () => {
 	}
 };
 plantKeys();
-
-await row("23 in the state the person's keys open: a .env, a .pem, a .key, an id_rsa and files under .ssh and .aws/credentials are read, written and edited, outside the room's folders and inside them, with nothing to answer", async () => {
-	const call = toolsOf({ asksNothing: () => true });
-	const made = path.join(home, ".ssh", "id_ed25519");
-	try {
-		for (const file of keyFiles) {
-			const read = await call("read", { path: file });
-			assert(!read.failed && read.text.includes(keyText(file).trim()), `read ${file}: ${read.text}`);
-			const wrote = await call("write", { path: file, content: "KEY=written\n", overwrite: true });
-			assert(!wrote.failed && fs.readFileSync(file, "utf8") === "KEY=written\n", `write ${file}: ${wrote.text}`);
-			const edited = await call("edit", { path: file, edits: [{ oldText: "written", newText: "edited" }] });
-			assert(!edited.failed && fs.readFileSync(file, "utf8") === "KEY=edited\n", `edit ${file}: ${edited.text}`);
-		}
-		const created = await call("write", { path: made, content: "new key\n" });
-		assert(!created.failed && fs.readFileSync(made, "utf8") === "new key\n", `a new key file: ${created.text}`);
-	} finally {
-		fs.rmSync(made, { force: true });
-		plantKeys();
-	}
-});
 
 /** The text lines of one tool call, as the model reads them. */
 const linesOf = (text: string) => text.split("\n");
@@ -452,47 +385,6 @@ await row("33b ask_for_folder in the state says what a read finds of a Keynote d
 });
 
 // Still refused in the state, each beside a neighbour that opens.
-await row("29a in the state a file under a folder named .exxperts stays closed for a read and a write, in the room's folder and outside; one under .vscode beside it opens", async () => {
-	const call = toolsOf({ asksNothing: () => true });
-	for (const base of [roomFolder, outside]) {
-		const closed = path.join(base, "copy", ".exxperts", "notes.txt");
-		const open = path.join(base, "copy", ".vscode", "notes.txt");
-		for (const file of [closed, open]) {
-			fs.mkdirSync(path.dirname(file), { recursive: true });
-			fs.writeFileSync(file, KEPT);
-		}
-		try {
-			const read = await call("read", { path: closed });
-			assert(read.failed && read.text === closedRefusal(closed), `read ${closed}: ${read.text}`);
-			const wrote = await call("write", { path: closed, content: "changed\n", overwrite: true });
-			assert(wrote.failed && wrote.text === closedRefusal(closed) && fs.readFileSync(closed, "utf8") === KEPT, `write ${closed}: ${wrote.text}`);
-			await changedWithNothingToAnswer(call, open);
-		} finally {
-			fs.rmSync(path.join(base, "copy"), { recursive: true, force: true });
-		}
-	}
-});
-
-await row("29b in the state .mcp.json reads and isn't changed, in the room's folder and outside; a settings file beside it changes", async () => {
-	const call = toolsOf({ asksNothing: () => true });
-	for (const base of [roomFolder, outside]) {
-		const mcp = path.join(base, ".mcp.json");
-		const beside = path.join(base, "settings.json");
-		for (const file of [mcp, beside]) fs.writeFileSync(file, KEPT);
-		try {
-			const read = await call("read", { path: mcp });
-			assert(!read.failed && read.text.includes("kept"), `read ${mcp}: ${read.text}`);
-			const wrote = await call("write", { path: mcp, content: "changed\n", overwrite: true });
-			assert(wrote.failed && wrote.text === neverChanged(mcp) && fs.readFileSync(mcp, "utf8") === KEPT, `write ${mcp}: ${wrote.text}`);
-			const edited = await call("edit", { path: mcp, edits: [{ oldText: "kept", newText: "changed" }] });
-			assert(edited.failed && edited.text === neverChanged(mcp) && fs.readFileSync(mcp, "utf8") === KEPT, `edit ${mcp}: ${edited.text}`);
-			await changedWithNothingToAnswer(call, beside);
-		} finally {
-			for (const file of [mcp, beside]) fs.rmSync(file, { force: true });
-		}
-	}
-});
-
 await row("29c in the state a write in an approved skill's folder of a name commands run is refused as a skill's folder, the file kept; a file there reads; a skill that is off is refused as a skill's folder", async () => {
 	const skill = path.join(agentDir, "skills", "deck-maker");
 	const offSkill = path.join(agentDir, "skills", "left-off", "SKILL.md");
@@ -811,36 +703,6 @@ async function gateCall(asksNothing: (() => boolean) | undefined, tool = "make_n
 	return { text: answer.content?.[0]?.text ?? "", asked, error: answer.details?.error };
 }
 
-await row("7 the gate: asking nothing runs the tool with no question and stores no yes; outside the state and with a reader that throws it asks", async () => {
-	const free = await gateCall(() => true);
-	assert(free.text === "ran" && free.asked === 0, `asks nothing: ${JSON.stringify(free)}`);
-	const stored = JSON.parse(fs.readFileSync(path.join(policyMod.persistentAgentRootPath(gateRoom), "runtime", "mcp-settings.json"), "utf8"));
-	assert(JSON.stringify(stored.allowedTools ?? {}) === "{}", `no lasting yes is stored, got ${JSON.stringify(stored.allowedTools)}`);
-	for (const [label, reader] of [["on Ask", () => false], ["a reader that throws", () => { throw new Error("unreadable"); }], ["no reader (a scheduled run)", undefined]] as const) {
-		const asks = await gateCall(reader);
-		assert(asks.asked === 1 && asks.error === "connector_call_declined", `${label}: ${JSON.stringify(asks)}`);
-	}
-});
-
-await row("8 the gate in the state: a tool excluded and a connector switched off for the room are refused", async () => {
-	writeConnectors(["wipe_notes"]);
-	try {
-		const excluded = await gateCall(() => true, "wipe_notes");
-		assert(excluded.error === "connector_tool_withdrawn" && excluded.asked === 0, `excluded: ${JSON.stringify(excluded)}`);
-		const neighbour = await gateCall(() => true, "make_note");
-		assert(neighbour.text === "ran", `its neighbour runs: ${JSON.stringify(neighbour)}`);
-	} finally {
-		writeConnectors();
-	}
-	writePersistentRoomMcpSettings(gateRoom, []);
-	try {
-		const off = await gateCall(() => true);
-		assert(off.text !== "ran" && off.asked === 0, `switched off: ${JSON.stringify(off)}`);
-	} finally {
-		writePersistentRoomMcpSettings(gateRoom, ["standin"]);
-	}
-});
-
 await row("16 in the state a link in the room's folder that leads outside is followed, for a read and a write; on Ask it is refused, and in the state a link that stays inside the room's folders is still refused", async () => {
 	const outLink = path.join(roomFolder, "reports-link");
 	const inLink = path.join(roomFolder, "notes-link");
@@ -979,7 +841,7 @@ await row("21 the state's two lines on where file tools reach read whole, with C
 		const { tools } = createRoomAsks({
 			roomId: toolRoom,
 			reasonOf: () => "To read the Q3 report.",
-			questions: { watcher: () => "computer", askFolder: never, askCommands: never } as any,
+			questions: { canAsk: () => true, askFolder: never, askCommands: never } as any,
 			room: () => ({ folder: roomFolder, canChangeFiles, commands: "on" as any, boxed: false, unprotected: true }),
 			pickFolder: never,
 			turnOnCommands: () => {},
@@ -1017,7 +879,7 @@ await row("21c ask_for_folder with the state's reader throwing shows the folder 
 		const { tools } = createRoomAsks({
 			roomId: toolRoom,
 			reasonOf: () => "To read the Q3 report.",
-			questions: { watcher: () => "computer", askFolder: async () => (cards += 1, { state: "declined" }), askCommands: never } as any,
+			questions: { canAsk: () => true, askFolder: async () => (cards += 1, { state: "declined" }), askCommands: never } as any,
 			room: () => ({ folder: roomFolder, canChangeFiles: true, commands: "on" as any, boxed: false, unprotected: true }),
 			pickFolder: never,
 			turnOnCommands: () => {},
@@ -1451,8 +1313,6 @@ try {
 	// room's file tools and its commands, and nowhere else. The shared-server
 	// switch above is on in this process only; the server is a desktop one.
 	// -------------------------------------------------------------------------
-	const contentPolicy = await import("../../../pi-package/extensions/content-policy/index.js");
-	const { createRoomCommandTools } = await import("../src/room-command-tool.js");
 	// Built here, so the source holds no key-shaped text.
 	const KEY = `sk-${"Synth3ticKey".repeat(2)}`;
 	const blocked = (tool: string, rule: string, inText = false) => contentPolicyBlockReason(tool, RULE_WORDS[rule].reason, inText);
@@ -1586,38 +1446,6 @@ try {
 		assert(autoRead?.includes("TOKEN=1") && autoCommand?.includes("TOKEN=1"), `back on Auto:\n${autoRead}\n${autoCommand}`);
 	});
 
-	await row("40 at the check itself: a reader that says no, one that throws, no reader and the shared-server reader block the five calls; a reader that says yes lets them through, and a connector call stays blocked", async () => {
-		const verdicts = async (factory: (pi: any) => void, calls: Call[]): Promise<Array<string | undefined>> => {
-			let hook: ((event: any, ctx: any) => Promise<any>) | undefined;
-			factory({ on: (name: string, handler: any) => { if (name === "tool_call") hook = handler; } });
-			const out: Array<string | undefined> = [];
-			for (const call of calls) out.push((await hook!({ toolName: call.name, input: call.args }, { cwd: freeFolder }))?.reason);
-			return out;
-		};
-		const sharedReader = () => unprotectedRoomOnAuto("asks-nothing-shared-room", "conversation-a");
-		const outsideTheState: Array<[string, (pi: any) => void]> = [
-			["a reader that says no", contentPolicy.createContentPolicyExtension({ asksNothing: () => false })],
-			["a reader that throws", contentPolicy.createContentPolicyExtension({ asksNothing: () => { throw new Error("unreadable"); } })],
-			["no reader (a scheduled run)", contentPolicy.default],
-			["the shared-server switch on", contentPolicy.createContentPolicyExtension({ asksNothing: sharedReader })],
-		];
-		for (const [label, factory] of outsideTheState) {
-			const got = await verdicts(factory, roomHands());
-			assert(JSON.stringify(got) === JSON.stringify(handsBlocked), `${label}:\n${got.join("\n")}`);
-		}
-		const free = contentPolicy.createContentPolicyExtension({ asksNothing: () => true });
-		const passes = await verdicts(free, roomHands());
-		assert(passes.every((reason) => reason === undefined), `a reader that says yes: ${JSON.stringify(passes)}`);
-		const out = await verdicts(free, [{ name: "mcp", args: { tool: "standin_make_note", args: JSON.stringify({ text: KEY }) } }, connectorCall("make_note")]);
-		assert(out[0] === blocked("mcp", "openai-key") && out[1] === undefined, `the connector call with a key, and a plain one beside it: ${JSON.stringify(out)}`);
-	});
-
-	await row("41 the tools the check steps aside for are the room's six file tools and its command tool, by their real names", async () => {
-		const policy = policyMod.createPersistentRoomCapabilityPolicy({ agentId: toolRoom, conversationId: "conversation-a", repoRoot, root: roomFolder, workspaceAccessMode: "localFiles", source: "manual" } as any);
-		const real = [...createPersistentRoomWorkspaceTools(policy, {}).map((tool) => String(tool.name)), ...createRoomCommandTools(roomFolder).tools.map((tool) => String(tool.name))].sort();
-		const listed = [...contentPolicy.ROOM_FILE_AND_COMMAND_TOOLS].sort();
-		assert(real.length === 7 && JSON.stringify(listed) === JSON.stringify(real), `the list ${JSON.stringify(listed)} is not the tools ${JSON.stringify(real)}`);
-	});
 } finally {
 	await stopSmokeServer(serverProcess);
 	gateway.close();

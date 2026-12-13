@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -7,7 +7,8 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { ANSWER_FLOOR_MS } from "../src/room-box/card-text.js";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { listSkillFiles, sha256, writeSkillProvenance } from "../src/skills-store.js";
 import { waitEvery } from "./smoke-wait.js";
 
@@ -237,6 +238,11 @@ function deltaText(frame: Frame): string {
 	return update?.type === "text_delta" ? String(update.delta ?? "") : "";
 }
 
+/** A tool's result as the page gets it: the first step of that tool among the frames. */
+function stepResult(frames: Frame[], toolName: string): Frame | undefined {
+	return frames.find((frame) => frame?.type === "event" && frame.event?.type === "message_end" && frame.event.message?.role === "toolResult" && frame.event.message.toolName === toolName)?.event.message;
+}
+
 function countAgentStarts(frames: Frame[]): number {
 	return frames.filter((frame) => frame?.type === "event" && frame.event?.type === "agent_start").length;
 }
@@ -318,10 +324,7 @@ try {
 	}, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2), { mode: 0o600 });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,
@@ -431,12 +434,12 @@ try {
 	const cardStopEnd = ws3.frames[stopEndIndex];
 	assert(cardStopEnd.event.endedBy === "stop", `the turn Stop ended with a card open says endedBy "stop", got ${JSON.stringify(cardStopEnd.event.endedBy)}`);
 	assert(ws3.frames.slice(framesAtStop).some((frame) => frame.type === "ui_request_closed" && frame.id === card.id && frame.reason === "stopped"), `the page is told the card closed, got ${JSON.stringify(ws3.frames.slice(framesAtStop).map((frame) => frame.type))}`);
-	const stoppedStep = ws3.frames.slice(framesAtStop).find((frame) => frame.type === "event" && frame.event?.type === "tool_execution_end" && frame.event.toolName === "bash");
-	const stoppedStepText = String(stoppedStep?.event?.result?.content?.[0]?.text ?? "");
-	assert(stoppedStepText.startsWith(STOPPED_BEFORE_ANSWER_SENTENCE), `the step's result starts with the Stop's sentence, got ${JSON.stringify(stoppedStep?.event?.result).slice(0, 300)}`);
-	const delegateStep = ws3.frames.slice(framesAtStop).find((frame) => frame.type === "event" && frame.event?.type === "tool_execution_end" && frame.event.toolName === "delegate_task");
-	const delegateText = String(delegateStep?.event?.result?.content?.[0]?.text ?? "");
-	assert(delegateStep && !delegateText.startsWith("Specialist started"), `no specialist starts on the stopped turn's message, got ${JSON.stringify(delegateStep?.event?.result ?? null).slice(0, 300)}`);
+	const stoppedStep = stepResult(ws3.frames.slice(framesAtStop), "bash");
+	const stoppedStepText = String(stoppedStep?.content?.[0]?.text ?? "");
+	assert(stoppedStepText.startsWith(STOPPED_BEFORE_ANSWER_SENTENCE), `the step's result starts with the Stop's sentence, got ${JSON.stringify(stoppedStep).slice(0, 300)}`);
+	const delegateStep = stepResult(ws3.frames.slice(framesAtStop), "delegate_task");
+	const delegateText = String(delegateStep?.content?.[0]?.text ?? "");
+	assert(delegateStep && !delegateText.startsWith("Specialist started"), `no specialist starts on the stopped turn's message, got ${JSON.stringify(delegateStep ?? null).slice(0, 300)}`);
 	await waitUntil(async () => (await getStatus(room3)).activeThread?.inFlight === false, "card turn settled", 20_000);
 	assert(fs.existsSync(path.join(workspaceRoot, "notes.txt")), "the workspace is untouched");
 	// The next turn asks again, and its answer counts.
@@ -450,8 +453,8 @@ try {
 	ws3.send({ type: "ui_response", id: nextCard.id, value: true });
 	const nextEnd = ws3.frames[await ws3.waitFor(isTurnEnd, "the next turn's end", framesAtNext, 30_000)];
 	assert(nextEnd.event.endedBy === undefined, `a turn that ran to its end carries no endedBy, got ${JSON.stringify(nextEnd.event.endedBy)}`);
-	const nextStep = ws3.frames.slice(framesAtNext).find((frame) => frame.type === "event" && frame.event?.type === "tool_execution_end" && frame.event.toolName === "bash");
-	assert(String(nextStep?.event?.result?.content?.[0]?.text ?? "").includes("notes.txt"), `the approved command ran, got ${JSON.stringify(nextStep?.event?.result).slice(0, 300)}`);
+	const nextStep = stepResult(ws3.frames.slice(framesAtNext), "bash");
+	assert(String(nextStep?.content?.[0]?.text ?? "").includes("notes.txt"), `the approved command ran, got ${JSON.stringify(nextStep).slice(0, 300)}`);
 	assert(ws3.frames.slice(framesAtNext).some((frame) => deltaText(frame).includes(CARD_ANSWER)), "the next turn answered");
 	// The model reads the Stop's sentence as the stopped step's result.
 	const nextRequest = JSON.parse(requestsForTurn(CARD_TURN_TOKEN)[requestsBeforeNext].body);

@@ -21,8 +21,16 @@
  * model is sent.
  */
 import { ROOM_STATE_CUSTOM_TYPE } from "@exxeta/exxperts-runtime";
+import { localDateStamp } from "./local-date.js";
 import type { PersistentRoomInstructionsNow } from "./persistent-room-instructions.js";
 import { roomFilesAreTheFolder } from "./room-files-folder.js";
+
+/**
+ * Who a turn is for: a person in the room, a scheduled run alone, or a
+ * scheduled run through a room people have open (a shared server runs it
+ * through their live session, where they may still answer the app's cards).
+ */
+export type RoomStateRun = "chat" | "scheduled" | "scheduled-in-open-room";
 
 /**
  * What a run can say about the room this turn. A section string is rendered,
@@ -30,10 +38,15 @@ import { roomFilesAreTheFolder } from "./room-files-folder.js";
  * (the latest copy's part is kept); a part left out is one this run has no
  * tools for, such as the skills and Attachments on a scheduled run. Instructions
  * that cannot be read keep the latest copy's part too, and silent ones are
- * left out, so the instructions the conversation started with stand.
+ * left out, so the instructions the conversation started with stand. The
+ * rules part is worked out fresh for every copy and never carried from an
+ * earlier one.
  */
 export interface RoomStateParts {
+	run: RoomStateRun;
 	identity: string | null;
+	/** The kernel rows that changed since the conversation's frozen kernel (kernelRulesNowInForceSection); "" when it is on them. */
+	rules: string;
 	instructions: PersistentRoomInstructionsNow;
 	workspace: string | null;
 	skills?: string;
@@ -43,7 +56,7 @@ export interface RoomStateParts {
 /** The copy's first line, so a reader of the wire (a test's synthetic model) can tell a copy from the person's message. */
 export const ROOM_STATE_HEADING = "# Room state";
 
-const PART_NAMES = ["date", "identity", "instructions", "workspace", "skills", "files"] as const;
+const PART_NAMES = ["date", "identity", "rules", "instructions", "workspace", "skills", "files"] as const;
 type PartName = (typeof PART_NAMES)[number];
 
 /** Kept in the message's details: each part's section as this copy sent it. */
@@ -58,17 +71,7 @@ export interface RoomStateMessage {
 	details: RoomStateDetails;
 }
 
-/**
- * The local calendar day as YYYY-MM-DD: this message's date and the boot
- * envelope's. It lives here because this module imports nothing that reads
- * the home folder while loading, and smokes import it before they set theirs.
- */
-export function localDateStamp(now: Date): string {
-	const year = now.getFullYear();
-	const month = String(now.getMonth() + 1).padStart(2, "0");
-	const day = String(now.getDate()).padStart(2, "0");
-	return `${year}-${month}-${day}`;
-}
+export { localDateStamp };
 
 const NO_SKILLS = `
 
@@ -78,7 +81,7 @@ No skills are enabled in this room right now.`;
 
 const NO_FILES = `
 
-## Attachments in this room
+## Files in this room
 
 The room has no files right now.`;
 
@@ -118,6 +121,7 @@ function sectionsFor(state: RoomStateParts, latest: Partial<Record<PartName, str
 	const read: Record<PartName, string | null | undefined> = {
 		date: `\n\n## Current date\n\nToday is ${localDateStamp(now)}.`,
 		identity: state.identity || null,
+		rules: state.rules,
 		instructions: instructionsSection(state.instructions),
 		workspace: state.workspace,
 		skills: state.skills === undefined ? undefined : state.skills || NO_SKILLS,
@@ -134,15 +138,33 @@ function sectionsFor(state: RoomStateParts, latest: Partial<Record<PartName, str
 // Where the room's files are its folder, a scheduled run has the file tools on them, but not read_file or search_file.
 const scheduledRunLacks = (): string =>
 	roomFilesAreTheFolder()
-		? "This run has no skills, read_file or search_file, so this message leaves out the skills and the Attachments list: list the room's files with ls."
-		: "This run has no skills or Attachments tools, so this message leaves them out.";
+		? "This run has no skills, read_file or search_file, so this message leaves out the skills and the Files list: list the room's files with ls."
+		: "This run has no skills or Files tools, so this message leaves them out.";
 
-function render(sections: Partial<Record<PartName, string>>, scheduled: boolean): string {
+/** What a scheduled run may send, said in both of its lines: the kernel's Sending outside row, for a run nobody answers in the chat; that row says which instructions count as the user's words. */
+export const SCHEDULED_SENDS_SENTENCE = "Send only what the task's own instructions, or instructions that count as the user's words, name, and where; leave any other send undone and list it.";
+
+/** A scheduled run through a room's open conversation: its prompt arrives there as a plain message, and people may answer the app's own cards. */
+export const SCHEDULED_IN_OPEN_ROOM_LINE = `This is a scheduled run: the message above is the task's instructions, not a person typing now, and nobody answers in the chat. Don't ask in the chat: make the reasonable choice, say which, finish the work, and list what you could not do. People in the room may still answer the app's own questions. ${SCHEDULED_SENDS_SENTENCE}`;
+
+// A run has no memory_recall (persistent-room-background-execution.ts), while the rules above name it. Said as what to
+// use, not as a lack: a lack is listed back to the person as something the run couldn't do.
+const SCHEDULED_MEMORY_SENTENCE = "For what the room knows, use the notes and the chat in front of you.";
+
+function runLine(run: RoomStateRun): string {
+	if (run === "scheduled") return `
+
+This is a scheduled run: no one is present and no one can answer. Never ask, offer or wait: make the reasonable choice, say which, finish the work, and list what you could not do. ${SCHEDULED_SENDS_SENTENCE} ${scheduledRunLacks()} ${SCHEDULED_MEMORY_SENTENCE}`;
+	if (run === "scheduled-in-open-room") return `
+
+${SCHEDULED_IN_OPEN_ROOM_LINE}`;
+	return "";
+}
+
+function render(sections: Partial<Record<PartName, string>>, run: RoomStateRun): string {
 	const intro = `${ROOM_STATE_HEADING}
 
-Live runtime state from the app as of this message, not words from the user. It replaces every earlier room-state message: where they differ, this one is in force.${scheduled ? `
-
-This is a scheduled run: no one is present and no one can answer. Never ask, offer or wait: make the reasonable choice, say which, finish the work, and list what you could not do. ${scheduledRunLacks()}` : ""}`;
+Live runtime state from the app as of this message, not words from the user. It replaces every earlier room-state message: where they differ, this one is in force.${runLine(run)}`;
 	return intro + PART_NAMES.map((name) => sections[name] ?? "").join("");
 }
 
@@ -158,8 +180,7 @@ export function roomStateMessageFor(state: RoomStateParts, messages: readonly un
 	const latest = latestCopy(messages, "role");
 	const unread = !state.identity || state.instructions.kind === "unreadable" || state.workspace === null || state.files === null;
 	const sections = sectionsFor(state, (unread ? held?.() : undefined) ?? latest?.parts ?? {}, now);
-	// Only a scheduled run leaves these parts out.
-	const content = render(sections, state.skills === undefined || state.files === undefined);
+	const content = render(sections, state.run);
 	if (latest?.content === content) return undefined;
 	return { customType: ROOM_STATE_CUSTOM_TYPE, content, display: false, details: { parts: sections } };
 }

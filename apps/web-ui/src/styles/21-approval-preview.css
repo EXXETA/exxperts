@@ -18,7 +18,6 @@
 	gap: 14px;
 }
 .preview-kicker {
-	font-family: "Bandeins Strange", "Bandeins Strange Variable", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 }
@@ -79,27 +78,7 @@
 			.absorb-discussion-message {
 		max-width: 92%;
 	}
-	.landing-shell.with-product-sidebar {
-		grid-template-columns: 1fr;
-		grid-template-rows: auto minmax(0, 1fr);
-	}
-	.product-sidebar {
-		border-right: none;
-		border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-	}
-	.product-nav {
-		padding: 8px 12px;
-		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-	}
-	.product-sidebar-footer { padding: 8px 12px; }
 	.landing { padding: 24px 16px; gap: 16px; }
-	/* minmax(0, ...): the column is the phone's width, never a card's widest
-	   line (a long model label truncates instead). */
-	.landing-grid { grid-template-columns: minmax(0, 1fr); }
-	.landing-card,
-	.landing-card-primary,
-	.home-page .persistent-agent-card { min-height: 0; }
 	.auth-onboarding-toggle { align-items: flex-start; flex-direction: column; }
 	.auth-toggle-meta { align-items: flex-start; flex-direction: column; gap: 10px; }
 	.auth-onboarding-body { grid-template-columns: 1fr; }
@@ -127,20 +106,14 @@
 	.landing h1 { font-size: 28px; margin-bottom: 6px; }
 	.landing h2 { font-size: 21px; margin-bottom: 8px; }
 	.landing-card { padding: 14px; gap: 10px; }
-	.home-page .persistent-agent-card { min-height: 0; padding: 14px; }
-	.landing-card-primary { min-height: 180px; }
 	.landing .cli-note { font-size: 11px; line-height: 1.4; }
 }
 
 @media (max-height: 760px) {
 	.landing { padding: 16px 18px; gap: 10px; }
-	.landing-grid,
-	.home-page .landing-grid { gap: 10px; }
 	.landing h1 { font-size: 26px; }
 	.landing h2 { font-size: 18px; }
 	.landing-card { padding: 12px; gap: 8px; }
-	.home-page .persistent-agent-card { min-height: 0; padding: 12px; }
-	.landing-card-primary { min-height: 0; }
 }
 
 @media (max-width: 760px) {
@@ -157,17 +130,12 @@
 	.absorb-discussion-message {
 		max-width: 100%;
 	}
-	.topbar { padding: 8px 12px; gap: 8px; }
-	.topbar .left { min-width: 0; }
-	.topbar-actions { margin-left: 0; }
 	.messages { padding: 14px 12px 16px; gap: 14px; }
 	.composer { padding: 4px 12px 12px; }
-	.composer-box { padding: 10px 10px 8px; }
 	.composer-box-bottom { flex-wrap: wrap; }
 	/* Wrapped onto a row of their own, the buttons keep to the right. */
 	.composer-box-controls { margin-left: auto; }
 	.composer-actions { gap: 5px; }
-	.composer-box-controls { --composer-control-size: 30px; }
 	.composer-actions .icon-btn { padding: 0 9px; font-size: 11.5px; }
 	.composer-actions .checkpoint-split .checkpoint-split-toggle { width: 21px; padding: 0; }
 	.landing-brand { padding: 16px 16px 12px; }

@@ -50,14 +50,15 @@ export function notesToSortCount(l1b: string): number {
  * The summary notes this run re-reads, in the order it reads them: oldest
  * learned first, then the undated, each group in memory order. A note with
  * nothing left once its must-keep lines are out has nothing to re-read, so it
- * never takes one of the run's places.
+ * never takes one of the run's places. A note she edited is hers, and a re-read
+ * would put a model's words in place of hers, so it is never read again.
  */
 export function selectRereads(doc: MemoryDocument, model: { provider: string; model: string }): MemoryEntry[] {
 	const key = rereadModelKey(model);
 	const notes = doc.topics
 		.filter((topic) => topic.section === "Deep Memory")
 		.flatMap((topic) => topic.entries)
-		.filter((entry) => entry.summary && !entry.pinned && !(entry.tried ?? []).includes(key) && withoutMustKeepLines(entry.text) !== "");
+		.filter((entry) => entry.summary && !entry.pinned && entry.origin !== "you" && !(entry.tried ?? []).includes(key) && withoutMustKeepLines(entry.text) !== "");
 	const dated = notes.filter((entry) => entry.learned).sort((a, b) => (a.learned! < b.learned! ? -1 : a.learned! > b.learned! ? 1 : 0));
 	return [...dated, ...notes.filter((entry) => !entry.learned)].slice(0, REREADS_PER_RUN);
 }

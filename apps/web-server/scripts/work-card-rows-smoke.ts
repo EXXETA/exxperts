@@ -123,7 +123,8 @@ check("a listing by command counts as listing a folder on the folded line", look
 	for (const [name, steps, words] of [
 		["a stopped step beside commands that ran and failed says stopped", [ranStep, ranStep, failedStep, failedStep, failedStep, failedStep, stoppedStep], "Ran 2 commands · 4 failed, 1 stopped"],
 		["a declined step stays not run", [ranStep, declinedStep], "Ran a command · 1 not run"],
-		["failed, stopped, not run, in that order, whatever order the steps came in", [declinedStep, stoppedStep, failedStep, ranStep], "Ran a command · 1 failed, 1 stopped, 1 not run"],
+		["failed, stopped, not run, in that order, whatever order the steps came in", [declinedStep, ranStep, stoppedStep, failedStep], "Ran a command · 1 failed, 1 stopped, 1 not run"],
+		["a failed step made good by a later one of its kind is not counted", [failedStep, ranStep], "Ran a command"],
 		["several stopped", [stoppedStep, stoppedStep], "2 steps stopped"],
 		["several declined", [declinedStep, declinedStep], "2 steps not run"],
 		["a stopped and a declined step, with nothing done and nothing failed", [declinedStep, stoppedStep], "1 step stopped, 1 not run"],
@@ -227,7 +228,7 @@ check("a listing by command counts as listing a folder on the folded line", look
 	const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 	const notNow = stretch([tool("f", "ask_for_folder", { access: "read" }, { details: { askOutcome: "not-now" } }), { kind: "approval", id: "q-f", requestId: "r-f", uiKind: "folder", title: "This room needs access to another folder.", done: "Not now" }]);
 	check("after a Not now the card of that one ask says Not now once, where its time would be, with no \"You chose\" row", !words(notNow).includes("You chose") && (words(notNow).match(/Not now/g) ?? []).length === 1, words(notNow));
-	// "Run this command?": while it waits the step's row is the panel questions' quiet row; after an answer the command's row alone says what came of it.
+	// "Run this command?": while it waits only the panel asks it, and the steps before it say what the room waits for; after an answer the command's row alone says what came of it.
 	const runAsk = (extra: Record<string, unknown> = {}) => ({ kind: "approval", id: "q-run", requestId: "r-run", uiKind: "run", title: "Run this command?", command: "rm notes.txt", folder: "/work", ...extra });
 	const live = (items: Record<string, any>[]) => {
 		const error = console.error;
@@ -239,7 +240,9 @@ check("a listing by command counts as listing a folder on the folded line", look
 		}
 	};
 	const waiting = live([tool("c", "bash", { command: "rm notes.txt" }, { status: "running", result: undefined, endedAt: undefined }), runAsk()]);
-	check("run question waiting: the card's head says Waiting for your OK, with no amber, and the step's row is one quiet row with the question and no answers", words(head(waiting)).startsWith("Waiting for your OK") && !waiting.includes("wk-card waiting") && (waiting.match(/data-s="waiting"/g) ?? []).length === 1 && !waiting.includes("wk-ask") && !/Allow|Deny/.test(words(waiting)) && words(waiting).includes("Run this command?"), words(waiting));
+	check("run question waiting: with no step beside it, no card stands for it in the chat", waiting === "", words(waiting));
+	const beside = live([tool("r", "read", { path: "/work/notes.txt" }), tool("c", "bash", { command: "rm notes.txt" }, { status: "running", result: undefined, endedAt: undefined }), runAsk()]);
+	check("run question waiting after a step: the card's head says Waiting for your OK, with no amber, and no row asks", words(head(beside)).startsWith("Waiting for your OK") && !beside.includes("wk-card waiting") && !beside.includes('data-s="waiting"') && !beside.includes("wk-ask") && !/Allow|Deny|Run this command/.test(words(beside)), words(beside));
 	const ranOnce = stretch([tool("c", "bash", { command: "rm notes.txt" }, { result: "", details: { commandRan: true } }), runAsk({ done: "Run once" })]);
 	check("after Run once: one row, the command's, and none for the question", !words(ranOnce).includes("Run this command?") && !words(ranOnce).includes("You chose") && (ranOnce.match(/class="wk-row"/g) ?? []).length <= 1, words(ranOnce));
 	const saidNo = stretch([tool("c", "bash", { command: "rm notes.txt" }, { status: "error", result: "The user declined this command. Do not run it or retry variants of it unless the user asks." }), runAsk({ done: "Decline" })]);

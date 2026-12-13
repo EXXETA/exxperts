@@ -16,9 +16,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AGENT, EDITIONS, THREAD, answerIsHeld, endChild, exited, firstTurnProblems, lanes, lastMessagesHeard, pool, readJsonAnswer, releaseAnswer, roomProblems, roomUrl, runRestartParts, runStep, sendTurn, startServer, templateCopy, traceSave, waitReady, wanted, type Answer, type Child, type Run, type Save, type TraceStep } from "./kill-at-write-harness.js";
+import { AGENT, EDITIONS, THREAD, agentsRootOf, answerIsHeld, endChild, exited, firstTurnProblems, lanes, lastMessagesHeard, pool, readJsonAnswer, releaseAnswer, roomProblems, roomUrl, runRestartParts, runStep, sendTurn, startServer, templateCopy, traceSave, waitReady, wanted, type Answer, type Child, type Run, type Save, type TraceStep } from "./kill-at-write-harness.js";
 import { KNOWN_CASES, PIECE_WRITES, SETTLED_CASES, type KnownCase, type SettledCase } from "./restart-known-cases.js";
-import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
+import { STOP_CUT_ANSWER_FIRST, STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
 import { authedFetch, freePort, SMOKE_AUTH_HEADERS, putRunWithoutAsking } from "./smoke-server-process.js";
 import { waitEvery, type WaitCondition } from "./smoke-wait.js";
 
@@ -33,8 +33,21 @@ const waitUntil = waitEvery(20);
 const WAYS = ["clean stop", "restart", "kill"] as const;
 type Way = (typeof WAYS)[number];
 
-const json = (method: string, body: unknown) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-const threadItems = async (run: Run): Promise<any[]> => (await readJsonAnswer(roomUrl(run, `/threads/${THREAD}`))).body?.thread?.items ?? [];
+// On a shared server, the person who asks (Anna) and another person in the room (Ben): the smoke_person cookie
+// names them (kill-at-write-shared-server.ts). A page with no cookie has no person, as on the desktop.
+const ANNA = "smoke-person-anna";
+const BEN = "smoke-person-ben";
+type Person = typeof ANNA | typeof BEN | undefined;
+const asPerson = (person: Person): Record<string, string> => (person ? { cookie: `smoke_person=${person}` } : {});
+
+const json = (method: string, body: unknown, person?: Person) => ({ method, headers: { "content-type": "application/json", ...asPerson(person) }, body: JSON.stringify(body) });
+/** The conversation as `person`'s page is served it. */
+const threadItems = async (run: Run, person?: Person): Promise<any[]> => {
+	if (!person) return (await readJsonAnswer(roomUrl(run, `/threads/${THREAD}`))).body?.thread?.items ?? [];
+	return ((await (await authedFetch(roomUrl(run, `/threads/${THREAD}`), { headers: asPerson(person) })).json()) as any)?.thread?.items ?? [];
+};
+/** The conversation as its file on the disk holds it, with what no page is served (who asked a stop line's turn). */
+const storedItems = (run: Run): any[] => JSON.parse(fs.readFileSync(path.join(agentsRootOf(run.home), AGENT, "runtime", "threads", `${THREAD}.json`), "utf-8")).items ?? [];
 const roomIdle = (run: Run, what: string) => waitUntil(async () => (await readJsonAnswer(roomUrl(run, "/status"))).body?.activeThread?.inFlight === false, `${what}: the room is idle`);
 
 interface RoomWindow {
@@ -45,10 +58,10 @@ interface RoomWindow {
 	close(): Promise<void>;
 }
 
-/** The page's live connection. Its `ready` rejects when the connection never opens. */
-function openWindow(run: Run): RoomWindow {
+/** The page's live connection, `person`'s page on a shared server. Its `ready` rejects when the connection never opens. */
+function openWindow(run: Run, person?: Person): RoomWindow {
 	const frames: any[] = [];
-	const socket = new WebSocketImpl(`${run.base.replace("http", "ws")}/ws?persistentAgentId=${AGENT}&conversationId=${THREAD}`, { headers: { ...SMOKE_AUTH_HEADERS } });
+	const socket = new WebSocketImpl(`${run.base.replace("http", "ws")}/ws?persistentAgentId=${AGENT}&conversationId=${THREAD}`, { headers: { ...SMOKE_AUTH_HEADERS, ...asPerson(person) } });
 	let isClosed = false;
 	const closed = new Promise<void>((resolve) => socket.on("close", () => { isClosed = true; resolve(); }));
 	const ready = new Promise<any>((resolve, reject) => {
@@ -76,24 +89,24 @@ async function firstExchange(run: Run): Promise<void> {
 	await roomIdle(run, "the first exchange");
 }
 
-/** A turn sent as the page sends it, held by the fake model until released. */
-async function heldTurn(run: Run, hold: string, id: string): Promise<RoomWindow> {
+/** A turn sent as the page sends it, `person`'s page on a shared server, held by the fake model until released. */
+async function heldTurn(run: Run, hold: string, id: string, person?: Person): Promise<RoomWindow> {
 	await firstExchange(run);
-	const window = openWindow(run);
+	const window = openWindow(run, person);
 	await window.ready;
 	window.send({ type: "prompt", text: `Please ${hold} now.`, id, shown: `Please ${hold} now.` });
 	await waitUntil(() => answerIsHeld(hold), `the fake model holds ${hold}`);
 	return window;
 }
 
-/** The page's save of what it shows: the saved conversation and these items after it. */
-async function savePage(run: Run, ...added: object[]): Promise<void> {
-	const { thread } = (await readJsonAnswer(roomUrl(run, `/threads/${THREAD}`))).body;
-	const saved = await authedFetch(roomUrl(run, `/threads/${THREAD}`), json("PUT", { state: thread.state, origin: thread.origin, items: [...thread.items, ...added] }));
+/** The page's save of what it shows, `person`'s page on a shared server: the saved conversation and these items after it. */
+async function savePage(run: Run, person: Person, ...added: object[]): Promise<void> {
+	const { thread } = (await (await authedFetch(roomUrl(run, `/threads/${THREAD}`), { headers: asPerson(person) })).json()) as any;
+	const saved = await authedFetch(roomUrl(run, `/threads/${THREAD}`), json("PUT", { state: thread.state, origin: thread.origin, items: [...thread.items, ...added] }, person));
 	if (saved.status >= 300) throw new Error(`the page's save was refused: ${saved.status} ${await saved.text()}`);
 }
 
-const saveBubble = (run: Run, id: string, text: string) => savePage(run, { kind: "user", id, text });
+const saveBubble = (run: Run, id: string, text: string, person?: Person) => savePage(run, person, { kind: "user", id, text });
 
 /** A server on a fresh copy of the prepared data folder, and how to end it and start the next one on the same disk. */
 async function onServer<T>(name: string, edition: Pick<Save, "sharedServer">, work: (run: Run, first: Child, restart: (way?: Way) => Promise<void>) => Promise<T>): Promise<T> {
@@ -199,14 +212,46 @@ async function turnOnWindow(window: RoomWindow): Promise<Answer> {
 	return { status: heard.includes("A fresh answer.") ? 200 : 500 };
 }
 
-async function wayRow(edition: (typeof EDITIONS)[number], way: Way, all: Save[]): Promise<string[]> {
+/**
+ * The stop line under the turn `key` after an end, as each page is served it and as the disk holds it, with the
+ * message once above it (`directlyUnder`: right above it). The desktop's one page reads the whole line. On a shared
+ * server only the person who asked reads "Send your message again"; Ben, a page with no person, and everyone when
+ * the asker is not known (`asker` undefined) read its first sentence alone. The disk holds it whole, once, with who asked.
+ */
+async function stopLineProblems(run: Run, want: { key: string; message: string; asker: Person; shared: boolean; directlyUnder?: boolean }): Promise<string[]> {
+	const problems: string[] = [];
+	const readers: Person[] = want.shared ? [ANNA, BEN, undefined] : [undefined];
+	for (const reader of readers) {
+		const name = !want.shared ? "the page" : reader === ANNA ? "Anna's page" : reader === BEN ? "Ben's page" : "a page with no person";
+		const whole = !want.shared || (want.asker !== undefined && reader === want.asker);
+		const items = await threadItems(run, reader);
+		// Every item under the message's id counts, and the one there is the message as the bubble showed it.
+		const messages = items.filter((item) => item.id === want.key);
+		const lines = items.filter((item) => item.kind === "system" && String(item.id).startsWith(want.key));
+		if (messages.length !== 1) problems.push(`${name}: the message in flight is there ${messages.length} times`);
+		else if (messages[0].kind !== "user" || messages[0].text !== want.message) problems.push(`${name}: the item under the message's id is not the message: ${JSON.stringify(messages[0])}`);
+		if (lines.length !== 1 || lines[0].text !== (whole ? STOP_CUT_ANSWER_SENTENCE : STOP_CUT_ANSWER_FIRST)) problems.push(`${name}: the line that says the answer stopped is there ${lines.length} times, as ${JSON.stringify(lines.map((line) => line.text))}, wanted once ${whole ? "whole" : "with its first sentence alone"}`);
+		else if (messages.length === 1 && (want.directlyUnder ? items.indexOf(lines[0]) !== items.indexOf(messages[0]) + 1 : items.indexOf(lines[0]) < items.indexOf(messages[0]))) problems.push(`${name}: the line is not ${want.directlyUnder ? "right under" : "after"} the message`);
+	}
+	if (want.shared) {
+		const stored = storedItems(run).filter((item) => item.kind === "system" && String(item.id).startsWith(want.key));
+		const askedBy = stored[0]?.askedBy;
+		const asked = want.asker ? askedBy?.person === want.asker && askedBy?.space === "smoke-space" : askedBy === null;
+		if (stored.length !== 1 || stored[0].text !== STOP_CUT_ANSWER_SENTENCE || !asked) problems.push(`the disk holds the line ${stored.length} times, as ${JSON.stringify(stored)}, wanted once, whole, asked by ${want.asker ?? "nobody known"}`);
+	}
+	return problems;
+}
+
+/** One way of ending on one edition: on a shared server Anna asks, or, with `nobodys`, a page with no person, as for a turn whose asker is not known. */
+async function wayRow(edition: (typeof EDITIONS)[number], way: Way, all: Save[], nobodys = false): Promise<string[]> {
 	const kept = keptThings(all, edition);
-	const hold = `hold-answer-${edition.sharedServer ? "shared" : "desktop"}-${way.replace(" ", "-")}`;
-	const bubble = `held_${edition.sharedServer ? "shared" : "desktop"}_${way.replace(" ", "_")}`;
+	const asker: Person = edition.sharedServer && !nobodys ? ANNA : undefined;
+	const hold = `hold-answer-${edition.sharedServer ? "shared" : "desktop"}-${nobodys ? "nobodys-" : ""}${way.replace(" ", "-")}`;
+	const bubble = `held_${edition.sharedServer ? "shared" : "desktop"}_${nobodys ? "nobodys_" : ""}${way.replace(" ", "_")}`;
 	return onServer(`row-${hold}`, edition, async (run, _first, restart) => {
 		for (const thing of kept) await thing.save(run);
-		const window = await heldTurn(run, hold, bubble);
-		await saveBubble(run, bubble, `Please ${hold} now.`);
+		const window = await heldTurn(run, hold, bubble, asker);
+		await saveBubble(run, bubble, `Please ${hold} now.`, asker);
 		await restart(way);
 		const problems: string[] = [];
 		let turn: () => Promise<Answer> = () => sendTurn(run, "The first question after.");
@@ -218,10 +263,7 @@ async function wayRow(edition: (typeof EDITIONS)[number], way: Way, all: Save[])
 		await roomIdle(run, "the first turn");
 		problems.push(...await roomProblems(run));
 		for (const thing of kept) problems.push(...(await thing.problems(run)).map((problem) => `${thing.name}: ${problem}`));
-		const items = await threadItems(run);
-		if (items.filter((item) => item.id === bubble).length !== 1) problems.push(`the message in flight is there ${items.filter((item) => item.id === bubble).length} times`);
-		const lines = items.filter((item) => String(item.id).startsWith(bubble) && item.kind === "system" && item.text === STOP_CUT_ANSWER_SENTENCE).length;
-		if (lines !== 1) problems.push(`the line that says the answer stopped is there ${lines} times`);
+		problems.push(...await stopLineProblems(run, { key: bubble, message: `Please ${hold} now.`, asker, shared: edition.sharedServer }));
 		await window.close();
 		return problems;
 	});
@@ -294,24 +336,30 @@ async function stopThenAsk(run: Run, hold: string, word: string, between: () => 
 
 const heardNote = (word: string) => lastMessagesHeard.filter((message) => message.includes(word)).some((message) => message.includes(STOPPED_LINE));
 
-/** A message the room offers back: the fake model refuses it. */
-async function offeredBack(run: Run, word: string, id: string): Promise<void> {
+/** A held copy of the message `id`: the one a list names with it as its `from`. */
+const heldCopiesOf = (held: unknown, id: string): Array<{ id: string; text?: unknown; notSent?: unknown }> => (Array.isArray(held) ? held : []).filter((message) => message?.from === id);
+
+/** A message the fake model refuses: the room holds it for its sender, not sent, and tells the page so. Its held copy's id. */
+async function heldBack(run: Run, word: string, id: string): Promise<string> {
 	const window = openWindow(run);
 	await window.ready;
 	window.send({ type: "prompt", text: `Please ${word} now.`, id, shown: `Please ${word} now.` });
-	await waitUntil(() => window.frames.some((frame) => frame.type === "prompt_returned"), "the room offers the message back");
+	await waitUntil(() => window.frames.some((frame) => frame.type === "returned_prompt_outcome" && frame.held === true && frame.id === id) && window.frames.some((frame) => frame.type === "held_changed" && heldCopiesOf(frame.held, id).length === 1), "the room holds the refused message, not sent")
+		.catch((error) => { throw new Error(`${(error as Error).message}; the window heard ${JSON.stringify(window.frames.filter((frame) => frame.type !== "event").map((frame) => ({ type: frame.type, id: frame.id, code: frame.code, message: frame.message, held: Array.isArray(frame.held) ? frame.held.length : undefined, copies: heldCopiesOf(frame.held, id) })))}`); });
 	await roomIdle(run, "the refused turn");
+	const copy = heldCopiesOf(window.frames.filter((frame) => frame.type === "held_changed").at(-1)?.held, id)[0]!;
 	await window.close();
+	if (copy.text !== `Please ${word} now.` || copy.notSent !== true) throw new Error(`the held copy is not the message, not sent: ${JSON.stringify(copy)}`);
+	return copy.id;
 }
 
-/** The page's answer to the offer, from a window that comes back after the end: whether the attempt landed. */
-async function answerOffer(run: Run, id: string, kept: boolean): Promise<boolean> {
-	const window = await reconnected(run);
-	window.send({ type: "returned_prompt_handled", kept });
+/** Whether the message `id` is held once, not sent, for a window that comes back after the end, and nothing of its attempt landed. */
+async function heldOnceAfter(run: Run, id: string): Promise<boolean> {
+	const ready = await toldAfter(run);
+	const copies = heldCopiesOf(ready.held, id);
 	const landed = async () => (await threadItems(run)).some((item) => String(item.id).startsWith(id));
 	await within(landed);
-	await window.close();
-	return landed();
+	return copies.length === 1 && copies[0]!.notSent === true && !(await landed());
 }
 
 /** A keyed turn sent as the page sends it, answered and landed. */
@@ -331,15 +379,15 @@ const stopLines = (items: any[], key: string) => items.filter((item) => item.kin
  * reads. The page saves half a second after its last change, so while an
  * answer streams it has saved nothing of the turn, its message included.
  */
-async function killedMidAnswer(run: Run, restart: (way?: Way) => Promise<void>, hold: string, key: string): Promise<any[]> {
-	await heldTurn(run, hold, key);
+async function killedMidAnswer(run: Run, restart: (way?: Way) => Promise<void>, hold: string, key: string, asker?: Person): Promise<any[]> {
+	await heldTurn(run, hold, key, asker);
 	await restart("kill");
-	return threadItems(run);
+	return threadItems(run, asker);
 }
 
-/** The save of a window that held the conversation before the kill and closed before it read it again: without these lines, and nothing in it marked. */
-async function staleSave(run: Run, items: any[], lines: any[]): Promise<void> {
-	const stale = await authedFetch(roomUrl(run, `/threads/${THREAD}`), json("PUT", { state: "active", origin: "unknown", items: items.filter((item) => !lines.includes(item)).map(({ landed: _mark, ...item }) => item) }));
+/** The save of a window that held the conversation before the kill and closed before it read it again (`person`'s): without these lines, and nothing in it marked. */
+async function staleSave(run: Run, items: any[], lines: any[], person?: Person): Promise<void> {
+	const stale = await authedFetch(roomUrl(run, `/threads/${THREAD}`), json("PUT", { state: "active", origin: "unknown", items: items.filter((item) => !lines.includes(item)).map(({ landed: _mark, ...item }) => item) }, person));
 	if (stale.status >= 300) throw new Error(`the stale save was refused: ${stale.status}`);
 }
 
@@ -347,14 +395,19 @@ async function staleSave(run: Run, items: any[], lines: any[]): Promise<void> {
 const PROBES: Record<string, (all: Save[]) => Promise<boolean>> = {
 	"killed-turn-says-nothing": acrossEnds(["kill"], (_way, edition, tag) => onServer(`case-killed-${tag}`, edition, async (run, _first, restart) => {
 		const key = `held_killed_${keyOf(tag)}`;
-		const items = await killedMidAnswer(run, restart, `hold-answer-killed-${tag}`, key);
-		const lines = stopLines(items, key);
-		// The message once, as the bubble showed it, and the line right under it: nothing of the answer was saved.
-		const message = items.filter((item) => item.id === key && item.kind === "user" && item.text === `Please hold-answer-killed-${tag} now.`);
-		if (lines.length !== 1 || message.length !== 1 || items.indexOf(lines[0]) !== items.indexOf(message[0]) + 1) return true;
-		// A window closed as the server came back saves the copy it had, without the line: the line stays.
-		await staleSave(run, items, lines);
-		return stopLines(await threadItems(run), key).length !== 1;
+		// On a shared server Anna asks: she reads the whole line, Ben and a page with no person its first sentence.
+		const asker: Person = edition.sharedServer ? ANNA : undefined;
+		const want = { key, message: `Please hold-answer-killed-${tag} now.`, asker, shared: edition.sharedServer, directlyUnder: true };
+		const items = await killedMidAnswer(run, restart, `hold-answer-killed-${tag}`, key, asker);
+		// The message once, as the bubble showed it, and the line right under it, on every page: nothing of the answer was saved.
+		const said = await stopLineProblems(run, want);
+		if (said.length) console.log(`  ${tag}: ${said.join("; ")}`);
+		if (said.length) return true;
+		// The asker's window closed as the server came back saves the copy it had, without the line: the line stays.
+		await staleSave(run, items, stopLines(items, key), asker);
+		const after = await stopLineProblems(run, want);
+		if (after.length) console.log(`  ${tag} after the stale save: ${after.join("; ")}`);
+		return after.length > 0;
 	})),
 	"taken-message-sent-again": acrossEnds(WAYS, (way, edition, tag) => onServer(`case-taken-${tag}`, edition, async (run, _first, restart) => {
 		const id = await takenSteer(run, tag);
@@ -382,13 +435,14 @@ const PROBES: Record<string, (all: Save[]) => Promise<boolean>> = {
 		await cutPart(run, part);
 		return await partWords(run, part) === "A fresh answer.";
 	})),
-	"kept-message-lands-nothing": acrossEnds(WAYS, (way, edition, tag) => onServer(`case-kept-${tag}`, edition, async (run, _first, restart) => {
+	// A failed message is held for its sender, not sent, across every way of ending, and lands nothing.
+	"held-message-stays-held": acrossEnds(WAYS, (way, edition, tag) => onServer(`case-kept-${tag}`, edition, async (run, _first, restart) => {
 		await firstExchange(run);
-		await offeredBack(run, `refuse-answer-kept-one-${tag}`, "kept_one");
-		if (!await answerOffer(run, "kept_one", true)) throw new Error("without an end the kept message lands nothing");
-		await offeredBack(run, `refuse-answer-kept-two-${tag}`, "kept_two");
+		await heldBack(run, `refuse-answer-kept-one-${tag}`, "kept_one");
+		if (!await heldOnceAfter(run, "kept_one")) throw new Error("without an end the failed message is not held once, or its attempt landed");
+		await heldBack(run, `refuse-answer-kept-two-${tag}`, "kept_two");
 		await restart(way);
-		return !await answerOffer(run, "kept_two", true);
+		return !await heldOnceAfter(run, "kept_two");
 	})),
 
 	// Each piece ends when its reason ends, and a restart does not bring it back.
@@ -401,30 +455,35 @@ const PROBES: Record<string, (all: Save[]) => Promise<boolean>> = {
 		const items = await threadItems(run);
 		return stopLines(items, "ends_killed").length !== 1 || items.some((item) => item.kind === "system" && String(item.id).startsWith("ends_later-"));
 	}),
-	// A Try again has no message of its own: its line goes under the item it continued.
+	// A failed message's Try again sends its held copy on, under the copy's id: killed mid-answer, its line goes once,
+	// right under that message.
 	"killed-try-again-line": () => onServer("ends-try-again", {}, async (run, _first, restart) => {
 		await firstExchange(run);
 		const window = openWindow(run);
 		await window.ready;
-		// A message with a file stays above when its answer fails, and Try again continues it.
+		// A message with a file, refused once: held for its sender, not sent, with its file.
 		const question = "Please refuse-once-answer-try-again now.";
-		window.send({ type: "prompt", text: `[FILE ATTACHED: notes.md]\n${question}`, id: "try_failed", shown: { text: question, files: [{ name: "notes.md", bytes: 12, extension: "md" }] } });
-		await waitUntil(() => turnEnded(window), "the refused turn ended");
+		const wire = `[FILE ATTACHED: notes.md]\n${question}`;
+		const shown = { text: question, files: [{ name: "notes.md", bytes: 12, extension: "md" }] };
+		window.send({ type: "prompt", text: wire, id: "try_failed", shown });
+		await waitUntil(() => window.frames.some((frame) => frame.type === "held_changed" && heldCopiesOf(frame.held, "try_failed").length === 1), "the refused message is held, not sent");
 		await roomIdle(run, "the refused turn");
+		const heldId = heldCopiesOf(window.frames.filter((frame) => frame.type === "held_changed").at(-1)?.held, "try_failed")[0]!.id;
 		const before = await threadItems(run);
-		window.send({ type: "continue", id: "try_again" });
+		window.send({ type: "prompt", text: wire, id: heldId, sendOn: true, shown });
 		await waitUntil(() => answerIsHeld("refuse-once-answer-try-again"), "the fake model holds the Try again");
 		await restart("kill");
 		const items = await threadItems(run);
-		const lines = stopLines(items, "try_again");
-		return lines.length !== 1 || items.at(-1) !== lines[0] || items.length !== before.length + 1;
+		const lines = stopLines(items, heldId);
+		const message = items.filter((item) => item.kind === "user" && item.id === heldId);
+		return lines.length !== 1 || items.at(-1) !== lines[0] || message.length !== 1 || items.length !== before.length + 2;
 	}),
 	// A window open across the kill keeps its own copy of an item of its turn the server did not mark landed
 	// (apps/web-ui/src/room-thread-items.ts `withShownTurn`): the part the page saved stays unmarked, so that window keeps
 	// the longer copy it shows. The line is marked, so a window closed before it read the line saves without it and the line stays.
 	"killed-line-keeps-page-copy": () => onServer("ends-copy", {}, async (run, _first, restart) => {
 		await heldTurn(run, "hold-answer-ends-copy", "ends_copy");
-		await savePage(run, { kind: "user", id: "ends_copy", text: "Please hold-answer-ends-copy now." }, { kind: "assistant", id: "ends_copy-a1", text: "A held" });
+		await savePage(run, undefined, { kind: "user", id: "ends_copy", text: "Please hold-answer-ends-copy now." }, { kind: "assistant", id: "ends_copy-a1", text: "A held" });
 		await restart("kill");
 		const items = await threadItems(run);
 		const lines = stopLines(items, "ends_copy");
@@ -467,20 +526,26 @@ const PROBES: Record<string, (all: Save[]) => Promise<boolean>> = {
 		if (await partWords(run, newer) !== "A fre") throw new Error(`a Stop on the newest answer reads ${await partWords(run, newer)}`);
 		return await partWords(run, older) !== "A fresh answer.";
 	}),
+	// The kept landing ends once its message is held: a restart brings back neither its attempt nor a removed message.
 	"kept-landing-ends": () => onServer("ends-kept", {}, async (run, _first, restart) => {
 		await firstExchange(run);
-		// Answered "not kept": a later "kept", after a restart, lands nothing.
-		await offeredBack(run, "refuse-answer-ends-handed", "ends_handed");
-		if (await answerOffer(run, "ends_handed", false)) throw new Error("a message not kept landed its attempt");
+		// Removed by its sender: after a restart it is neither held nor landed.
+		const handed = await heldBack(run, "refuse-answer-ends-handed", "ends_handed");
+		const window = await reconnected(run);
+		const from = window.frames.length;
+		window.send({ type: "held_drop", id: handed });
+		await waitUntil(() => window.frames.slice(from).some((frame) => frame.type === "held_changed" && heldCopiesOf(frame.held, "ends_handed").length === 0), "the held message is removed");
+		await window.close();
 		await restart();
-		if (await answerOffer(run, "ends_handed", true)) return true;
-		// Never answered, and the person sent another message: the offer ended with it.
-		await offeredBack(run, "refuse-answer-ends-later", "ends_later");
+		const back = heldCopiesOf((await toldAfter(run)).held, "ends_handed").length > 0 || (await threadItems(run)).some((item) => String(item.id).startsWith("ends_handed"));
+		if (back) return true;
+		// Left held while the person sent another message: still held once after a restart, and its attempt never lands.
+		await heldBack(run, "refuse-answer-ends-later", "ends_later");
 		const answer = await sendTurn(run, "A later question.");
 		if (answer.status >= 300) throw new Error(`the later turn failed: ${answer.status}`);
 		await roomIdle(run, "the later turn");
 		await restart();
-		return answerOffer(run, "ends_later", true);
+		return !await heldOnceAfter(run, "ends_later");
 	}),
 };
 
@@ -565,10 +630,9 @@ const PIECE_SAVES: Save[] = [
 		// An id of its own each time, as the page gives every message: a key a conversation used once is used up, a restart or not.
 		const id = `kill_kept_${++holdsMade}`;
 		window.send({ type: "prompt", text: "Please refuse-answer-kill-kept now.", id, shown: "Please refuse-answer-kill-kept now." });
-		await onWindow(window, () => window.frames.some((frame) => frame.type === "prompt_returned"), "the room offers the message back");
+		// The refused turn's settle keeps its landing until the message is held, then lets it go.
+		await onWindow(window, () => window.frames.some((frame) => frame.type === "held_changed" && heldCopiesOf(frame.held, id).length === 1), "the room holds the refused message, not sent");
 		await roomIdle(run, "the refused turn");
-		window.send({ type: "returned_prompt_handled", kept: true });
-		await waitUntil(async () => (await threadItems(run)).some((item) => String(item.id).startsWith(id)), "the kept attempt landed");
 		await window.close();
 		return { status: 200 };
 	}),
@@ -643,6 +707,9 @@ async function settledRows(harnessSaves: Save[]): Promise<string[]> {
 await runRestartParts("restart rows", async (part, all) => {
 	const rows = EDITIONS.flatMap((edition) => WAYS.map((way) => ({ edition, way })));
 	await pool(rows, Math.min(lanes, 3), async ({ edition, way }) => part(`row ${edition.name} ${way}`, () => wayRow(edition, way, all)));
+	// A turn whose asker is not known (a page with no person, or a line saved before lines named who asked): nobody is asked to send again.
+	const shared = EDITIONS.find((edition) => edition.sharedServer)!;
+	await pool([...WAYS], Math.min(lanes, 3), async (way) => part(`row shared server ${way}, no person asked`, () => wayRow(shared, way, all, true)));
 	await part("known cases", () => caseRows(all), Object.keys(PROBES).some(wanted));
 	await part("settled cases and piece writes", () => settledRows(all), [...SETTLED_CASES, ...PIECE_WRITES].some((entry) => wanted(entry.id)));
 });

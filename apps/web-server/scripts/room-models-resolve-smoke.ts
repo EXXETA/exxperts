@@ -4,7 +4,9 @@
 // inherits the default; a chosen model that cannot run (its provider is
 // signed out, or its model is no longer offered), the room's own or the
 // default, is kept and nothing runs in its place: the row has no effective
-// model and says why. Only when nothing was ever chosen does the first model
+// model and says why. A models file that is there but can't be read leaves
+// every row with no model and its own reason; only a missing file follows the
+// default. Only when nothing was ever chosen does the first model
 // of the first ready provider serve, and it is stored as the default. Offered
 // means the list AI setup gives rooms for that provider; the memory row may
 // also use a provider's Memorize and Review models. This smoke pins the store,
@@ -62,7 +64,11 @@ const { createPersistentAgentFromScaffoldInput } = await import("../src/persiste
 const {
 	createRoomModelCatalog,
 	readRoomModels,
+	readRoomModelsState,
 	catalogModelNames,
+	keepChatPickAsRoomModel,
+	resolveScheduledRoomModel,
+	RoomModelUnavailableError,
 	readStoredAiDefaults,
 	resolveAiDefault,
 	resolveRoomModel,
@@ -101,12 +107,10 @@ try {
 	assert(key(readRoomModels(agentId)?.conversation) === key(SLASH_MODEL) && key(readRoomModels(agentId)?.memory) === key(MAINT_MODEL), "setting one row keeps the other");
 	writeRoomModels(agentId, { conversation: null, memory: null });
 	assert(!readRoomModels(agentId)?.conversation && !readRoomModels(agentId)?.memory, "null clears a row back to the default");
-	fs.writeFileSync(roomModelsPath(agentId), "not json");
-	assert(readRoomModels(agentId) === null, "an unreadable file reads as no picks");
 	let refused = false;
 	try { roomModelsPath("../escape"); } catch { refused = true; }
 	assert(refused, "a room id with a path in it is refused");
-	pass("the store keeps each row on its own, clears with null, reads a bad file as none, and refuses a path in a room id");
+	pass("the store keeps each row on its own, clears with null, and refuses a path in a room id");
 
 	// --- The defaults ------------------------------------------------------------------
 	let catalog = createRoomModelCatalog();
@@ -143,7 +147,7 @@ try {
 	const names = catalogModelNames(catalog);
 	const signedOutRefusal = roomModelUnavailableError(row, "conversation", names);
 	assert(signedOutRefusal?.code === "provider_signed_out" && signedOutRefusal.provider === "openai-codex" && signedOutRefusal.statusCode === 409, `a signed-out pick refuses with the code the room's socket stands down on, got ${JSON.stringify(signedOutRefusal)}`);
-	assert(/^This room's model, .+ on .+, is signed out\. Sign in again in Settings, AI setup, or choose another model in Room settings, Model\.$/.test(signedOutRefusal.message) && signedOutRefusal.message.includes("gpt-6-sol") === false, `the refusal names the model and its provider by name, and the way out, got ${signedOutRefusal.message}`);
+	assert(/^This room's model, .+ on .+, is signed out\. Sign in again in Settings, AI models, or choose another model in Room settings, Model\.$/.test(signedOutRefusal.message) && signedOutRefusal.message.includes("gpt-6-sol") === false, `the refusal names the model and its provider by name, and the way out, got ${signedOutRefusal.message}`);
 	const consultRefusal = roomModelUnavailableError(row, "memory", names, { room: "Client Brief" });
 	assert(consultRefusal?.message.startsWith("The memory model of Client Brief, ") && consultRefusal.message.endsWith("choose another model in its Room settings, Model."), `a consult names the consulted room, got ${consultRefusal?.message}`);
 	writeRoomModels(agentId, { conversation: { provider: "anthropic", model: "claude-3-opus-20240229" } });
@@ -164,6 +168,89 @@ try {
 	assert(key(resolveRoomModel(agentId, "memory", catalog).effective) === key(OPUS), "the memory row may pick any listed model, whatever the conversation runs on");
 	pass("the memory row may use a provider's Memorize model, and any listed model");
 
+	// --- A models file that can't be read -------------------------------------------------------
+	// Only a file that is not there follows the default. Anything else that can't
+	// be read as picks leaves both rows with no model and nothing chosen, so no
+	// task of the room runs on the default (or anything else) in its place.
+	const file = roomModelsPath(agentId);
+	const good = fs.readFileSync(file, "utf-8");
+	const damagedFiles: Array<[string, () => void]> = [
+		["text that isn't JSON", () => fs.writeFileSync(file, "not json")],
+		["an empty file", () => fs.writeFileSync(file, "")],
+		["a schema this version does not know", () => fs.writeFileSync(file, JSON.stringify({ schemaVersion: 2, conversation: SONNET, memory: OPUS }))],
+		["no schema at all", () => fs.writeFileSync(file, JSON.stringify({ conversation: SONNET }))],
+		["a list", () => fs.writeFileSync(file, "[]")],
+		["a row with no model", () => fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, conversation: SONNET, memory: { provider: "anthropic" } }))],
+		["a row that is null", () => fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, conversation: null }))],
+		["a row that is a name", () => fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, conversation: "claude-sonnet-5" }))],
+		["a folder in its place", () => { fs.rmSync(file); fs.mkdirSync(file); }],
+	];
+	// A file the server may not read: a permission error is not a missing file. Windows has no such mode bits, and root reads it anyway.
+	if (process.platform !== "win32" && process.getuid?.() !== 0) damagedFiles.push(["a file it may not read", () => fs.chmodSync(file, 0o000)]); // portability-ok: skipped on Windows and for root
+	const restore = () => {
+		fs.rmSync(file, { recursive: true, force: true });
+		fs.writeFileSync(file, good);
+	};
+	// A file that is not there: the default, as for a room from before the file existed.
+	fs.rmSync(file);
+	for (const task of ["conversation", "memory"] as const) {
+		const missingRow = resolveRoomModel(agentId, task, catalog);
+		assert(missingRow.source === "default" && key(missingRow.effective) === key(task === "conversation" ? ROOM_MODEL : MAINT_MODEL) && !missingRow.reason, `a missing file follows the ${task} default, got ${JSON.stringify(missingRow)}`);
+	}
+	restore();
+	pass("a room with no models file follows the default");
+	// What every version wrote reads as picks, never damaged: both rows cleared (schema 1, no rows), and fields or row details this version doesn't know.
+	writeRoomModels(agentId, { conversation: null, memory: null });
+	assert(JSON.stringify(Object.keys(JSON.parse(fs.readFileSync(file, "utf-8"))).sort()) === JSON.stringify(["schemaVersion", "updatedAt"]), `clearing both rows writes schema 1 with no rows, got ${fs.readFileSync(file, "utf-8")}`);
+	assert(readRoomModelsState(agentId).state === "picks", `a file with no rows is read, got ${JSON.stringify(readRoomModelsState(agentId))}`);
+	for (const task of ["conversation", "memory"] as const) {
+		const clearedRow = resolveRoomModel(agentId, task, catalog);
+		assert(clearedRow.source === "default" && key(clearedRow.effective) === key(task === "conversation" ? ROOM_MODEL : MAINT_MODEL) && !clearedRow.reason, `a file with no rows follows the ${task} default, got ${JSON.stringify(clearedRow)}`);
+	}
+	fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, updatedAt: "2026-09-25T10:00:00.000Z", conversation: { ...SONNET, thinking: "high" }, effort: { conversation: "high" }, notes: [] }));
+	assert(readRoomModelsState(agentId).state === "picks" && key(resolveRoomModel(agentId, "conversation", catalog).effective) === key(SONNET) && key(resolveRoomModel(agentId, "memory", catalog).effective) === key(MAINT_MODEL), `a file with fields this version doesn't know keeps its picks, got ${JSON.stringify(readRoomModelsState(agentId))}`);
+	restore();
+	pass("a file with both rows cleared follows the default, and one with fields this version doesn't know keeps its picks");
+
+	const DAMAGED_LINE = "This room's model choices can't be read. Choose its models again in Room settings.";
+	for (const [label, damage] of damagedFiles) {
+		damage();
+		for (const task of ["conversation", "memory"] as const) {
+			const damagedRow = resolveRoomModel(agentId, task, catalog);
+			assert(damagedRow.effective === null && damagedRow.chosen === null && damagedRow.stored === null && damagedRow.source === "room" && damagedRow.reason === "damaged", `${label}: the ${task} row has no model and says why, never the default, got ${JSON.stringify(damagedRow)}`);
+			const damagedRefusal = roomModelUnavailableError(damagedRow, task, names);
+			assert(damagedRefusal?.code === "room_model_unavailable" && damagedRefusal.statusCode === 409 && damagedRefusal.reason === "damaged" && JSON.stringify(damagedRefusal.details) === JSON.stringify({ reason: "damaged" }), `${label}: the ${task} row refuses with the code every caller stands down on, and the reason, got ${JSON.stringify(damagedRefusal)}`);
+			assert(damagedRefusal.message === DAMAGED_LINE, `${label}: one plain sentence with the way on, never "sign in", got ${damagedRefusal.message}`);
+		}
+		let scheduled: unknown = null;
+		try { resolveScheduledRoomModel(agentId, catalog); } catch (error) { scheduled = error; }
+		assert(scheduled instanceof RoomModelUnavailableError && scheduled.reason === "damaged", `${label}: a scheduled run is refused, never run on the derived default, got ${String(scheduled)}`);
+		assert(readRoomModelsState(agentId).state === "damaged", `${label}: reads as damaged, got ${JSON.stringify(readRoomModelsState(agentId))}`);
+		assert(readRoomModels(agentId) === null, `${label}: the plain reader still reads no picks`);
+		restore();
+	}
+	fs.writeFileSync(file, "not json");
+	assert(roomModelUnavailableError(resolveRoomModel(agentId, "memory", catalog), "memory", names, { room: "Client Brief" })?.message === "The model choices of Client Brief can't be read. Choose its models again in its Room settings.", "a consult or an Ask names the room whose choices can't be read");
+	// On the desktop a room has one model: picked over the file, it takes both rows, so neither falls to the default.
+	writeRoomModels(agentId, { conversation: SONNET });
+	assert(key(readRoomModels(agentId)?.conversation) === key(SONNET) && key(readRoomModels(agentId)?.memory) === key(SONNET), `the pick takes both rows, got ${JSON.stringify(readRoomModels(agentId))}`);
+	// Default picked over the file: the Memory row takes the model that default is now, never the Memory default, which can be on another account.
+	fs.writeFileSync(file, "not json");
+	writeRoomModels(agentId, { conversation: null });
+	assert(!readRoomModels(agentId)?.conversation && key(resolveRoomModel(agentId, "memory", catalog).effective) === key(ROOM_MODEL), `Default over the file keeps the room's memory on the chat's default, got ${JSON.stringify(readRoomModels(agentId))}`);
+	fs.writeFileSync(file, "not json");
+	// Without the chat's model the save is refused: the chat would fall to the default.
+	let saveRefusal: unknown = null;
+	try { writeRoomModels(agentId, { memory: OPUS }); } catch (error) { saveRefusal = error; }
+	assert((saveRefusal as { code?: unknown } | null)?.code === "room_models_damaged" && (saveRefusal as { statusCode?: unknown }).statusCode === 409, `a save of the memory row alone over a damaged file is refused, got ${String(saveRefusal)}`);
+	assert(fs.readFileSync(file, "utf-8") === "not json", "and the file is left as it is");
+	keepChatPickAsRoomModel(agentId, SONNET, catalog);
+	assert(fs.readFileSync(file, "utf-8") === "not json", "a chat's pick never writes over a file that can't be read");
+	writeRoomModels(agentId, { conversation: SONNET, memory: null });
+	assert(readRoomModelsState(agentId).state === "picks" && key(resolveRoomModel(agentId, "conversation", catalog).effective) === key(SONNET) && key(resolveRoomModel(agentId, "memory", catalog).effective) === key(MAINT_MODEL), "a save that names both rows writes a good file, the Default choice included, and the room runs again");
+	restore();
+	pass("a models file that can't be read leaves every task with no model and its own reason, and a save without the chat's model is refused");
+
 	// --- A default that cannot run ------------------------------------------------------------
 	writeAiDefaults({ conversation: SOL });
 	writeRoomModels(agentId, { conversation: null });
@@ -173,7 +260,7 @@ try {
 	assert(roomModelUnavailableError(row, "conversation", catalogModelNames(catalog))?.message.startsWith("This room's model, "), "and the room refuses with the default's name");
 	const defaultRow = resolveAiDefault("conversation", catalog);
 	assert(key(defaultRow.stored) === key(SOL) && defaultRow.effective === null && defaultRow.reason === "signed-out", "the default row says why it does not run, and runs nothing in its place");
-	assert(roomModelUnavailableError(defaultRow, "conversation", catalogModelNames(catalog), "defaults")?.message.endsWith("Sign in again, or choose another default, in Settings, AI setup."), "the default's own refusal points to AI setup");
+	assert(roomModelUnavailableError(defaultRow, "conversation", catalogModelNames(catalog), "defaults")?.message.endsWith("Sign in again, or choose another default, in Settings, AI models."), "the default's own refusal points to AI models");
 	pass("a default that cannot run is not replaced: rooms on it wait, and it says why");
 
 	// --- Sign-ins move with the auth store ------------------------------------------------------
@@ -221,6 +308,26 @@ try {
 	row = resolveRoomModel(agentId, "conversation", catalog);
 	assert(key(row.effective) === key(OPUS) && row.source === "default", `a later sign-in moves nothing: the stored default runs, got ${JSON.stringify(row)}`);
 	pass("with nothing ever chosen the first ready model serves and becomes the default; with nothing signed in nothing runs");
+
+	// --- On a shared server, and a linked room ----------------------------------------------------
+	// Last: registering the hooks makes this process a shared server. There only
+	// the room's editors can choose its models again, and a linked room (which
+	// reads this room's picks) never can, so the server's sentence names no
+	// step; the page adds the way on for whoever can take it.
+	const { registerServerHooks } = await import("../src/server-hooks.js");
+	const linkedId = `linked-${"0".repeat(32)}`;
+	registerServerHooks({ contentRoomOf: (id) => (id === linkedId ? agentId : undefined) });
+	fs.writeFileSync(roomModelsPath(agentId), "not json");
+	catalog = createRoomModelCatalog();
+	for (const roomId of [agentId, linkedId]) {
+		const sharedRow = resolveRoomModel(roomId, "conversation", catalog);
+		assert(sharedRow.effective === null && sharedRow.chosen === null && sharedRow.reason === "damaged", `${roomId === linkedId ? "a linked room" : "the room"} waits too, got ${JSON.stringify(sharedRow)}`);
+		assert(roomModelUnavailableError(sharedRow, "conversation", catalogModelNames(catalog))?.message === "This room's model choices can't be read.", `${roomId === linkedId ? "a linked room" : "the room"} reads a sentence with no step in it`);
+	}
+	let linkedSave: unknown = null;
+	try { writeRoomModels(linkedId, { conversation: SONNET, memory: OPUS }); } catch (error) { linkedSave = error; }
+	assert((linkedSave as { code?: unknown } | null)?.code === "private_conversation_write" && fs.readFileSync(roomModelsPath(agentId), "utf-8") === "not json", `a linked room can't write the picks it reads, got ${String(linkedSave)}`);
+	pass("on a shared server a room whose choices can't be read, and a linked room reading it, wait with a sentence that names no step");
 
 	console.log("room models resolve smoke passed");
 } finally {

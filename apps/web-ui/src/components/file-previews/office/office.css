@@ -1,0 +1,138 @@
+/* The Office views: the subset of utility classes T3 Code's viewer files use,
+   scoped to the view and mapped onto the app's own tokens, so those files stay
+   close to T3 Code's. The pages, slides and sheets keep the file's own paper
+   and ink in both themes; the chrome around them follows the theme. */
+.office-view {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	color: var(--fg);
+	--office-accent: var(--exx-surface-hover);
+}
+.office-view canvas { display: block; }
+
+.office-view .office-subheader {
+	display: flex;
+	align-items: center;
+	gap: var(--exx-sp-2);
+	min-height: 40px;
+	padding: 0 var(--exx-sp-3);
+	border-bottom: 1px solid var(--border);
+	flex-shrink: 0;
+}
+.office-view .office-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: var(--exx-radius-control, 6px);
+	background: transparent;
+	color: var(--fg);
+	cursor: pointer;
+}
+.office-view .office-action:hover:not(:disabled) { background: var(--office-accent); }
+.office-view .office-action:disabled { opacity: 0.4; cursor: default; }
+.office-view .office-notice {
+	flex-shrink: 0;
+	padding: var(--exx-sp-1) var(--exx-sp-3);
+	border-bottom: 1px solid var(--border);
+	color: var(--muted);
+	font-size: var(--exx-font-size-small);
+}
+
+/* Layout */
+.office-view .relative { position: relative; }
+.office-view .absolute { position: absolute; }
+.office-view .sticky { position: sticky; }
+.office-view .inset-0 { inset: 0; }
+.office-view .inset-x-3 { left: 12px; right: 12px; }
+.office-view .top-0 { top: 0; }
+.office-view .top-5 { top: 20px; }
+.office-view .left-0 { left: 0; }
+.office-view .left-11 { left: 44px; }
+.office-view .bottom-3 { bottom: 12px; }
+.office-view .block { display: block; }
+.office-view .flex { display: flex; }
+.office-view .flex-col { flex-direction: column; }
+.office-view .flex-1 { flex: 1 1 0%; }
+.office-view .shrink-0 { flex-shrink: 0; }
+.office-view .min-h-0 { min-height: 0; }
+.office-view .min-w-0 { min-width: 0; }
+.office-view .items-center { align-items: center; }
+.office-view .justify-center { justify-content: center; }
+.office-view .gap-1 { gap: 4px; }
+.office-view .gap-3 { gap: 12px; }
+.office-view .gap-4 { gap: 16px; }
+.office-view .space-y-1 > * + * { margin-top: 4px; }
+.office-view .size-full { width: 100%; height: 100%; }
+.office-view .size-3\.5 { width: 14px; height: 14px; }
+.office-view .h-0 { height: 0; }
+.office-view .h-5 { height: 20px; }
+.office-view .h-7 { height: 28px; }
+.office-view .h-9 { height: 36px; }
+.office-view .w-0 { width: 0; }
+.office-view .w-11 { width: 44px; }
+.office-view .p-2 { padding: 8px; }
+.office-view .p-4 { padding: 16px; }
+.office-view .px-2 { padding-left: 8px; padding-right: 8px; }
+.office-view .px-2\.5 { padding-left: 10px; padding-right: 10px; }
+.office-view .py-6 { padding-top: 24px; padding-bottom: 24px; }
+.office-view .overflow-auto { overflow: auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg) 28%, transparent) transparent; }
+.office-view .overflow-hidden { overflow: hidden; }
+.office-view .overflow-x-auto { overflow-x: auto; }
+.office-view .origin-top-left { transform-origin: top left; }
+.office-view .pointer-events-none { pointer-events: none; }
+.office-view .touch-none { touch-action: none; }
+.office-view .select-none { user-select: none; }
+.office-view .select-text { user-select: text; }
+.office-view .outline-none { outline: none; }
+.office-view .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* Type */
+.office-view .text-xs { font-size: 12px; line-height: 16px; }
+.office-view .text-center { text-align: center; }
+.office-view .tabular-nums { font-variant-numeric: tabular-nums; }
+.office-view .whitespace-pre { white-space: pre; }
+.office-view .whitespace-pre-wrap { white-space: pre-wrap; }
+.office-view .break-words { overflow-wrap: break-word; }
+.office-view .text-foreground { color: var(--fg); }
+.office-view .text-muted-foreground { color: var(--muted); }
+.office-view .text-transparent { color: transparent; }
+.office-view .selection\:bg-primary\/30 ::selection,
+.office-view .selection\:bg-primary\/30::selection { background: color-mix(in srgb, #3f7fd8 30%, transparent); color: transparent; }
+
+/* Surfaces */
+.office-view .bg-background { background: var(--bg); }
+.office-view .bg-background\/80 { background: color-mix(in srgb, var(--bg) 80%, transparent); }
+.office-view .bg-muted\/60 { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.office-view .bg-white { background: #fff; }
+.office-view .bg-white\/50 { background: rgb(255 255 255 / 0.5); }
+.office-view .scheme-light { color-scheme: light; }
+.office-view .rounded-md { border-radius: 6px; }
+.office-view .shadow-md { box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), 0 4px 10px rgb(0 0 0 / 0.14); }
+.office-view .border-t { border-top: 1px solid var(--border); }
+.office-view .border-border { border-color: var(--border); }
+.office-view button.h-7 { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.office-view .hover\:bg-accent:hover { background: var(--office-accent); }
+.office-view .aria-selected\:bg-accent[aria-selected="true"] { background: var(--office-accent); }
+.office-view .aria-selected\:text-foreground[aria-selected="true"] { color: var(--fg); }
+.office-view .focus-visible\:ring-2:focus-visible { box-shadow: inset 0 0 0 2px var(--exx-focus); }
+
+/* Sheets: words in a row under the grid, the one on show in full ink with a line on top, as a tab hangs from its sheet. One sheet needs none. */
+.office-view div[role="tablist"] { height: 38px; padding: 0 8px; gap: 2px; overflow-y: hidden; background: none; }
+.office-view div[role="tablist"]:has(> [role="tab"]:only-child) { display: none; }
+.office-view button[role="tab"] { height: 37px; padding: 0 12px; border-radius: 0; background: none; color: var(--exx-text-muted); font-size: 13px; }
+.office-view button[role="tab"]:hover { background: none; color: var(--exx-text); }
+.office-view button[role="tab"][aria-selected="true"] { background: none; color: var(--exx-text); font-weight: 600; }
+.office-view button[role="tab"][aria-selected="true"]:not(:focus-visible) { box-shadow: inset 0 2px 0 var(--exx-text); }
+
+/* Where nothing hovers, a sheet's tabs and the slide arrows are a finger's size, as the app's other controls are. */
+@media (pointer: coarse) {
+	.office-view button[role="tab"] { min-height: 44px; }
+	.office-view div[role="tablist"] { height: auto; min-height: 48px; }
+	.office-view .office-action { width: 44px; height: 44px; }
+	.office-view .office-subheader { min-height: 48px; }
+}

@@ -2,7 +2,8 @@ import { modelNotOnAccount } from "../../web-server/src/model-not-on-account";
 import { modelNotOffered } from "../../web-server/src/model-not-offered";
 import { type TurnFailure, savedLineShown, isRetryNote, isStopLine } from "./turn-failure-line";
 import { isTurnRunningNote } from "./turn-running-words";
-import { keyOfId, REMOVED_IDS_CAP } from "../../web-server/src/thread-items-by-id";
+import { hasUserMessage as hasUserInput, keyOfId, readCardClosing, REMOVED_IDS_CAP } from "../../web-server/src/thread-items-by-id";
+import { closedCardLabel } from "./card-answers";
 import { ROOM_ASK_KINDS } from "../../web-server/src/room-box/card-text";
 import type { PersistentAgentId, WebChatModelOption, ChatItem, PersistentAgentStatus, PersistentAgentThreadOrigin, PersistentAgentThreadRecord } from "./types";
 
@@ -34,7 +35,16 @@ interface SessionUsage {
 
 /** A conversation's items as the server holds them, as the page shows them: lines only the live page shows are left out. */
 function loadedThreadItems(raw: unknown): ChatItem[] {
-	return settleLoadedItems(Array.isArray(raw) ? raw as ChatItem[] : []).filter((item) => !isSavedModelWaitLine(item) && !isSavedRetryNote(item) && !isTurnRunningNote(item)).map(withSavedFailureLineShown);
+	return settleLoadedItems(Array.isArray(raw) ? raw as ChatItem[] : []).filter((item) => !isSavedModelWaitLine(item) && !isSavedRetryNote(item) && !isTurnRunningNote(item)).map(withSavedFailureLineShown).map(withClosedCardShown);
+}
+
+// A card the server saw answered reads as its answer, whatever a page saved of it.
+function withClosedCardShown(item: ChatItem): ChatItem {
+	if (item.kind !== "approval") return item;
+	const closed = readCardClosing(item.closed);
+	if (!closed) return item;
+	const { stopped: _stopped, unanswered: _unanswered, ...card } = item;
+	return { ...card, closed, done: closedCardLabel(card, closed) };
 }
 
 function threadRecordToLocalThread(record: PersistentAgentThreadRecord, fallbackDisplayName = "Persistent room"): PersistentAgentThread {
@@ -51,11 +61,12 @@ function threadRecordToLocalThread(record: PersistentAgentThreadRecord, fallback
 }
 
 // Which of the plain lines a failed attempt calls for: an overflow by the server's cause, the model not on the account or no longer offered by its words.
-function failureKindOf(detail: string, failure?: TurnFailure): { contextOverflow: boolean; notOnAccount: boolean; notOffered: boolean } {
+function failureKindOf(detail: string, failure?: TurnFailure | "not-on-account"): { contextOverflow: boolean; notOnAccount: boolean; notOffered: boolean } {
 	// A context overflow is a size problem, not a sign-in problem: the
 	// "check AI setup" advice would send the user to the wrong place.
 	const contextOverflow = failure === "overflow";
-	const notOnAccount = !contextOverflow && modelNotOnAccount(detail);
+	// A held message's cause names the kind its attempt's words did (room-held-words.ts heldCauseOf), without the words.
+	const notOnAccount = !contextOverflow && (failure === "not-on-account" || modelNotOnAccount(detail));
 	const notOffered = !contextOverflow && !notOnAccount && (modelNotOffered(detail) || failure === "not-offered");
 	return { contextOverflow, notOnAccount, notOffered };
 }
@@ -207,6 +218,21 @@ function itemsToSave(items: ChatItem[]): ChatItem[] {
 }
 
 /**
+ * What a delete leaves on the page: the items it names go, and so does what only this page holds of the answer they
+ * belong to (its thinking, a step still being written, a passing note), which no save names, up to her next message
+ * that stays, where the server's delete stops too (forget-messages.ts, takenBy). What the server keeps inside that
+ * stretch (another room's answer, a note line not read yet, a scheduled run's line) is not named, and stays.
+ */
+function withoutDeletedItems(items: ChatItem[], gone: ReadonlySet<string>): ChatItem[] {
+	let inDeleted = false;
+	return items.filter((item) => {
+		if (gone.has(item.id)) return !(inDeleted = true);
+		if (item.kind === "user") inDeleted = false;
+		return !inDeleted || itemsToSave([item]).length > 0;
+	});
+}
+
+/**
  * A turn whose card says the person pressed Stop before answering has said how
  * it ended, so the turn's own Stop line goes: one Stop line, not two. The card
  * and the turn's end reach the page in either order, so both apply it.
@@ -221,38 +247,50 @@ function withoutStopLineUnderStoppedCard(items: ChatItem[]): ChatItem[] {
  * The body of a conversation save, the same for every writer (the debounced
  * save, a reconnect's, the keepalive on the way out). `pendingHandoffs` is
  * kept as stored when absent; `removed` names the items the page took out
- * on purpose, which no copy of the conversation brings back.
+ * on purpose, which no copy of the conversation brings back; `notSent` the
+ * messages it took out as shown not sent, which the server takes out only
+ * while it has not sent them on since.
  */
-function threadSaveBody(save: { state: "active" | "standby"; origin: PersistentAgentThreadOrigin; model: WebChatModelOption; items: ChatItem[]; pendingHandoffs?: string[]; removed: readonly string[] }): string {
-	return JSON.stringify({ state: save.state, origin: save.origin, model: save.model, items: itemsToSave(save.items), ...(save.pendingHandoffs !== undefined ? { pendingHandoffs: save.pendingHandoffs } : {}), ...(save.removed.length ? { removed: save.removed } : {}) });
+function threadSaveBody(save: { state: "active" | "standby"; origin: PersistentAgentThreadOrigin; model: WebChatModelOption; items: ChatItem[]; pendingHandoffs?: string[]; removed: readonly string[]; notSent?: readonly string[] }): string {
+	return JSON.stringify({ state: save.state, origin: save.origin, model: save.model, items: itemsToSave(save.items), ...(save.pendingHandoffs !== undefined ? { pendingHandoffs: save.pendingHandoffs } : {}), ...(save.removed.length ? { removed: save.removed } : {}), ...(save.notSent?.length ? { notSent: save.notSent } : {}) });
 }
 
 /**
  * The ids the page took out of each conversation on purpose (a message
- * handed back to the box), oldest first, until a save that named them
- * succeeds. A save names at most the server's cap; the rest wait for the next.
+ * handed back to the box, or shown not sent), oldest first, until a save that
+ * named them succeeds. A save names at most the server's cap; the rest wait
+ * for the next.
  */
 class PendingRemovals {
-	private readonly byConversation = new Map<string, string[]>();
+	private readonly byConversation = new Map<string, Array<{ readonly id: string; readonly notSent: boolean }>>();
 	private static key(room: string, conversation: string): string {
 		return JSON.stringify([room, conversation]);
 	}
-	add(room: string, conversation: string, ids: readonly string[]): void {
+	/** `notSent`: shown not sent, not removed by the person; the person's own removal of the same id outranks it. */
+	add(room: string, conversation: string, ids: readonly string[], notSent = false): void {
 		const key = PendingRemovals.key(room, conversation);
-		const pending = this.byConversation.get(key) ?? [];
-		this.byConversation.set(key, [...pending, ...ids.filter((id) => id && !pending.includes(id))]);
+		const pending = (this.byConversation.get(key) ?? []).map((entry) => (!notSent && ids.includes(entry.id) ? { id: entry.id, notSent: false } : entry));
+		this.byConversation.set(key, [...pending, ...ids.filter((id) => id && !pending.some((entry) => entry.id === id)).map((id) => ({ id, notSent }))]);
 	}
 	all(room: string, conversation: string): string[] {
-		return [...(this.byConversation.get(PendingRemovals.key(room, conversation)) ?? [])];
+		return (this.byConversation.get(PendingRemovals.key(room, conversation)) ?? []).map((entry) => entry.id);
 	}
-	/** What one save names: the oldest, up to the cap. */
-	forSave(room: string, conversation: string): string[] {
-		return this.all(room, conversation).slice(0, REMOVED_IDS_CAP);
+	/** What one save names, by why: the oldest, up to the cap. */
+	toSave(room: string, conversation: string): { removed: string[]; notSent: string[] } {
+		const named = (this.byConversation.get(PendingRemovals.key(room, conversation)) ?? []).slice(0, REMOVED_IDS_CAP);
+		return { removed: named.filter((entry) => !entry.notSent).map((entry) => entry.id), notSent: named.filter((entry) => entry.notSent).map((entry) => entry.id) };
 	}
-	/** A save that named these succeeded: only they are done. */
-	clear(room: string, conversation: string, saved: readonly string[]): void {
+	/** A save that named these succeeded: only they are done. One sent as not sent that the person removed since stays for the next save. */
+	clear(room: string, conversation: string, saved: readonly string[], savedAsNotSent: readonly string[] = []): void {
 		const key = PendingRemovals.key(room, conversation);
-		const left = (this.byConversation.get(key) ?? []).filter((id) => !saved.includes(id));
+		const left = (this.byConversation.get(key) ?? []).filter((entry) => !saved.includes(entry.id) && !(entry.notSent && savedAsNotSent.includes(entry.id)));
+		if (left.length) this.byConversation.set(key, left);
+		else this.byConversation.delete(key);
+	}
+	/** Sent again from this page: its not-sent mark is no longer true. */
+	sentAgain(room: string, conversation: string, id: string): void {
+		const key = PendingRemovals.key(room, conversation);
+		const left = (this.byConversation.get(key) ?? []).filter((entry) => !(entry.notSent && entry.id === id));
 		if (left.length) this.byConversation.set(key, left);
 		else this.byConversation.delete(key);
 	}
@@ -297,6 +335,18 @@ function reconnectedThread(saved: { items: ChatItem[]; queue: string[] }, local:
 }
 
 /**
+ * What a window shows once the chat went on in another one and this window sent message `sent`: the saved copy with
+ * what only this window holds (reconnectedThread), then that message and what came after it.
+ */
+function caughtUpThread(saved: readonly ChatItem[], shown: readonly ChatItem[], removed: ReadonlySet<string>, sent: string | undefined): ChatItem[] {
+	const at = shown.findIndex((item) => item.id === sent);
+	const next = at < 0 ? [] : shown.slice(at);
+	const nextIds = new Set(next.map((item) => item.id));
+	const before = saved.filter((item) => !nextIds.has(item.id));
+	return [...reconnectedThread({ items: before, queue: [] }, { items: shown.slice(0, at < 0 ? undefined : at), queue: [] }, removed, () => undefined).items, ...next];
+}
+
+/**
  * The items with this tab's copy of turn `key`'s items (none without a key) in place of
  * the saved ones: every one while the turn still runs (`running`), as its
  * replay rebuilds it; once it ended, those the server did not mark landed,
@@ -308,19 +358,31 @@ function withShownTurn(items: ChatItem[], shown: readonly ChatItem[], key: strin
 	return items.map((item) => (keyOfId(item.id) === key && (running || item.landed !== true) ? shownById.get(item.id) ?? item : item));
 }
 
+/**
+ * What a window shows once the turn it waited on, keyed `key`, landed in the saved copy: whole, the saved copy; keyed,
+ * the saved copy with this tab's copy of that turn where the server did not mark it landed and with what only this tab
+ * holds (withShownTurn, reconnectedThread). `heldBeforeNext`: a next answer began before the landing showed, and these
+ * are the items this tab held then; what it shows past them stays, in place of a saved copy the server did not mark
+ * landed: another window's save of the running answer can be older than this tab's.
+ */
+function shownLanding(saved: ChatItem[], shown: readonly ChatItem[], removed: ReadonlySet<string>, landing: "whole" | "keyed", key: string | null, heldBeforeNext: ReadonlySet<string> | null): ChatItem[] {
+	const savedIds = new Set(saved.map((item) => item.id));
+	const next = heldBeforeNext ? shown.filter((item) => !heldBeforeNext.has(item.id)) : [];
+	const items = landing === "whole" ? [...saved, ...next.filter((item) => !savedIds.has(item.id))] : withShownTurn(reconnectedThread({ items: saved, queue: [] }, { items: [...shown], queue: [] }, removed, () => undefined).items, shown, key, false);
+	const nextById = new Map(next.map((item) => [item.id, item] as const));
+	return nextById.size ? items.map((item) => (item.landed !== true ? nextById.get(item.id) ?? item : item)) : items;
+}
+
 /** The id a keyed turn's frame names its item by (room-socket.ts, its head comment), or undefined on a frame without one. */
 function frameItemId(frame: unknown): string | undefined {
 	const id = (frame as { itemId?: unknown } | null)?.itemId;
 	return typeof id === "string" && id ? id : undefined;
 }
 
-function hasUserInput(items: ChatItem[]): boolean {
-	return items.some((item) => item.kind === "user" && item.text.trim().length > 0);
-}
-
+/** Whether the chat holds something the person said or read: a message, an answer, or another room's answer it took in. */
 function hasUserVisibleTurn(items: ChatItem[]): boolean {
-	return items.some((item) => (item.kind === "user" || item.kind === "assistant") && item.text.trim().length > 0);
+	return items.some((item) => ((item.kind === "user" || item.kind === "assistant") && item.text.trim().length > 0) || (item.kind === "consult" && item.answer.trim().length > 0));
 }
 
-export { PendingRemovals, ZERO_USAGE, deriveTrailingConsultIds, failureKindOf, frameItemId, reconnectedThread, threadSaveBody, formatDirectResumeError, hasUserInput, hasUserVisibleTurn, endLiveThinking, itemsToSave, leftByFailedAttempt, newConversationId, nid, stopWorkInFlight, threadRecordToLocalThread, withShownTurn, withoutStopLineUnderStoppedCard, loadedThreadItems };
+export { PendingRemovals, ZERO_USAGE, caughtUpThread, deriveTrailingConsultIds, shownLanding, failureKindOf, frameItemId, reconnectedThread, threadSaveBody, formatDirectResumeError, hasUserInput, hasUserVisibleTurn, endLiveThinking, itemsToSave, leftByFailedAttempt, withoutDeletedItems, newConversationId, nid, stopWorkInFlight, threadRecordToLocalThread, withShownTurn, withoutStopLineUnderStoppedCard, loadedThreadItems };
 export type { MaintainTarget, PersistentAgentTarget, PersistentAgentThread, PersistentChatConfig, SessionUsage };

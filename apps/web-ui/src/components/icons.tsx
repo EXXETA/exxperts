@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from "react";
 
-function Icon({ size = 16, children }: { size?: number; children: ReactNode }) {
+function Icon({ size = 16, strokeWidth = 1.5, children }: { size?: number; strokeWidth?: number; children: ReactNode }) {
 	return (
 		<svg
 			className="ui-icon"
@@ -17,7 +17,7 @@ function Icon({ size = 16, children }: { size?: number; children: ReactNode }) {
 			viewBox="0 0 16 16"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth={1.5}
+			strokeWidth={strokeWidth}
 			strokeLinecap="round"
 			strokeLinejoin="round"
 			aria-hidden="true"
@@ -38,9 +38,10 @@ export function TrashIcon({ size }: { size?: number } = {}) {
 	);
 }
 
-export function GearIcon({ size }: { size?: number } = {}) {
+/** A lighter `strokeWidth` matches the gear to a neighbour drawn thinner. */
+export function GearIcon({ size, strokeWidth }: { size?: number; strokeWidth?: number } = {}) {
 	return (
-		<Icon size={size}>
+		<Icon size={size} strokeWidth={strokeWidth}>
 			<circle cx="8" cy="8" r="5.3" />
 			<circle cx="8" cy="8" r="1.9" />
 			<path d="M13.3 8h1.7" />
@@ -51,6 +52,15 @@ export function GearIcon({ size }: { size?: number } = {}) {
 			<path d="M3.05 3.05l1.2 1.2" />
 			<path d="M4.25 11.75l-1.2 1.2" />
 			<path d="M12.95 3.05l-1.2 1.2" />
+		</Icon>
+	);
+}
+
+/** Three dots: more to do here. */
+export function MoreIcon({ size }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			{[4.2, 8, 11.8].map((x) => <circle key={x} cx={x} cy="8" r="0.95" fill="currentColor" stroke="none" />)}
 		</Icon>
 	);
 }
@@ -142,6 +152,17 @@ export function DownloadIcon({ size = 14 }: { size?: number } = {}) {
 	);
 }
 
+/** Open in the file's own program, outside the app. */
+export function OpenInProgramIcon({ size = 14 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<path d="M7 3H3.6a.8.8 0 0 0-.8.8v8.6c0 .44.36.8.8.8h8.6a.8.8 0 0 0 .8-.8V9" />
+			<path d="M9.6 2.8h3.6v3.6" />
+			<path d="M13.2 2.8L7.6 8.4" />
+		</Icon>
+	);
+}
+
 /** Save a copy into a folder the person picks: the save disk, beside Download. */
 export function SaveIcon({ size = 14 }: { size?: number } = {}) {
 	return (
@@ -220,6 +241,118 @@ export function InfoIcon({ size = 16 }: { size?: number } = {}) {
 			<circle cx="8" cy="8" r="6" />
 			<path d="M8 7.25V11" />
 			<path d="M8 5h.01" />
+		</Icon>
+	);
+}
+
+/** All rooms, at the sidebar's foot: four rooms side by side. */
+export function RoomsIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+			<rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+			<rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+			<rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+		</Icon>
+	);
+}
+
+/** Memory, at the sidebar's foot: an open book. */
+export function MemoryIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<path d="M8 4.2C6.6 3.2 4.6 2.8 2.5 3v9.3c2.1-.2 4.1.2 5.5 1.2 1.4-1 3.4-1.4 5.5-1.2V3c-2.1-.2-4.1.2-5.5 1.2z" />
+			<path d="M8 4.2v9.3" />
+		</Icon>
+	);
+}
+
+/** A clock: Scheduled in the sidebar, and the history of the room's memory. */
+export function ClockIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<circle cx="8" cy="8" r="5.75" />
+			<path d="M8 4.9V8l2.1 1.4" />
+		</Icon>
+	);
+}
+
+/** Usage, in the sidebar. */
+export function WalletIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<path d="M12 4.5V3.8c0-.7-.6-1.3-1.3-1.2L3.6 3.6C2.9 3.7 2.5 4.2 2.5 4.9" />
+			<rect x="2.5" y="4.5" width="11" height="9" rx="1.5" />
+			<path d="M13.5 8h-2.3a1 1 0 0 0 0 2h2.3" />
+		</Icon>
+	);
+}
+
+export function HomeIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<path d="M2.5 7.2 8 2.6l5.5 4.6v5.3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" />
+			<path d="M6.4 13.5V9.6h3.2v3.9" />
+		</Icon>
+	);
+}
+
+/** Thinner than the family, as both lists of rooms draw it. */
+export function SortIcon() {
+	return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" /></svg>;
+}
+/** Files people know by their kind's colour; any other is grey. */
+const FILE_KINDS: readonly [string, RegExp][] = [["word", /\.(docx?|odt|rtf)$/i], ["excel", /\.(xlsx?|xlsm|csv|ods)$/i], ["slides", /\.(pptx?|odp|key)$/i], ["pdf", /\.pdf$/i], ["picture", /\.(png|jpe?g|gif|webp|svg|heic)$/i]];
+
+/** A file's icon, whatever its kind; with its name, in its kind's colour. */
+export function FileGlyph({ name }: { name?: string } = {}) {
+	const kind = name ? FILE_KINDS.find(([, pattern]) => pattern.test(name))?.[0] : undefined;
+	return (
+		<svg className={`file-glyph${kind ? ` is-${kind}` : ""}`} width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" aria-hidden="true" focusable="false">
+			<path d="M4 1.8h5l3 3v9.4H4z" />
+			<path d="M9 1.8v3h3" />
+		</svg>
+	);
+}
+
+/** Makes the panel fill the window; `back` draws the way back. */
+export function ExpandIcon({ size = 16, back = false }: { size?: number; back?: boolean } = {}) {
+	return (
+		<Icon size={size}>
+			{back ? <path d="M13 6.5H9.5V3M3 9.5h3.5V13M9.5 6.5l4-4M2.5 13.5l4-4" /> : <path d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5l-4 4M2.5 13.5l4-4" />}
+		</Icon>
+	);
+}
+
+export function SearchIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<circle cx="7.1" cy="7.1" r="4.35" />
+			<path d="M10.4 10.4l3 3" />
+		</Icon>
+	);
+}
+
+export function PinIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<path d="M5.6 2.5h4.8M6.3 2.5v4.1L4.2 9.3h7.6L9.7 6.6V2.5M8 9.3v4.2" />
+		</Icon>
+	);
+}
+
+export function ArchiveIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<path d="M2.5 3.2h11v2.9h-11zM3.5 6.1v6c0 .4.3.7.7.7h7.6c.4 0 .7-.3.7-.7v-6M6.5 8.6h3" />
+		</Icon>
+	);
+}
+
+export function BringBackIcon({ size = 16 }: { size?: number } = {}) {
+	return (
+		<Icon size={size}>
+			<path d="M5.6 3.2L2.9 5.9l2.7 2.7M3.1 5.9h6.3a3.6 3.6 0 0 1 0 7.2H6.6" />
 		</Icon>
 	);
 }

@@ -23,11 +23,13 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
 
-import { authedFetch, freePort, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { COMMAND_DECLINED } from "../src/persistent-room-bash-approval.js";
 import { NOT_NOW, OUTSIDE_RUN_ONCE, RUN_OUTSIDE_BOX_TOOL_NAME } from "../src/room-box/card-text.js";
@@ -224,11 +226,8 @@ async function openRoom(browser: Browser, options: BrowserContextOptions, roomNa
 		upstream.onClose((code, reason) => ws.close({ code, reason }));
 		ws.onClose(() => upstream.close());
 	});
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
-	await page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await openAppHome(page, baseUrl);
+	await page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("link").click();
 	await page.locator(".composer-box textarea").waitFor({ timeout: 15000 });
 	await waitUntil(() => readies > 0, "the room's connection is ready");
 	await page.locator(".composer-box textarea").fill("Look for the master file, please.");
@@ -263,10 +262,7 @@ try {
 	fs.mkdirSync(roomFolder, { recursive: true, mode: 0o700 });
 	const agents = await import("../src/persistent-agents.js");
 	const rooms = ["Desktop Room", "Phone Room", "Outside Room"].map((displayName) => ({ displayName, id: agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId }));
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.resume();
@@ -371,7 +367,7 @@ try {
 			}
 		}
 
-		// The outside question: its step is the question's quiet row while it waits, and reads by its answer after.
+		// The outside question: its step has no row while the panel asks it, and reads by its answer after.
 		{
 			const room = await openRoom(browser, { viewport: { width: 1280, height: 900 } }, "Outside Room");
 			const { page } = room;
@@ -384,8 +380,8 @@ try {
 				await running.waitFor();
 				room.ask("o-yes", "git push origin main");
 				await panel.waitFor();
-				const quiet = page.locator('.wk-row[data-s="waiting"]');
-				expect(await running.count() === 0 && await quiet.count() === 1 && (await quiet.innerText()).trim() === OUTSIDE_TITLE && await quiet.locator("button").count() === 0, `outside: while it waits no row says Running, and one quiet row asks (${JSON.stringify(await rows())})`);
+				await waitUntil(async () => (await running.count()) === 0, "outside: while it waits no row says Running");
+				expect(!(await rows()).some((words) => words.includes(OUTSIDE_TITLE)), `outside: while it waits the panel alone asks (${JSON.stringify(await rows())})`);
 				await waitUntil(() => panel.getByRole("button", { name: OUTSIDE_RUN_ONCE }).isEnabled(), "Run once wakes");
 				await panel.getByRole("button", { name: OUTSIDE_RUN_ONCE }).click();
 				await waitUntil(() => room.responses.some((frame) => frame.id === "o-yes" && frame.value === true), "Run once answers");

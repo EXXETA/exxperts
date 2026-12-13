@@ -234,7 +234,7 @@ function withTurnSignal(timeout: AbortSignal, signal: AbortSignal | undefined): 
 async function searchSearxng(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
 	const baseUrl = resolveWebSearchSettings().baseUrl;
 	if (!baseUrl) {
-		throw new Error(`SearXNG is selected but has no base URL. Set one in AI setup under Web search, or run ${SEARXNG_START} to start one and write the config.`);
+		throw new Error(`SearXNG is selected but has no base URL. Set one in Settings, Web search, or run ${SEARXNG_START} to start one and write the config.`);
 	}
 
 	const url = new URL(baseUrl.replace(/\/+$/, "") + "/search");
@@ -399,7 +399,7 @@ export default function (pi: ExtensionAPI) {
 							// the one in force sends them looking in the wrong place.
 							text: settings.source === "environment"
 								? "Web search is disabled by EXXETA_SEARCH_PROVIDER=disabled. Remove that setting to re-enable it."
-								: isSharedServer() ? WEB_SEARCH_OFF_SHARED : "Web search is switched off in AI setup under Web search. Turn it back on there to use it.",
+								: isSharedServer() ? WEB_SEARCH_OFF_SHARED : "Web search is switched off in Settings. Turn it back on there to use it.",
 						},
 					],
 					details: { configured: false, provider },

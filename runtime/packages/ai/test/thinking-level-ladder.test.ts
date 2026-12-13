@@ -63,9 +63,13 @@ describe("getThinkingLevelLadder", () => {
 		["openai", "gpt-6.1-sol"],
 		["azure-openai-responses", "gpt-6.1-sol"],
 		["github-copilot", "gpt-6.1-sol"],
-	] as const)("gives %s %s low to max with no off, because 6.1 Sol takes no effort none", (provider, modelId) => {
-		// The "6.1" generation must reach the GPT-6 family rules, not fall to the
-		// 5.x ones, and unlike GPT-6 Sol it is not on the "none" list.
+		["openai", "gpt-6.2-astra"],
+		["openai", "gpt-6.2-sol"],
+		["openai-codex", "gpt-6.2-astra"],
+		["openai-codex", "gpt-6.2-sol"],
+	] as const)("gives %s %s low to max with no off, because it takes no effort none", (provider, modelId) => {
+		// The "6.1" and "6.2" generations must reach the GPT-6 family rules, not fall
+		// to the 5.x ones, and unlike GPT-6 Sol they are not on the "none" list.
 		const model = getModel(provider, modelId);
 		expect(model).toBeDefined();
 		const ladder = getThinkingLevelLadder(model!);
@@ -164,9 +168,10 @@ describe("getThinkingLevelLadder", () => {
 		["gemini-4-argon", ["low", "medium", "high"]],
 		["gemini-4-carbon", ["low", "medium", "high"]],
 		["gemini-4-hydrogen", ["low", "medium", "high", "xhigh"]],
+		["gemini-4-neon", ["low", "medium", "high", "xhigh"]],
 	] as const)("gives %s on a Google key the levels Google names for it, with no off and no minimal", (modelId, levels) => {
 		// Gemini 4 cannot stop thinking and has no minimal level; only Hydrogen
-		// goes on to xhigh.
+		// and Neon go on to xhigh.
 		const model = getModel("google", modelId);
 		expect(model).toBeDefined();
 		const ladder = getThinkingLevelLadder(model!);

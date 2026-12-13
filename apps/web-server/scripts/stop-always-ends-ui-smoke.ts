@@ -6,7 +6,7 @@
 //      and Send is back once the page has opened the room again (meanwhile it
 //      says, as for any reconnect, that it reconnects);
 //   2. the next message, typed there, is answered, and a reload reads the same;
-//   3. Remember, refused while the room was stopping, reads and saves;
+//   (Remember after such an end: stop-always-ends-smoke row 2, through its routes; the desktop has no Remember button)
 //   4. a message sent while the room was stopping waits above the box, once,
 //      and goes out once, when the person sends it;
 //   5. words typed while the page opens the room again stay in the box, and go
@@ -22,6 +22,7 @@ import { chromium, type Page } from "playwright";
 import { assert, baseUrl, createRoom, DEAF_MARKER, FAST_ANSWER_CHUNKS, gatewayRequests, getStatus, LATE_TEXT, reportDetachedFailure, scriptDir, startDetachedServer, stopDetachedServer, waitUntil } from "./persistent-room-detached-turn-setup.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
 import { SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
+import { openAllRooms } from "./smoke-open-app.js";
 
 const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
 if (!executable || !fs.existsSync(executable)) {
@@ -48,12 +49,12 @@ async function send(page: Page, text: string): Promise<void> {
 }
 
 async function enter(page: Page, name: string): Promise<void> {
-	await page.goto(`${baseUrl}/`);
+	await openAllRooms(page, baseUrl);
 	const dismiss = page.locator(".whats-new-close");
 	const card = page.locator(".persistent-agent-card").filter({ hasText: name });
-	await card.getByRole("button", { name: /^(Enter|Resume)$/ }).waitFor({ timeout: 15_000 });
+	await card.getByRole("link").waitFor({ timeout: 15_000 });
 	if (await dismiss.count()) await dismiss.click();
-	await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await card.getByRole("link").click();
 	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
 }
 
@@ -66,7 +67,7 @@ try {
 		const roomId = await createRoom(`Stop ${name} Room`);
 		const context = await browser.newContext({ viewport });
 		const page = await context.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await enter(page, `Stop ${name} Room`);
 
 		await send(page, `Never stop. ${DEAF_MARKER}:ui${name}`);
@@ -89,11 +90,6 @@ try {
 		await readsStopped(page, `${name}, after a reload`);
 		console.log(`ok 2 ${name}: the next message is answered, and a reload reads the same`);
 
-		await page.getByRole("button", { name: "Remember", exact: true }).first().click();
-		const dialog = page.getByRole("dialog", { name: "Remember this conversation" });
-		await dialog.getByRole("button", { name: "Save to memory" }).click({ timeout: 20_000 });
-		await dialog.getByText("Memory updated").waitFor({ timeout: 15_000 });
-		console.log(`ok 3 ${name}: Remember reads and saves`);
 		await context.close();
 
 		const queuedId = await createRoom(`Queued ${name} Room`);
@@ -102,7 +98,7 @@ try {
 		const shown = (text: string) => queued.getByText(text, { exact: true }).filter({ visible: true }).count();
 		const box = queued.locator("textarea").first();
 		const boxSays = (placeholder: string) => queued.waitForFunction((words) => document.querySelector("textarea")?.placeholder === words, placeholder, { polling: 20, timeout: 15_000 });
-		await queued.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await queued.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await enter(queued, `Queued ${name} Room`);
 		await send(queued, `Never stop. ${DEAF_MARKER}:queued${name}`);
 		await queued.getByText("Words before the stop.").first().waitFor({ timeout: 15_000 });
@@ -133,7 +129,7 @@ try {
 		const reloadedContext = await browser.newContext({ viewport });
 		const reloaded = await reloadedContext.newPage();
 		const line = () => reloaded.getByText(STOP_CUT_ANSWER_SENTENCE.split(". ")[0]!, { exact: false }).filter({ visible: true }).count();
-		await reloaded.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await reloaded.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await enter(reloaded, `Reloaded ${name} Room`);
 		await send(reloaded, `Never stop. ${DEAF_MARKER} QUIET_STREAM_MARKER:reloaded${name}`);
 		await waitUntil(() => gatewayRequests.some((row) => row.played === `QUIET_STREAM_MARKER:reloaded${name}`), `${name}: the call reached the gateway`);

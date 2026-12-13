@@ -7,8 +7,8 @@
  * setting, default off). Where commands run outside the box, auto-approve
  * holds only while someone can see the room, unless the room is on Auto
  * without protection: there a turn left running goes on, bounded by the away
- * limits. Elsewhere a turn left running, or a page closed mid-answer, gets no
- * command. The question is the bridge's own kind
+ * limits. Elsewhere a turn left running, or a page closed mid-answer, runs no
+ * command without a card: on Ask the card waits for the person. The question is the bridge's own kind
  * (`ctx.ui.askRun`): the page's panel draws the command whole in its own box,
  * as the run-outside question does, so the command that runs is the one shown.
  *
@@ -27,7 +27,7 @@ export type PersistentRoomBashApprovalDecision = { allow: true } | { allow: fals
 export interface PersistentRoomBashApprovalContext {
 	hasUI?: boolean;
 	cwd?: string;
-	/** The live room's WebUiContext: a person leaving detaches it, so `watcher()` turns "none" while `hasUI` stays true. */
+	/** The live room's WebUiContext: while the person is away, or once nobody can answer, `watcher()` is "none" while `hasUI` stays true. */
 	ui?: Pick<WebUiContext, "askRun" | "watcher">;
 }
 
@@ -59,11 +59,11 @@ export function createPersistentRoomBashApprovalGuard(options: CreatePersistentR
 				return { allow: false, reason: NOBODY_TO_APPROVE_COMMAND };
 			}
 			const folder = typeof ctx.cwd === "string" && ctx.cwd.length > 0 ? ctx.cwd : null;
-			// A client disconnect mid-question is NOT caught here: the web UI bridge
-			// rejects the pending question with its detach message, which surfaces
-			// as this tool call's error result, and the auto-declined-question log
-			// leaves the transcript system note — the same path every other
-			// detached dialog takes.
+			// A person who leaves mid-question finds it waiting when they come back.
+			// Once nobody can answer (a forced end, a server stop), the bridge
+			// rejects it with its own sentence, which surfaces as this tool call's
+			// error result, and the auto-declined-question log leaves the transcript
+			// system note, as for every other question then.
 			const approved = await ctx.ui!.askRun({ command: String(command ?? ""), folder });
 			if (!approved) {
 				return { allow: false, reason: `${COMMAND_DECLINED} Do not run it or retry variants of it unless the user asks.` };

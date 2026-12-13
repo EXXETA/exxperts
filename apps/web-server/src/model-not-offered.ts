@@ -22,8 +22,8 @@ export function modelNotOffered(message: string): boolean {
 	return /\b(?:does not|doesn't|has no) (?:have )?access to (?:this |the )?model\b|\bmodel not found\b|\bmodel_not_found\b|\bno longer offered\b|\bmodel\b(?:[^.]|\.(?=[\w-])){0,120}\bdoes not exist\b|\bnot_found_error\b(?:[^.]|\.(?=[\w-])){0,120}\bmodel\b|\b404\b(?:[^./]|\.(?=[\w-])){0,120}\bmodel\b/i.test(message);
 }
 
-/** Whose row it is: the room at hand, another room by name (a consult), or AI setup's Default models. */
-export type RoomModelRefusalOf = "room" | "defaults" | { room: string };
+/** Whose row it is: the room at hand, another room by name (a consult), AI setup's Default models, or Ask your rooms on the desktop, which offers none to choose. */
+export type RoomModelRefusalOf = "room" | "defaults" | "ask" | { room: string };
 
 /**
  * How a provider's credential is gone: a sign-in is signed out; a key
@@ -109,6 +109,20 @@ export function credentialGoneWhy(gone: CredentialGone, shared = false): string 
 }
 
 /**
+ * The sentence (draft wording) for a room whose model choices can't be read
+ * (its models file is damaged): it waits, and runs on no other model. `wayOn`
+ * when the reader can choose them again; otherwise the sentence names no step.
+ * `of` is the room at hand, or other rooms by name (a consult, Ask).
+ */
+export function roomModelsDamagedLine(of: "room" | { room: string } | { rooms: readonly string[] } = "room", wayOn = true): string {
+	if (of === "room") return `This room's model choices can't be read.${wayOn ? " Choose its models again in Room settings." : ""}`;
+	const rooms = "rooms" in of ? of.rooms : [of.room];
+	const several = rooms.length > 1;
+	const named = several ? `${rooms.slice(0, -1).join(", ")} and ${rooms[rooms.length - 1]}` : rooms[0];
+	return `The model choices of ${named} can't be read.${wayOn ? ` Choose ${several ? "their models again in their" : "its models again in its"} Room settings.` : ""}`;
+}
+
+/**
  * The sentence (draft wording) for a row whose chosen model cannot run, also
  * for a call the provider refused because it no longer serves the model.
  * `model` is the model as the picker names it, with its provider
@@ -118,13 +132,16 @@ export function credentialGoneWhy(gone: CredentialGone, shared = false): string 
  */
 export function roomModelUnavailableLine(model: string, reason: "signed-out" | "not-offered", task: "conversation" | "memory", of: RoomModelRefusalOf = "room", signsIn = true, bare?: { model: string; provider: string }, shared = false): string {
 	const row = task === "memory" ? "memory model" : "model";
-	const subject = of === "room" ? `This room's ${row}` : of === "defaults" ? `The default ${row}` : `The ${row} of ${of.room}`;
+	const subject = of === "room" ? `This room's ${row}` : typeof of === "object" ? `The ${row} of ${of.room}` : `The default ${row}`;
 	const settings = typeof of === "object" ? "its Room settings, Model" : "Room settings, Model";
 	if (reason === "signed-out" && shared) return `${subject}, ${model}, ${sharedCredentialState("signed-out")}. ${of === "defaults" ? "Tell your admin." : `Choose another model in ${settings}, or tell your admin.`}`;
 	const gone = credentialGoneWords(signsIn ? "signed-out" : "key-missing");
 	const words = reason === "signed-out" && !signsIn && bare ? modelCredentialWords(bare.model, bare.provider, model, "key-missing") : { subject: model, state: reason === "signed-out" ? gone.state : "is no longer offered" };
+	if (of === "ask") return `Ask your rooms can't answer: ${words.subject} ${words.state}.${reason === "signed-out" ? ` ${gone.again} in Settings, AI models.` : ""}`;
+	// On the desktop a room another room asks answers on its chat's model, which is chosen in its chat.
+	if (typeof of === "object" && task === "conversation") return `${subject}, ${words.subject}, ${words.state}. ${reason === "signed-out" ? `${gone.again} in Settings, AI models, or open ${of.room} and choose another model.` : `Open ${of.room} and choose another model.`}`;
 	const wayOut = of !== "defaults"
-		? reason === "signed-out" ? `${gone.again} in Settings, AI setup, or choose another model in ${settings}.` : `Choose another ${task === "memory" ? "Memory model" : "model"} in ${settings}.`
-		: reason === "signed-out" ? `${gone.again}, or choose another default, in Settings, AI setup.` : shared ? "Your admin can choose another in AI setup." : "Choose another default in Settings, AI setup.";
+		? reason === "signed-out" ? `${gone.again} in Settings, AI models, or choose another model in ${settings}.` : `Choose another ${task === "memory" ? "Memory model" : "model"} in ${settings}.`
+		: reason === "signed-out" ? `${gone.again}, or choose another default, in Settings, AI models.` : shared ? "Your admin can choose another in AI models." : "Choose another default in Settings, AI models.";
 	return `${subject}, ${words.subject}, ${words.state}. ${wayOut}`;
 }

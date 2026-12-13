@@ -1,4 +1,4 @@
-import { type UsageRow, appendUsage, type UsageKind, resolveUsageAuthType } from "./usage-log.js";
+import { type UsageRow, appendUsage, type UsageKind, resolveUsageAuthType, usageMovedNothing } from "./usage-log.js";
 import type { MemoryCallKind } from "./memory-call-cache.js";
 import { providerFailureLogFields } from "./model-call-causes.js";
 import { app } from "./server-app.js";
@@ -36,7 +36,7 @@ function recordWorkerUsage(
 	modelLock: { provider: string; model: string },
 	usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: number } | undefined,
 	callKind?: MemoryCallKind,
-	// A call that names no room passes who asked; a room's row is stamped as it is written (usage-log.ts).
+	// A call that names no room passes who asked, and one whose room may be gone by its end who it bills to; a room's row is otherwise stamped as it is written (usage-log.ts).
 	who?: { person: string; space: string },
 ): void {
 	if (!usage) return;
@@ -66,9 +66,19 @@ function recordWorkerUsage(
 	});
 }
 
+/**
+ * A shortening's summary call (the runtime's compaction_usage event), spent like a learn call: an upkeep row of its own
+ * with the provider's numbers, on the model that made it; none where the provider reported nothing. Every session a
+ * room runs, a chat's or a scheduled run's, records through here.
+ */
+function recordSummaryUsage(agent: string, event: { usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } }; model: { provider: string; id: string } }): void {
+	const usage = { ...event.usage, cost: event.usage.cost?.total ?? 0 };
+	if (!usageMovedNothing(usage)) recordWorkerUsage(agent, "upkeep", { provider: String(event.model.provider), model: String(event.model.id) }, usage, "summary");
+}
+
 function safeConversationId(raw: string): string | null {
 	const id = String(raw || "").trim();
 	return /^[a-zA-Z0-9_-]{8,80}$/.test(id) ? id : null;
 }
 
-export { logProviderCallFailed, recordUsage, recordWorkerUsage, safeConversationId };
+export { logProviderCallFailed, recordSummaryUsage, recordUsage, recordWorkerUsage, safeConversationId };

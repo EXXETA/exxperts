@@ -3,6 +3,8 @@ import type { FastifyRequest } from "fastify";
 import { settleMemoryBudget } from "./memory-entries-store.js";
 import { notesToSortCount } from "./absorb-reread.js";
 import { countRecentContextEntries } from "./recent-context-entries.js";
+import { parseMemoryDocument } from "./memory-entries.js";
+import { openItemsOf } from "./open-items.js";
 import path from "node:path";
 import { readPersistentRoomMaintenanceSettings, overMemoryBudget } from "./persistent-room-maintenance-settings.js";
 import { settleRoom } from "./room-settle.js";
@@ -14,7 +16,9 @@ import { activeThreadSummaryForRuntime } from "./persistent-agent-threads.js";
 import { clearPersistentAgentUnseenLandedAnswer, estimatePersistentRoomLastUsed, getPersistentAgentUnseenLandedAnswer, unseenLandedAnswerStillReachable } from "./persistent-agent-turns.js";
 import { buildMemoryStatus, extractChronosLine, extractMarkdownSections, reviewTargetEstimatedTokensFromL1b } from "./persistent-agent-memory-files.js";
 import { buildPersistentAgentBootContext } from "./persistent-agent-boot.js";
-import { serverHooks } from "./server-hooks.js";
+import { isSharedServer, serverHooks } from "./server-hooks.js";
+import { oneChatOn } from "./one-chat-switch.js";
+import { readClearedScreen } from "./cleared-screen.js";
 import { cachedListRow, type ListRowReadTimeParts } from "./persistent-agent-row-cache.js";
 
 export function getPersistentAgentStatus(agentIdRaw: string): PersistentAgentStatus {
@@ -28,6 +32,22 @@ export function getPersistentAgentStatus(agentIdRaw: string): PersistentAgentSta
  * the memory files' sizes), and so the warning a failed preview adds; `listPersistentAgents` then
  * strips the rest with `listRowOf`.
  */
+/** When a learn or the move last saved, from the newest record in its folder; null when none can be read. */
+function newestLearnSaveAt(instance: PersistentAgentInstance): string | null {
+	try {
+		const dir = instance.chatLearnEventDir();
+		const newest = fs.readdirSync(dir)
+			.filter((file) => file.endsWith(".json"))
+			.map((file) => ({ file, at: fs.statSync(path.join(dir, file)).mtimeMs }))
+			.sort((a, b) => b.at - a.at)[0];
+		if (!newest) return null;
+		const approvedAt = (JSON.parse(fs.readFileSync(path.join(dir, newest.file), "utf-8")) as { approvedAt?: unknown }).approvedAt;
+		return typeof approvedAt === "string" ? approvedAt : null;
+	} catch {
+		return null; // no save of this kind yet, or one that can't be read: the lines alone decide
+	}
+}
+
 export function describePersistentAgent(agentIdRaw: string, { forList = false }: { forList?: boolean } = {}): PersistentAgentStatus {
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	const root = instance.rootDir;
@@ -88,26 +108,28 @@ export function describePersistentAgent(agentIdRaw: string, { forList = false }:
 	let lastCheckpointAt: string | null = null;
 	let lastMemoryWriteAt: string | null = null;
 	let notesToSort = 0;
+	let openItems = 0;
 	let reviewTargetEstimatedTokens: number | undefined;
 	if (l1bExists) {
 		const l1b = fs.readFileSync(l1bPath, "utf-8");
 		sections = extractMarkdownSections(l1b);
 		fullEntries = countRecentContextEntries(l1b);
-		// "memory saved" on the room card is the latest save of either kind: a
+		// "memory saved" on the room card is the latest save of any kind: a
 		// Remember stamps the checkpoint line, a Memorize the consolidation line,
-		// and a card that only watched the first read stale after a Memorize.
-		const latestStamp = (labels: string[]): string | null => {
-			const stamps = labels
-				.map((label) => extractChronosLine(l1b, label))
+		// and a learn's or the move's save only its own record, so a card that
+		// watched the lines alone said "no memories saved yet" beside learned notes.
+		const latestStamp = (labels: string[], ...more: (string | null)[]): string | null => {
+			const stamps = [...labels.map((label) => extractChronosLine(l1b, label)), ...more]
 				.filter((value): value is string => Boolean(value) && !Number.isNaN(new Date(value as string).getTime()));
 			return stamps.length ? stamps.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] : null;
 		};
-		lastCheckpointAt = latestStamp(["Last checkpoint at", "Last consolidation at"]);
+		lastCheckpointAt = latestStamp(["Last checkpoint at", "Last consolidation at"], newestLearnSaveAt(instance));
 		// Every memory write stamps one of these four lines, so none of them
 		// means the memory is still the scaffold the room was created with.
 		lastMemoryWriteAt = latestStamp(["Last checkpoint at", "Last consolidation at", "Last review at", "Last edit at"]);
 		reviewTargetEstimatedTokens = reviewTargetEstimatedTokensFromL1b(l1b);
 		notesToSort = notesToSortCount(l1b);
+		openItems = openItemsOf(parseMemoryDocument(l1b)).length;
 	}
 	const missingSections = REQUIRED_L1B_SECTIONS.filter((section) => !sections.includes(section));
 	for (const section of missingSections) errors.push(`L1b missing mandatory section: ${section}`);
@@ -145,6 +167,7 @@ export function describePersistentAgent(agentIdRaw: string, { forList = false }:
 
 	const status: PersistentAgentStatusValue = errors.length > 0 ? "error" : fullEntries >= RECENT_CONTEXT_HARD_CAP ? "needs_absorb" : "ready";
 	const archivedAt = Number(meta?.archivedAt ?? 0);
+	const createdAt = Number(meta?.createdAt ?? 0);
 	const archivedBy = typeof meta?.archivedBy === "string" ? meta.archivedBy : undefined;
 	const archivedReason = typeof meta?.archivedReason === "string" ? meta.archivedReason : undefined;
 	const runtime = getPersistentAgentRuntimeState(instance.agentId);
@@ -177,15 +200,19 @@ export function describePersistentAgent(agentIdRaw: string, { forList = false }:
 		// way a stranded standby room does. Riding the status payload keeps it
 		// one fetch — no per-card lookup loop.
 		...(Number.isFinite(archivedAt) && archivedAt > 0 ? { archivedAt } : {}),
+		...(Number.isFinite(createdAt) && createdAt > 0 ? { createdAt } : {}),
 		...(archivedBy ? { archivedBy } : {}),
 		...(archivedReason ? { archivedReason } : {}),
 		lastUsedAt: lastUsed?.lastUsedAt ?? null,
 		lastUsedIsEstimate: lastUsed?.door === "estimate",
+		oneChat: oneChatOn(instance.agentId),
+		clearedUpTo: readClearedScreen(instance.agentId),
 		l1a: { path: l1aPath, exists: l1aExists, bytes: !forList && l1aExists ? fs.statSync(l1aPath).size : undefined },
 		l1b: { path: l1bPath, exists: l1bExists, bytes: !forList && l1bExists ? fs.statSync(l1bPath).size : undefined, sections, missingSections },
 		sectionRegistry: { path: registryPath, exists: registryExists, missingSections: registryMissingSections },
 		recentContext: { fullEntries, softCap: RECENT_CONTEXT_SOFT_CAP, hardCap: RECENT_CONTEXT_HARD_CAP, blockCap: RECENT_CONTEXT_BLOCK_CAP },
 		memoryStatus: buildMemoryStatus(fullEntries, RECENT_CONTEXT_SOFT_CAP, RECENT_CONTEXT_HARD_CAP, typeof meta?.lastCheckpointId === "string" ? meta.lastCheckpointId : null, lastCheckpointAt, lastMemoryWriteAt, notesToSort),
+		openItems,
 		scheduleSummary,
 		promptBudget,
 		memoryBudgetTokens: maintenanceSettings.memoryBudgetTokens,
@@ -224,7 +251,7 @@ function lastUsedOf(instance: PersistentAgentInstance, archived: boolean) {
  * room could not be entered at all — and Memorize is reached from outside the
  * room, which made the promise a false one rather than a small inaccuracy.
  *
- * At the block cap only a NEW conversation is refused: one whose open
+ * On a shared server, at the block cap only a NEW conversation is refused: one whose open
  * conversation has messages (a scheduled task's, an undo's, another
  * device's) always opens, so nothing is trapped. The refusal names Memorize
  * as the way out and keeps the exact phrase "not ready: needs_absorb", which
@@ -234,6 +261,8 @@ export function assertPersistentAgentAcceptsSession(status: PersistentAgentStatu
 	if (!status.exists || (status.status !== "ready" && status.status !== "needs_absorb")) {
 		throw new Error(`persistent agent is not ready: ${status.status}`);
 	}
+	// On the desktop a room is one continuous chat whose saved conversations are its earlier parts: nothing waits to be folded, so nothing is refused.
+	if (!isSharedServer()) return;
 	const entries = status.recentContext?.fullEntries ?? 0;
 	if (entries >= RECENT_CONTEXT_BLOCK_CAP && !status.activeThread?.hasUserVisibleTurns) {
 		throw new Error(`persistent agent is not ready: needs_absorb: this room is holding ${entries} saved sessions and cannot be opened until they are folded into its memory. Memorize it from Maintain on its card in Rooms, then open it again.`);

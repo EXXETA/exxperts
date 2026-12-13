@@ -127,7 +127,7 @@ export function GlobalInstructionsSection({ onDirtyChange, registerSave }: { onD
 		<section className="ai-setup-section room-instructions-section" aria-label="Global instructions">
 			<PaneHeader
 				title="Instructions"
-				line={`Standing guidance for every room${role === "admin" ? " in your company" : ""} that has not switched them off: how to answer, what to prefer, what to avoid. Changes apply from the next message.`}
+				line={lookNext ? `How the AI should answer in ${role ? "your company's rooms" : "all your rooms"}. Each room can switch them off.` : `Standing guidance for every room${role === "admin" ? " in your company" : ""} that has not switched them off: how to answer, what to prefer, what to avoid. Changes apply from the next message.`}
 			/>
 			{loadError && (
 				<div className="workspaces-error">
@@ -140,6 +140,7 @@ export function GlobalInstructionsSection({ onDirtyChange, registerSave }: { onD
 			)}
 			{/* Clear hangs in the box's top right corner from a row with no height, so the box never moves. */}
 			{!readOnly && !lookNext && <div className="room-instructions-box-head">{clearButton}</div>}
+			<div className="instructions-box">
 			<textarea
 				className="launcher-path-input room-instructions-textarea"
 				value={draft}
@@ -152,12 +153,13 @@ export function GlobalInstructionsSection({ onDirtyChange, registerSave }: { onD
 				onChange={(event) => { const value = event.target.value; setBox((state) => reduceInstructionsBox(state, { type: "type", value })); setMessage(null); setError(null); }}
 			/>
 			<div className="room-instructions-foot">
-				<span id="global-instructions-count" className={over > 0 ? "room-instructions-count over" : "room-instructions-count"} aria-live="polite"><span aria-hidden="true">{counter}</span><span className="sr-only">{counterSpoken}</span></span>
+				<span id="global-instructions-count" className={`room-instructions-count${over > 0 ? " over" : measured.length < maxChars * 0.8 ? " is-far" : ""}`} aria-live="polite"><span aria-hidden="true">{counter}</span><span className="sr-only">{counterSpoken}</span></span>
 				{readOnly ? <p className="cli-note">{SHARED_SERVER_ADMIN_LINE}{foot.line ? ` ${foot.line}.` : ""}</p> : <div className="rs-pane-actions">
-					{lookNext ? <>{saveButton}{discardButton}{clearButton}{stateLine}</> : <>{stateLine}{discardButton}{saveButton}</>}
+					{lookNext ? <>{stateLine}{clearButton}{discardButton}{saveButton}</> : <>{stateLine}{discardButton}{saveButton}</>}
 				</div>}
 			</div>
 			{controlsLine && <p id="global-instructions-controls" className="room-instructions-controls">{controlsLine}</p>}
+			</div>
 			{message && <div className="workspaces-success">{message}</div>}
 			{error && <div className="workspaces-error">{error}</div>}
 		</section>

@@ -361,6 +361,25 @@ try {
 	// With no answer running there is no temp of its own: the same path reads as the app's data.
 	refusedAs(await toolsFor(tempRoom, "localFiles")("read", { path: picture }), CLOSED, "the room's temp with no answer running");
 
+	// A delete of messages that can't remove a task's note or folder leaves them owed: no turn's file tool reads either.
+	// No room's folder can hold the app's data, and a room with full access reads neither.
+	let homeRefused = "";
+	try {
+		toolsFor("fence-home", "localFiles", home);
+	} catch (error) {
+		homeRefused = (error as Error).message;
+	}
+	assert(homeRefused.includes("exxperts' own data"), `the home, which holds the app's data, can't be a room's folder, got ${JSON.stringify(homeRefused)}`);
+	const owedNote = path.join(persistentAgentsRoot, "fence-owed", "runtime", "task-ledger", "t_owed.json");
+	const owedFolder = path.join(exxetaStateRoot, "artifacts", "tasks", "t_owed", "deck.md");
+	write(owedNote, "{\"title\":\"owed note words\"}\n");
+	write(owedFolder, "owed folder words\n");
+	const fullAccess = toolsFor("fence-owed", "localFiles");
+	for (const [what, target] of [["a task's note", owedNote], ["a file in a task's folder", owedFolder]] as const) {
+		const outcome = await fullAccess("read", { path: target });
+		assert(!!outcome.error && !outcome.text.includes("owed"), `Full access: ${what} is refused and shows nothing, got ${JSON.stringify(outcome).slice(0, 300)}`);
+	}
+
 	console.log("room-files-fence-smoke: OK");
 } finally {
 	for (const [name, value] of Object.entries(savedEnv)) {

@@ -24,7 +24,8 @@
 //   it is made once, and so a Remember page written before a memory move
 //   still saves.
 //
-// Nothing is removed before its replacement is written and read back. With no
+// A room whose models.json can't be read keeps it and its preferred-model.json
+// as they are. Nothing is removed before its replacement is written and read back. With no
 // provider signed in there is nothing to take the defaults from, so they are
 // left for a later start (the derived default covers the time between). The
 // report lists what moved, what collapsed, and which rooms' stored picks
@@ -36,7 +37,7 @@ import { persistentAgentModelLocksEqual, type PersistentAgentModelLock } from ".
 import { readPersistentAgentAiProfileState } from "./persistent-agent-ai-profile-state.js";
 import { readPersistentRoomPreferredModel, persistentRoomPreferredModelPath } from "./persistent-room-preferred-model.js";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT } from "./persistent-room-workspace-policy.js";
-import { createRoomModelCatalog, derivedAiDefault, DEFAULT_MOVES, LEGACY_ROOM_MODEL_SELECTION_FILE, readDefaultMove, readRoomModels, readStoredAiDefaults, ROOM_MODEL_TASKS, writeAiDefaults, writeDefaultMove, writeRoomModels, type RoomModelCatalog, type RoomModelTask, type RoomModelUnavailableReason } from "./room-models.js";
+import { createRoomModelCatalog, derivedAiDefault, parseModelLock, DEFAULT_MOVES, LEGACY_ROOM_MODEL_SELECTION_FILE, readDefaultMove, readRoomModels, readRoomModelsState, readStoredAiDefaults, ROOM_MODEL_TASKS, writeAiDefaults, writeDefaultMove, writeRoomModels, type RoomModelCatalog, type RoomModelTask, type RoomModelUnavailableReason } from "./room-models.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 
 export const ROOM_MODELS_MIGRATION_REPORT_FILE = productAppStatePath("room-models-migration.json");
@@ -78,6 +79,14 @@ function listRoomIds(root: string): string[] {
 			.sort();
 	} catch {
 		return [];
+	}
+}
+
+function usableLock(preferred: { provider: string; model: string } | null): PersistentAgentModelLock | null {
+	try {
+		return preferred ? parseModelLock(preferred) : null;
+	} catch {
+		return null;
 	}
 }
 
@@ -166,11 +175,17 @@ export function migrateRoomModels(options: RoomModelsMigrationOptions = {}): Roo
 	for (const agentId of listRoomIds(root)) {
 		try {
 			const legacyFile = persistentRoomPreferredModelPath(agentId, { persistentAgentsRoot: root });
+			const current = readRoomModelsState(agentId, { persistentAgentsRoot: root });
+			// A models file that can't be read is left as it is, and so is the old file: the room waits until its models are chosen again.
+			if (current.state === "damaged") {
+				log(`room models migration: ${agentId} has a models.json that can't be read; it and any preferred-model.json are left as they are`);
+				continue;
+			}
 			if (fs.existsSync(legacyFile)) {
-				const preferred = readPersistentRoomPreferredModel(agentId, { persistentAgentsRoot: root });
-				const current = readRoomModels(agentId, { persistentAgentsRoot: root });
-				if (preferred && !current?.conversation) {
-					const lock = { provider: preferred.provider, model: preferred.model };
+				// A preference no room model can have (edited by hand) held nothing a room could use, as an unreadable one.
+				const lock = usableLock(readPersistentRoomPreferredModel(agentId, { persistentAgentsRoot: root }));
+				// Only into a room with no models file: one that has it, a row on the default included, was chosen after the old file.
+				if (lock && current.state === "missing") {
 					const written = writeRoomModels(agentId, { conversation: lock }, { persistentAgentsRoot: root }, now);
 					const readBack = readRoomModels(agentId, { persistentAgentsRoot: root });
 					if (!readBack?.conversation || !persistentAgentModelLocksEqual(readBack.conversation, lock) || !written.conversation) throw new Error("models.json did not read back as written");

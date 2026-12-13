@@ -1,10 +1,11 @@
 // The message box's model and effort control and its too-long window, run
 // as the page draws them, before they are wired into the room: the level
 // names, the mark each pair of the read's `fits` and `freshFits` gives a
-// model's row, the trigger's words and needle, the panel's two views and its
+// model's row, the trigger's words, the phone's needle, the panel's two views and its
 // keys (Tab, arrows, Home, End, Escape stepping back then closing), a held
 // pick's effort from the read, loading, a failed read with Try again, a
-// failed refresh keeping the last list, no models, the phone's modal sheet,
+// failed refresh keeping the last list, no models, a shortening that ends
+// while the panel is open, the phone's modal sheet,
 // the too-long window's three cases, and the switch route's refusal codes.
 //
 // Offline: no server, no provider, no network, no port. The page's fetch is
@@ -45,6 +46,8 @@ const OPTIONS = [
 
 /** How the stubbed server answers the panel's two reads: as it should, with a failure, never, or with no models. */
 let answer: "ok" | "fail" | "hang" | "none" = "ok";
+/** The chat has been shortened: Short Model now fits it. */
+let shortened = false;
 const reads: string[] = [];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -54,7 +57,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
 	if (answer === "hang") return new Promise<Response>(() => {});
 	if (answer === "fail") return json({ error: "The model list could not be read." }, 503);
 	if (url.pathname === "/api/persistent-agent-room/model-status") return json({ ready: true, selected: null, recommended: null, models: [], providers: answer === "none" ? [] : PROVIDERS });
-	if (url.pathname === "/api/persistent-agents/room-1/threads/conv-1/model-options") return json({ agentId: "room-1", conversationId: "conv-1", models: answer === "none" ? [] : OPTIONS });
+	if (url.pathname === "/api/persistent-agents/room-1/threads/conv-1/model-options") return json({ agentId: "room-1", conversationId: "conv-1", models: answer === "none" ? [] : OPTIONS.map((option) => (shortened && option.model === "short" ? { ...option, fits: true } : option)) });
 	return json({ error: `unexpected read ${url.pathname}` }, 404);
 }) as typeof fetch;
 
@@ -107,6 +110,8 @@ async function click(target: Element | null, what: string): Promise<void> {
 
 const calls: string[] = [];
 let mounted: { unmount: () => void } | null = null;
+/** Starts or ends a shortening of the chat, as the room's frames tell the page. */
+let setShortening: (shortening: boolean) => void = () => {};
 function unmountControl(): void {
 	mounted?.unmount();
 	mounted = null;
@@ -117,8 +122,10 @@ async function mountControl(props: Record<string, unknown> = {}): Promise<void> 
 	calls.length = 0;
 	function Harness() {
 		const [open, setOpen] = useState(false);
+		const [shortening, shorteningIs] = useState(false);
+		setShortening = shorteningIs;
 		return createElement(control.ModelPickControl, {
-			placement: "row", agentId: "room-1", conversationId: "conv-1", open, onOpenChange: setOpen,
+			placement: "row", agentId: "room-1", conversationId: "conv-1", open, onOpenChange: setOpen, shortening,
 			current: { provider: "acme", model: "big", label: "acme/big" }, held: null,
 			effort: { level: "medium", ladder: RUNGS3 }, effortDisabled: false,
 			onPick: (lock: Lock) => calls.push(`pick ${lock.model}`), onEffort: (level: string) => calls.push(`effort ${level}`), onTooLong: (lock: Lock, name: string) => calls.push(`too-long ${lock.model} "${name}"`),
@@ -150,17 +157,17 @@ try {
 		const holder = doc.createElement("div");
 		const root = createRoot(holder);
 		act(() => root.render(createElement(effortControl.SpeedometerIcon, { index, count: 5 })));
-		const needle = holder.querySelectorAll("path")[1]?.getAttribute("d");
+		const needle = holder.querySelector("svg")?.style.getPropertyValue("--effort-at");
 		act(() => root.unmount());
 		return needle;
 	}));
 	assert(needles.size === 5, `five rungs draw five needle positions, got ${needles.size}`);
 
-	// ---- the trigger: the name, the speedometer, the effort word in its label only ----
+	// ---- the trigger: the model's name and the effort's word; on the phone the needle and the name ----
 	await mountControl();
 	await until(() => trigger()?.getAttribute("aria-label") === "Model and effort: Big Model Medium", "the trigger names the model and its effort");
 	assert(trigger()?.title === "Model and effort: Big Model Medium", `its title keeps the effort word: ${trigger()?.title}`);
-	assert(trigger()?.textContent === "Big Model" && trigger()?.querySelector(".speedometer-icon"), `the row shows the name and the speedometer, no word: "${trigger()?.textContent}"`);
+	assert(trigger()?.textContent === "Big ModelMedium" && !trigger()?.querySelector(".speedometer-icon"), `the row shows the name and the effort's word, no needle: "${trigger()?.textContent}"`);
 	assert(trigger()?.tagName === "BUTTON" && trigger()?.getAttribute("type") === "button", "the trigger is a button: Enter and Space open it on every system");
 	assert(reads.includes("/api/persistent-agents/room-1/threads/conv-1/model-options"), `the control reads the conversation's model options: ${reads.join(", ")}`);
 
@@ -187,12 +194,14 @@ try {
 	const expectedList = [
 		"Big Model ✓ [Recommended]",
 		"Mid Model",
-		"Short Model greyed [New conversation]",
+		// On the desktop the room is one continuous chat, which the switch shortens first: a model it is too long for reads like any other.
+		"Short Model",
 		`Tiny Model greyed disabled [Too small] title="${control.TOO_SMALL_REASON}"`,
 		"Narrow Model",
 	].join("\n");
 	assert(list === expectedList, `the models view lists:\n${list}`);
 	assert(!doc.body.textContent?.includes(control.TOO_SMALL_REASON), "the too-small reason is hover text only, never a line");
+	assert(!/too long/i.test(doc.body.textContent ?? ""), "no row says the chat is too long");
 	assert(focused() === rowNamed("Big Model"), `the list opens on the model in use: ${describeFocus()}`);
 	await key(focused(), "ArrowDown");
 	assert(focused() === rowNamed("Mid Model"), `ArrowDown moves to the next model: ${describeFocus()}`);
@@ -218,10 +227,11 @@ try {
 	await click(rowNamed("Tiny Model"), "Tiny Model");
 	assert(calls.length === 0 && $(".model-pick-list"), `a too-small model is not pickable: ${calls.join(", ")}`);
 	await click(rowNamed("Short Model"), "Short Model");
-	assert(calls.join(", ") === `too-long short "Short Model"` && !$(".model-pick-panel"), `a model this conversation is too long for opens the window: ${calls.join(", ")}`);
+	assert(calls.join(", ") === "pick short" && $(".model-pick-effort-title"), `a model the chat is too long for is picked on the desktop, as any other: ${calls.join(", ")}`);
 	calls.length = 0;
-	await click(trigger(), "the trigger");
 	await click($(".model-pick-effort-model"), "the model's name");
+	// Where Remember stays (a shared server), the same row offers a new conversation; on the desktop it carries no mark.
+	assert(control.modelMarkOf({ fits: false, freshFits: true }, false) === "new-conversation" && control.modelMarkOf({ fits: false, freshFits: true }, true) === "none", "the row's mark: a new conversation where Remember stays, none on the desktop");
 	await click(rowNamed("Mid Model"), "Mid Model");
 	assert(calls.join(", ") === "pick mid" && $(".model-pick-effort-title"), `a model that fits is picked and the panel returns to the effort view: ${calls.join(", ")}`);
 	calls.length = 0;
@@ -256,7 +266,7 @@ try {
 	// ---- a one-rung model: the models view alone, Escape closes ----
 	await mountControl({ current: { provider: "acme", model: "narrow", label: "acme/narrow" }, effort: { level: "off", ladder: ONE_RUNG } });
 	await until(() => trigger()?.getAttribute("aria-label") === "Model: Narrow Model", `a one-rung model's control names the model alone: ${trigger()?.getAttribute("aria-label")}`);
-	assert(!trigger()?.querySelector(".speedometer-icon"), "a one-rung model has no speedometer");
+	assert(trigger()?.textContent === "Narrow Model", `a one-rung model has no effort word: "${trigger()?.textContent}"`);
 	await click(trigger(), "the trigger");
 	await until(() => $(".model-pick-list-title") !== null, "a one-rung model's panel is the models view");
 	assert(!$(".model-pick-back") && !$(".model-pick-effort"), "with no Back and no effort view");
@@ -285,8 +295,23 @@ try {
 	await mountControl({ current: { provider: "acme", model: "narrow", label: "acme/narrow" }, effort: null });
 	await click(trigger(), "the trigger");
 	await until(() => $(".model-pick-list-note") !== null && !$(".model-pick-list [role=status]"), "no models says so");
-	assert($(".model-pick-list")?.textContent === "Sign in to an AI provider in Settings, AI setup, to choose a model.", `no models: ${$(".model-pick-list")?.textContent}`);
+	assert($(".model-pick-list")?.textContent === "Sign in to an AI provider in Settings, AI models, to choose a model.", `no models: ${$(".model-pick-list")?.textContent}`);
 	answer = "ok";
+
+	// ---- a shortening that ends while the panel is open: the panel reads its models again without closing ----
+	await mountControl();
+	await click(trigger(), "the trigger");
+	await click($(".model-pick-effort-model"), "the model's name");
+	await until(() => rowNamed("Short Model") !== null, "the models view lists Short Model");
+	const optionReads = () => reads.filter((read) => read.endsWith("/model-options")).length;
+	const readsBefore = optionReads();
+	await act(async () => { setShortening(true); });
+	shortened = true;
+	await act(async () => { setShortening(false); });
+	await until(() => optionReads() > readsBefore && $(".model-pick-list") !== null, "once the shortening ends, the open panel reads its models again");
+	await click(rowNamed("Short Model"), "Short Model");
+	assert(calls.includes("pick short"), `a press on it picks it: ${calls.join(", ")}`);
+	shortened = false;
 
 	// ---- the phone: a modal bottom sheet ----
 	await mountControl({ placement: "header" });
@@ -302,6 +327,12 @@ try {
 	assert(focused()?.classList.contains("model-pick-effort-model"), `and Shift+Tab wraps back: ${describeFocus()}`);
 	await key(focused(), "Escape");
 	assert(!$(".model-pick-sheet") && focused() === trigger(), `Escape closes the sheet, focus on the header control: ${describeFocus()}`);
+	// The phone's sheet says nothing about the chat's length either: the row a long chat outgrew reads like any other.
+	await click(trigger(), "the trigger");
+	await click($(".model-pick-sheet .model-pick-effort-model"), "the model's name");
+	await until(() => rowNamed("Short Model") !== null, "the sheet lists the models");
+	const shortRow = rowNamed("Short Model")!;
+	assert(rowLine(shortRow) === "Short Model" && !/too long/i.test($(".model-pick-sheet")?.textContent ?? ""), `on a phone the row a long chat outgrew reads like any other: "${rowLine(shortRow)}"`);
 	unmountControl();
 
 	// ---- the too-long window: switch, while the room answers, a room this save fills ----

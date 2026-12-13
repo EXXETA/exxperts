@@ -9,6 +9,16 @@ export type ItemStatus = "open" | "done";
 export type MemorySection = "Deep Memory" | "Active Items";
 
 export const ENTRY_KINDS: readonly EntryKind[] = ["event", "fact", "practice", "item"];
+
+/** What the room read a text in: a file, a web page, an email, or another tool's result (a command, another room's answer). */
+export type ReadKind = "file" | "web" | "email" | "tool";
+/** Where a note's words came from (note-provenance.ts decides): the person's own ("you"), the chat, or something the room read. */
+export type NoteOrigin = "you" | "chat" | ReadKind;
+export const NOTE_ORIGINS: readonly NoteOrigin[] = ["you", "chat", "file", "web", "email", "tool"];
+
+export function isNoteOrigin(value: unknown): value is NoteOrigin {
+	return typeof value === "string" && (NOTE_ORIGINS as readonly string[]).includes(value);
+}
 export const MEMORY_SECTIONS: readonly MemorySection[] = ["Deep Memory", "Active Items"];
 /** The title of the implicit Deep Memory topic: prose that sits under no `### heading`. */
 export const MEMORY_GENERAL_TOPIC = "General";
@@ -33,10 +43,25 @@ export interface MemoryEntry {
 	disagrees?: string;
 	/** Times a fold's update, supersede or close touched it, or a Replace confirmed it; a ranking input. Recalls are counted apart, in memory-use.ts. */
 	refs?: number;
+	/** The room a copied note came from (room-from-room.ts), by its id, and the day it was copied: shown as "from ‹room›, ‹day›", the room's name looked up when shown. */
+	copiedFrom?: string;
+	copied?: string;
+	/** A copied note or open item that was not from before the update in its room: the new room's update leaves it as it is. Stored as `copiedNew=true`, only beside copiedFrom. */
+	copiedNew?: true;
 	/** The note is a conversation's approved summary, filed whole because the fold gave nothing usable; stored as `summary=true`. */
 	summary?: true;
 	/** Memory models that already re-read this summary note (as rereadModelKey writes them), stored as `tried=`; a listed model never re-reads it. */
 	tried?: string[];
+	/** Where the text came from: her Add a note or her edit ("you"), the chat, or what the room read; absent on a note from before, which says nothing. */
+	origin?: NoteOrigin;
+	/** For a text the room read: what a person calls its source (a file's name, a site, an email's sender); absent when nothing names it. */
+	source?: string;
+	/** Her words came from her hand edit, not her Add; stored as `edited=true`, only beside origin "you". A note from before has none. */
+	edited?: true;
+	/** YYYY-MM-DD she pinned it with her Pin (or her Add a note marked must-keep). Absent on a pin from before, whose author nobody can tell. */
+	pinnedOn?: string;
+	/** The parts of conversations the text came from, as note-provenance.ts formats them: `conversation:first..last,...`. */
+	parts?: string;
 	/** Metadata keys this version does not write itself, in file order: carried through every rewrite, so a field it does not know is never lost. */
 	extra?: Record<string, string>;
 	/** The entry's markdown lines exactly, without its metadata comment. */
@@ -78,9 +103,11 @@ export interface MemoryDocument {
 
 /**
  * Why an entry left the core: "budget" demotion, "superseded" by its newer version, a "done" item, a "user"
- * deletion, Review's "stale" and "duplicate", "history" an older value kept (never restored), "sorted" a summary note a re-read sorted.
+ * deletion, Review's "stale" and "duplicate", "history" an older value kept (never restored), "sorted" a summary note a re-read sorted,
+ * "asked" a note the person asked the room to forget in the chat (persistent-room-forget-tool.ts), which memory_recall never reads,
+ * "update" a part of a saved summary no note took when the room's memory was updated (memory-summaries-to-notes.ts).
  */
-export const ARCHIVE_REASONS = ["budget", "superseded", "done", "user", "stale", "duplicate", "history", "sorted"] as const;
+export const ARCHIVE_REASONS = ["budget", "superseded", "done", "user", "stale", "duplicate", "history", "sorted", "asked", "update"] as const;
 
 export type ArchiveReason = (typeof ARCHIVE_REASONS)[number];
 
@@ -93,6 +120,8 @@ export interface ArchivedEntry extends MemoryEntry {
 	/** The topic it was taken from, so a restore knows where it belongs. */
 	topic: string;
 	section: MemorySection;
+	/** A row the chat took out at the person's ask (why "asked"): the conversation and the step that took it, "<conversation>/<call>", so that answer's row finds what it took. */
+	askedIn?: string;
 }
 
 export interface ArchiveTopicIndexRow {
@@ -255,11 +284,17 @@ function entryMetaFields(entry: MemoryEntry): string[] {
 	if (entry.learned) fields.push(`learned=${entry.learned}`);
 	if (entry.disagrees) fields.push(`disagrees=${entry.disagrees}`);
 	if (entry.refs !== undefined) fields.push(`refs=${entry.refs}`);
+	if (entry.copiedFrom && entry.copied) fields.push(`copiedFrom=${entry.copiedFrom}`, `copied=${entry.copied}`, ...(entry.copiedNew ? ["copiedNew=true"] : []));
 	// Known keys first, then unknown ones in read order: parsing is order-free, so a newer version's key is moved, never lost.
 	if (entry.summary) fields.push("summary=true");
 	if (entry.tried && entry.tried.length > 0) fields.push(`tried=${metaValue(entry.tried.join(","))}`);
+	if (entry.origin) fields.push(`origin=${entry.origin}`);
+	if (entry.edited && entry.origin === "you") fields.push("edited=true");
+	if (entry.source) fields.push(`source=${metaValue(entry.source)}`);
+	if (entry.pinnedOn) fields.push(`pinnedOn=${entry.pinnedOn}`);
+	if (entry.parts) fields.push(`parts=${metaValue(entry.parts)}`);
 	// An untrusted value kept as written gives way to a real one, so no key is written twice.
-	const written = (key: string) => (key === "learned" && entry.learned) || (key === "disagrees" && entry.disagrees) || (key === "until" && (entry as Partial<ArchivedEntry>).until);
+	const written = (key: string) => (key === "learned" && entry.learned) || (key === "disagrees" && entry.disagrees) || ((key === "copiedFrom" || key === "copied" || key === "copiedNew") && entry.copiedFrom) || (key === "until" && (entry as Partial<ArchivedEntry>).until) || (key === "origin" && entry.origin) || (key === "pinnedOn" && entry.pinnedOn) || (key === "parts" && entry.parts);
 	for (const [key, value] of Object.entries(entry.extra ?? {})) if (!written(key)) fields.push(`${key}=${metaValue(value)}`);
 	return fields;
 }
@@ -271,17 +306,22 @@ export function entryMetadataLine(entry: MemoryEntry): string | null {
 }
 
 function archivedMetadataLine(entry: ArchivedEntry): string {
-	const fields = [...entryMetaFields(entry), `archived=${entry.archived}`, `why=${entry.why}`, ...(entry.until ? [`until=${entry.until}`] : []), `topic=${metaValue(entry.topic)}`, `section=${metaValue(entry.section)}`];
+	const fields = [...entryMetaFields(entry), `archived=${entry.archived}`, `why=${entry.why}`, ...(entry.until ? [`until=${entry.until}`] : []), `topic=${metaValue(entry.topic)}`, `section=${metaValue(entry.section)}`, ...(entry.askedIn ? [`askedIn=${metaValue(entry.askedIn)}`] : [])];
 	return `<!-- e: ${fields.join(" ")} -->`;
 }
 
 /** The keys an entry's or an archive row's metadata line is written with here; every other key is the entry's `extra`. */
-const OWN_META_KEYS = new Set(["id", "kind", "saved", "from", "pinned", "status", "updated", "learned", "disagrees", "refs", "summary", "tried", "archived", "why", "until", "topic", "section"]);
+const OWN_META_KEYS = new Set(["id", "kind", "saved", "from", "pinned", "status", "updated", "learned", "disagrees", "refs", "copiedFrom", "copied", "copiedNew", "summary", "tried", "origin", "edited", "source", "pinnedOn", "parts", "archived", "why", "until", "topic", "section", "askedIn"]);
+
+/** A room id as a copied note names its source: the room ids' own form, anything else is kept as written and trusted by nothing. */
+const COPIED_FROM = /^[a-zA-Z0-9_-]{1,160}$/;
 
 export const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The ids a `disagrees` key holds: entry ids, comma-separated; anything else is kept as written and trusted by nothing. */
 const PAIR_IDS = /^[A-Za-z][\w-]*(?:,[A-Za-z][\w-]*)*$/;
+/** The parts a `parts` key holds (note-provenance.ts formatNoteParts); anything else is kept as written and trusted by nothing. */
+const NOTE_PARTS = /^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+:[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+)*$/;
 
 function entryFromMeta(fields: Record<string, string>, text: string): MemoryEntry {
 	const kind = (ENTRY_KINDS as readonly string[]).includes(fields.kind) ? (fields.kind as EntryKind) : "fact";
@@ -293,12 +333,23 @@ function entryFromMeta(fields: Record<string, string>, text: string): MemoryEntr
 	if (fields.learned && ISO_DAY.test(fields.learned)) entry.learned = fields.learned;
 	if (fields.disagrees && PAIR_IDS.test(fields.disagrees)) entry.disagrees = fields.disagrees;
 	if (fields.refs !== undefined && Number.isFinite(refs)) entry.refs = refs;
+	if (fields.copiedFrom && COPIED_FROM.test(fields.copiedFrom) && fields.copied && ISO_DAY.test(fields.copied)) {
+		entry.copiedFrom = fields.copiedFrom;
+		entry.copied = fields.copied;
+		if (fields.copiedNew === "true") entry.copiedNew = true;
+	}
 	if (fields.summary === "true") entry.summary = true;
 	const tried = (fields.tried ?? "").split(",").map((model) => model.trim()).filter(Boolean);
 	if (tried.length > 0) entry.tried = tried;
-	// A learned that is no day is kept as written, and trusted by nothing. An
+	if (isNoteOrigin(fields.origin)) entry.origin = fields.origin;
+	if (fields.edited === "true" && entry.origin === "you") entry.edited = true;
+	if (fields.source) entry.source = fields.source;
+	if (fields.pinnedOn && ISO_DAY.test(fields.pinnedOn)) entry.pinnedOn = fields.pinnedOn;
+	if (fields.parts && NOTE_PARTS.test(fields.parts)) entry.parts = fields.parts;
+	// A learned, an origin, a pinned day or parts not in their shape are kept as written, and trusted by nothing. An
 	// until belongs to archive rows, which read it themselves.
-	const extra = Object.entries(fields).filter(([key]) => !OWN_META_KEYS.has(key) || (key === "learned" && !entry.learned) || (key === "disagrees" && !entry.disagrees));
+	const untrusted = (key: string) => (key === "learned" && !entry.learned) || (key === "disagrees" && !entry.disagrees) || ((key === "copiedFrom" || key === "copied" || key === "copiedNew") && !entry.copiedFrom) || (key === "origin" && !entry.origin) || (key === "pinnedOn" && !entry.pinnedOn) || (key === "parts" && !entry.parts);
+	const extra = Object.entries(fields).filter(([key]) => !OWN_META_KEYS.has(key) || untrusted(key));
 	if (extra.length > 0) entry.extra = Object.fromEntries(extra);
 	return entry;
 }
@@ -538,6 +589,14 @@ function withoutSavedStamps(text: string, eol: string): string {
 }
 
 /**
+ * The scaffold's template paragraph, still opening Deep Memory in a file no write with ids has reached (a new room,
+ * or Undo of its first save): the room reads it, but it is never a note to a person. Her own lines there are.
+ */
+export function isTemplateParagraph(topic: MemoryTopic, entry: MemoryEntry): boolean {
+	return topic.section === "Deep Memory" && topic.heading === null && !entry.id && isMigrationTemplateParagraph(entry.text);
+}
+
+/**
  * Gives every entry without an id an id, a kind, a saved-on date (its stamp, else `fallbackSaved`) and a pin when
  * marked must-keep, and drops the scaffold's template paragraph. Idempotent: an entry with an id is never touched.
  */
@@ -546,7 +605,7 @@ export function migrateMemoryDocument(doc: MemoryDocument, opts: { fallbackSaved
 	const eol = memoryDocumentEol(next);
 	const leading = next.topics.find((t) => t.section === "Deep Memory");
 	if (leading && leading.heading === null) {
-		leading.entries = leading.entries.filter((entry) => entry.id || !isMigrationTemplateParagraph(entry.text));
+		leading.entries = leading.entries.filter((entry) => !isTemplateParagraph(leading, entry));
 		if (leading.entries.length === 0 && isBlank(leading.intro)) next.topics.splice(next.topics.indexOf(leading), 1);
 	}
 	const deepTopics = next.topics.filter((t) => t.section === "Deep Memory");
@@ -631,6 +690,10 @@ function archivePointerLine(row: ArchiveTopicIndexRow): string {
 	return `_Archived: ${noun}${months ? ` from ${months}` : ""}; use memory_recall to read them._`;
 }
 
+/** The room's read of a pinned note that a newer note names as disagreeing with it (the learn sets one beside it), and of that newer note. */
+export const PINNED_SAYS_OTHERWISE = "the person pinned this; a newer note says otherwise";
+export const NEWER_THAN_PINNED = "newer than a note the person pinned, which says otherwise";
+
 /** The day a kept pair's note shows in the room's read, or none: both notes still there and naming each other, and this one's day known. */
 function pairDayOf(entry: MemoryEntry, byId: Map<string, MemoryEntry>): string | undefined {
 	if (!entry.disagrees || !entry.learned) return undefined;
@@ -638,17 +701,36 @@ function pairDayOf(entry: MemoryEntry, byId: Map<string, MemoryEntry>): string |
 	return mutual ? entry.learned : undefined;
 }
 
-function withPairDay(text: string, day: string, eol: string): string {
+/** A note that names a pinned one it disagrees with, the pinned one not naming it back: the learn sets it beside the pin. */
+function newerThanPinned(entry: MemoryEntry, byId: Map<string, MemoryEntry>): boolean {
+	return !entry.pinned && !!entry.disagrees?.split(",").some((id) => byId.get(id)?.pinned && !byId.get(id)!.disagrees?.split(",").includes(entry.id));
+}
+
+/** What the room's read adds to a note's first line: the day of a kept pair's note, or which of a pinned note and a newer one is which. */
+function pairMarkOf(entry: MemoryEntry, byId: Map<string, MemoryEntry>, newerOfPinned: ReadonlySet<string>): string | undefined {
+	if (newerThanPinned(entry, byId)) return entry.learned ? `learned ${entry.learned}; ${NEWER_THAN_PINNED}` : NEWER_THAN_PINNED;
+	if (newerOfPinned.has(entry.id)) return PINNED_SAYS_OTHERWISE;
+	const day = pairDayOf(entry, byId);
+	return day ? `learned ${day}` : undefined;
+}
+
+function withPairMark(text: string, mark: string, eol: string): string {
 	const lines = splitLines(text);
 	const at = lines.findIndex((line) => !isBlank(line));
 	if (at < 0) return text;
-	lines[at] = `${lines[at].replace(/\s+$/, "")} (learned ${day})`;
+	lines[at] = `${lines[at].replace(/\s+$/, "")} (${mark})`;
 	return lines.join(eol);
+}
+
+/** A ticked item as the learn and the move read it: marked done, so neither takes it for a task still open. The start text leaves it out (withoutDoneItems). */
+export function doneMarked(text: string): string {
+	return text.replace(/^(\s*(?:[-*+]\s+)?)/, "$1Done: ");
 }
 
 function renderSection(doc: MemoryDocument, section: MemorySection, mode: MemoryRenderMode, eol: string, opts?: MemoryRenderOptions): string {
 	const inlineIds = mode === "context" && opts?.entryIds === true;
 	const byId = mode === "context" && opts?.pairDays ? new Map(doc.topics.flatMap((topic) => topic.entries).map((entry) => [entry.id, entry])) : undefined;
+	const newerOfPinned = new Set(byId ? [...byId.values()].filter((entry) => newerThanPinned(entry, byId)).flatMap((entry) => entry.disagrees!.split(",")) : []);
 	const out: string[] = [`## ${section}`, ""];
 	if (section === "Deep Memory" && mode === "storage") out.push(`<!-- entries: next=${doc.nextEntryNumber} -->`, "");
 	for (const topic of doc.topics) {
@@ -660,8 +742,8 @@ function renderSection(doc: MemoryDocument, section: MemorySection, mode: Memory
 				const meta = entryMetadataLine(entry);
 				if (meta) out.push(meta);
 			}
-			const day = byId ? pairDayOf(entry, byId) : undefined;
-			const shown = day ? { ...entry, text: withPairDay(entry.text, day, eol) } : entry;
+			const mark = byId ? pairMarkOf(entry, byId, newerOfPinned) : undefined;
+			const shown = mark ? { ...entry, text: withPairMark(entry.text, mark, eol) } : entry;
 			out.push(...splitLines(inlineIds ? withInlineEntryId(shown, eol) : shown.text), "");
 		}
 		const row = opts?.archiveIndex?.[memoryAreaId(section, topic.title)];
@@ -708,19 +790,40 @@ export function stripRecentContextMetadata(text: string): string {
 	return out.join(eol);
 }
 
+/**
+ * The room's memory as a conversation's start text holds it: the context render, each note with its day, without the
+ * remembered conversations' metadata lines. The boot writes it, and a Forget puts it into every saved start text
+ * that held a forgotten note (room-word-places.ts).
+ */
+export function renderBootMemory(l1b: string, archiveText: string): string {
+	return stripRecentContextMetadata(renderMemoryContext(l1b, archiveText, { asRead: true }));
+}
+
+/** Every way a boot has written this memory into a start text: as it does now, and as it did while ticked items were still read. */
+export function bootMemoryRenders(l1b: string, archiveText: string): string[] {
+	return [renderBootMemory(l1b, archiveText), stripRecentContextMetadata(renderMemoryContext(l1b, archiveText, { asRead: true, doneToo: true }))];
+}
+
 /** True once the file carries the id counter or an entry metadata line, which only the storage render writes. */
 export function isMigratedMemoryDocument(l1b: string): boolean {
 	return splitLines(l1b).some((line) => ENTRY_COUNTER_LINE.test(line) || ENTRY_META_LINE.test(line));
 }
 
+/** The memory less the open items ticked off as done: they stay in the file, and the room reads them no more until one is reopened. */
+export function withoutDoneItems(doc: MemoryDocument): MemoryDocument {
+	return { ...doc, topics: doc.topics.map((topic) => ({ ...topic, entries: topic.entries.filter((entry) => entry.status !== "done") })) };
+}
+
 /**
  * The room's context render, bytes to bytes. A never-migrated file comes back verbatim: re-layout belongs to the
- * recorded migration write, never to a read.
+ * recorded migration write, never to a read. `asRead` is the memory as the room reads it: a kept pair's days shown and
+ * ticked items left out. Every save's fingerprint measures the plain render, so an earlier save can still be undone.
  */
-export function renderMemoryContext(l1b: string, archiveText?: string, opts: { pairDays?: boolean } = {}): string {
+export function renderMemoryContext(l1b: string, archiveText?: string, opts: { asRead?: boolean; doneToo?: boolean } = {}): string {
 	if (!isMigratedMemoryDocument(l1b)) return l1b;
 	const index = archiveText && archiveText.trim() ? archiveIndex(parseArchive(archiveText)) : undefined;
-	return renderMemoryDocument(parseMemoryDocument(l1b), "context", { ...(index ? { archiveIndex: index } : {}), ...(opts.pairDays ? { pairDays: true } : {}) });
+	const doc = parseMemoryDocument(l1b);
+	return renderMemoryDocument(opts.asRead && !opts.doneToo ? withoutDoneItems(doc) : doc, "context", { ...(index ? { archiveIndex: index } : {}), ...(opts.asRead ? { pairDays: true } : {}) });
 }
 
 /** The context render's tokens for Deep Memory and Active Items, headings included: the one number the budget meter and the budget pass share. */
@@ -750,6 +853,8 @@ export interface MemoryAreaRow {
 	/** Without `learned`, what dates the note instead: the conversation that wrote it, and the day it was last touched. */
 	from?: string;
 	updated?: string;
+	/** Where the text came from: a fold never lets what the room read rewrite or close one of hers ("you"). */
+	origin?: NoteOrigin;
 }
 
 /** Every entry as one row, in document order: what the fold and the first read judge against. */
@@ -770,6 +875,7 @@ export function listAreas(doc: MemoryDocument): MemoryAreaRow[] {
 				...(entry.learned ? { learned: entry.learned } : {}),
 				...(entry.from ? { from: entry.from } : {}),
 				...(entry.updated ? { updated: entry.updated } : {}),
+				...(entry.origin ? { origin: entry.origin } : {}),
 			});
 		}
 	}
@@ -813,7 +919,7 @@ export interface RankedEntry extends MemoryEntry {
 }
 
 /** Today as the local YYYY-MM-DD: the day a person reading the card is in. */
-function localDay(date = new Date()): string {
+export function localDay(date = new Date()): string {
 	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
@@ -976,7 +1082,7 @@ export function parseArchive(text: string): ArchivedEntry[] {
 		const section: MemorySection = fields.section === "Active Items" ? "Active Items" : "Deep Memory";
 		const why = ARCHIVE_REASONS.find((w) => w === fields.why) ?? "budget";
 		if (fields.until && !ISO_DAY.test(fields.until)) entry.extra = { ...entry.extra, until: fields.until };
-		return { ...entry, archived: fields.archived ?? "", why, ...(fields.until && ISO_DAY.test(fields.until) ? { until: fields.until } : {}), topic: fields.topic ?? (section === "Active Items" ? MEMORY_ACTIVE_ITEMS_TOPIC : MEMORY_GENERAL_TOPIC), section };
+		return { ...entry, archived: fields.archived ?? "", why, ...(fields.until && ISO_DAY.test(fields.until) ? { until: fields.until } : {}), topic: fields.topic ?? (section === "Active Items" ? MEMORY_ACTIVE_ITEMS_TOPIC : MEMORY_GENERAL_TOPIC), section, ...(fields.askedIn ? { askedIn: fields.askedIn } : {}) };
 	});
 }
 
@@ -989,7 +1095,7 @@ export function renderArchive(entries: ArchivedEntry[], eol = "\n"): string {
 }
 
 /** Appends rows, whatever their reason; an empty file gets the header first. */
-export function appendToArchive(text: string, entries: MemoryEntry[], meta: Array<{ archived: string; why: ArchiveReason; until?: string; topic: string; section: MemorySection }>): string {
+export function appendToArchive(text: string, entries: MemoryEntry[], meta: Array<{ archived: string; why: ArchiveReason; until?: string; topic: string; section: MemorySection; askedIn?: string }>): string {
 	const eol = firstEol(text) ?? "\n";
 	if (meta.length !== entries.length) throw new Error("appendToArchive needs one metadata record per entry");
 	const archived: ArchivedEntry[] = entries.map((entry, i) => ({ ...cloneEntry(entry), ...meta[i] }));
@@ -1059,6 +1165,13 @@ function restoreInto(next: MemoryDocument, archived: ArchivedEntry): void {
 	if (archived.refs !== undefined) entry.refs = archived.refs;
 	if (archived.summary) entry.summary = true;
 	if (archived.tried) entry.tried = [...archived.tried];
+	// Whose it is and where it came from come back with it, so a note of hers is hers again (note-provenance.ts).
+	if (archived.disagrees) entry.disagrees = archived.disagrees;
+	if (archived.origin) entry.origin = archived.origin;
+	if (archived.edited) entry.edited = true;
+	if (archived.source) entry.source = archived.source;
+	if (archived.pinnedOn) entry.pinnedOn = archived.pinnedOn;
+	if (archived.parts) entry.parts = archived.parts;
 	const { until: _until, ...extra } = archived.extra ?? {};
 	if (Object.keys(extra).length > 0) entry.extra = extra;
 	topic.entries.push(entry);
@@ -1083,7 +1196,7 @@ export function restoreEntries(doc: MemoryDocument, archived: readonly ArchivedE
 export type MemoryUserEdit =
 	| { op: "edit"; id: string; text: string; today?: string }
 	| { op: "delete"; id: string }
-	| { op: "pin"; id: string }
+	| { op: "pin"; id: string; today?: string }
 	| { op: "unpin"; id: string }
 	| { op: "move"; id: string; topic: string }
 	| { op: "status"; id: string; status: ItemStatus; today?: string }
@@ -1094,6 +1207,34 @@ const STRUCTURAL_LINE = /^\s*(?:#+(?:\s|$)|<!--)/;
 
 export function findStructuralLine(text: string): string | null {
 	return splitLines(text).find((line) => STRUCTURAL_LINE.test(line)) ?? null;
+}
+
+/** The same words, line ends aside: a save writes a note's lines with the file's own line end. */
+export function sameNoteWords(a: string, b: string): boolean {
+	return a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
+}
+
+const PROVENANCE_KEYS = ["origin", "edited", "source", "learned", "parts"] as const;
+
+/**
+ * Her edit on a card, once its words are in `entry.text`. Words that are not the ones memory holds for the note make it
+ * hers, its source gone. The words memory holds, typed back, bring the note back as memory holds it: its words and
+ * where they came from, whatever a fold or an earlier edit set. So her edit never changes whose a note is without
+ * changing its words, which is what Undo's rows compare (sameNote, memory-changes.ts); a Review merge can, which
+ * a row-by-row Undo does not take back. `held` is undefined for a note memory does not hold.
+ */
+export function takeHerEdit(entry: MemoryEntry, held: MemoryEntry | undefined): void {
+	if (held && sameNoteWords(entry.text, held.text)) {
+		entry.text = held.text;
+		for (const key of PROVENANCE_KEYS) {
+			if (held[key] === undefined) delete entry[key];
+			else (entry as unknown as Record<string, unknown>)[key] = held[key];
+		}
+		return;
+	}
+	entry.origin = "you";
+	entry.edited = true;
+	delete entry.source;
 }
 
 /**
@@ -1108,10 +1249,10 @@ export function applyUserEdit(doc: MemoryDocument, edit: MemoryUserEdit): { doc:
 	const next = cloneDocument(doc);
 	if (edit.op === "add") {
 		const topic = topicFor(next, edit.kind === "item" ? "Active Items" : "Deep Memory", edit.topic);
-		// A must-keep marker pins the note and leaves its words, as a fold's does.
+		// A must-keep marker she types pins the note and leaves its words.
 		const marked = hasMustKeepMarker(edit.text);
 		// The person's own words are learned the day they are typed.
-		const entry: MemoryEntry = { id: formatEntryId(next.nextEntryNumber), kind: edit.kind, saved: edit.saved, pinned: marked, text: marked ? withoutMustKeepMarkers(edit.text) : edit.text, ...(ISO_DAY.test(edit.saved) ? { learned: edit.saved } : {}) };
+		const entry: MemoryEntry = { id: formatEntryId(next.nextEntryNumber), kind: edit.kind, saved: edit.saved, pinned: marked, text: marked ? withoutMustKeepMarkers(edit.text) : edit.text, ...(ISO_DAY.test(edit.saved) ? { learned: edit.saved } : {}), origin: "you", ...(marked && ISO_DAY.test(edit.saved) ? { pinnedOn: edit.saved } : {}) };
 		if (edit.kind === "item") entry.status = "open";
 		next.nextEntryNumber++;
 		topic.entries.push(entry);
@@ -1121,27 +1262,35 @@ export function applyUserEdit(doc: MemoryDocument, edit: MemoryUserEdit): { doc:
 	if (!found) return { doc: next };
 	const { entry, topic } = found;
 	switch (edit.op) {
-		case "edit":
+		case "edit": {
+			const words = hasMustKeepMarker(edit.text) ? withoutMustKeepMarkers(edit.text) : edit.text;
 			if (hasMustKeepMarker(edit.text)) {
-				entry.text = withoutMustKeepMarkers(edit.text);
+				if (!entry.pinned && edit.today && ISO_DAY.test(edit.today)) entry.pinnedOn = edit.today;
 				entry.pinned = true;
-			} else {
-				entry.text = edit.text;
 			}
+			// The words as they were: no edit, so nothing about them changes, not whose they are nor their day.
+			if (sameNoteWords(words, entry.text)) return { doc: next };
+			entry.text = words;
+			entry.origin = "you";
+			entry.edited = true;
+			delete entry.source;
 			if (edit.today) entry.updated = edit.today;
 			// A correction is as new as the day it was made, so no older
 			// conversation folded later can overwrite it.
 			if (edit.today && ISO_DAY.test(edit.today)) entry.learned = edit.today;
 			delete entry.disagrees;
 			return { doc: next };
+		}
 		case "delete":
 			topic.entries.splice(topic.entries.indexOf(entry), 1);
 			return { doc: next, archived: cloneEntry(entry) };
 		case "pin":
+			if (!entry.pinned && edit.today && ISO_DAY.test(edit.today)) entry.pinnedOn = edit.today;
 			entry.pinned = true;
 			return { doc: next };
 		case "unpin":
 			entry.pinned = false;
+			delete entry.pinnedOn;
 			return { doc: next };
 		case "status":
 			// Only an item has a status; closing one leaves it in the core until

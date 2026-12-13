@@ -7,8 +7,10 @@ import path from "node:path";
 
 import JSZip from "jszip";
 
+import { sheetCell, workbookFile } from "../office-fixtures.js";
 import { markedConnector } from "../smoke-marked-connector.js";
 import { assert, type Client, waitUntil } from "./client.js";
+import { SKILL_UPLOAD_CONTENT_TYPE, SKILL_UPLOAD_NAME_HEADER } from "../../../web-ui/src/skill-source-copy.js";
 import { standInFolderWindow } from "./folder-window.js";
 import type { Run } from "./known-sites.js";
 import { type Layout, PLANTED_CONNECTOR } from "./layout.js";
@@ -85,6 +87,12 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		}
 	});
 
+	await step("a new room from a room, in a new folder inside the room's folder, and its Undo, which removes that folder", async () => {
+		const made = await must("POST", roomPath(rooms.background, "/new-room"), { name: "Tripwire New", folder: { kind: "inside" }, bring: {} });
+		await must("POST", roomPath(rooms.background, "/new-room/undo"), { room: made.roomId });
+		assert(!fs.existsSync(path.join(at.background, "Tripwire New")), "Undo removes the empty folder it made");
+	});
+
 	await step("the Room settings: the folder's warnings, a conversation's own folder, and its removal", async () => {
 		await must("GET", roomPath(rooms.live, "/workspace-default"));
 		await must("POST", roomPath(rooms.scratch, "/workspace/validate"), { conversationId: "scratch-conversation", root: at.live, workspaceAccessMode: "localFiles" });
@@ -142,6 +150,12 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 			...(run === "mac" ? [[call("run_outside_box", { command: "ls", reason: "list the folder" })]] : []),
 		]);
 		window.close();
+		// A forget the person typed: the note is deleted at once.
+		await must("POST", roomPath(rooms.live, "/memory/entries"), { topic: "Brief", kind: "fact", text: "- The needle is in the brief." });
+		const asked = await api.openWindow(rooms.live);
+		const [forgot] = await asked.turn([[call("memory_forget", { request: "Forget that the needle is in the brief", notes: ["The needle is in the brief."] })]], "Forget that the needle is in the brief.");
+		assert(forgot?.startsWith("Deleted from memory"), `the forget the person typed: ${forgot}`);
+		asked.close();
 	});
 
 	await step("the nested child room's bind, a file tool's read and write, and a command", async () => {
@@ -241,6 +255,7 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		await must("GET", roomPath(rooms.live, `/threads/${liveConversation}/model-options`));
 		await must("POST", roomPath(rooms.live, `/threads/${liveConversation}/switch-model`), { provider: "openai-compatible", model: "room-model" });
 		await must("GET", roomPath(rooms.live, `/threads/${liveConversation}`));
+		await must("GET", roomPath(rooms.live, `/threads/${liveConversation}/earlier`));
 	});
 
 	await step("Save… to a folder inside a room, with a new name, Keep both and Replace", async () => {
@@ -252,6 +267,36 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		}
 		await must("GET", roomPath(rooms.live, "/files"));
 		await must("GET", roomPath(rooms.live, "/files/brief.md"));
+	});
+
+	// Never a real Open or Show: either starts the person's own program (Word, Finder).
+	await step("the Files panel's folders: the room's places, one level of its folder, and Open on a kind that runs, refused with no program start", async () => {
+		const headers = { "x-exxperts-local-action": "folder-files" };
+		fs.writeFileSync(path.join(at.live, "run.sh"), "echo tripwire\n");
+		const places = await request(roomPath(rooms.live, "/folder"), { headers });
+		assert(places.status === 200 && places.body.room?.state === "open", `the places: ${places.status} ${JSON.stringify(places.body)}`);
+		const level = await request(roomPath(rooms.live, `/folder?path=${encodeURIComponent(places.body.room.path)}`), { headers });
+		const script = level.body.entries?.find((entry: { name: string }) => entry.name === "run.sh");
+		assert(level.status === 200 && script?.opens === null, `the room's folder: ${level.status} ${JSON.stringify(level.body)}`);
+		const open = await request(roomPath(rooms.live, "/folder/open"), { method: "POST", headers, body: JSON.stringify({ path: script.path, action: "open" }) });
+		assert(open.status === 400 && open.body.code === "not_opened_here", `Open on run.sh: ${open.status} ${JSON.stringify(open.body)}`);
+		// A file of the folder drawn in the side panel: its bytes, and a workbook's once the worker has checked them.
+		fs.writeFileSync(path.join(at.live, "tally.xlsx"), await workbookFile([{ name: "Tally", rows: [sheetCell("A1", { text: "Berth" })] }]));
+		const inFolder = (name: string) => encodeURIComponent(path.join(places.body.room.path, name));
+		const bytes = await request(roomPath(rooms.live, `/folder/file?path=${inFolder("run.sh")}`), { headers });
+		assert(bytes.status === 200, `a folder file's bytes: ${bytes.status} ${JSON.stringify(bytes.body)}`);
+		const sheets = await request(roomPath(rooms.live, `/folder/view?path=${inFolder("tally.xlsx")}`), { headers });
+		// Under the tripwire the worker reads no workbook: a chat file's view of this one answers 422 too.
+		// The route and the worker's start are what this run records.
+		assert(sheets.status === 200 || (sheets.status === 422 && sheets.body.code === "damaged"), `a folder workbook's sheets: ${sheets.status} ${JSON.stringify(sheets.body)}`);
+	});
+
+	// Never a real Open: an old document named as a .docx is no zip package, so it is refused before any copy of it is made.
+	await step("a chat file's copy opened in its program, refused for a .docx that is no zip package", async () => {
+		const old = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(504)]);
+		await must("POST", roomPath(rooms.live, "/files"), { filename: "old.docx", contentBase64: old.toString("base64") });
+		const open = await request(roomPath(rooms.live, "/files/old.docx/open"), { method: "POST", headers: { "x-exxperts-local-action": "open-file" } });
+		assert(open.status === 400 && open.body.code === "not_opened_here", `Open on old.docx: ${open.status} ${JSON.stringify(open.body)}`);
 	});
 
 	await step("export to the room's folder, with a new name, Keep both and Replace", async () => {
@@ -308,8 +353,13 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 				await send("PUT", roomPath(rooms.live, "/skill-settings"), { action: "enable", name });
 			}
 			await must("GET", roomPath(rooms.live, "/skill-settings"));
+			// The Memory switch: off writes its line in the open chat and the switch's file, on takes it back.
+			await must("GET", roomPath(rooms.live, "/memory-switch"));
+			await must("PUT", roomPath(rooms.live, "/memory-switch"), { on: false });
+			await must("PUT", roomPath(rooms.live, "/memory-switch"), { on: true });
 			const window = await api.openWindow(rooms.live);
-			await window.turn([[call("read_skill", { name: "plain-skill" })], [call("read_skill", { name: "linked-skill" })], [call("read_skill", { name: "linked-file-skill" })], [call("bash", { command: "ls" })]]);
+			// learn now asks the room's learn behind the answer (Memory starts on in a desktop room): it reads the chat, never a folder.
+			await window.turn([[call("memory_learn_now")], [call("read_skill", { name: "plain-skill" })], [call("read_skill", { name: "linked-skill" })], [call("read_skill", { name: "linked-file-skill" })], [call("bash", { command: "ls" })]]);
 			window.close();
 		} finally {
 			await stop();
@@ -320,13 +370,19 @@ export async function drive(run: Run, at: Layout, api: Client, gateway: Gateway,
 		await must("POST", "/api/skills", { id: "made-skill", displayName: "Made skill", description: "A made skill.", instructions: "Do it." });
 		await must("PUT", "/api/skills/made-skill", { displayName: "Made skill", description: "A changed skill.", instructions: "Do it again." });
 		await must("DELETE", "/api/skills/made-skill");
-		const upload = await must("POST", "/api/skills/upload", { filename: "SKILL.md", contentBase64: Buffer.from("---\nname: uploaded-skill\ndescription: An uploaded skill.\n---\nUploaded.\n").toString("base64") });
-		await must("POST", "/api/skills/accept", { id: "uploaded-skill", displayName: "Uploaded skill", description: upload.description, instructions: upload.body, token: upload.token });
+		// As the page uploads (`uploadSkillFile`): the file's bytes, its name in a header; its instructions stay on the server under the token.
+		const uploadFile = async (filename: string, bytes: Buffer) => {
+			const answer = await request("/api/skills/upload", { method: "POST", body: new Uint8Array(bytes), headers: { "content-type": SKILL_UPLOAD_CONTENT_TYPE, [SKILL_UPLOAD_NAME_HEADER]: encodeURIComponent(filename) } });
+			assert(answer.status === 200, `POST /api/skills/upload answered ${answer.status}: ${JSON.stringify(answer.body).slice(0, 300)}`);
+			return answer.body;
+		};
+		const upload = await uploadFile("SKILL.md", Buffer.from("---\nname: uploaded-skill\ndescription: An uploaded skill.\n---\nUploaded.\n"));
+		await must("POST", "/api/skills/accept", { id: "uploaded-skill", displayName: "Uploaded skill", description: upload.description, token: upload.token });
 		const zip = new JSZip();
 		zip.file("zipped-skill/SKILL.md", "---\nname: zipped-skill\ndescription: A zipped skill.\n---\nZipped.\n");
 		zip.file("zipped-skill/reference/notes.md", "# Bundled\n");
-		const zipped = await must("POST", "/api/skills/upload", { filename: "zipped-skill.zip", contentBase64: (await zip.generateAsync({ type: "nodebuffer" })).toString("base64") });
-		await must("POST", "/api/skills/accept", { id: "zipped-skill", displayName: "Zipped skill", description: zipped.description, instructions: zipped.body, token: zipped.token });
+		const zipped = await uploadFile("zipped-skill.zip", await zip.generateAsync({ type: "nodebuffer" }));
+		await must("POST", "/api/skills/accept", { id: "zipped-skill", displayName: "Zipped skill", description: zipped.description, token: zipped.token });
 		assert(fs.existsSync(path.join(at.agentDir, "skills", "zipped-skill", "reference", "notes.md")), "the ZIP's bundled file was copied beside the accepted skill");
 		const scanned = await must("POST", "/api/skills/repo/scan", { source: at.skillRepo });
 		const found = scanned.skills?.[0]?.path ?? "skills/repo-skill";

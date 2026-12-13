@@ -31,7 +31,7 @@
 //   Sign in; a new sign-in clears it, and a Memory model call that finds it
 //   gone marks it too. The made-up sign-in's token requests go to the same
 //   local endpoint (oauth-token-preload.mjs).
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -39,7 +39,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Page, type Request } from "playwright";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -207,14 +209,11 @@ const clearRow = (row: any) => row.ready === true && row.provider?.keyRefused ==
 
 /** AI setup's row for a provider as the page draws it: its line, whether it offers Sign in, and whether Replace key opens the key form. */
 async function rowInPage(page: Page, providerId: string): Promise<{ line: string; signInOffered: boolean; replaceOpensForm: boolean }> {
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
+	await openAppHome(page, baseUrl);
 	await page.locator(".product-sidebar-footer button").first().click();
 	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 	await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
-	await page.locator(".settings-dialog-nav button").filter({ hasText: "AI setup" }).first().click();
+	await page.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 	const row = page.locator(`.ai-profile-row-group[data-provider-id="${providerId}"]`);
 	await row.waitFor({ timeout: 15_000 });
 	const line = (await row.locator(".ai-profile-sub").innerText()).trim();
@@ -258,14 +257,14 @@ async function keyModelsInPicker(page: Page, trigger: ReturnType<Page["locator"]
 
 /** Room settings, Model of a room on the key, and AI setup's default models, as the page draws them. `refused`: whether the last call refused the key, so the line and the marks are due. */
 async function modelsInPage(page: Page, roomName: string, refused: boolean): Promise<{ line: string | null; buttons: string[]; pane: string[]; defaults: string[] }> {
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
+	const madeAtLoad = refusalReads.made;
+	await openAppHome(page, baseUrl);
+	// Home reads the refusals itself as it loads: that read is in before the one Room settings makes is counted.
+	await waitUntil(() => refusalReads.made > madeAtLoad && refusalReads.out === 0, "Home's own read of the refusals");
 	const madeBefore = refusalReads.made;
-	await page.locator(".persistent-agent-card").filter({ hasText: roomName }).locator(".card-gear-btn").click();
+	await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: roomName }));
 	await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
-	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Model$/ }).first().click();
+	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).first().click();
 	const row = page.locator(".room-settings-section:not([hidden]) .room-model-row").first();
 	await row.locator(".room-model-pick:not([disabled])").waitFor({ timeout: 10_000 });
 	// The refusals are read beside the models; the line, when there is one, follows them.
@@ -285,7 +284,7 @@ async function modelsInPage(page: Page, roomName: string, refused: boolean): Pro
 	await page.locator(".product-sidebar-footer button").first().click();
 	await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 	await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
-	await page.locator(".settings-dialog-nav button").filter({ hasText: "AI setup" }).first().click();
+	await page.locator(".settings-dialog-nav button").filter({ hasText: "AI models" }).first().click();
 	const defaultsTrigger = page.locator(".ai-defaults-group .room-model-pick:not([disabled])").first();
 	await defaultsTrigger.waitFor({ timeout: 15_000 });
 	const defaults = await keyModelsInPicker(page, defaultsTrigger, refused);
@@ -298,10 +297,7 @@ let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 let tokenUrl = "";
 
 async function startServer(): Promise<void> {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, SMOKE_OAUTH_TOKEN_URL: tokenUrl, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(path.join(scriptDir, "oauth-token-preload.mjs")).href}`.trim() }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -335,7 +331,7 @@ try {
 	const chromiumPath = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
 	const page = chromiumPath && fs.existsSync(chromiumPath) ? await (await (browser = await chromium.launch()).newContext({ viewport: { width: 1280, height: 900 } })).newPage() : null;
 	if (page) watchRefusalReads(page);
-	if (!page) console.log("  skip AI setup's row in the page (Chromium not installed)");
+	if (!page) console.log("  skip AI models's row in the page (Chromium not installed)");
 
 	await turnIn(room, "c_key_0001", "A question the key answers.");
 	assert(clearRow(await keyRow()), `with the key answering, its row is ready and says nothing more, got ${said(await keyRow())}`);
@@ -358,13 +354,13 @@ try {
 		const drawn = await rowInPage(page, KEY_PROVIDER);
 		assert(drawn.line === ROW_LINE, `the row's line is "${ROW_LINE}", got "${drawn.line}"`);
 		assert(drawn.replaceOpensForm, "the row offers Replace key, which opens the key form");
-		pass(`AI setup's row reads "${ROW_LINE}" beside Replace key, which opens the key form`);
+		pass(`AI models's row reads "${ROW_LINE}" beside Replace key, which opens the key form`);
 		const refusedModels = await modelsInPage(page, "Key Room", true);
 		assert(refusedModels.line === REFUSED_LINE, `the Model pane's row reads "${REFUSED_LINE}", got "${refusedModels.line}"`);
-		assert(JSON.stringify(refusedModels.buttons) === JSON.stringify(["Choose another"]), `without a way to AI setup the line offers Choose another alone, got ${JSON.stringify(refusedModels.buttons)}`);
+		assert(JSON.stringify(refusedModels.buttons) === JSON.stringify(["Choose another"]), `without a way to AI models the line offers Choose another alone, got ${JSON.stringify(refusedModels.buttons)}`);
 		const marked = (options: string[]) => options.length > 0 && options.every((option) => option.endsWith("|Key refused"));
 		assert(marked(refusedModels.pane), `the pane's picker mutes the key's models with "Key refused", got ${JSON.stringify(refusedModels.pane)}`);
-		assert(marked(refusedModels.defaults), `AI setup's default models mute the key's models with "Key refused", got ${JSON.stringify(refusedModels.defaults)}`);
+		assert(marked(refusedModels.defaults), `AI models's default models mute the key's models with "Key refused", got ${JSON.stringify(refusedModels.defaults)}`);
 		pass(`the Model pane's row reads "${REFUSED_LINE}" with Choose another, and both pickers mark the key's models "Key refused"`);
 
 		// Still in AI setup, no reload: the key saved again, then the default models opened.
@@ -381,7 +377,7 @@ try {
 			throw new Error(`${(error as Error).message}; marked: ${JSON.stringify(await page.locator(".room-model-menu .room-model-option.marked").allInnerTexts())}`);
 		});
 		await page.keyboard.press("Escape");
-		pass("the key saved again in AI setup: the default models opened next show no Key refused, without a reload");
+		pass("the key saved again in AI models: the default models opened next show no Key refused, without a reload");
 	}
 
 	await turnIn(room, "c_key_0003", "A question the key answers again.");
@@ -474,7 +470,7 @@ try {
 		const drawn = await rowInPage(page, SIGN_IN_PROVIDER);
 		assert(drawn.line === "Signed out" && drawn.signInOffered && !drawn.replaceOpensForm, `the row reads "Signed out" beside Sign in, got "${drawn.line}" (Sign in offered: ${drawn.signInOffered})`);
 	}
-	pass("a turn whose sign-in's refresh is refused: AI setup's row reads signed out and offers Sign in");
+	pass("a turn whose sign-in's refresh is refused: AI models's row reads signed out and offers Sign in");
 
 	// A new sign-in through the app, its code exchanged at the same local endpoint.
 	refuseRefresh = false;
@@ -519,10 +515,10 @@ try {
 		server = undefined;
 		await startServer();
 		assert(clearRow(await keyRow()), `the restart ended the record, got ${said(await keyRow())}`);
-		await waitUntil(async () => (await line()) === "Key saved", "the open AI setup reads the profile again once the page reconnects", 45_000).catch(async (error) => {
+		await waitUntil(async () => (await line()) === "Key saved", "the open AI models reads the profile again once the page reconnects", 45_000).catch(async (error) => {
 			throw new Error(`${(error as Error).message}; the row reads "${await line()}"`);
 		});
-		pass("AI setup open through a restart reads the profile again on the reconnect: the row no longer says the key was refused");
+		pass("AI models open through a restart reads the profile again on the reconnect: the row no longer says the key was refused");
 	}
 
 	// This process as a shared server: the words for a refused key there.

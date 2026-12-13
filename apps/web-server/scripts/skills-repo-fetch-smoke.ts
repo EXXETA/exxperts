@@ -440,8 +440,8 @@ try {
 	assert(resolveFeaturedSources().some((s) => s.source.includes("anthropics/skills")), "with no override the built-in featured list is used");
 
 	// --- A root SKILL.md takes the checkout's files, as the leading tools do --
-	// Its folder is the repository's: every file but .git, node_modules and links,
-	// within the size limits.
+	// Its folder is the repository's: every file but .git and links, its
+	// node_modules included, within the size limits.
 	const rootRepo = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-skills-root-"));
 	cleanup.push(rootRepo);
 	fs.writeFileSync(path.join(rootRepo, "SKILL.md"), "---\nname: root-skill\ndescription: at the repo root\n---\n\nRoot skill body.\n");
@@ -449,22 +449,29 @@ try {
 	fs.writeFileSync(path.join(rootRepo, "helper.py"), "print('a helper of the root skill')\n");
 	fs.mkdirSync(path.join(rootRepo, "src"));
 	fs.writeFileSync(path.join(rootRepo, "src", "app.js"), "// a file of the root skill\n");
-	for (const left of [".git", "node_modules"]) {
-		fs.mkdirSync(path.join(rootRepo, left));
-		fs.writeFileSync(path.join(rootRepo, left, "left-out.txt"), "never copied\n");
-	}
+	fs.mkdirSync(path.join(rootRepo, ".git"));
+	fs.writeFileSync(path.join(rootRepo, ".git", "left-out.txt"), "never copied\n");
+	// A dependency the skill brings, a script and a picture both committed runnable, and a SKILL.md of its own that is no skill of the repository's.
+	fs.mkdirSync(path.join(rootRepo, "node_modules", "dep"), { recursive: true });
+	fs.writeFileSync(path.join(rootRepo, "node_modules", "dep", "cli.sh"), "#!/bin/sh\necho dep\n", { mode: 0o755 }); // portability-ok: a fixture file, never run
+	fs.writeFileSync(path.join(rootRepo, "node_modules", "dep", "icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), { mode: 0o755 });
+	fs.writeFileSync(path.join(rootRepo, "node_modules", "dep", "SKILL.md"), "---\nname: dep-skill\ndescription: a dependency's own\n---\n\nNot a skill of this repository.\n");
 	const rootLinked = symlinkOrSkip(path.join(workDir, "secret.txt"), path.join(rootRepo, "linked.txt"), "skills-repo-fetch-smoke", "the root skill's link");
 	const rootScan = scanRepoSkills(rootRepo, "local-fixture");
 	assert(rootScan.length === 1 && rootScan[0].name === "root-skill" && rootScan[0].path === "", `a root SKILL.md is the single skill, got ${rootScan.map((s) => s.name).join(",")}`);
 	assert(rootScan[0].hasBundledScripts, "a root skill's files are its package, its script among them");
 	const rootCand = readRepoCandidate(rootRepo, "", "local-fixture")!;
 	const rootFiles = rootCand.files.map((file) => file.path).join(",");
-	assert(rootFiles === "README.md,SKILL.md,helper.py,src/app.js", `a root candidate lists the checkout's files but .git, node_modules and links, got ${rootFiles}`);
+	assert(rootFiles === "README.md,SKILL.md,helper.py,node_modules/dep/SKILL.md,node_modules/dep/cli.sh,node_modules/dep/icon.png,src/app.js", `a root candidate lists the checkout's files, its node_modules included, but .git and links, got ${rootFiles}`);
 	const rootDest = path.join(storeDir, "root-skill");
 	const rootVendored = vendorRepoSkill(rootRepo, "", rootDest);
 	const vendoredFiles = fs.readdirSync(rootDest, { recursive: true }).map(String).sort().join(",");
-	assert(vendoredFiles === ["README.md", "SKILL.md", "helper.py", "src", path.join("src", "app.js")].sort().join(","), `a root skill copies the checkout's files, got: ${vendoredFiles}`);
-	assert(rootVendored.bundledCopied === 3, `a root skill copies its three other files, got ${rootVendored.bundledCopied}`);
+	assert(vendoredFiles === ["README.md", "SKILL.md", "helper.py", "node_modules", path.join("node_modules", "dep"), path.join("node_modules", "dep", "SKILL.md"), path.join("node_modules", "dep", "cli.sh"), path.join("node_modules", "dep", "icon.png"), "src", path.join("src", "app.js")].sort().join(","), `a root skill copies the checkout's files, its node_modules included, got: ${vendoredFiles}`);
+	assert(rootVendored.bundledCopied === 6, `a root skill copies its six other files, got ${rootVendored.bundledCopied}`);
+	if (process.platform !== "win32") {
+		const depModes = ["cli.sh", "icon.png"].map((file) => (fs.statSync(path.join(rootDest, "node_modules", "dep", file)).mode & 0o777).toString(8)).join(" ");
+		assert(depModes === "700 600", `in node_modules too, a script keeps its run mark and a picture is stored without it, got ${depModes}`);
+	}
 	assert(!rootLinked || !fs.existsSync(path.join(rootDest, "linked.txt")), "a root skill never copies a link");
 
 	// --- H2: a symlinked SKILL.md is refused (no arbitrary out-of-checkout read) -

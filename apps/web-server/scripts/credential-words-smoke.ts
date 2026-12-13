@@ -27,8 +27,8 @@ same(providerCredentialClause("Fake GPT", "key-missing"), "Fake GPT has no key s
 same(providerCredentialClause("Claude API key", "key-refused"), "Claude API key did not accept the saved key", "only the missing state changes");
 same(modelCredentialWords("Claude Opus 5.5", "Claude API key", "Claude Opus 5.5 on Claude API key", "key-missing"), { subject: "Claude Opus 5.5", state: "has no Claude API key saved" }, "a model on a provider ending in key");
 same(modelCredentialWords("GPT Fake", "Fake GPT", "GPT Fake on Fake GPT", "key-missing"), { subject: "GPT Fake on Fake GPT", state: "has no key saved" }, "a model on another provider");
-same(roomModelUnavailableLine("Claude Opus 5.5 on Claude API key", "signed-out", "conversation", "room", false, { model: "Claude Opus 5.5", provider: "Claude API key" }), "This room's model, Claude Opus 5.5, has no Claude API key saved. Add the key again in Settings, AI setup, or choose another model in Room settings, Model.", "the room's line");
-same(roomModelUnavailableLine("GPT Fake on Fake GPT", "signed-out", "conversation", "room", false, { model: "GPT Fake", provider: "Fake GPT" }), "This room's model, GPT Fake on Fake GPT, has no key saved. Add the key again in Settings, AI setup, or choose another model in Room settings, Model.", "the room's line for another provider");
+same(roomModelUnavailableLine("Claude Opus 5.5 on Claude API key", "signed-out", "conversation", "room", false, { model: "Claude Opus 5.5", provider: "Claude API key" }), "This room's model, Claude Opus 5.5, has no Claude API key saved. Add the key again in Settings, AI models, or choose another model in Room settings, Model.", "the room's line");
+same(roomModelUnavailableLine("GPT Fake on Fake GPT", "signed-out", "conversation", "room", false, { model: "GPT Fake", provider: "Fake GPT" }), "This room's model, GPT Fake on Fake GPT, has no key saved. Add the key again in Settings, AI models, or choose another model in Room settings, Model.", "the room's line for another provider");
 
 // --- The server's sentences, on this computer and on a shared server ---
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-credential-words-"));
@@ -140,21 +140,21 @@ try {
 		"8 signed out": "Claude Opus 5.5 cannot answer because its provider is signed out. Nothing was lost.",
 		"8 refused": "Claude Opus 5.5 cannot answer because its provider did not accept the saved key. Nothing was lost.",
 		"8 no workspace": "Claude Opus 5.5 cannot answer because its key isn't tied to a workspace. Nothing was lost.",
-		"9 opening a room": "No AI provider is signed in. Sign in in Settings, AI setup, then open the room again.",
-		"10 memory work": "No AI provider is signed in, so this room's memory work has no model. Sign in in Settings, AI setup.",
-		"11 memory chat": "Connect a model in AI setup to chat with your memory.",
-		"14 room": "This room's model, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again in Settings, AI setup, or choose another model in Room settings, Model.",
-		"14 room memory": "This room's memory model, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again in Settings, AI setup, or choose another model in Room settings, Model.",
-		"14 another room": "The memory model of Supplier Desk, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again in Settings, AI setup, or choose another model in its Room settings, Model.",
-		"14 default": "The default model, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again, or choose another default, in Settings, AI setup.",
-		"14 default memory": "The default memory model, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again, or choose another default, in Settings, AI setup.",
-		"15 saving a model": "ChatGPT Plus/Pro is signed out; sign in again in Settings, AI setup, then choose this model.",
+		"9 opening a room": "No AI provider is signed in. Sign in in Settings, AI models, then open the room again.",
+		"10 memory work": "No AI provider is signed in, so this room's memory work has no model. Sign in in Settings, AI models.",
+		"11 memory chat": "Connect a model in AI models to chat with your memory.",
+		"14 room": "This room's model, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again in Settings, AI models, or choose another model in Room settings, Model.",
+		"14 room memory": "This room's memory model, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again in Settings, AI models, or choose another model in Room settings, Model.",
+		"14 another room": "The memory model of Supplier Desk, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again in Settings, AI models, or choose another model in its Room settings, Model.",
+		"14 default": "The default model, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again, or choose another default, in Settings, AI models.",
+		"14 default memory": "The default memory model, GPT-6.1 Sol on ChatGPT Plus/Pro, is signed out. Sign in again, or choose another default, in Settings, AI models.",
+		"15 saving a model": "ChatGPT Plus/Pro is signed out; sign in again in Settings, AI models, then choose this model.",
 		"16 notice": "GPT-6.1 Sol isn't available on your ChatGPT account. Nothing was lost.",
 		"16 room": "GPT-6.1 Sol isn't available on your ChatGPT account. Choose another model in Room settings, Model.",
-		"16 defaults": "GPT-6.1 Sol isn't available on your ChatGPT account. Choose another default in Settings, AI setup.",
-		"17 too small": "The default, Claude Opus 5.5, is too small for this room's memory. Keep this room's own Memory model, or choose a larger default in Settings, AI setup.",
-		"12 memory chat failed": "Couldn't answer right now \u2014 check your model connection in AI setup.",
-		"13 reopening": "Anthropic / Claude is signed out, so this conversation cannot continue on Claude Opus 5.5. Sign in again in Settings, AI setup, or continue it on another model in Room settings, Model.",
+		"16 defaults": "GPT-6.1 Sol isn't available on your ChatGPT account. Choose another default in Settings, AI models.",
+		"17 too small": "The default, Claude Opus 5.5, is too small for this room's memory. Keep this room's own Memory model, or choose a larger default in Settings, AI models.",
+		"12 memory chat failed": "Couldn't answer right now: check your model connection in AI models.",
+		"13 reopening": "Anthropic / Claude is signed out, so this conversation cannot continue on Claude Opus 5.5. Sign in again in Settings, AI models, or continue it on another model in Room settings, Model.",
 	};
 	// The word list's shared-server words, one for everyone where the server builds the sentence.
 	const SHARED: Record<string, string> = {
@@ -162,9 +162,9 @@ try {
 		"8 signed out": "Claude Opus 5.5 cannot answer because its provider isn't available on this server. Nothing was lost. Tell your admin.",
 		"8 refused": "Claude Opus 5.5 cannot answer because its provider did not accept the saved key. Nothing was lost. Tell your admin.",
 		"8 no workspace": "Claude Opus 5.5 cannot answer because its key isn't tied to a workspace. Nothing was lost. Tell your admin.",
-		"9 opening a room": "No AI model is set up on this server yet. Ask your admin to add one in Settings, AI setup, then open the room again.",
-		"10 memory work": "No AI model is set up on this server yet, so this room's memory work has none. Ask your admin to add one in Settings, AI setup.",
-		"11 memory chat": "Memory chat has no model yet. Ask your admin to add one in Settings, AI setup.",
+		"9 opening a room": "No AI model is set up on this server yet. Ask your admin to add one in Settings, AI models, then open the room again.",
+		"10 memory work": "No AI model is set up on this server yet, so this room's memory work has none. Ask your admin to add one in Settings, AI models.",
+		"11 memory chat": "Memory chat has no model yet. Ask your admin to add one in Settings, AI models.",
 		"14 room": "This room's model, GPT-6.1 Sol on ChatGPT Plus/Pro, isn't available on this server. Choose another model in Room settings, Model, or tell your admin.",
 		"14 room memory": "This room's memory model, GPT-6.1 Sol on ChatGPT Plus/Pro, isn't available on this server. Choose another model in Room settings, Model, or tell your admin.",
 		"14 another room": "The memory model of Supplier Desk, GPT-6.1 Sol on ChatGPT Plus/Pro, isn't available on this server. Choose another model in its Room settings, Model, or tell your admin.",
@@ -180,21 +180,21 @@ try {
 	};
 	// The words the page builds on a shared server, for a member and for the admin, as the word list has them.
 	const PAGE_SHARED = [
-		"No AI model is set up on this server yet. Ask your admin to add one in Settings, AI setup, then open the room again.",
-		"No AI model is set up yet. Add an API key or a gateway in Settings, AI setup, then open the room again.",
-		"Ask your admin to add a model in Settings, AI setup.",
-		"Add an API key or a gateway in Settings, AI setup.",
-		"No models yet. Ask your admin to add one in Settings, AI setup.",
-		"No models yet. Add an API key or a gateway in Settings, AI setup.",
-		"Your admin sets up the models for this server. Each room picks one in Room settings, Model.",
-		"Open the gear, then Settings, AI setup. Add an API key or connect your company gateway. Set the default models for your rooms there.",
+		"No AI model is set up on this server yet. Ask your admin to add one in Settings, AI models, then open the room again.",
+		"No AI model is set up yet. Add an API key or a gateway in Settings, AI models, then open the room again.",
+		"Ask your admin to add a model in Settings, AI models.",
+		"Add an API key or a gateway in Settings, AI models.",
+		"No models yet. Ask your admin to add one in Settings, AI models.",
+		"No models yet. Add an API key or a gateway in Settings, AI models.",
+		"Your admin sets up the models for this server. Each room picks one in Room settings, General.",
+		"Open the gear, then Settings, AI models. Add an API key or connect your company gateway. Set the default models for your rooms there.",
 		"Anthropic isn't available on this server. Choose another model to continue this conversation, or tell your admin.",
 		"Anthropic did not accept the saved key. Choose another model to continue this conversation, or tell your admin.",
 		"Claude Opus 5.5 cannot answer because its key isn't tied to a workspace. Choose another model to continue this conversation, or tell your admin.",
 		"Anthropic isn't available on this server. Choose another model to continue this conversation.",
 		"The Memory model's key is missing or was not accepted. No memory was updated. Choose another Memory model in Room settings, Model, or tell your admin.",
 		"The Memory model has a key that isn't tied to a workspace. No memory was updated. Choose another Memory model in Room settings, Model, or tell your admin.",
-		"The Memory model's key is missing or was not accepted. No memory was updated. Check it in Settings, AI setup, then run this step again.",
+		"The Memory model's key is missing or was not accepted. No memory was updated. Check it in Settings, AI models, then run this step again.",
 	];
 
 	same(await sentences(), DESKTOP, "on this computer, the server's sentences");

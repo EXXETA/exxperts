@@ -44,6 +44,9 @@ import { loadPersistentRoomProtection } from "./persistent-room-protection.js";
 import { actedWindowsBoxState, noteWindowsBoxState, roomBoxSettled, windowsBoxChecks } from "./room-box/box-available.js";
 import { windowsStartAnswer } from "./room-box/windows/start-check.js";
 import { listPersistentAgentIds } from "./persistent-agent-status.js";
+import { runStartupResumes } from "./memory-resume.js";
+import { runMemoryUpdatePass } from "./memory-update-pass.js";
+import { startQuietLearning } from "./memory-learn.js";
 import { claimPersistentRoomBashAutoApproveDefaults } from "./persistent-room-bash-settings.js";
 import { migrateRoomModels } from "./room-models-migration.js";
 import { healShelfMaintenanceAtBoot } from "./persistent-room-shelf.js";
@@ -61,8 +64,9 @@ import { startScheduledPromptBackgroundExecutionLoop, resolveScheduledPromptBack
 import { artifactRoot } from "../../../pi-package/extensions/artifacts/index.js";
 import { ensureRoomScopedMcpGrantsMigration } from "../../../pi-package/extensions/mcp/room-scope.js";
 import { ensureProductAppUserDirs } from "../../../pi-package/product-state-paths.js";
-import { migrateLegacyUserSkills } from "./skills-store.js";
+import { legacyUserSkillsLeft, migrateLegacyUserSkills } from "./skills-store.js";
 import { importHistoricalSessionUsage } from "./usage-import.js";
+import { usageSums } from "./usage-sums.js";
 import { updateSearxngOnBoot } from "./searxng-setup.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
 import { installServerStop } from "./server-stop.js";
@@ -80,10 +84,20 @@ ensureProductAppUserDirs();
 // Unify the skills store (spec §1): move any skills left in the pre-unification
 // web dir (~/.exxperts/app/skills) into the canonical loader dir. No overwrite on
 // a name collision (canonical wins, the legacy copy is left in place + warned).
+// A shared server's canonical dir is the organisation's library, which only its
+// admin adds to: the skills stay where they are, noted by the legacySkillsLeft slot.
 try {
-	const migrated = migrateLegacyUserSkills((message) => app.log.warn(message));
-	if (migrated.moved.length > 0) {
-		app.log.info(`skills migration: moved ${migrated.moved.length} skill(s) into the canonical store: ${migrated.moved.join(", ")}`);
+	if (isSharedServer()) {
+		const left = legacyUserSkillsLeft();
+		if (left.count > 0) {
+			app.log.warn("skills in the old skills folder were left there, outside the library");
+			serverHooks().legacySkillsLeft?.(left);
+		}
+	} else {
+		const migrated = migrateLegacyUserSkills((message) => app.log.warn(message));
+		if (migrated.moved.length > 0) {
+			app.log.info(`skills migration: moved ${migrated.moved.length} skill(s) into the canonical store: ${migrated.moved.join(", ")}`);
+		}
 	}
 } catch (e) {
 	app.log.warn({ err: (e as Error).message }, "skills migration failed");
@@ -101,6 +115,8 @@ try {
 } catch (e) {
 	app.log.warn({ err: (e as Error).message }, "usage reconcile failed");
 }
+// Read on from where the last start stopped, so the Usage page opens on sums that are ready; the page asks again if this fails.
+if (!isSharedServer()) void usageSums().catch(() => {});
 
 // Task-ledger boot sweep (assets contract §2): a row can only still be
 // `running` at boot if the process died before finalizing it.
@@ -111,12 +127,13 @@ try {
 	app.log.warn({ err: (e as Error).message }, "task ledger boot sweep failed");
 }
 
-// Purge-tombstone sweep: a room purge detaches the room dir by rename before
-// removing it, so a crash or a refusing OS can leave a <id>.purging-<ts>
-// tombstone — invisible to every listing, reclaimed here.
+// Purge-tombstone sweep: a room purge detaches the room dir by rename and
+// removes it last, so a crash or a refusing OS can leave a <id>.purging-<ts>
+// tombstone. What that purge had left to delete is deleted here, before the
+// loops below look for a scheduled task.
 try {
 	const sweptTombstones = sweepPersistentAgentPurgeTombstones();
-	if (sweptTombstones > 0) app.log.info(`purge tombstones: removed ${sweptTombstones} leftover room remainder(s)`);
+	if (sweptTombstones > 0) app.log.info(`purge tombstones: finished ${sweptTombstones} cut room deletion(s)`);
 } catch (e) {
 	app.log.warn({ err: (e as Error).message }, "purge tombstone boot sweep failed");
 }
@@ -286,6 +303,13 @@ app.listen({ port: PORT, host: "127.0.0.1" })
 		// loops must not wait for it. The catch keeps a contract violation
 		// from becoming an unhandled rejection.
 		void remoteMode.applyBootState().catch((error) => app.log.warn({ err: error }, "remote mode boot apply failed; remote stays off"));
+		// Each desktop room becomes one continuous chat with Memory on, once (memory-update-pass.ts); then a learn a restart cut goes on.
+		void runMemoryUpdatePass()
+			.catch((error) => app.log.warn({ err: error }, "the rooms' update did not finish"))
+			.then(() => runStartupResumes())
+			.catch((error) => app.log.warn({ err: error }, "cut memory runs did not continue"));
+		// A room left quiet for a few hours learns what is left (memory-learn.ts); off where Memory is off.
+		startQuietLearning();
 		// The local search engine catches up with the pinned image and settings.
 		void (async () => {
 			const saved = readWebSearchSettings().saved;

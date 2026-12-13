@@ -12,11 +12,20 @@
 //     are left byte for byte as they were;
 //   - a real run that names no sign-in is told both ways to name one. Only the
 //     answer is checked, never the copy from the home: that path reads the
-//     person's real sign-in, so no test here goes near it.
+//     person's real sign-in, so no test here goes near it;
+//   - the summaries bench without --model, which writes its own model records,
+//     refuses a named RECALL_BENCH_AGENT_DIR before it writes anything there;
+//   - the summaries bench's Memorize runs on the model --memory-model names,
+//     as its usage rows say, and the conversion stays on the chat's model;
+//   - the summaries bench without --model refuses a memory model on any
+//     provider but the stand-in's, before it runs, so it never pays.
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { benchProfileIdFor, parseBenchModelSpec, prepareBenchHome, SIGN_IN_FROM_HOME_FLAG, signInSourceProblem, useRealProviderRecords } from "./memory-bench/recall-engine.mjs";
 
@@ -72,6 +81,58 @@ function assert(condition: unknown, message: string): asserts condition {
 	assert(problem !== null && problem.includes("RECALL_BENCH_AGENT_DIR") && problem.includes(SIGN_IN_FROM_HOME_FLAG) && !problem.includes("\n"), `a run with neither stops with one line naming both, got ${JSON.stringify(problem)}`);
 	assert(signInSourceProblem(true) === null, "the flag is the other way to name the sign-in");
 	console.log("ok a run that names no sign-in is told both ways");
+}
+
+// --- 4. The summaries bench's stand-in run never writes into a named agent dir ----
+{
+	// A stand-in for a signed-in dir: a models.json of its own, and no sign-in file at all.
+	const shared = fs.mkdtempSync(path.join(scratch, "shared-agent-"));
+	const models = `${JSON.stringify({ providers: { kept: { name: "Kept" } } })}\n`;
+	fs.writeFileSync(path.join(shared, "models.json"), models);
+	const webServerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+	const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm")).href;
+	const run = spawnSync(process.execPath, ["--import", tsxLoader, "scripts/memory-bench/summaries-bench.mts"], {
+		cwd: webServerDir,
+		env: { ...process.env, HOME: scratch, USERPROFILE: scratch, RECALL_BENCH_AGENT_DIR: shared },
+		encoding: "utf-8",
+		timeout: 60_000,
+	});
+	assert(run.status === 1 && run.stderr.includes("RECALL_BENCH_AGENT_DIR does not apply"), `a stand-in run with a named agent dir stops with its line, got ${run.status}: ${(run.stderr || run.stdout).slice(-400)}`);
+	assert(fs.readFileSync(path.join(shared, "models.json"), "utf-8") === models, "the named dir's models.json is left as it was");
+	assert(JSON.stringify(fs.readdirSync(shared)) === JSON.stringify(["models.json"]), `nothing is written beside it, got ${JSON.stringify(fs.readdirSync(shared))}`);
+	console.log("ok the summaries bench without --model refuses a named agent dir and writes nothing there");
+}
+
+// --- 5. The summaries bench's Memorize runs on the model --memory-model names ----
+{
+	const out = path.join(scratch, "summaries-memory-model.md");
+	const webServerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+	const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm")).href;
+	const env: NodeJS.ProcessEnv = { ...process.env, HOME: scratch, USERPROFILE: scratch };
+	delete env.RECALL_BENCH_AGENT_DIR;
+	delete env.RECALL_BENCH_MEMORY_MODEL;
+	const run = spawnSync(process.execPath, ["--import", tsxLoader, "scripts/memory-bench/summaries-bench.mts", "--memory-model", "openai-compatible/synthetic-memory", "--out", out], { cwd: webServerDir, env, encoding: "utf-8", timeout: 120_000 });
+	assert(run.status === 0, `the stand-in run with --memory-model ends well, got ${run.status}: ${(run.stderr || run.stdout).slice(-600)}`);
+	const row = fs.readFileSync(out, "utf-8").split("\n").find((line) => line.startsWith("| models |"));
+	const [converted, memorized] = row?.split("|").slice(2, 4).map((cell) => cell.trim()) ?? [];
+	assert(memorized === "openai-compatible/synthetic-memory", `every Memorize call runs on the named model, got ${JSON.stringify(row)}`);
+	assert(converted === "openai-compatible/synthetic-model", `the conversion stays on the chat's model, got ${JSON.stringify(row)}`);
+	console.log("ok the summaries bench's Memorize runs on the model --memory-model names, the conversion on the chat's");
+}
+
+// --- 6. The summaries bench's stand-in run refuses a memory model it would have to pay for ----
+{
+	const webServerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+	const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm")).href;
+	// No key reaches the run, so even a bench that went on could pay nobody.
+	const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries({ ...process.env, HOME: scratch, USERPROFILE: scratch }).filter(([name]) => !/KEY|TOKEN|SECRET/i.test(name) && name !== "RECALL_BENCH_AGENT_DIR" && name !== "RECALL_BENCH_MEMORY_MODEL"));
+	for (const [how, args, extra] of [["--memory-model", ["--memory-model", "anthropic/claude-sonnet-5-5"], {}], ["RECALL_BENCH_MEMORY_MODEL", [], { RECALL_BENCH_MEMORY_MODEL: "anthropic/claude-sonnet-5-5" }]] as const) {
+		const out = path.join(scratch, `summaries-paid-memory-${args.length}.md`);
+		const run = spawnSync(process.execPath, ["--import", tsxLoader, "scripts/memory-bench/summaries-bench.mts", ...args, "--out", out], { cwd: webServerDir, env: { ...env, ...extra }, encoding: "utf-8", timeout: 120_000 });
+		assert(run.status === 1 && run.stderr.includes("--memory-model must name the stand-in's"), `a stand-in run with a memory model on another provider (${how}) stops with its line, got ${run.status}: ${(run.stderr || run.stdout).slice(-400)}`);
+		assert(!fs.existsSync(out), `it stops before the bench runs (${how})`);
+	}
+	console.log("ok the summaries bench without --model refuses a memory model on another provider, named either way");
 }
 
 fs.rmSync(scratch, { recursive: true, force: true });

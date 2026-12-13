@@ -2,7 +2,7 @@
 // tiny typed wrappers over the server CRUD at /api/skills, plus the upload/accept
 // pair the review screen (the trust moment, spec §3) drives.
 import { ApiRequestError, fetchJson } from "./api";
-import { SKILL_CHANGED_SINCE_REVIEW, SKILL_INSTRUCTIONS_ONLY_LINES, SKILL_NAME_TAKEN, SKILL_TOO_BIG, SKILL_UNREADABLE_LINE, SKILL_UPDATE_FAILED_LINE, SKILL_UPDATE_NOT_FETCHED, SKILL_UPDATE_UNREADABLE_LINE, SKILL_UPLOAD_GONE, SKILL_UPLOAD_GONE_LINE, skillChangedSinceReviewLine, skillNameTakenLine, skillTooBigLine, skillUpdatesFailedLine, skillUpdateTooBigLine, type SkillFileKind, type SkillTooBig, type SkillUpdateFailure } from "./skill-source-copy";
+import { SKILL_CHANGED_SINCE_REVIEW, SKILL_INSTRUCTIONS_ONLY_LINES, SKILL_NAME_TAKEN, SKILL_TOO_BIG, SKILL_UNREADABLE_LINE, SKILL_UPDATE_FAILED_LINE, SKILL_UPDATE_NOT_FETCHED, SKILL_UPDATE_UNREADABLE_LINE, SKILL_UPLOAD_CONTENT_TYPE, SKILL_UPLOAD_GONE, SKILL_UPLOAD_GONE_LINE, SKILL_UPLOAD_NAME_HEADER, skillChangedSinceReviewLine, skillNameTakenLine, skillTooBigLine, skillUpdatesFailedLine, skillUpdateTooBigLine, type SkillFileKind, type SkillTooBig, type SkillUpdateFailure } from "./skill-source-copy";
 
 /** A skill's file by its path inside the skill's folder, and its kind, as the server lists them. */
 export interface SkillFile {
@@ -170,8 +170,8 @@ export interface SkillCandidate {
 	outsidePath?: string;
 	/** Upload only: its front matter's name, when the standard doesn't allow it as it is; accept writes it back as it came. */
 	writtenName?: string;
-	/** Upload only: checkout token for the bundled files the zip carried. Passed back
-	 *  on accept so those files are vendored next to the SKILL.md. */
+	/** Upload only: checkout token for the SKILL.md as it came and the files beside it.
+	 *  Passed back on accept, which adds them as they came, the reviewed fields set. */
 	token?: string;
 	/** Upload only: the author's manual-only mark, passed back on accept so the new
 	 *  SKILL.md keeps it. */
@@ -265,13 +265,13 @@ export function deleteSkill(id: string): Promise<{ ok: boolean; deleted: string 
 }
 
 /** Upload a `.md`/`.zip`/`.skill` and get back a review candidate (NOT yet saved). The
- *  file is sent as base64 JSON — no multipart, so it rides the same transport as every
- *  other endpoint. The server unpacks/validates and never executes anything. */
-export function uploadSkillFile(filename: string, contentBase64: string): Promise<SkillCandidate> {
+ *  body is the file itself, which the browser sends from disk without the page reading
+ *  it. The server unpacks/validates and never executes anything. */
+export function uploadSkillFile(file: File): Promise<SkillCandidate> {
 	return fetchJson<SkillCandidate>("/api/skills/upload", {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ filename, contentBase64 }),
+		headers: { "Content-Type": SKILL_UPLOAD_CONTENT_TYPE, [SKILL_UPLOAD_NAME_HEADER]: encodeURIComponent(file.name) },
+		body: file,
 	});
 }
 
@@ -284,7 +284,8 @@ export function acceptSkillCandidate(candidate: SkillCandidate): Promise<SkillLi
 			id: candidate.id,
 			displayName: candidate.name,
 			description: candidate.description,
-			instructions: candidate.body,
+			// An upload's instructions stay on the server, under its token, and are added as they came.
+			...(candidate.token ? {} : { instructions: candidate.body }),
 			source: candidate.source,
 			license: candidate.license,
 			version: candidate.version,
@@ -295,18 +296,6 @@ export function acceptSkillCandidate(candidate: SkillCandidate): Promise<SkillLi
 			...(candidate.token ? { token: candidate.token } : {}),
 		}),
 	});
-}
-
-/** Read a File as base64 (no data: prefix), chunked so large files don't overflow the
- *  call stack. Used to hand an uploaded file to the base64-JSON upload endpoint. */
-export async function fileToBase64(file: File): Promise<string> {
-	const bytes = new Uint8Array(await file.arrayBuffer());
-	let binary = "";
-	const chunk = 0x8000;
-	for (let i = 0; i < bytes.length; i += chunk) {
-		binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-	}
-	return btoa(binary);
 }
 
 /** The words for a refused skills request: past the size limit, a name the library holds, a skill that can't be opened; else the server's own. */

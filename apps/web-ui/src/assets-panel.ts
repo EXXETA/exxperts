@@ -8,6 +8,7 @@
  * as a pulsing icon, orphaned as a dashed icon + muted title. Kept free of
  * React so the smoke suite can pin every state and the precedence order.
  */
+import type { ShelfUnreadable } from "../../web-server/src/shelf-file-unreadable";
 
 export interface AssetLedgerRowInput {
 	taskId: string;
@@ -36,6 +37,7 @@ export interface ShelfFileRowInput {
 	origin: "room" | "user";
 	madeAt?: string;
 	extension: string;
+	unreadable?: ShelfUnreadable;
 }
 
 export interface AssetRowView {
@@ -49,6 +51,8 @@ export interface AssetRowView {
 	orphan: boolean;
 	/** The single status channel: a status word alone, or the time on plain done rows. */
 	subline: string;
+	/** When a file at rest was added or made, as its row shows it alone; nothing while the subline says something else. */
+	when?: string;
 	/**
 	 * Done-and-never-opened — the steady green dot
 	 * plus a "ready · time" subline. Decays to the plain row on first open.
@@ -69,6 +73,8 @@ export interface AssetRowView {
 	summary: string;
 	generatedAt: string;
 	artifacts: { relativePath: string; bytes: number; extension: string }[];
+	/** A user-added file the room can't read, and why: its card says so. */
+	unreadable?: ShelfUnreadable;
 }
 
 export interface ProjectAssetRowsInput {
@@ -174,6 +180,12 @@ function withTime(word: string, row: AssetLedgerRowInput, input: ProjectAssetRow
 	return when ? `${word} · ${when}` : word;
 }
 
+/** The moment a file at rest was made; nothing while its row has something else to say. */
+function restingWhen(row: AssetLedgerRowInput, input: ProjectAssetRowsInput): string {
+	if (row.outcome !== "ok" || input.threadTaskIds.has(row.taskId) || isUnreadRow(row, input)) return "";
+	return shortTime(row.endedAt ?? row.startedAt, input.now);
+}
+
 function sublineForRow(row: AssetLedgerRowInput, input: ProjectAssetRowsInput): string {
 	// Precedence: the most conversation-relevant fact wins; the subline stays a
 	// single channel by design (thumbnails/badges dissolved at the grill).
@@ -269,6 +281,7 @@ function projectUserFileRows(shelfFiles: ShelfFileRowInput[], input: ProjectAsse
 				iconLabel: file.extension.replace(/^\./, "").toUpperCase().slice(0, 4) || "TXT",
 				running: updating,
 				orphan: false,
+				when: updating ? "" : when,
 				subline: updating ? "updating…" : when ? `${resting} · ${when}` : resting,
 				unread: false,
 				failed: false,
@@ -279,6 +292,7 @@ function projectUserFileRows(shelfFiles: ShelfFileRowInput[], input: ProjectAsse
 				summary: "",
 				generatedAt: new Date(file.mtimeMs).toISOString(),
 				artifacts: [{ relativePath: `files/${file.name}`, bytes: file.bytes, extension: file.extension }],
+				...(file.unreadable ? { unreadable: file.unreadable } : {}),
 			};
 		});
 }
@@ -369,6 +383,7 @@ export function projectAssetRows(rows: AssetLedgerRowInput[], input: ProjectAsse
 			// changed in place, which is a different promise than a run that will
 			// leave something new behind.
 			subline: updating ? "updating…" : running ? "working…" : sublineForRow(row, input),
+			when: running ? "" : restingWhen(row, input),
 			unread: !orphan && !running && isUnreadRow(row, input),
 			failed: row.outcome === "error",
 			inConversation: input.threadTaskIds.has(row.taskId),

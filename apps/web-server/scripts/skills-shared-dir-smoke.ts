@@ -1,9 +1,11 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SKILL_NAME_MAX_LENGTH } from "../../web-ui/src/skill-source-copy.js";
 
 // The cross-tool shared skills directory (~/.agents/skills): skills there LIST
 // in the library (source "shared", read-only) and a room uses them only once
@@ -99,7 +101,7 @@ function writeShared(folder: string, name: string | null, instructions: string):
 // Written names the standard doesn't allow, each fitted: one plain, one whose cut
 // at 48 characters ends on a hyphen, one of which nothing fits (its folder's name).
 writeShared("team_tools", "Team Tools", "TEAM TOOLS body");
-const LONG_NAME = `${"a".repeat(47)} b`;
+const LONG_NAME = `${"a".repeat(SKILL_NAME_MAX_LENGTH - 1)} b`;
 writeShared("long-one", LONG_NAME, "LONG body");
 writeShared("unicode-folder", "日本語", "UNICODE body");
 // A name written exactly so; two more fit onto it later, read before it and after it.
@@ -121,15 +123,19 @@ writeShared("long-written", LONG_WRITTEN, "LONG written body");
 const LONG_FOLDER = "d".repeat(55);
 writeShared(LONG_FOLDER, null, "LONG folder body");
 seedSkill(canonicalDir, LONG_WRITTEN.slice(0, 48), "OWN cut-name body");
+// Rooms that switched a skill on when fitted names were cut at 48 characters: one
+// whose name now fits to 60, and one whose cut another skill writes exactly so.
+const FORMER_KEY = `former-${"e".repeat(53)}`;
+writeShared("former-long", `Former ${"e".repeat(53)}`, "FORMER long body");
+const SECOND_KEY = `second-${"g".repeat(53)}`;
+writeShared("second-long", `Second ${"g".repeat(53)}`, "SECOND long body");
+writeShared("second-exact", SECOND_KEY.slice(0, 48), "SECOND exact body");
 
 let server: ChildProcessWithoutNullStreams | null = null;
 const serverOutput: string[] = [];
 
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome,
@@ -220,7 +226,7 @@ try {
 	const enable = (name: string) => requestJson(`/api/persistent-agents/${encodeURIComponent(agentId)}/skill-settings`, { method: "PUT", body: JSON.stringify({ action: "enable", name }) });
 	const listed = async () => new Map<string, any>(((await requestJson("/api/skills")).body as any[]).map((skill) => [skill.name, skill]));
 	const fitted = await listed();
-	for (const [key, written, body] of [["team-tools", "Team Tools", "TEAM TOOLS body"], ["a".repeat(47), LONG_NAME, "LONG body"], ["unicode-folder", "日本語", "UNICODE body"]]) {
+	for (const [key, written, body] of [["team-tools", "Team Tools", "TEAM TOOLS body"], ["a".repeat(SKILL_NAME_MAX_LENGTH - 1), LONG_NAME, "LONG body"], ["unicode-folder", "日本語", "UNICODE body"]]) {
 		const skill = fitted.get(key);
 		check(skill?.source === "shared" && skill.displayName === written && skill.body.includes(body), `"${written}" is listed as ${key}, with its written name, got ${JSON.stringify(skill)}`);
 		const on = await enable(key);
@@ -266,6 +272,35 @@ try {
 		const page = await requestJson(`/api/skills/${encodeURIComponent(name)}`);
 		check(page.status === 200 && page.body?.body?.includes(body), `${name}'s page opens the same skill, got ${page.status}: ${JSON.stringify(page.body)}`);
 	}
+
+	// --- A room's choice made when names were cut at 48 counts for the skill that had that name --
+	const formerRoom = await requestJson("/api/persistent-agents", { method: "POST", body: JSON.stringify({ displayName: "Former Names Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) });
+	const formerId = String(formerRoom.body?.agent?.agentId ?? "");
+	assert(formerRoom.status === 201 && formerId, `room create should succeed, got ${formerRoom.status}`);
+	const { effectiveEnabledSkills, persistentRoomSkillSettingsPath, readPersistentRoomSkillSettings } = await import("../src/persistent-room-skill-settings.js");
+	const { readLibrarySkill: readNow, roomSkillEntries } = await import("../src/skills-executable.js");
+	const { loadRoomSkill } = await import("../src/persistent-room-skill-tool.js");
+	const formerCut = FORMER_KEY.slice(0, 48);
+	const secondCut = SECOND_KEY.slice(0, 48);
+	const settingsFile = persistentRoomSkillSettingsPath(formerId);
+	fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+	fs.writeFileSync(settingsFile, JSON.stringify({ schemaVersion: 1, enabledSkills: [{ name: formerCut }, { name: secondCut }], updatedAt: new Date().toISOString() }));
+	const formerPane = await requestJson(`/api/persistent-agents/${encodeURIComponent(formerId)}/skill-settings`);
+	const paneNames = ((formerPane.body?.skills as any[] | undefined) ?? []).map((entry) => `${entry.name}:${entry.status}`).sort();
+	check(paneNames.join(",") === [`${FORMER_KEY}:ok`, `${secondCut}:ok`].sort().join(","), `the pane lists the skill under its name now and the one written as the cut as before, got ${JSON.stringify(formerPane.body?.skills)}`);
+	const formerListed = await listed();
+	const roomsOf = (name: string) => ((formerListed.get(name)?.rooms as any[] | undefined) ?? []).map((room) => room.id);
+	check(roomsOf(FORMER_KEY).includes(formerId) && roomsOf(secondCut).includes(formerId) && !roomsOf(SECOND_KEY).includes(formerId), `the library names the room under ${FORMER_KEY} and ${secondCut}, not ${SECOND_KEY}, got ${JSON.stringify([roomsOf(FORMER_KEY), roomsOf(secondCut), roomsOf(SECOND_KEY)])}`);
+	const indexed = effectiveEnabledSkills(roomSkillEntries(formerId), readNow).map((entry) => entry.name).sort();
+	check(indexed.join(",") === [FORMER_KEY, secondCut].sort().join(","), `the room's index has ${FORMER_KEY} and ${secondCut}, got ${JSON.stringify(indexed)}`);
+	const formerRead = loadRoomSkill(formerId, FORMER_KEY, readNow(FORMER_KEY));
+	check(formerRead.outcome === "ok" && formerRead.part.text.includes("FORMER long body"), `read_skill reads ${FORMER_KEY}, got ${JSON.stringify(formerRead)}`);
+	const secondRead = loadRoomSkill(formerId, secondCut, readNow(secondCut));
+	check(secondRead.outcome === "ok" && secondRead.part.text.includes("SECOND exact body"), `read_skill reads ${secondCut} as the skill written so, got ${JSON.stringify(secondRead)}`);
+	check(loadRoomSkill(formerId, SECOND_KEY, readNow(SECOND_KEY)).outcome === "not-enabled", `${SECOND_KEY} is not on in the room`);
+	const formerOff = await requestJson(`/api/persistent-agents/${encodeURIComponent(formerId)}/skill-settings`, { method: "PUT", body: JSON.stringify({ action: "disable", name: FORMER_KEY }) });
+	const leftOn = readPersistentRoomSkillSettings(formerId).enabledSkills.map((entry) => entry.name);
+	check(formerOff.status === 200 && !((formerOff.body?.skills as any[] | undefined) ?? []).some((entry) => entry.name === FORMER_KEY) && leftOn.join(",") === secondCut, `switching ${FORMER_KEY} off removes the entry under its old name and keeps the other, got ${formerOff.status}: ${JSON.stringify(leftOn)}`);
 
 	// --- The skill's own answer: an open skill's files, none for one kept to its instructions --
 	const openAnswer = await requestJson("/api/skills/shared-files");

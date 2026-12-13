@@ -128,6 +128,8 @@ const { ASK_AGAIN_FROM_COMPUTER, BOX_FAULT_SENTENCE, PROTECTION_UNAVAILABLE_COMP
 const { roomFolderGrantable } = await import("../src/room-box/folder-offer.js");
 const lines = await import("../src/room-box/windows/model-lines.js");
 const { windowsSiteDecision } = await import("../src/room-box/windows/site-decision.js");
+const { createWebUiContext } = await import("../src/web-ui-context.js");
+const { ANSWER_FLOOR_MS } = await import("../src/room-box/card-text.js");
 const { QuestionDeclined } = await import("../src/web-ui-context.js");
 const { conversationFolder, WindowsRoomBox } = await import("../src/room-box/windows/windows-engine.js");
 const { BOX_ROOT_NAME } = await import("../src/room-box/windows/box-root.js");
@@ -319,7 +321,7 @@ function questions(watcher: "computer" | "phone" | "none" = "computer") {
 	return {
 		state, cards, closed,
 		questions: {
-			watcher: () => state.watcher,
+			canAsk: () => state.watcher !== "none",
 			// A yes is applied as the bridge applies it, before the answer comes back; a card its caller closed takes no answer, as on the bridge.
 			askSite: (card: { host: string; port: number; lasting: boolean }, apply: (choice: "once" | "room", answeredBy: "computer" | "phone") => unknown, signal?: AbortSignal) => new Promise<{ choice: "once" | "room" | "decline"; answeredBy: "computer" | "phone" | "none" }>((resolve, reject) => {
 				const end = (then: () => void) => {
@@ -362,11 +364,20 @@ await row("sites: the room's list, then one card per site with its three answers
 	await settle();
 	q.cards[2].answer("decline");
 	assert(show(await no) === show({ allow: false, reason: lines.WINDOWS_SITE_DECLINED }), show(await no));
-	// A phone's for this room lasts for this turn alone, and its card says so.
+	// A phone's for this room lasts for this turn alone, and its card says so: the device that shows the card decides, here a phone's bridge.
+	let now = 0;
+	const frames: any[] = [];
+	const phoneBridge = createWebUiContext((frame) => frames.push(frame), undefined, "phone", { now: () => now });
+	const onPhone = windowsSiteDecision({ roomId: "switch-on-room", questions: phoneBridge }).ask({ host: "shown.example", port: 443 });
+	await settle();
+	const shown = frames.find((frame) => frame.type === "ui_request" && frame.kind === "site");
+	assert(shown?.lasting === false, `a phone's card offered to keep it: ${show(shown)}`);
+	now += ANSWER_FLOOR_MS;
+	phoneBridge.resolveResponse(shown.id, "room", "phone");
+	assert(show(await onPhone) === show({ allow: true }) && !readAlsoAllowed("switch-on-room").sites.some((site) => site.host === "shown.example"), "a phone's room yes reached the list");
 	q.state.watcher = "phone";
 	const phone = sites.ask({ host: "phone.example", port: 443 });
 	await settle();
-	assert(q.cards[3].lasting === false, "a phone's card offered to keep it");
 	q.cards[3].answer("room", "phone");
 	assert(show(await phone) === show({ allow: true }) && !readAlsoAllowed("switch-on-room").sites.some((site) => site.host === "phone.example"), "a phone's yes reached the list");
 	sites.endTurn();
@@ -609,6 +620,23 @@ await row("engine: a site a command asks for gets the room's decision, and each 
 	q.state.watcher = "none";
 	const alone = await exec(box, CURL("http://alone.example/"));
 	assert(alone.output.includes(lines.windowsSiteRefusedLine("alone.example", lines.WINDOWS_SITE_NOBODY_THERE)) && q.cards.length === 2, show(alone));
+	await box.endTurn();
+});
+
+await row("engine: a command waiting on a site card isn't stopped by its time limit, which counts again once the card is answered; a command with no card is stopped by it", async () => {
+	const q = questions();
+	const box = engine({ sites: windowsSiteDecision({ roomId: "switch-on-room", questions: q.questions }) });
+	assert((await exec(box, "Write-Output warm")).exitCode === 0, "the first command");
+	// A 1-second limit, and a card that waits past it: the person answers after 2.5 seconds.
+	const timed = (command: string) => box.operations().exec(command, roomFolder, { onData: () => {}, timeout: 1 }).then(({ exitCode }) => ({ exitCode, error: null as Error | null }), (error: Error) => ({ exitCode: null, error }));
+	const asking = timed(`${CURL("http://limit.example/")}\nWrite-Output after-the-card`);
+	while (q.cards.length === 0) await settle(20);
+	await settle(2_500);
+	q.cards[0].answer("decline");
+	const waited = await asking;
+	assert(waited.error === null, `the limit stopped a command waiting on its card: ${show(waited)}`);
+	const plain = await timed("Start-Sleep -Seconds 5\nWrite-Output never");
+	assert(plain.error?.message === "timeout:1", `a command with no card: ${show({ plain, error: plain.error?.message })}`);
 	await box.endTurn();
 });
 

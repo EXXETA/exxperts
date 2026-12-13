@@ -1,10 +1,11 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, waitForServer, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { ANSWER_FLOOR_MS } from "../src/room-box/card-text.js";
 
@@ -170,8 +171,8 @@ class WsHarness {
 const isCard = (frame: Frame) => frame.type === "ui_request" && frame.kind === "run";
 const isTurnEnd = (frame: Frame) => frame.type === "event" && frame.event?.type === "agent_end";
 const stepText = (frames: Frame[], toolName: string): string | null => {
-	const end = frames.find((frame) => frame.type === "event" && frame.event?.type === "tool_execution_end" && frame.event.toolName === toolName);
-	return end ? String(end.event.result?.content?.[0]?.text ?? "") : null;
+	const result = frames.find((frame) => frame.type === "event" && frame.event?.type === "message_end" && frame.event.message?.role === "toolResult" && frame.event.message.toolName === toolName);
+	return result ? String(result.event.message.content?.[0]?.text ?? "") : null;
 };
 const readingCacheFiles = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
 
@@ -202,10 +203,7 @@ try {
 	}, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2), { mode: 0o600 });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

@@ -5,7 +5,14 @@
 	height: 100%;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
+	/* A row of "auto" makes the browser measure the whole chat's own height at
+	   every letter typed under it. The app's row (02-sidebar.css) is the same. */
+	grid-template-rows: minmax(0, 1fr);
 	overflow: hidden;
+}
+/* One quiet colour for the lines in a room: the bar's, the panels' and the menus'. */
+:root[data-theme="light"] .workbench {
+	--border: var(--exx-divider);
 }
 .workbench.with-preview,
 .workbench.with-right-pane {
@@ -21,12 +28,15 @@
 .workbench.artifact-pane-maximized .pane-resizer {
 	display: none;
 }
+/* The handle draws no line of its own: the pane beside it draws the one divider,
+   its own left border, so the line moves with it. The handle keeps its 8px to grab. */
 .pane-resizer {
+	position: relative;
 	cursor: col-resize;
 	background: transparent;
-	border-left: 1px solid var(--border);
-	border-right: 1px solid var(--border);
 }
+/* The line under the room's bar and the panel's head runs on across the handle. */
+.pane-resizer::before { content: ""; position: absolute; inset: 0 0 auto; box-sizing: border-box; height: max(48px, var(--mac-row-height, 48px)); border-bottom: 1px solid var(--exx-divider); pointer-events: none; }
 .pane-resizer:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
 /* While the divider is being dragged: keep the col-resize cursor everywhere
    (instead of flickering per-element), suppress text selection, and shield
@@ -41,37 +51,22 @@
 }
 
 .topbar {
-	min-height: 46px;
-	/* Where an answer's text starts: the messages' 24px side padding while
-	   the column is narrower than the reading rail, the centred rail's left
-	   edge once it is wider. The rail centres in the messages' width less
-	   their scrollbar gutter, which in-room-chat.tsx measures into
-	   --messages-gutter. 100% is this column's width, so the room name and
-	   the actions follow the chat column, not the window, when a pane opens
-	   beside it. */
-	--topbar-column-edge: max(24px, calc((100% - var(--messages-gutter, 0px) - var(--chat-rail-width)) / 2));
-	/* The right edge of the workspace banner above the composer, from this
-	   column's right: it is 780px wide at most and 26px in from each side
-	   (.room-workspace-nudge, 27-menu-and-notices.css; change both together). */
-	--topbar-banner-edge: max(26px, calc((100% - 780px) / 2));
-	/* Top padding is left alone: the mac shell overrides it to land this row
-	   on the wordmark's line. The collapsed-sidebar rules keep their
-	   clearance as a floor under the column edge. On the right, the last
-	   action's glyph ends on the banner's right edge: the 30px square holds
-	   its 16px glyph 7px in from its own edge, so the square, and its hover
-	   wash, reach 7px past the banner. */
-	padding: 8px calc(var(--topbar-banner-edge) - 7px) 8px var(--topbar-column-edge);
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	background: transparent;
 	gap: 10px;
-	flex-wrap: wrap;
+	box-sizing: border-box;
+	height: 48px;
+	min-height: 48px;
+	padding: 0 12px 0 24px;
+	border-bottom: 1px solid var(--exx-divider);
+	background: transparent;
 }
-.topbar .left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 240px; }
+.topbar .left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .topbar .title-stack { display: flex; flex-direction: column; gap: 0; }
+.topbar .title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.topbar .title-row > .spinner { flex: none; }
 .topbar .title {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-weight: 700;
 	font-size: 16px;
 	color: var(--fg);
@@ -90,6 +85,26 @@
 	margin-left: auto;
 	flex-shrink: 0;
 }
+/* The top right's family, as on All rooms and in Settings: the icon button's
+   own size, its 16 px icon and its muted grey. A worded button here keeps the
+   soft ink. More is shared with smaller places, so its icon is sized here. */
+.topbar-actions .rs-btn.rs-btn-sm {
+	--btn-h: var(--exx-btn-h);
+}
+.topbar-actions .rs-btn.rs-btn-sm:not(.rs-btn-icon) {
+	--btn-fg: var(--exx-text-soft);
+}
+.topbar-actions .rs-btn-icon > svg {
+	width: 16px;
+	height: 16px;
+}
+.attachments-entry svg { transform: scaleX(-1); }
+.room-menu-holder { position: relative; display: inline-flex; }
+.room-menu { position: absolute; right: 0; z-index: 30; }
+.room-menu > button { color: var(--fg); }
+.room-menu > .room-menu-danger { color: var(--error-text); }
+/* A row that waits, as Clear screen does while an answer runs. */
+.room-menu > button:disabled { opacity: 0.45; cursor: default; }
 /* The command-mode chip: only rooms with Bash on wear it. It sits in the
    message box's rows, which give it their look (16-composer.css); here is
    what it is wherever it sits. A keyboard focus still gets an edge. */
@@ -119,16 +134,16 @@
 .bash-mode-menu {
 	position: absolute;
 	right: 0;
-	width: 300px;
+	width: 324px;
 	max-width: calc(100vw - 32px);
-	background: var(--bg);
+	background: var(--exx-menu-bg);
 	border: 1px solid var(--border);
-	border-radius: 12px;
+	border-radius: 14px;
 	padding: 6px;
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-	box-shadow: var(--exx-shadow-popover);
+	box-shadow: var(--exx-menu-shadow);
 	z-index: 30;
 }
 .bash-mode-option {
@@ -141,8 +156,7 @@
 	padding: 7px 10px;
 	background: transparent;
 	color: var(--fg-soft);
-	font-size: 12.5px;
-	line-height: 1.3;
+	font-family: var(--exx-font-sans);
 	text-align: left;
 	cursor: pointer;
 }
@@ -158,16 +172,9 @@
 }
 /* The current mode is marked, not merely highlighted: hover must not be able
    to impersonate "this is what you have". */
-.bash-mode-option.is-current {
-	color: var(--fg);
-	font-weight: 700;
+.bash-mode-option > .ui-icon {
+	color: var(--exx-plan-shape);
 }
-.bash-mode-option.is-current::after {
-	content: "✓";
-	font-weight: 700;
-	color: var(--success);
-}
-.bash-mode-option.is-current:disabled { color: var(--dim); }
 .bash-mode-option-text {
 	display: flex;
 	flex-direction: column;
@@ -175,13 +182,17 @@
 	min-width: 0;
 }
 .bash-mode-option-name {
-	font-weight: 600;
+	color: var(--fg);
+	font-size: 13.5px;
+	font-weight: 500;
+	line-height: 18px;
 }
+.bash-mode-option:disabled .bash-mode-option-name { color: inherit; }
 /* The mode's line stays regular and muted, whichever item is current. */
 .bash-mode-option-line {
 	color: var(--muted);
-	font-size: 11.5px;
-	font-weight: 400;
+	font-size: 12.5px;
+	line-height: 17px;
 }
 .bash-mode-option:disabled .bash-mode-option-line { color: var(--dim); }
 /* Away from the computer the menu is only read: its modes stay as legible as the lines under them. */
@@ -192,12 +203,12 @@
 .bash-mode-menu-line + .bash-mode-menu-note { margin-top: 8px; }
 /* Under the modes: what holds in every one, or what commands reach without protection. */
 .bash-mode-menu-line {
-	margin: 4px 0 2px;
-	padding: 6px 10px 0;
+	margin: 5px 10px 4px;
+	padding: 10px 0 0;
 	border-top: 1px solid var(--border);
 	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.35;
+	font-size: 12px;
+	line-height: 17px;
 }
 .bash-mode-menu-note {
 	margin: 2px 0 4px;
@@ -220,7 +231,6 @@
 	color: var(--fg);
 	border-radius: 999px;
 	padding: 6px 10px;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 }
@@ -256,8 +266,7 @@
 	overflow-y: auto;
 	/* The gutter keeps the scrollbar's room whether or not the transcript
 	   scrolls, so the rail does not shift when it starts to, and its width
-	   can be measured once per resize. The side padding is the topbar's
-	   --topbar-column-edge floor: change both together. */
+	   can be measured once per resize. */
 	scrollbar-gutter: stable;
 	padding: 24px 24px 28px;
 	display: flex;
@@ -292,29 +301,6 @@
 	display: flex;
 	flex-direction: column;
 }
-.messages-frame.with-dock::after {
-	content: "";
-	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: 0;
-	height: 26px;
-	pointer-events: none;
-	background: linear-gradient(to bottom, transparent, var(--bg));
-}
-/* Under the jump-to-latest pill: the transcript fades out at the box's bottom
-   edge so the pill reads as sitting above the composer, never on a line of
-   text. */
-.jump-to-latest-fade {
-	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: 0;
-	height: 56px;
-	z-index: 4;
-	pointer-events: none;
-	background: linear-gradient(to bottom, transparent, var(--bg) 58%);
-}
 .jump-to-latest {
 	position: absolute;
 	left: 50%;
@@ -322,7 +308,7 @@
 	transform: translateX(-50%);
 	z-index: 5;
 	border: 1px solid var(--border);
-	background: color-mix(in srgb, var(--panel) 94%, transparent);
+	background: var(--panel);
 	color: var(--fg);
 	border-radius: 999px;
 	padding: 6px 11px;
@@ -347,7 +333,6 @@
 	max-width: 560px;
 }
 .empty h2 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	color: var(--fg);
 	margin: 0 0 14px;
 	font-weight: 700;

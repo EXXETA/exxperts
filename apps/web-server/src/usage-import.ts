@@ -165,6 +165,8 @@ export function importHistoricalSessionUsage(agentsRoot: string, warn: (message:
 			const triples: Record<string, number> = {};
 			let provider: string | undefined;
 			let modelId: string | undefined;
+			// The tools the answer has called so far, as a live row names them: the sums tell a step from an answer by them (usage-sums.ts).
+			let tools: string[] = [];
 			for (const line of lines) {
 				if (!line) continue;
 				let entry: any;
@@ -178,9 +180,14 @@ export function importHistoricalSessionUsage(agentsRoot: string, warn: (message:
 					modelId = typeof entry.modelId === "string" ? entry.modelId : modelId;
 					continue;
 				}
+				// A one-chat room's segment close copies the answers it keeps into the next session file (room-segment-close.ts): the first file counts them.
+				if (entry?.carried === true) continue;
 				const message = entry?.message;
+				if (message?.role === "user") tools = [];
 				const usage = message?.usage;
 				if (message?.role !== "assistant" || !usage || answerlessCallMovedNothing(message)) continue;
+				const called = Array.isArray(message.content) ? message.content.filter((part: any) => part?.type === "toolCall").map((part: any) => String(part.name ?? "")) : [];
+				if (called.length) tools = [...tools, ...called];
 				const input = usage.input ?? 0;
 				const output = usage.output ?? 0;
 				const cacheRead = usage.cacheRead ?? 0;
@@ -207,6 +214,7 @@ export function importHistoricalSessionUsage(agentsRoot: string, warn: (message:
 					cacheWrite: usage.cacheWrite ?? 0,
 					...(usage.cacheWrite1h ? { cacheWrite1h: usage.cacheWrite1h } : {}),
 					cost: usage.cost?.total ?? 0,
+					...(tools.length ? { tools } : {}),
 				});
 			}
 			nextReconciled.set(`${room}/${file}`, { size: stat.size, mtimeMs: stat.mtimeMs, triples });

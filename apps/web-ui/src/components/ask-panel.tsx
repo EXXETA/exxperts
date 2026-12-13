@@ -1,15 +1,16 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ADDRESS, ALLOW_FOR_ROOM_PICK, ALLOW_THIS_TIME_PICK, ASK_PANEL_NAME, CARD_DECLINE, CHOOSE_ANOTHER_FOLDER, CHOOSE_FOLDER, CHOOSING, COMMANDS_ASK_LINES, FILE_LABEL, folderAskLine, FOLDER_PANE_TITLE, FOLDER_PANEL_PRESSES, type FolderPanelPress, moreQuestionsLine, NOT_NOW, OUTSIDE_CARD_LINE, OUTSIDE_REASON_LABEL, OUTSIDE_RUN_DELAY_MS, OUTSIDE_RUN_ONCE, pageCardLines, ROOM_ASK_KINDS, ROOM_SAYS_LABEL, roomNeedsAnswer, RUNNING_NOW, RUNS_IN, SITE_ALLOW_ONCE, SITE_ALLOW_ROOM, SITE_CARD_RISK_LINE, TURN_ON_ANYWAY, TURN_ON_COMMANDS, WAITING_AT_COMPUTER } from "../../../web-server/src/room-box/card-text";
+import { ADDRESS, ALLOW_FOR_ROOM_PICK, askedAgo, ALLOW_THIS_TIME_PICK, ASK_PANEL_NAME, CARD_DECLINE, CHOOSE_ANOTHER_FOLDER, CHOOSE_FOLDER, CHOOSING, COMMANDS_ASK_LINES, FILE_LABEL, folderAskLine, FOLDER_PANE_TITLE, FOLDER_PANEL_PRESSES, type FolderPanelPress, moreQuestionsLine, NOT_NOW, OUTSIDE_CARD_LINE, OUTSIDE_REASON_LABEL, OUTSIDE_RUN_DELAY_MS, OUTSIDE_RUN_ONCE, pageCardLines, ROOM_ASK_KINDS, ROOM_SAYS_LABEL, roomNeedsAnswer, RUNNING_NOW, RUNS_IN, SITE_ALLOW_ONCE, SITE_ALLOW_ROOM, SITE_CARD_RISK_LINE, TURN_ON_ANYWAY, TURN_ON_COMMANDS, WAITING_AT_COMPUTER } from "../../../web-server/src/room-box/card-text";
 import { chordHeld, isMacPlatform, isTouchScreen } from "../platform";
 import { useComposerEmpty } from "../question-keys";
 import { useRemoteClientContext } from "../remote-client-context";
 import type { ChatItem } from "../types";
 import { composerTextarea } from "./Approval";
-import { connectorAlwaysAllowLine, connectorApprovalTool, connectorChangeLine, connectorCutLine, connectorRiskLine, connectorSentLabel, CONNECTOR_CHOICE_WORDS } from "../../../web-server/src/room-approval-titles";
+import { connectorAlwaysAllowLine, connectorApprovalTool, connectorChangeLine, connectorRiskLine, CONNECTOR_CHOICE_WORDS, CONNECTOR_SENT_LABEL } from "../../../web-server/src/room-approval-titles";
 import { answerer, refuseEnter, RoomAsksContext, type RoomAsks } from "./box-ask-rows";
 import { connectorFormFrom, connectorFormGoesTo, FORM_SEND } from "../../../web-server/src/connector-form-ask";
 import { ConnectorFormFields, formSent, useFormDraft } from "./connector-form-card";
-import { WorkIcon, type WorkIconName } from "./ThinkingRow";
+import { useNow, WorkIcon, type WorkIconName } from "./ThinkingRow";
+import { formatAbsoluteTime, formatRelativeTime } from "../message-time";
 
 type ApprovalItem = Extract<ChatItem, { kind: "approval" }>;
 type Resolve = (requestId: string, value: unknown, label: string) => void;
@@ -64,6 +65,8 @@ interface PanelQuestion {
 	command?: string;
 	facts: Array<{ label: string; value: ReactNode; action?: Answer; stacked?: boolean }>;
 	lines: string[];
+	/** What the lasting answer reaches, kept with the answers out of the words that scroll, so a long text never pushes it out of view. */
+	answerLine?: string;
 	/** A refused pick's line, or a yes that couldn't be saved, from the server. */
 	warning?: string;
 	/** The line that says what the yes gives where it reaches all of a person's files: never the quietest on the panel. */
@@ -194,16 +197,17 @@ function panelQuestion(ask: ApprovalItem, at: { remote: boolean; sharedServer: b
 		};
 	}
 	if (ask.uiKind === "connector") {
-		const cut = ask.cut ?? 0;
 		const tool = connectorApprovalTool(ask.title, ask.connector ?? "");
 		const always = CONNECTOR_CHOICE_WORDS.allow;
 		return {
 			icon: "plug",
 			// By the connector's own marks: none for a tool it marks read-only, the softer line for one it marks as not destructive.
 			lead: ask.readOnly ? undefined : ask.destructive === false ? connectorChangeLine(ask.connector ?? "") : connectorRiskLine(ask.connector ?? ""),
-			facts: [{ label: connectorSentLabel(cut), value: <code>{ask.sent ?? ""}</code>, stacked: true }],
+			// Whole, in the fact's scrolling box: the answers and what Always allow reaches stay in view below it.
+			facts: [{ label: CONNECTOR_SENT_LABEL, value: <code>{ask.sent ?? ""}</code>, stacked: true }],
+			lines: [],
 			// How far Always allow reaches, wherever it is offered: never on a phone, whose yes is for this time.
-			lines: [...(cut > 0 ? [connectorCutLine(cut)] : []), ...(ask.lasting && tool ? [connectorAlwaysAllowLine(tool, ask.connector ?? "")] : [])],
+			answerLine: ask.lasting && tool ? connectorAlwaysAllowLine(tool, ask.connector ?? "") : undefined,
 			warning: ask.failure,
 			// Saved as Decline, which the step's row reads as a no, as on the site question.
 			no: { label: NOT_NOW, run: () => resolve("decline", CARD_DECLINE) },
@@ -226,6 +230,28 @@ function panelQuestion(ask: ApprovalItem, at: { remote: boolean; sharedServer: b
 	};
 }
 
+/** A card answered at once needs no age: it shows once the card has waited this long. */
+const ASKED_SHOWS_AFTER_MS = 60_000;
+
+/** How long a card has waited, "Asked 3 hours ago", kept current: null for its first minute, or for a card the server sent no time for. */
+export function useAskedLine(ask: ApprovalItem): string | null {
+	// The tick only draws it again; the clock is read as it draws, so the panel and the steps, drawn together, say the same.
+	useNow(ask.askedAt !== undefined);
+	const now = Date.now();
+	return ask.askedAt === undefined || now - ask.askedAt < ASKED_SHOWS_AFTER_MS ? null : askedAgo(formatRelativeTime(ask.askedAt, now));
+}
+
+/** An asked line as drawn, with the date and time on hover. */
+export function AskedTime({ at, line, className }: { at: number; line: string; className: string }) {
+	return <time className={className} dateTime={new Date(at).toISOString()} title={formatAbsoluteTime(at)}>{line}</time>;
+}
+
+/** The card's asked line; nothing while `useAskedLine` gives none. */
+export function AskedAt({ ask, className }: { ask: ApprovalItem; className: string }) {
+	const line = useAskedLine(ask);
+	return line === null || ask.askedAt === undefined ? null : <AskedTime at={ask.askedAt} line={line} className={className} />;
+}
+
 /**
  * A question's words as the panel draws them: its title, then what it shows of
  * it. `factAnswer` draws a fact's own answer; without it the fact shows none.
@@ -234,6 +260,7 @@ function QuestionWords({ ask, question, factAnswer }: { ask: ApprovalItem; quest
 	return (
 		<>
 			<p className="ask-title"><WorkIcon name={question.icon} /><span>{ask.title}</span></p>
+			<AskedAt ask={ask} className="ask-line ask-asked" />
 			{(question.lead || question.command !== undefined || question.facts.length > 0 || question.lines.length > 0 || question.risk || question.warning || question.body) && (
 				// Only the facts scroll, between the question and its answers; a fade at each end that hides words says more are there.
 				<div className="ask-panel-in">
@@ -263,6 +290,7 @@ function QuestionWords({ ask, question, factAnswer }: { ask: ApprovalItem; quest
 					<span className="ask-fade" data-end="bottom" aria-hidden="true" />
 				</div>
 			)}
+			{question.answerLine && <p className="ask-line ask-answer-line">{question.answerLine}</p>}
 		</>
 	);
 }

@@ -10,14 +10,15 @@
 // gateway: the live room over the socket, a scheduled run, a specialist task
 // and a maintenance worker. Each must answer, start no npm, and leave no
 // package folder behind. Throwaway HOME.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -168,10 +169,7 @@ try {
 	await site("live room (room-socket)", async () => {
 		const port = await freePort();
 		const baseUrl = `http://127.0.0.1:${port}`;
-		server = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
-			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-			cwd: webServerDir,
+		server = startSmokeServer({
 			env: smokeHomeEnv(home, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 		});
 		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

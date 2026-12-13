@@ -23,11 +23,13 @@ import {
 	keepReviewRunEntries,
 	parseReviewRunStartRequest,
 	resumeReviewRun,
+	continueCutReviewRun,
 	reviewRunStatus,
 	setReviewRunBudget,
 	startReviewRun,
 } from "./review-run.js";
 import { withRoomSaveLock } from "./memory-commit.js";
+import { registerStartupResume, startedModelCanRun } from "./memory-resume.js";
 import { saveWithOpenConversationCheck } from "./persistent-agents.js";
 import { roomCallWait } from "./model-call-causes.js";
 import { waitForMemoryRoomTurn } from "./memory-entries-store.js";
@@ -128,6 +130,12 @@ export function registerReviewRunRoutes(app: FastifyInstance, deps: ReviewRunRou
 			return deps.errorReply(reply, e);
 		}
 	});
+
+	// A run a restart cut mid-tidy continues once by itself at start-up, on the model it started with.
+	registerStartupResume("review", (agentId) => continueCutReviewRun(agentId, {
+		resolveModelWindow: deps.resolveModelWindow,
+		generate: (prompt, modelLock, options) => deps.generate(agentId, prompt, modelLock, options),
+	}, startedModelCanRun));
 
 	// Try again on a card with topics left: the same run tidies only those, with
 	// the room's Memory model as it is now.

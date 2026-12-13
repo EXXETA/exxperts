@@ -3,7 +3,8 @@
 // temp home, rooms opened over the API and their sockets. The gateway answers
 // "Noted." unless the person's newest message carries a marker:
 //   FAIL ONCE      refused once as a bad request, answered after;
-//   OVERFLOW ONCE  refused once as too long for the window, answered after.
+//   OVERFLOW ONCE  refused once as too long for the window, answered after;
+//   CALL <tool> <arguments as JSON>  answered with that tool call, then with "Noted.".
 // A room-state copy is the user message that opens with ROOM_STATE_HEADING.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -58,6 +59,14 @@ export const personsNewest = (request: SentRequest) => [...request.messages].rev
 export const requests: SentRequest[] = [];
 const refusedOnce = new Set<string>();
 
+/** A message with these words gets its answer only at releaseHeldAnswers(): its room stays mid-answer until then. */
+export const HOLD_ANSWER_MARKER = "HOLD THE ANSWER";
+const heldAnswers: Array<() => void> = [];
+export const answersHeld = (): number => heldAnswers.length;
+export function releaseHeldAnswers(): void {
+	for (const answer of heldAnswers.splice(0)) answer();
+}
+
 function sseChunk(payload: unknown): string {
 	return `data: ${JSON.stringify(payload)}\n\n`;
 }
@@ -88,11 +97,23 @@ const gateway = http.createServer((req, res) => {
 			return;
 		}
 		const base = { id: `cmpl_${requests.length}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: String(body.model ?? MODEL.model) };
-		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-		res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: isSummary ? "# Goal\nShort answers." : "Noted." }, finish_reason: null }] }));
-		res.write(sseChunk({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 900, completion_tokens: 10, total_tokens: 910 } }));
-		res.write("data: [DONE]\n\n");
-		res.end();
+		const call = isSummary || all.at(-1)?.role === "tool" ? null : /CALL (\w+) (\{.*\})/.exec(newest);
+		const answer = () => {
+			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+			if (call) {
+				const tool_calls = [{ index: 0, id: `call_${requests.length}`, type: "function", function: { name: call[1], arguments: call[2] } }];
+				res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls }, finish_reason: null }] }));
+				res.write(sseChunk({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 900, completion_tokens: 10, total_tokens: 910 } }));
+				res.end("data: [DONE]\n\n");
+				return;
+			}
+			res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: isSummary ? "# Goal\nShort answers." : "Noted." }, finish_reason: null }] }));
+			res.write(sseChunk({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 900, completion_tokens: 10, total_tokens: 910 } }));
+			res.write("data: [DONE]\n\n");
+			res.end();
+		};
+		if (!isSummary && newest.includes(HOLD_ANSWER_MARKER)) heldAnswers.push(answer);
+		else answer();
 	});
 });
 
@@ -145,7 +166,12 @@ export class RoomSocket {
 
 	async waitFor(predicate: (frame: Frame) => boolean, label: string, fromIndex = 0, timeoutMs = 20_000): Promise<number> {
 		let found = -1;
-		await waitUntil(() => (found = this.frames.findIndex((frame, at) => at >= fromIndex && predicate(frame))) >= 0, `${label}; saw ${this.frames.slice(fromIndex).map((frame) => frame.event?.type ?? frame.type).join(", ")}`, timeoutMs);
+		try {
+			await waitUntil(() => (found = this.frames.findIndex((frame, at) => at >= fromIndex && predicate(frame))) >= 0, label, timeoutMs);
+		} catch (error) {
+			// The frames that did come, an error's words included, as they stand at the timeout.
+			throw new Error(`${(error as Error).message}; saw ${this.frames.slice(fromIndex).map((frame) => frame.type === "error" ? `error: ${frame.message}` : frame.event?.type ?? frame.type).join(", ")}`);
+		}
 		return found;
 	}
 

@@ -90,7 +90,7 @@ const person = {
 	folderAskOffered: true,
 };
 const questions = {
-	watcher: () => person.watcher,
+	canAsk: () => person.watcher !== "none",
 	askSite: async (card: Asked) => {
 		person.siteCards.push(card);
 		person.onSiteCard?.();

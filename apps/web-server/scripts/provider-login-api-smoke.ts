@@ -1,6 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +11,9 @@ import { fileURLToPath } from "node:url";
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
+
+// A key in the shell counts as set up, and its provider would be listed.
+for (const name of Object.keys(process.env)) if (/(_API_KEY|_TOKEN)$/.test(name)) delete process.env[name];
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-provider-login-api-"));
 const tempHome = path.join(tempRoot, "home");
@@ -22,6 +28,39 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const serverOutput: string[] = [];
 let server: ChildProcessWithoutNullStreams | null = null;
 
+// The providers people are offered a sign-in or a key for; a company's gateway has its own button.
+const OFFERED = ["anthropic", "anthropic-api-key", "github-copilot", "google", "mistral", "openai", "openai-codex", "openrouter"];
+
+// Groq's stand-in: every model on it answers with its name.
+const groqEndpoint = http.createServer((req, res) => {
+	let raw = "";
+	req.on("data", (chunk) => { raw += chunk; });
+	req.on("end", () => {
+		const model = String(JSON.parse(raw || "{}").model);
+		const chunk = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.end(`${chunk({ role: "assistant", content: `Answer from ${model}.` }, null)}${chunk({}, "stop")}data: [DONE]\n\n`);
+	});
+});
+
+const offeredIds = async (): Promise<string[]> => (await requestJson("/api/auth/providers")).body.providers.map((provider: any) => provider.id).sort();
+
+const WebSocketImpl: any = (await import("ws")).default;
+
+/** Sends a message in a room and gives the room's answer, or what it said instead. */
+async function answerIn(agentId: string, conversationId: string): Promise<string> {
+	await requestJson(`/api/persistent-agents/${agentId}/threads/${conversationId}`, { method: "PUT", body: JSON.stringify({ state: "active", origin: "home", items: [] }) });
+	const frames: any[] = [];
+	const socket = new WebSocketImpl(`ws://127.0.0.1:${port}/ws?persistentAgentId=${agentId}&conversationId=${conversationId}`, { headers: { ...SMOKE_AUTH_HEADERS } });
+	socket.on("message", (data: unknown) => frames.push(JSON.parse(String(data))));
+	const until = async (test: () => boolean) => { for (const end = Date.now() + 20000; !test() && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 50)); };
+	await until(() => frames.some((frame) => frame.type === "ready"));
+	socket.send(JSON.stringify({ type: "prompt", text: "A question." }));
+	await until(() => frames.some((frame) => JSON.stringify(frame).includes("Answer from")));
+	socket.close();
+	return frames.map((frame) => JSON.stringify(frame)).find((frame) => frame.includes("Answer from")) ?? JSON.stringify(frames.slice(-3));
+}
+
 async function requestJson(pathname: string, init: AuthedFetchInit = {}): Promise<{ status: number; body: any }> {
 	const response = await authedFetch(`${baseUrl}${pathname}`, {
 		...init,
@@ -35,10 +74,10 @@ async function requestJson(pathname: string, init: AuthedFetchInit = {}): Promis
 }
 
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	await new Promise<void>((resolve) => groqEndpoint.listen(0, "127.0.0.1", resolve));
+	fs.mkdirSync(tempAgentRuntimeRoot, { recursive: true, mode: 0o700 });
+	fs.writeFileSync(path.join(tempAgentRuntimeRoot, "models.json"), JSON.stringify({ providers: { groq: { baseUrl: `http://127.0.0.1:${(groqEndpoint.address() as AddressInfo).port}` } } }), { mode: 0o600 });
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome,
@@ -60,7 +99,8 @@ try {
 	const catalog = await requestJson("/api/auth/providers");
 	assert(catalog.status === 200, `providers catalog should respond, got ${catalog.status}`);
 	const providers: any[] = catalog.body?.providers ?? [];
-	assert(providers.length > 10, `catalog should expose the full Pi provider surface, got ${providers.length}`);
+	assert(providers.map((provider) => provider.id).sort().join() === OFFERED.join(), `with nothing set up, the list holds only the providers people are offered, got ${providers.map((provider) => provider.id).join(", ")}`);
+	console.log("  ok  with nothing set up, only the offered providers are listed");
 
 	// --- api-key sign-in ----------------------------------------------------
 	const badProvider = await requestJson("/api/auth/api-key", { method: "POST", body: JSON.stringify({ provider: "openai-codex", key: "sk-test" }) });
@@ -74,6 +114,13 @@ try {
 	assert(fs.existsSync(authFile), "auth.json should exist after api-key save");
 	const afterSave = await requestJson("/api/auth/providers");
 	assert(afterSave.body.providers.find((provider: any) => provider.id === "groq")?.configured === true, "groq should be configured after api-key save");
+	assert((await offeredIds()).join() === [...OFFERED, "groq"].sort().join(), `a key for a provider that is not offered adds that one alone, got ${(await offeredIds()).join(", ")}`);
+	// The same for a cloud no pasted key can reach by itself.
+	assert((await requestJson("/api/auth/api-key", { method: "POST", body: JSON.stringify({ provider: "amazon-bedrock", key: "bedrock-test-key" }) })).status === 200, "saving the Bedrock key");
+	assert((await offeredIds()).includes("amazon-bedrock"), "Amazon Bedrock is listed while its key is saved");
+	assert((await requestJson("/api/auth/api-key/amazon-bedrock", { method: "DELETE" })).status === 200, "removing the Bedrock key");
+	assert(!(await offeredIds()).includes("amazon-bedrock"), "Amazon Bedrock is gone from the list once its key is removed");
+	console.log("  ok  a saved key keeps its provider listed, and removing it takes it off");
 	const overview = await requestJson("/api/auth/status");
 	assert(overview.body.providers.some((provider: any) => provider.id === "groq" && provider.configured), "auth overview should surface the newly configured provider");
 	assert(overview.body.providers.find((provider: any) => provider.id === "groq")?.signedInWithOAuth === false, "a provider signed in with a key is not signed in with OAuth");
@@ -146,6 +193,11 @@ try {
 	assert(roomModels.every((option) => option.provider === "groq"), "room model options should all come from the custom provider");
 	const approve = await requestJson("/api/ai/defaults", { method: "PUT", body: JSON.stringify({ conversation: { provider: "groq", model: suggested } }) });
 	assert(approve.status === 200, `approved model selection should succeed, got ${approve.status}: ${JSON.stringify(approve.body)}`);
+	const room = await requestJson("/api/persistent-agents", { method: "POST", body: JSON.stringify({ displayName: "Groq Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) });
+	assert(room.status === 201, `the room is made, got ${room.status} ${JSON.stringify(room.body)}`);
+	const answer = await answerIn(room.body.agent.id, "c_groq_0001");
+	assert(answer.includes(`Answer from ${suggested}.`), `a room on a provider that is not offered keeps answering on it, got ${answer.slice(0, 600)}`);
+	console.log("  ok  a room on a provider that is not offered keeps answering on it");
 	const unapprovedId = groqModelIds.find((id) => id !== suggested && id !== secondModel);
 	if (unapprovedId) {
 		const rejected = await requestJson("/api/ai/defaults", { method: "PUT", body: JSON.stringify({ conversation: { provider: "groq", model: unapprovedId } }) });
@@ -161,7 +213,7 @@ try {
 	const logout = await requestJson("/api/auth/logout", { method: "POST", body: JSON.stringify({ provider: "groq" }) });
 	assert(logout.status === 200 && logout.body?.ok === true, `api-key provider logout should succeed, got ${logout.status}`);
 	const afterLogout = await requestJson("/api/auth/providers");
-	assert(afterLogout.body.providers.find((provider: any) => provider.id === "groq")?.configured === false, "groq should be unconfigured after logout");
+	assert(afterLogout.body.providers.find((provider: any) => provider.id === "groq")?.configured === false, "signed out with its models still approved, groq stays listed, so its key can be added again");
 	const resaved = await requestJson("/api/auth/api-key", { method: "POST", body: JSON.stringify({ provider: "groq", key: "gsk-test-key" }) });
 	assert(resaved.status === 200, "re-saving the key should succeed");
 	const deleted = await requestJson("/api/persistent-agent-ai-profiles/custom/custom-groq", { method: "DELETE" });
@@ -170,10 +222,35 @@ try {
 	assert(!deleted.body.profiles.some((profile: any) => profile.id === "custom-groq"), "deleted profile should disappear from diagnostics");
 	// Removing the provider also drops its stored credential.
 	const afterDelete = await requestJson("/api/auth/providers");
-	assert(afterDelete.body.providers.find((provider: any) => provider.id === "groq")?.configured === false, "groq should be unconfigured after profile removal");
+	assert(afterDelete.body.providers.map((provider: any) => provider.id).sort().join() === OFFERED.join(), "once its provider is removed, groq is gone from the list");
+	console.log("  ok  a removed provider that is not offered is gone from the list");
+
+	// --- a shared server ------------------------------------------------------
+	const sharedHome = path.join(tempRoot, "shared-home");
+	const sharedAgentDir = path.join(sharedHome, ".exxperts", "agent");
+	fs.mkdirSync(sharedAgentDir, { recursive: true, mode: 0o700 });
+	Object.assign(process.env, { HOME: sharedHome, USERPROFILE: sharedHome, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: sharedAgentDir, EXXETA_PERSISTENT_AGENTS_ROOT: path.join(sharedHome, ".exxperts", "app", "personalized-agents") });
+	// The app's state follows these before HOME: left set, the removal would write into the profile they name.
+	delete process.env.EXXPERTS_DATA_DIR;
+	delete process.env.EXXPERTS_STATE_HOME;
+	const { registerServerHooks } = await import("../src/server-hooks.js");
+	registerServerHooks({});
+	await import("../src/provider-auth-routes.js");
+	const { app, AUTH_HEADER_NAME, AUTH_TOKEN } = await import("../src/server-app.js");
+	const headers = { [AUTH_HEADER_NAME]: AUTH_TOKEN };
+	const sharedIds = async (): Promise<string[]> => (await app.inject({ url: "/api/auth/providers", headers })).json().providers.map((provider: any) => provider.id).sort();
+	const SHARED_OFFERED = ["anthropic-api-key", "google", "mistral", "openai", "openrouter"];
+	assert((await sharedIds()).join() === SHARED_OFFERED.join(), `a shared server with nothing set up lists only the offered providers that take a key, got ${(await sharedIds()).join(", ")}`);
+	fs.writeFileSync(path.join(sharedAgentDir, "auth.json"), JSON.stringify({ groq: { type: "api_key", key: "gsk-test-key" } }), { mode: 0o600 });
+	assert((await sharedIds()).join() === [...SHARED_OFFERED, "groq"].sort().join(), `on a shared server a saved key adds its provider alone, got ${(await sharedIds()).join(", ")}`);
+	assert((await app.inject({ method: "DELETE", url: "/api/auth/api-key/groq", headers })).statusCode === 200, "removing the key on a shared server");
+	assert((await sharedIds()).join() === SHARED_OFFERED.join(), "on a shared server a provider that is not offered is gone once its key is removed");
+	await app.close();
+	console.log("  ok  a shared server lists the same offered providers without subscriptions, and keeps one with a saved key until it is removed");
 
 	console.log("provider login API smoke passed");
 } finally {
 	await stopSmokeServer(server);
+	groqEndpoint.close();
 	fs.rmSync(tempRoot, { recursive: true, force: true });
 }

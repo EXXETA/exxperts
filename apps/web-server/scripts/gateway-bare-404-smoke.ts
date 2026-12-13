@@ -98,8 +98,8 @@ try {
 	const BUTTONS = { gone: "chooseModel", address: "aiSetup", listed: "tryAgain", unread: "aiSetup" };
 	const shownButtons = (kind: (typeof KINDS)[number], shared: boolean) => Object.entries(call.failureButtons("gateway-not-found", undefined, shared, expected[kind])).filter(([, on]) => on).map(([name]) => name).join("|");
 	for (const kind of KINDS) check(shownButtons(kind, false) === BUTTONS[kind], `${kind}: the chat's button, got "${shownButtons(kind, false)}"`);
-	check(lines.failureLineWords("Check the address in AI setup.", call.failureButtons("gateway-not-found", undefined, false, "address")) === "Check the address.", "AI setup's button takes the place of where it is");
-	check(shownButtons("unread", false) === "aiSetup" && call.failureButtons("gateway-not-found", undefined, false).aiSetup === true, "before the look, the line offers AI setup");
+	check(lines.failureLineWords("Check the address in AI models.", call.failureButtons("gateway-not-found", undefined, false, "address")) === "Check the address.", "AI models's button takes the place of where it is");
+	check(shownButtons("unread", false) === "aiSetup" && call.failureButtons("gateway-not-found", undefined, false).aiSetup === true, "before the look, the line offers AI models");
 
 	// The Memory model on a gateway: the notice reuses the chat's read.
 	const memoryCall = async (kind: string) => {
@@ -161,7 +161,7 @@ try {
 	const buttonsIn = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]).join("|");
 	const { ModelNoticePanel } = await component("model-notice.tsx");
 	const noticeButtons = (kind: (typeof KINDS)[number]) => buttonsIn(renderToStaticMarkup(createElement(ModelNoticePanel, { notice: { detail: "gateway-not-found", sentence: "x", provider: `gw-${kind}`, gatewayFind: expected[kind] }, onTryAgain: () => {}, onChooseModel: () => {}, onSignIn: () => {} })));
-	const NOTICE_BUTTONS = { gone: "Choose another model", address: "Open AI setup|Choose another model", listed: "Try again|Choose another model", unread: "Open AI setup|Choose another model" };
+	const NOTICE_BUTTONS = { gone: "Choose another model", address: "Open AI models|Choose another model", listed: "Try again|Choose another model", unread: "Open AI models|Choose another model" };
 	for (const kind of KINDS) check(noticeButtons(kind) === NOTICE_BUTTONS[kind], `${kind}: the Memory notice's buttons, got ${noticeButtons(kind)}`);
 
 	// A message handed back carries what the list said, so a failure that ended while nobody was in the room says the same line.
@@ -180,11 +180,11 @@ try {
 	const { registerServerHooks } = await import("../src/server-hooks.js");
 	registerServerHooks({});
 	const SHARED_BUTTONS = { gone: "chooseModel", address: "", listed: "tryAgain", unread: "" };
-	for (const kind of KINDS) check(shownButtons(kind, true) === SHARED_BUTTONS[kind], `${kind}: no AI setup button on a shared server, got "${shownButtons(kind, true)}"`);
+	for (const kind of KINDS) check(shownButtons(kind, true) === SHARED_BUTTONS[kind], `${kind}: no AI models button on a shared server, got "${shownButtons(kind, true)}"`);
 	const sharedNotice = causes.modelUnreachableSentence("gateway-not-found", { provider: "gw-address", model: MODEL, label: "Acme Model" }, undefined, undefined, undefined, "address");
 	check(sharedNotice === "Address gateway isn't answering at its saved address. Nothing was lost. Tell your admin.", `the Memory notice on a shared server, got "${sharedNotice}"`);
 	check(copy.memoryModelStopWayOn("gateway-not-found", undefined, undefined, "unread") === "Tell your admin.", "a memory card on a shared server tells the admin");
-	check(noticeButtons("address") === "Choose another model", `the Memory notice on a shared server offers no AI setup, got ${noticeButtons("address")}`);
+	check(noticeButtons("address") === "Choose another model", `the Memory notice on a shared server offers no AI models, got ${noticeButtons("address")}`);
 } finally {
 	endpoint.close();
 	fs.rmSync(home, { recursive: true, force: true });

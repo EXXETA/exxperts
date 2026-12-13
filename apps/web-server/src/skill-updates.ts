@@ -39,7 +39,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import { scanInvisibleUnicode, skillFileList, SkillTooBigError, type InvisibleUnicodeFinding, type SkillFile } from "./skills-import.js";
-import { fetchRepoCheckout, getCheckout, scriptFiles, listRemoteRefs, parseSkillFrontmatter, refCommit, registerCheckout, removeCheckout, repoFailureOf, repoSkillFiles, resolveRepoSource, scanRepoSkills, shownRepositoryAddress, skillVersion, vendorRepoSkill, type RepoAskOptions, type RepoCheckout, type RepoReachReason, type SkillScripts } from "./skills-repo-fetch.js";
+import { fetchRepoCheckout, getCheckout, scriptFiles, listRemoteRefs, parseSkillFrontmatter, refCommit, registerCheckout, removeCheckout, repoFailureOf, repoSkillFiles, resolveRepoSource, scanRepoSkills, shownRepositoryAddress, skillKeptUnder, skillVersion, vendorRepoSkill, type RepoAskOptions, type RepoCheckout, type RepoReachReason, type SkillScripts } from "./skills-repo-fetch.js";
 import { agentSkillsDir, installedSkillFilesSha256, isSkillId, isSystemFile, listSkillFiles, readSkillFileText, readSkillIdentity, readSkillProvenance, replaceSkillDir, sha256, skillFilesSha256, writeSkillProvenance, type SkillProvenance, type SkillRefKind, type SkillRepository } from "./skills-store.js";
 import { SKILL_UPDATE_FAILED_LINE, SKILL_UPDATE_NOT_FETCHED, type SkillTooBig } from "../../web-ui/src/skill-source-copy.js";
 import { isSharedServer } from "./server-hooks.js";
@@ -521,14 +521,14 @@ function knownOutcome(member: Tracked, stored: SkillCheckEntry | undefined, remo
 /**
  * Where a skill is in a checkout, by the name the library keeps it under (its
  * folder, a written name fitted): its stored folder when the SKILL.md there
- * fits onto that name; else the one SKILL.md that does elsewhere (a moved
+ * fits onto that name, as it is or as names were cut before (`skillKeptUnder`); else the one SKILL.md that does elsewhere (a moved
  * folder); else renamed, with its written name, when its folder holds a skill of
  * another; else gone.
  */
 function locate(name: string, storedPath: string, found: ReturnType<typeof scanRepoSkills>): { path: string } | { renamedTo: string } | null {
 	const atPath = found.find((skill) => skill.path === storedPath);
-	if (atPath?.id === name) return { path: storedPath };
-	const sameName = found.filter((skill) => skill.id === name);
+	if (atPath && skillKeptUnder(atPath.id, name)) return { path: storedPath };
+	const sameName = found.filter((skill) => skillKeptUnder(skill.id, name));
 	if (sameName.length === 1) return { path: sameName[0].path };
 	return atPath ? { renamedTo: atPath.name } : null;
 }

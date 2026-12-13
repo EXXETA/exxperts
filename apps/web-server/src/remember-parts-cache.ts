@@ -19,13 +19,19 @@ import path from "node:path";
 
 const CONVERSATION_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 
+/** Whether a name in the Remember folder can be a conversation's: anything else there is none of ours. */
+export function isRememberConversationId(name: string): boolean {
+	return CONVERSATION_ID.test(name) && !name.includes("..");
+}
+
 /** The folder a Remember of this conversation works in. */
 export function rememberWorkDir(roomDir: string, conversationId: string): string {
-	if (!CONVERSATION_ID.test(conversationId) || conversationId.includes("..")) throw new Error("invalid conversation id");
+	if (!isRememberConversationId(conversationId)) throw new Error("invalid conversation id");
 	return path.join(roomDir, "runtime", "remember", conversationId);
 }
 
-function partsPath(roomDir: string, conversationId: string): string {
+/** The file a conversation's part notes are kept in. */
+export function partsPath(roomDir: string, conversationId: string): string {
 	return path.join(rememberWorkDir(roomDir, conversationId), "parts.json");
 }
 
@@ -64,6 +70,11 @@ export function keepRememberPartNote(roomDir: string, conversationId: string, ke
 	} catch (error) {
 		console.error(`[remember] a part's note could not be kept: ${(error as Error)?.name ?? "Error"}`);
 	}
+}
+
+/** Deletes the conversation's part notes alone: Forget, which leaves the folder's proposal mark for the dialog. Throws when they stay. */
+export function clearRememberPartNotes(roomDir: string, conversationId: string): void {
+	fs.rmSync(partsPath(roomDir, conversationId), { force: true });
 }
 
 /** How many notes are kept for this conversation: the restart line counts them. */

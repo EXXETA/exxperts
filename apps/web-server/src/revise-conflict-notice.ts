@@ -29,7 +29,7 @@ export function reviseConflictSentence(conflict: ReviseConflictNotice): string {
 	const name = String(conflict?.name ?? "").trim() || "The file";
 	const savedAs = String(conflict?.savedAs ?? "").trim();
 	return savedAs
-		? `“${name}” changed while the specialist worked, so it was not overwritten: the revision is in Attachments as “${savedAs}”.`
+		? `“${name}” changed while the specialist worked, so it was not overwritten: the revision is in Files as “${savedAs}”.`
 		: `“${name}” changed while the specialist worked, so it was not overwritten.`;
 }
 

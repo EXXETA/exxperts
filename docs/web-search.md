@@ -19,8 +19,8 @@ be spending your money on a choice you never made, so an API-key connection
 behaves like any other provider: it keeps the built-in search below, and the
 switch above does not apply to it.
 
-**Turning it off.** **Settings → Web search** has one switch, *Provider search
-where available*. Unticking it stops the app asking either provider to
+**Turning it off.** **Settings, General**, under **Web search**, has one switch, *Use the AI's own
+search*. Unticking it stops the app asking either provider to
 search, and every room falls back to the built-in search below. That is the
 setting for deployments that need every search to happen on their own
 infrastructure. It takes effect from the next message, with no restart, in
@@ -79,7 +79,7 @@ Avoid searching confidential client/internal content.
 
 ### Choosing a backend in the app
 
-Under the provider-search switch, **Settings → Web search** shows the built-in
+Under the provider-search switch, **Settings, General**, under **Web search**, shows the built-in
 choice and lets you change it: DuckDuckGo (the default, nothing to install),
 your own SearXNG (with a field for its address), or off. A change applies to
 the **next search**; nothing needs restarting, and rooms already in the middle
@@ -109,7 +109,7 @@ developers working from a clone.
    [Colima](https://github.com/abiosoft/colima), Rancher Desktop and, on macOS
    and Windows, [Podman](https://podman.io) work too. Open it so it's running, and set it to **start at login** so search
    keeps working after reboots.
-2. **Open Settings → Web search**, choose *Your own SearXNG*, and press
+2. **Open Settings, General**, and under **Web search** choose *Your own SearXNG*, and press
    **Start one on this computer**. This starts SearXNG *and* writes the
    config for you (to `~/.exxperts/app/web-search.json`).
    Developers working from a repo clone can call the underlying script
@@ -136,7 +136,7 @@ effortless:
   **restart with it** (`--restart unless-stopped`), so search comes back on
   its own, no command needed.
 - **Podman** does not bring containers back by itself when it restarts: after
-  a reboot, press **Start one on this computer** under Settings → Web search
+  a reboot, press **Start one on this computer** under **Web search** in Settings, General,
   once more.
 - **Colima** only shares your home folder with its containers, so it needs the
   exxperts data in your home folder (the default).
@@ -154,7 +154,7 @@ The only time search stops is if the engine is **not running** (someone quit
 it, or it isn't set to start at login). You'll see an error like *"SearXNG is
 not reachable at http://127.0.0.1:8888."* The fix: start the engine again
 (on macOS, `open -a OrbStack`, or open Docker Desktop on any platform), then
-check **Settings → Web search**, which shows whether the search engine is
+check **Web search** in **Settings, General**, which shows whether the search engine is
 running and offers **Start one on this computer** when it is not. The
 desktop app's **Health Check** also checks reachability.
 

@@ -24,12 +24,17 @@
    sidebar are two clicks in one place. In the browser it sits in the collapsed
    topbar's left clearance. */
 .sidebar-header .sidebar-toggle,
-.product-sidebar-header .sidebar-toggle,
 .sidebar-toggle-floating {
 	position: fixed;
 	top: 8px;
 	left: 10px;
 	z-index: 40;
+}
+@media (min-width: 761px) {
+	html:not(.desktop-app-mac) .sidebar-header .sidebar-toggle,
+	html:not(.desktop-app-mac) .sidebar-toggle-floating { top: 10px; left: 18px; }
+	html:not(.desktop-app-mac) .history-arrows { top: 10px; left: 48px; }
+	.rooms-sidebar .product-sidebar-footer { padding-left: 18px; }
 }
 /* The floating one comes after the app in the page, so at the level of the
    dialogs' backdrops (40) it would show and click above them. */
@@ -58,7 +63,6 @@ html.desktop-app-mac.mac-fullscreen {
 	--mac-toggle-left: calc(var(--sidebar-text-left) - 6 * var(--mac-point));
 }
 html.desktop-app-mac .sidebar-header .sidebar-toggle,
-html.desktop-app-mac .product-sidebar-header .sidebar-toggle,
 html.desktop-app-mac .sidebar-toggle-floating {
 	top: var(--mac-toggle-top);
 	left: var(--mac-toggle-left);
@@ -75,7 +79,7 @@ html.desktop-app-mac .history-arrow svg {
 /* Under the dialogs' backdrops, as the floating toggle is. The Windows app:
    on the sidebar button's line, 2px apart as on the mac's row, right after
    the button while the sidebar is hidden; with it open they end its top line,
-   as far in from its right edge (the 260px column, 02-sidebar.css and
+   as far in from its right edge (the sidebar's column, 02-sidebar.css and
    04-home-shell.css) as the button is from its left. */
 .history-arrows {
 	position: fixed;
@@ -86,15 +90,8 @@ html.desktop-app-mac .history-arrow svg {
 	gap: 2px;
 	-webkit-app-region: no-drag;
 }
-html:not(.desktop-app-mac):not(.sidebar-collapsed):has(.sidebar, .product-sidebar) .history-arrows {
-	left: calc(260px - 10px - 2 * 28px - 2px);
-}
-/* A sharp screen lifts the sidebar button by half a pixel (02-sidebar.css);
-   the arrows keep its line. */
-@media (min-resolution: 2dppx) and (min-width: 761px) {
-	html:not(.desktop-app-mac) .history-arrows {
-		translate: 0 -0.5px;
-	}
+html:not(.desktop-app-mac):not(.sidebar-collapsed):has(.sidebar) .history-arrows {
+	left: calc(var(--sidebar-width, 260px) - 18px - 2 * 28px - 2px);
 }
 /* The mac app: the same place with the sidebar open and closed, so a run of
    clicks stays on one spot. */
@@ -113,7 +110,7 @@ html.desktop-app-mac .history-arrow {
 	color: color-mix(in srgb, var(--muted) 45%, transparent);
 	cursor: default;
 }
-html:not(:has(.sidebar, .product-sidebar)) .sidebar-toggle-floating {
+html:not(:has(.sidebar)) .sidebar-toggle-floating {
 	display: none;
 }
 html.sidebar-collapsed .app,
@@ -122,8 +119,7 @@ html.sidebar-collapsed .landing-shell.with-product-sidebar {
 	   0-column template would slide the main content into the empty track. */
 	grid-template-columns: minmax(0, 1fr);
 }
-html.sidebar-collapsed .sidebar,
-html.sidebar-collapsed .product-sidebar {
+html.sidebar-collapsed .sidebar {
 	display: none;
 }
 /* Collapsed in the browser, the content edge moves under the fixed toggle;
@@ -131,26 +127,26 @@ html.sidebar-collapsed .product-sidebar {
    drag-strip block in 34-desktop-app.css). The Windows app clears the arrows
    after it too, by the same air. */
 html.sidebar-collapsed:not(.desktop-app-mac) .topbar {
-	padding-left: max(52px, var(--topbar-column-edge));
+	padding-left: 58px;
 }
 html.sidebar-collapsed:not(.desktop-app-mac) .landing:not(.settings-dialog .landing) {
 	padding-left: 56px;
 }
 html.desktop-app.sidebar-collapsed:not(.desktop-app-mac) .topbar {
-	padding-left: max(112px, var(--topbar-column-edge));
+	padding-left: 120px;
 }
 @media (min-width: 761px) {
 	html.desktop-app.sidebar-collapsed:not(.desktop-app-mac) .landing:not(.settings-dialog .landing) {
-		padding-left: 116px;
+		padding-left: 124px;
 	}
 }
 /* A maximized pane takes the chat column's place, and its header the top
    left: it clears the toggle, and in the mac app the whole row of buttons. */
 html.sidebar-collapsed .workbench.artifact-pane-maximized .artifact-viewer-head {
-	padding-left: 52px;
+	padding-left: 58px;
 }
 html.desktop-app.sidebar-collapsed:not(.desktop-app-mac) .workbench.artifact-pane-maximized .artifact-viewer-head {
-	padding-left: 112px;
+	padding-left: 120px;
 }
 html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artifact-viewer-head {
 	padding-left: calc(var(--mac-row-buttons-end) + 14px);
@@ -164,13 +160,6 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 	display: flex;
 	align-items: center;
 	gap: 2px;
-	/* Both footers are space-between rows that used to hold a connection label
-	   on the left and these controls on the right. Alone in the row,
-	   space-between put them flush LEFT: the gear jumped across the sidebar,
-	   and the config menu that anchors to it opened off the left edge of the
-	   window. Pinning them to the right keeps them where they have always sat,
-	   whatever else the row does or does not contain. */
-	margin-left: auto;
 }
 /* The config menu anchors to the footer controls, not the gear's own box. */
 .sidebar-footer-controls .sidebar-config {
@@ -485,108 +474,27 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 /* ================= Mobile pass (function-first) =================
    One breakpoint for phone-sized screens. Scope: make every screen usable
    and unbroken on a phone; the visual language stays exactly as it is.
-   Landing shells keep a compact always-visible top bar (a slim bar in grid
-   flow covers nothing); the in-room rail becomes an overlay drawer, closed
-   by default on first visit (sidebar-collapse.tsx). */
+   The one sidebar becomes an overlay drawer on every screen, closed by
+   default on first visit (sidebar-collapse.tsx), opened by the floating
+   button at the top left. */
 @media (max-width: 760px) {
-	/* Landing top bar: one row - logo, nav scrolling sideways, controls.
-	   Replaces the tall stacked header the shared 760px block produced. */
-	.product-sidebar {
-		flex-direction: row;
-		align-items: center;
-		gap: 4px;
-		padding: 0;
-		border-bottom: 1px solid var(--exx-divider);
-	}
-	.product-sidebar-header {
-		padding: 10px 8px 10px 14px;
-	}
-	/* The mac app zoomed in to this width: the bar starts under the window's
-	   drag strip, so its buttons stay clickable and the logo clears the window
-	   buttons. */
-	html.desktop-app-mac .product-sidebar {
-		padding-top: 48px;
-	}
-	/* The Windows app: the bar starts 8px under the back and forward arrows. */
-	html.desktop-app:not(.desktop-app-mac) .product-sidebar {
-		padding-top: 44px;
-	}
-	html.desktop-app-mac .product-sidebar-header {
-		min-height: 0;
-		padding: 10px 8px 10px 14px;
-	}
-	.product-sidebar .brand img.logo {
-		height: 20px;
-	}
-	.product-sidebar .product-nav {
-		display: flex;
-		flex-direction: row;
-		align-items: center;
-		flex: 1 1 auto;
-		min-width: 0;
-		overflow-x: auto;
-		gap: 2px;
-		padding: 0 4px;
-		scrollbar-width: none;
-	}
-	.product-sidebar .product-nav::-webkit-scrollbar { display: none; }
-	.product-nav-section { display: contents; }
-	.product-nav-label { display: none; }
-	.product-sidebar .product-nav .list-btn {
-		white-space: nowrap;
-		width: auto;
-		flex: 0 0 auto;
-	}
-	/* A finger needs more than the tight desktop list's 32px: the top bar's
-	   and the room drawer's items keep a 40px box at this width. */
-	.product-sidebar .product-nav .list-btn,
-	.sidebar-primary-nav .list-btn {
+	/* A finger needs more than the tight desktop list's 32px: the drawer's
+	   rows keep a 40px box at this width. */
+	.sidebar .product-nav .list-btn,
+	.rooms-sidebar-row {
 		padding-top: 10px;
 		padding-bottom: 10px;
 	}
-	.product-sidebar-footer {
-		padding: 4px 10px 4px 4px;
-		margin-left: auto;
-		/* A long name shrinks to an ellipsis here instead of pushing Settings off the bar. */
-		flex: 0 1 auto;
-		min-width: 0;
-		max-width: 60%;
-	}
-	/* With the person's name, and Sign out with its scope line, the footer takes a
-	   row of its own under the bar: its lines get the whole width, and the tabs keep theirs. */
-	.product-sidebar.with-person-row {
-		flex-wrap: wrap;
-	}
-	.product-sidebar.with-person-row .product-sidebar-footer {
-		flex: 1 0 100%;
-		max-width: none;
-		margin-left: 0;
-		padding: 4px 10px 6px 14px;
-		border-top: 1px solid var(--exx-divider);
-	}
-	/* The top bar stays even while "collapsed": hiding the only navigation
-	   behind a floating toggle helps nobody on a phone, and the bar is slim.
-	   The floating affordance is therefore redundant on these pages. */
-	html.sidebar-collapsed .product-sidebar { display: flex; }
-	/* minmax(0, 1fr), not 1fr: a bare 1fr track's automatic minimum is the
-	   items' min-content, which let one wide descendant push the whole shell
-	   past the viewport. */
-	.landing-shell.with-product-sidebar,
-	html.sidebar-collapsed .landing-shell.with-product-sidebar {
-		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: auto minmax(0, 1fr);
-	}
-	.product-sidebar, .landing { min-width: 0; }
-	html.sidebar-collapsed:has(.product-sidebar) .sidebar-toggle-floating { display: none; }
-	html.sidebar-collapsed:not(.desktop-app-mac) .landing:not(.settings-dialog .landing) { padding-left: 16px; }
-	/* The collapse control is meaningless while the bar is forced visible. */
-	.product-sidebar-header .sidebar-toggle { display: none; }
+	/* The page owns the full width; its top clears the drawer's button. */
+	.landing-shell.with-product-sidebar { grid-template-columns: minmax(0, 1fr); }
 	.landing { padding: 20px 16px; }
+	.landing-shell > .landing { padding-top: 52px; }
+	html.sidebar-collapsed:not(.desktop-app-mac) .landing:not(.settings-dialog .landing) { padding-left: 16px; }
 
-	/* In-room: the chat owns the full width. The rail, when opened, overlays
+	/* The chat owns the full width too. The rail, when opened, overlays
 	   as a drawer instead of squeezing the conversation into a sliver. */
 	.app { grid-template-columns: minmax(0, 1fr); }
-	.app > .sidebar {
+	:is(.app, .landing-shell) > .sidebar {
 		position: fixed;
 		top: 0;
 		bottom: 0;
@@ -596,7 +504,6 @@ html.desktop-app-mac.sidebar-collapsed .workbench.artifact-pane-maximized .artif
 		border-right: 1px solid var(--border);
 		box-shadow: 0 0 40px rgba(0, 0, 0, 0.45);
 	}
-	.topbar { flex-wrap: wrap; row-gap: 4px; }
 	.messages { padding: 16px 14px 20px; }
 	/* In a browser tab env() is zero and the browser's own bar already
 	   clears the home indicator, so the composer sits near-flush with the

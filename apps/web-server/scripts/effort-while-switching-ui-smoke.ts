@@ -1,7 +1,8 @@
 // The effort dial while a model switch waits, in the browser against a real
 // spawned server and synthetic providers. Each case reads the conversation's
 // stored model and level, and what the page sent on the room's socket:
-// - with no pick waiting a level goes out at once;
+// - with no pick waiting a level goes out at once; on a phone too, set by
+//   touch on the sheet's dial, and the next answer runs at it;
 // - while a pick waits for the running answer the dial works on the picked
 //   model's ladder, no line says it waits and the model in use hears nothing;
 //   when the switch takes over the level is the picked model's, and the next
@@ -18,9 +19,9 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { chromium, type Browser, type Page, type WebSocketRoute } from "playwright";
+import { chromium, type Browser, type BrowserContextOptions, type Page, type WebSocketRoute } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
-import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { roomReady, sendFromBox, waitEvery, watchRoomReady } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
 
@@ -126,37 +127,75 @@ async function ladderOf(agentId: string, model: string): Promise<Array<{ level: 
 	return models.find((candidate: any) => candidate.model === model).effort.ladder;
 }
 
+/**
+ * Where the dial is reached: at desktop width under the message box, by mouse
+ * and keys; on a phone under the room's name in the header, as a bottom sheet,
+ * by touch.
+ */
+type Screen = { phone: boolean; context: BrowserContextOptions; trigger: string; panel: string };
+const DESKTOP: Screen = { phone: false, context: { viewport: { width: 1440, height: 900 } }, trigger: ".model-pick-trigger", panel: ".model-pick-panel" };
+const PHONE: Screen = { phone: true, context: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, trigger: ".model-pick-in-header .model-pick-trigger", panel: ".model-pick-sheet" };
+
+/** Where a person presses for the first or the last rung: the ring's long tick for it. */
+function rungSpot(page: Page, rung: "first" | "last"): Promise<{ x: number; y: number }> {
+	return page.locator(".effort-ring-tick").evaluateAll((ticks, which) => {
+		const widest = Math.max(...ticks.map((tick) => parseFloat(tick.getAttribute("stroke-width")!)));
+		const long = ticks.filter((tick) => parseFloat(tick.getAttribute("stroke-width")!) === widest);
+		const box = long[which === "first" ? 0 : long.length - 1]!.getBoundingClientRect();
+		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	}, rung);
+}
+
+/** A tap on the dial's tick for a rung, as a finger picks it on the phone's sheet. */
+async function tapRung(page: Page, rung: "first" | "last"): Promise<void> {
+	const { x, y } = await rungSpot(page, rung);
+	await page.touchscreen.tap(x, y);
+}
+
+/** Closes the phone's sheet the way a finger does: a tap on the room above it. */
+async function tapAboveSheet(page: Page): Promise<void> {
+	const sheet = await page.locator(PHONE.panel).boundingBox();
+	assert(sheet && sheet.y > 40, `the sheet leaves the room showing above it, got ${JSON.stringify(sheet)}`);
+	await page.touchscreen.tap(sheet.x + sheet.width / 2, sheet.y / 2);
+}
+
 /** A room opened from Home with one answer said, its dial on the bottom rung, and the page's effort frames recorded from then on. */
-async function openRoom(browser: Browser, agentId: string, name: string, routeSocket?: (page: Page) => Promise<void>): Promise<{ page: Page; frames: Array<{ level?: string; explicit?: boolean }>; lowest: string }> {
-	const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+async function openRoom(browser: Browser, agentId: string, name: string, routeSocket?: (page: Page) => Promise<void>, screen: Screen = DESKTOP, answersOn: string = CLAUDE.model): Promise<{ page: Page; frames: Array<{ level?: string; explicit?: boolean }>; lowest: string }> {
+	const context = await browser.newContext(screen.context);
 	const page = await context.newPage();
 	await routeSocket?.(page);
 	const frames: Array<{ level?: string; explicit?: boolean }> = [];
 	page.on("websocket", (ws) => ws.on("framesent", (frame) => {
 		try { const msg = JSON.parse(String(frame.payload)); if (msg?.type === "effort") frames.push(msg); } catch {}
 	}));
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await watchRoomReady(page);
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.waitForLoadState("networkidle");
 	const dismiss = page.locator(".whats-new-close");
 	if (await dismiss.count()) await dismiss.click();
-	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: /Enter|Resume/ }).click();
+	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 	await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-	// The room's ready frame (its context ring) is in, so the effort is the socket's.
-	await page.locator(".composer-context-pill:not(.composer-context-waiting)").first().waitFor({ timeout: 15000 });
+	// The room's ready frame is in, so the effort is the socket's.
+	await roomReady(page);
 	const composer = page.locator("textarea").first();
 	await composer.fill("A first question.");
 	await sendFromBox(page);
-	await page.getByText("Answer from claude-fake.").last().waitFor({ timeout: 20000 });
+	await page.getByText(`Answer from ${answersOn}.`).last().waitFor({ timeout: 20000 });
 	await waitUntil(async () => (await page.locator(".stop-btn").count()) === 0, "the first answer has ended");
-	await page.locator(".model-pick-trigger").first().click();
-	const slider = page.locator(".model-pick-panel [role=slider]");
+	const trigger = page.locator(screen.trigger).first();
+	await (screen.phone ? trigger.tap() : trigger.click());
+	const slider = page.locator(`${screen.panel} [role=slider]`);
 	await slider.waitFor({ timeout: 10000 });
-	await slider.focus();
-	await page.keyboard.press("Home");
+	if (screen.phone) await tapRung(page, "first");
+	else {
+		await slider.focus();
+		await page.keyboard.press("Home");
+	}
 	await waitUntil(() => frames.length >= 1, "a level set with no pick waiting goes out at once");
 	const lowest = String(frames[frames.length - 1]!.level);
 	await waitUntil(async () => (await standing(agentId)).level === lowest, `the conversation stores ${lowest}`);
-	await page.keyboard.press("Escape");
+	if (screen.phone) await tapAboveSheet(page);
+	else await page.keyboard.press("Escape");
 	await waitUntil(async () => (await page.locator(".model-pick-panel").count()) === 0, "the panel closes");
 	frames.length = 0;
 	return { page, frames, lowest };
@@ -245,6 +284,9 @@ try {
 	const refusedId = newRoom("Refused Room");
 	const dragId = newRoom("Drag Room");
 	const socketId = newRoom("Socket Room");
+	// The phone's room runs GPT, whose request names its level outright.
+	const phoneId = newRoom("Phone Room");
+	roomModels.writeRoomModels(phoneId, { conversation: GPT, memory: GPT });
 
 	server = spawn("npx", ["tsx", "src/index.ts"], {
 		shell: process.platform === "win32",
@@ -286,6 +328,33 @@ try {
 		assert(asked.length > 0 && asked.every((request) => request.raw.includes(`"reasoning_effort":"${level}"`)), `the next answer runs at ${level}, got ${asked.map((request) => JSON.parse(request.raw).reasoning_effort)}`);
 		await page.context().close();
 		pass("the level goes over with the switch, and the next answer runs at it");
+	}
+
+	// --- On a phone: the sheet's dial, by touch, with no pick waiting ------------------------
+	{
+		const { page, frames, lowest } = await openRoom(browser, phoneId, "Phone Room", undefined, PHONE, GPT.model);
+		const ladder = await ladderOf(phoneId, GPT.model);
+		const top = ladder[ladder.length - 1]!.level;
+		assert(top !== lowest, `the dial has a rung above ${lowest}: ${JSON.stringify(ladder)}`);
+		await page.locator(PHONE.trigger).tap();
+		await page.locator(`${PHONE.panel} [role=slider]`).waitFor({ timeout: 10000 });
+		await tapRung(page, "last");
+		await waitUntil(() => frames.length >= 1, "the level tapped goes out at once");
+		assert(JSON.stringify(frames) === JSON.stringify([{ type: "effort", level: top, explicit: true }]), `the level goes out once, marked as the person's: ${JSON.stringify(frames)}`);
+		await waitUntil(async () => {
+			const now = await standing(phoneId);
+			return now.model === GPT.model && now.level === top && now.roomDefault === top;
+		}, `the conversation runs GPT at ${top}`);
+		await tapAboveSheet(page);
+		await waitUntil(async () => (await page.locator(".model-pick-panel").count()) === 0, "the sheet closes");
+		const composer = page.locator("textarea").first();
+		await composer.fill("A question after the tap.");
+		await sendFromBox(page);
+		await waitUntil(async () => (await page.getByText("Answer from gpt-fake.").count()) === 2, "the next answer shows");
+		const asked = requests.filter((request) => request.model === GPT.model && request.raw.includes("A question after the tap."));
+		assert(asked.length > 0 && asked.every((request) => request.raw.includes(`"reasoning_effort":"${top}"`)), `the next answer runs at ${top}, got ${asked.map((request) => JSON.parse(request.raw).reasoning_effort)}`);
+		await page.context().close();
+		pass("on the phone, a level tapped on the sheet's dial with no pick waiting goes out at once, the conversation stores it, and the next answer runs at it");
 	}
 
 	// --- While the switch request is on the wire --------------------------------------------
@@ -424,9 +493,8 @@ try {
 		await page.route(/\/switch-model$/, (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "This room is busy.", code: "switch_room_busy" }) }));
 		const release = await startHeldAnswer(page);
 		await pickAndStay(page, "GPT Fake");
-		const lastRung = await page.locator(".effort-dial-label").last().boundingBox();
-		assert(lastRung, "the top rung's word shows around the arc");
-		await page.mouse.move(lastRung.x + lastRung.width / 2, lastRung.y + lastRung.height / 2);
+		const lastRung = await rungSpot(page, "last");
+		await page.mouse.move(lastRung.x, lastRung.y);
 		await page.mouse.down();
 		release();
 		await page.getByText("This room is busy.").waitFor({ timeout: 15000 });

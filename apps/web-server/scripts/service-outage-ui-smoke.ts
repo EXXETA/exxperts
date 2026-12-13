@@ -11,14 +11,17 @@
 // and names them, Skills and Connectors read their lists, the Model pane reads
 // its models on Try again, the archive's line still says what did not happen,
 // and no line still says the service could not be reached.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext, type Page } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { CONNECTOR_WORDS } from "../../web-ui/src/connector-rows.js";
 
 const waitUntil = waitEvery(150);
 
@@ -54,10 +57,7 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
 async function startServer(): Promise<void> {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -67,10 +67,7 @@ async function startServer(): Promise<void> {
 
 async function openPage(ctx: BrowserContext): Promise<Page> {
 	const page = await ctx.newPage();
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
+	await openAppHome(page, baseUrl);
 	return page;
 }
 
@@ -87,7 +84,8 @@ const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 const paneText = async (page: Page) => flat(await page.locator(".settings-overlay .settings-dialog-pane").innerText());
 const defaultsText = async (page: Page) => flat(await page.locator(".settings-overlay .ai-defaults-group").innerText());
 const defaultNames = (page: Page) => page.locator(".settings-overlay .ai-defaults-group .room-model-pick-name").allInnerTexts();
-const namesBoth = async (page: Page) => JSON.stringify(await defaultNames(page)) === JSON.stringify([MODEL_NAME, MODEL_NAME]);
+// The desktop's one default row: a room there has one model.
+const namesDefault = async (page: Page) => JSON.stringify(await defaultNames(page)) === JSON.stringify([MODEL_NAME]);
 
 try {
 	// A provider at an address nobody answers: its model only has to be offered, never asked.
@@ -115,7 +113,7 @@ try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const failures: string[] = [];
 		const enterRoom = async (page: Page, name: string) => {
-			await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 			await page.locator("textarea").first().waitFor({ timeout: 20_000 });
 		};
 		const openRoomSettings = async (page: Page, pane: string) => {
@@ -128,26 +126,26 @@ try {
 		await enterRoom(home, "Leave Room");
 		// The Settings pages wait on another tab, so the tabs under test first read during the outage.
 		const aiSetup = await openPage(ctx);
-		await openSettings(aiSetup, "AI setup");
-		await waitUntil(() => namesBoth(aiSetup), "AI setup names both default models before the outage", 15_000).catch(async (error) => {
+		await openSettings(aiSetup, "AI models");
+		await waitUntil(() => namesDefault(aiSetup), "AI models names the default model before the outage", 15_000).catch(async (error) => {
 			throw new Error(`${(error as Error).message}; they read ${JSON.stringify(await defaultNames(aiSetup))}`);
 		});
-		await openSettings(aiSetup, "Web search");
+		await openSettings(aiSetup, "General");
 		const skills = await openPage(ctx);
-		await openSettings(skills, "Web search");
+		await openSettings(skills, "General");
 		const connectors = await openPage(ctx);
-		await openSettings(connectors, "Web search");
+		await openSettings(connectors, "General");
 		const room = await openPage(ctx);
-		await room.locator(".persistent-agent-card").filter({ hasText: "Strip Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await room.locator(".persistent-agent-card").filter({ hasText: "Strip Room" }).getByRole("link").click();
 		await room.locator("textarea").first().waitFor({ timeout: 20_000 });
 		await room.keyboard.press("ControlOrMeta+Comma");
 		await room.waitForSelector(".settings-overlay", { timeout: 10_000 });
-		await openSettings(room, "Web search");
+		await openSettings(room, "General");
 		// The tabs that read a list on opening: on their own, and Skills over the room.
 		const lists = [
-			{ page: skills, tab: "Skills", where: "Skills", loaded: "No skills yet" },
-			{ page: room, tab: "Skills", where: "Skills over the room", loaded: "No skills yet" },
-			{ page: connectors, tab: "Connectors", where: "Connectors", loaded: "No connectors yet" },
+			{ page: skills, tab: "Skills", where: "Skills", loaded: "A skill shows your rooms how you do something" },
+			{ page: room, tab: "Skills", where: "Skills over the room", loaded: "A skill shows your rooms how you do something" },
+			{ page: connectors, tab: "Connectors", where: "Connectors", loaded: CONNECTOR_WORDS.appsToAdd },
 		];
 		const archiver = await openPage(ctx);
 		await enterRoom(archiver, "Archive Room");
@@ -165,7 +163,7 @@ try {
 		await home.goBack();
 		await strip(home).waitFor({ timeout: 15_000 });
 		if ((await stripText(home)) !== SENTENCE) failures.push(`a room left with no answer to its save: the strip reads "${await stripText(home)}", not the sentence alone`);
-		await home.locator(".persistent-agent-card").filter({ hasText: "Strip Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await home.locator(".persistent-agent-card").filter({ hasText: "Strip Room" }).getByRole("link").click();
 		const sentenceStrip = strip(home).filter({ hasText: SENTENCE });
 		await sentenceStrip.waitFor({ timeout: 15_000 });
 		const banner = home.locator(".connection-lost-banner");
@@ -182,17 +180,17 @@ try {
 		if ((await stripText(archiver)) !== NOT_DELETED) failures.push(`while the banner shows, the archive's strip reads "${await stripText(archiver)}", not "${NOT_DELETED}"`);
 
 		// A room's Model pane opened during the outage says why it has no models to offer.
-		const modelPane = await openRoomSettings(modeler, "Model");
+		const modelPane = await openRoomSettings(modeler, "General");
 		const conversationPick = modelPane.locator(".room-model-row").first().locator(".room-model-pick");
 		try {
-			await waitUntil(async () => flat(await modelPane.innerText()).includes(SENTENCE) && (await modelPane.getByRole("button", { name: "Try again" }).count()) === 1, "the Model pane says the sentence beside Try again", 15_000);
+			await waitUntil(async () => flat(await modelPane.innerText()).includes(SENTENCE) && (await modelPane.locator(".room-model-section").getByRole("button", { name: "Try again" }).count()) === 1, "the Model pane says the sentence beside Try again", 15_000);
 		} catch (error) {
 			failures.push(`${(error as Error).message}; it reads "${flat(await modelPane.innerText()).slice(0, 300)}"`);
 		}
 		if (await conversationPick.isEnabled()) failures.push("with no models read, the Model pane still opens a picker that has none to offer");
 
 		// AI setup, read during the outage.
-		await openSettings(aiSetup, "AI setup");
+		await openSettings(aiSetup, "AI models");
 		try {
 			await waitUntil(async () => (await defaultsText(aiSetup)).includes(SENTENCE), "the default models say the service sentence", 15_000);
 		} catch (error) {
@@ -229,8 +227,8 @@ try {
 			failures.push((error as Error).message);
 		}
 		try {
-			await modelPane.getByRole("button", { name: "Try again" }).click({ timeout: 5_000 });
-			await waitUntil(async () => !flat(await modelPane.innerText()).includes(SENTENCE) && (await conversationPick.isEnabled()), "the Model pane reads its models on Try again", 30_000);
+			await modelPane.locator(".room-model-section").getByRole("button", { name: "Try again" }).click({ timeout: 5_000 });
+			await waitUntil(async () => !flat(await modelPane.locator(".room-model-section").innerText()).includes(SENTENCE) && (await conversationPick.isEnabled()), "the Model part reads its models on Try again", 30_000);
 			await conversationPick.click();
 			await modeler.locator(".room-model-option").filter({ hasText: MODEL_NAME }).first().waitFor({ timeout: 10_000 });
 			await modeler.keyboard.press("Escape");
@@ -238,7 +236,7 @@ try {
 			failures.push(`${(error as Error).message}; it reads "${flat(await modelPane.innerText()).slice(0, 300)}"`);
 		}
 		try {
-			await waitUntil(async () => !(await paneText(aiSetup)).includes(SENTENCE) && (await namesBoth(aiSetup)), "AI setup reads its defaults again and no line says the service sentence", 45_000);
+			await waitUntil(async () => !(await paneText(aiSetup)).includes(SENTENCE) && (await namesDefault(aiSetup)), "AI models reads its defaults again and no line says the service sentence", 45_000);
 		} catch (error) {
 			failures.push(`${(error as Error).message}; the defaults read "${await defaultsText(aiSetup)}", and the pane ${(await paneText(aiSetup)).split(SENTENCE).length - 1} time(s) says the service sentence`);
 		}

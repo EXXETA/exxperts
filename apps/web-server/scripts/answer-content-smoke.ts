@@ -19,7 +19,7 @@
 // Offline: the room's model is a synthetic OpenAI-compatible server in this
 // process that writes the answer piece by piece as the smoke asks. The
 // sections build on each other, so they always run together.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -28,7 +28,9 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { chromium, type Locator, type Page } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -326,7 +328,7 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
 try {
-	await check("the built page starts with no Shiki, holds no WebAssembly and no grammar without a licence", async () => {
+	await check("the built page starts with no Shiki and no WebAssembly, holds no WebAssembly but the office engines' and no grammar without a licence", async () => {
 		const dist = path.join(repoRoot, "apps", "web-ui", "dist");
 		const assets = fs.readdirSync(path.join(dist, "assets"));
 		// What index.html loads at start: its script and the chunks it preloads.
@@ -335,8 +337,14 @@ try {
 		const shikiAtStart = start.filter((file) => /createHighlighterCore|createJavaScriptRegexEngine|vscode-textmate/.test(fs.readFileSync(path.join(dist, file), "utf8")));
 		assert(shikiAtStart.length === 0, `no Shiki code in what the page loads at start, found in ${shikiAtStart}`);
 		assert(assets.some((file) => fs.readFileSync(path.join(dist, "assets", file), "utf8").includes("createJavaScriptRegexEngine")), "Shiki's JavaScript engine is a chunk of the build");
-		const wasm = assets.filter((file) => file.endsWith(".wasm"));
-		assert(wasm.length === 0, `the build holds no WebAssembly, found ${wasm}`);
+		const wasmAtStart = start.filter((file) => /WebAssembly|\bwasm\b/.test(fs.readFileSync(path.join(dist, file), "utf8")));
+		assert(wasmAtStart.length === 0, `no WebAssembly in what the page loads at start, found in ${wasmAtStart}`);
+		// Shiki's WebAssembly engine comes inside a script, so it is known by a function name it keeps when minified.
+		const shikiWasm = assets.filter((file) => fs.readFileSync(path.join(dist, "assets", file), "utf8").includes("getLastOnigError"));
+		assert(shikiWasm.length === 0, `the build holds no WebAssembly engine of Shiki's, found in ${shikiWasm}`);
+		// The office engines the side panel draws files with (engine-frame.ts).
+		const wasm = assets.filter((file) => file.endsWith(".wasm") && !/^(docx_edit_bg|fontpack|pptx_wasm_bg|xlsx_wasm_bg)-[\w-]{8}\.wasm$/.test(file));
+		assert(wasm.length === 0, `the build holds no WebAssembly but the office engines', found ${wasm}`);
 		// Shiki's GLSL grammar carries no licence; only C++ (and Ruby, through it) would bring it in.
 		const glsl = assets.filter((file) => file.endsWith(".js") && fs.readFileSync(path.join(dist, "assets", file), "utf8").includes("source.glsl"));
 		assert(glsl.length === 0, `no chunk holds the GLSL grammar, found in ${glsl}`);
@@ -374,10 +382,7 @@ try {
 	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Diagram Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	roomModels.writeRoomModels(agentId, { conversation: { provider: "fake-gpt", model: "gpt-fake" } });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -416,16 +421,34 @@ try {
 		// KaTeX's script, stylesheet and fonts, as the page loads them.
 		const katexLoads: { url: string; status: number }[] = [];
 		page.on("response", (response) => { if (/katex/i.test(response.url())) katexLoads.push({ url: response.url(), status: response.status() }); });
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
-		await page.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("button", { name: "Enter" }).click();
+		await openAppHome(page, baseUrl);
+		await page.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await composer.waitFor({ timeout: 15000 });
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+		// Every load the open room makes is over: a KaTeX load among them would be in the list.
 		await page.waitForLoadState("networkidle");
 		assert(katexLoads.length === 0, `the page loads no KaTeX before a formula, got ${JSON.stringify(katexLoads)}`);
+		// The Learning switch's lila under Send, `#8ca5ff`, in both themes, under a white arrow as the switch's knob is.
+		const LILA = "rgb(140, 165, 255)";
+		const fillOf = (button: Locator) => button.evaluate((element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color]);
+
+		await check("Send is the Learning switch's lila with a white arrow once there is something to send, dark and light, and faded before", async () => {
+			const send = page.locator("button.send-btn:not(.stop-btn)");
+			for (const theme of ["light", "dark"] as const) {
+				await setTheme(page, theme);
+				await composer.fill("");
+				assert(await send.isDisabled(), `${theme}: Send waits for words`);
+				const [faded] = await fillOf(send);
+				assert(faded !== LILA, `${theme}: Send with nothing to send is not the lila, got ${faded}`);
+				await composer.fill("Something to send.");
+				assert(await send.isEnabled(), `${theme}: Send can be pressed`);
+				const [fill, arrow] = await fillOf(send);
+				const switchOn = await page.locator(".memory-switch-toggle:checked").evaluate((element) => getComputedStyle(element).backgroundColor);
+				assert(fill === LILA && fill === switchOn && arrow === "rgb(255, 255, 255)", `${theme}: Send is ${LILA}, the Learning switch's ${switchOn}, under a white arrow, got ${fill} under ${arrow}`);
+			}
+		});
+
 		await composer.fill(PROMPT);
 		await page.locator("button.send-btn").click();
 		await waitUntil(() => turn !== undefined, "the room's turn reaches the model");
@@ -448,6 +471,31 @@ try {
 				await waitUntil(async () => ((await box.locator("code").textContent()) ?? "").includes(written), `the box's code shows line ${line + 1}`);
 				const state = await diagramState(page);
 				assert(state.boxes === 1 && state.svgs === 0 && state.fallbacks === 0 && state.errors === 0 && state.draws === 0, `with ${line + 1} of ${DIAGRAM.length} lines written there is only the box, got ${JSON.stringify(state)}`);
+			}
+		});
+
+		await check("while the answer runs Stop is a bare lila square on Send's centre, its whole box still the button, dark and light", async () => {
+			const stop = page.locator("button.stop-btn");
+			for (const theme of ["light", "dark"] as const) {
+				await setTheme(page, theme);
+				assert(await stop.isEnabled(), `${theme}: Stop can be pressed`);
+				const look = await stop.evaluate((button) => {
+					const square = button.querySelector("span")!;
+					const [outer, inner] = [button.getBoundingClientRect(), square.getBoundingClientRect()];
+					const switchOn = document.querySelector(".memory-switch-toggle:checked");
+					return {
+						fill: getComputedStyle(button).backgroundColor,
+						square: getComputedStyle(square).backgroundColor,
+						switchOn: switchOn && getComputedStyle(switchOn).backgroundColor,
+						size: [outer.width, inner.width, inner.height],
+						off: [inner.left + inner.width / 2 - (outer.left + outer.width / 2), inner.top + inner.height / 2 - (outer.top + outer.height / 2)],
+					};
+				});
+				assert(look.fill === "rgba(0, 0, 0, 0)", `${theme}: Stop's button has no fill, got ${look.fill}`);
+				assert(look.square === LILA && look.square === look.switchOn, `${theme}: Stop's square is Send's lila, the Learning switch's ${look.switchOn}, got ${look.square}`);
+				const [box, width, height] = look.size;
+				assert(box === 30 && width === 18 && height === 18, `${theme}: a 30 px Stop draws an 18 px square, got ${JSON.stringify(look.size)}`);
+				assert(look.off.every((delta) => Math.abs(delta) < 0.5), `${theme}: the square sits on the button's centre, off by ${JSON.stringify(look.off)}`);
 			}
 		});
 
@@ -887,11 +935,8 @@ try {
 			try {
 				await phone.addInitScript(() => { try { localStorage.setItem("exxperts.appearance", "system"); } catch {} });
 				const touch = await phone.newPage();
-				await touch.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-				await touch.waitForLoadState("networkidle");
-				const close = touch.locator(".whats-new-close");
-				if (await close.count()) await close.click();
-				await touch.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("button", { name: "Resume" }).click();
+				await openAppHome(touch, baseUrl);
+				await touch.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("link").click();
 				const drawn = touch.locator("figure.mermaid-diagram:not(.mermaid-diagram-loading)").first();
 				await drawn.locator(".mermaid-diagram-svg svg").waitFor({ timeout: 30000 });
 				// Where any drawing can start, however tall: a short one is centred lower down.
@@ -930,11 +975,8 @@ try {
 			try {
 				await phone.addInitScript(() => { try { localStorage.setItem("exxperts.appearance", "system"); } catch {} });
 				const touch = await phone.newPage();
-				await touch.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-				await touch.waitForLoadState("networkidle");
-				const close = touch.locator(".whats-new-close");
-				if (await close.count()) await close.click();
-				await touch.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("button", { name: "Resume" }).click();
+				await openAppHome(touch, baseUrl);
+				await touch.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("link").click();
 				const answer = touch.locator(".assistant-markdown").filter({ hasText: "Every language:" });
 				for (const theme of ["dark", "light"] as const) {
 					await setTheme(touch, theme);
@@ -966,11 +1008,8 @@ try {
 						};
 					});
 					const copier = await context.newPage();
-					await copier.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-					await copier.waitForLoadState("networkidle");
-					const close = copier.locator(".whats-new-close");
-					if (await close.count()) await close.click();
-					await copier.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("button", { name: "Resume" }).click();
+					await openAppHome(copier, baseUrl);
+					await copier.locator(".persistent-agent-card").filter({ hasText: "Diagram Room" }).getByRole("link").click();
 					const answer = copier.locator(".assistant-markdown").filter({ hasText: "Copies:" });
 					const charts = answer.locator("figure.answer-chart-card:not(.answer-chart-writing)");
 					const diagrams = answer.locator("figure.mermaid-diagram:not(.mermaid-diagram-loading)");

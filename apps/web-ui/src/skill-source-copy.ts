@@ -59,7 +59,7 @@ export const SKILL_PAGE_BACK_NAME = "Back to Skills";
 export const WRITE_SKILL_LEAD = "Write what the assistant should do when this skill is used. Rooms use it once you switch it on there.";
 export const SKILL_DESCRIPTION_LABEL = "Description: one line on when to use this skill.";
 /** In the new settings look the description field's label and its help under it, in place of the one label. */
-export const SKILL_DESCRIPTION_FIELD = { label: "Description", help: "One line on when to use this skill." } as const;
+export const SKILL_DESCRIPTION_FIELD = { label: "Description", help: "One line on when to use this skill" } as const;
 /** In the new settings look, under a name with no letter or number, which can't be saved. */
 export const SKILL_NAME_REFUSED_LINE = "Use at least one letter or number in the name.";
 
@@ -129,18 +129,25 @@ export function skillOutsideFolderLine(path: string): string {
  * its SKILL.md included, and their bytes. The server checks these numbers and
  * answers a refusal with `SKILL_TOO_BIG` and the real count or size.
  */
-export const SKILL_LIMITS = { files: 2000, bytes: 8 * 1024 * 1024 } as const;
-/**
- * The largest file an upload may be: the limit and 1 MB for a zip's own headers,
- * which are never written. A file past it holds more than 8 MB of skill (short of
- * file names beyond any real skill's), so it is refused as "over 9 MB" unopened.
- */
-export const SKILL_UPLOAD_MAX_BYTES = SKILL_LIMITS.bytes + 1024 * 1024;
+export const SKILL_LIMITS = { files: 10_000, bytes: 200 * 1024 * 1024 } as const;
+/** The longest name a skill is kept under and a room's "/" picks it by, as the skills standard allows. */
+export const SKILL_NAME_MAX_LENGTH = 64;
+/** The largest file an upload may be; what it unpacks to is held to `SKILL_LIMITS`. A file past it is never sent. */
+export const SKILL_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+/** Past the limit, a skill's size is measured no further than this, and said as "over" it. */
+export const SKILL_MEASURED_MAX_BYTES = 256 * 1024 * 1024;
+/** How an upload travels: the file's own bytes as the body, its name, URI-encoded, in this header. */
+export const SKILL_UPLOAD_CONTENT_TYPE = "application/octet-stream";
+export const SKILL_UPLOAD_NAME_HEADER = "x-skill-file-name";
+/** The longest file name the server reads from that header, decoded: longer than a disk lets a file's name be. */
+export const SKILL_UPLOAD_NAME_MAX_CHARS = 255;
 export const SKILL_TOO_BIG = "skill-too-big";
 /** What a refusal carries: the count of files, or the size, `over` when it was measured no further than that. */
 export type SkillTooBig = { files: number } | { bytes: number; over?: boolean };
+/** A file the page never sends, past `SKILL_UPLOAD_MAX_BYTES`: its size. */
+export type SkillFileTooBig = { fileBytes: number };
 
-/** A size as the sentences say it: "8 MB", "9.4 MB", "61 MB", never rounded down to the limit. */
+/** A size as the sentences say it: "30 MB", "9.4 MB", "61 MB", never rounded down to the limit. */
 export function skillSizeText(bytes: number): string {
 	const mb = bytes / (1024 * 1024);
 	// A hair under each step first, so 9.4 MB in bytes never reads as 9.5 from the float's last bit.
@@ -148,8 +155,9 @@ export function skillSizeText(bytes: number): string {
 	return `${shown} MB`;
 }
 
-/** The one line when a skill is past the limit, with its real numbers. */
-export function skillTooBigLine(refusal: SkillTooBig): string {
+/** The one line when a skill, or the file it comes in, is past the limit, with its real numbers. */
+export function skillTooBigLine(refusal: SkillTooBig | SkillFileTooBig): string {
+	if ("fileBytes" in refusal) return `This file is ${skillSizeText(refusal.fileBytes)}, more than the ${skillSizeText(SKILL_UPLOAD_MAX_BYTES)} you can upload, so it can't be added.`;
 	if ("files" in refusal) return `This skill has ${refusal.files.toLocaleString("en-US")} files, more than the ${SKILL_LIMITS.files.toLocaleString("en-US")} a skill can have, so it can't be added.`;
 	return `This skill is ${refusal.over ? "over " : ""}${skillSizeText(refusal.bytes)}, more than the ${skillSizeText(SKILL_LIMITS.bytes)} a skill can have, so it can't be added.`;
 }

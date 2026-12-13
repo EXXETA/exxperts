@@ -9,10 +9,13 @@ import { catalogEntryOf, CONNECTOR_WORDS, connectorRowState, type DotLook, impor
 import { CONNECTOR_REQUEST_LINES, isValidMcpConnectorName } from "../../../web-server/src/connector-form";
 import { RsInfo } from "./rs-info";
 import { PaneHeader } from "./pane-header";
+import { SettingsEmpty } from "./settings-empty";
+import { SETTINGS_ICONS } from "./settings-icons";
 import { CONNECTORS_EACH_TOOL_LINE, CONNECTORS_WITHOUT_ASKING_LINE } from "../../../web-server/src/room-box/card-text";
 import { useSettingsLookNext } from "../settings-look";
 import { roomListOnCount } from "../skill-source-copy";
 import { ConnectorAvatar } from "./connector-page";
+import { useRoomReadOnly } from "../room-read-only";
 import { useReadAgainWhenBack } from "./ConnectorsPage";
 
 /** In the settings look, the control the keyboard goes to once a change is drawn: a connector's switch or Remove, or the old answer's Remove now at that place in their list. */
@@ -61,6 +64,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 	}, [focusAfter, allowedTools]);
 	const remoteClient = useRemoteClientContext();
 	const remote = remoteClient.remote;
+	const readOnly = useRoomReadOnly();
 	const words = CONNECTOR_WORDS.room;
 	const next = useSettingsLookNext();
 	const idBase = useId();
@@ -216,6 +220,8 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 	const openConnectors = addElsewhere;
 	const emptyWay = remoteClient.sharedServer ? SHARED_SERVER_ADMIN_LINE : remote ? CONNECTOR_WORDS.setUpOnComputer : words.empty;
 	const toolLine = remoteClient.sharedServer ? "Reading runs freely. Anything else asks you first. This goes by what each connector says about its own tools." : asksNothing ? CONNECTORS_WITHOUT_ASKING_LINE : CONNECTORS_EACH_TOOL_LINE;
+	// Only at the computer itself can a person choose what each connector may do: a phone or a shared server reads how each goes.
+	const choosesInSettings = showsComputerOnlyControls(remoteClient) && !asksNothing;
 
 	// The settings look: every connector added in Settings, in Settings' order; then any the room has on that has since been removed. The list below puts the ones on first.
 	const lookRows = useMemo(() => {
@@ -243,7 +249,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 				? { text: lineText(words.gone, remote), dot: "err" as const, soft: true, opens: false }
 				: badName
 					? { text: words.badName(server ? importedFrom(server) : null), dot: "err" as const, soft: true, opens: false }
-					: server ? lookLine(server, remote, targetLine(server), openConnectors !== undefined) : null;
+					: server ? lookLine(server, remote, openConnectors !== undefined) : null;
 			const busy = busyName === row.name;
 			const hadFocus = (target: Element) => document.activeElement === target;
 			// A Remove that takes its row away hands the keyboard to the row after it, else the one before.
@@ -253,6 +259,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 					<ConnectorAvatar id={(server && catalogEntryOf(server)?.id) ?? row.name} name={shown} size={32} letters={2} />
 					<div className="room-skills-row-main">
 						<span id={nameId} className="room-skills-name">{shown}</span>
+						{/* A working connector is its name alone. */}
 						{line && (
 							<span className={`room-connector-line${line.soft ? " is-broken" : ""}`}>
 								{line.dot && <span className={`connector-dot connector-dot-${line.dot}`} aria-hidden="true" />}
@@ -265,7 +272,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 					{!badName && (
 						<div className="room-skills-row-actions">
 							{row.gone
-								? <button type="button" className="rs-btn rs-btn-sm" disabled={busy} title={words.removeGoneTitle} aria-describedby={line ? lineId : undefined} onClick={(e) => void toggle(row.name, "revoke", undefined, hadFocus(e.currentTarget) ? { saved: { connector: neighbour }, refused: { connector: row.name } } : undefined)}>{busy ? "Removing…" : "Remove"}</button>
+								? !readOnly && <button type="button" className="rs-btn rs-btn-sm" disabled={busy} title={words.removeGoneTitle} aria-describedby={line ? lineId : undefined} onClick={(e) => void toggle(row.name, "revoke", undefined, hadFocus(e.currentTarget) ? { saved: { connector: neighbour }, refused: { connector: row.name } } : undefined)}>{busy ? "Removing…" : "Remove"}</button>
 								: <label className="room-connector-switch">
 									<input
 										className="workspaces-tool-switch"
@@ -273,7 +280,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 										type="checkbox"
 										role="switch"
 										checked={busy ? !row.on : row.on}
-										disabled={busy}
+										disabled={readOnly || busy}
 										aria-labelledby={nameId}
 										aria-describedby={line ? lineId : undefined}
 										onChange={(e) => void toggle(row.name, row.on ? "revoke" : "grant", undefined, hadFocus(e.currentTarget) ? { saved: { connector: row.name }, refused: { connector: row.name } } : undefined)}
@@ -291,8 +298,13 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 					title="Connectors"
 					beside={onCount}
 					// An archived room can't change its connectors: no lead telling a person to switch one on.
-					line={loadFailure === "archived" ? null : <>{words.lead}{loaded && (configured.length > 0 || granted.length > 0) && <>{" "}{toolLine}</>}{openConnectors && <>{" "}<button type="button" className="rs-text-btn pane-lead-link" onClick={openConnectors}>{words.manage}</button></>}</>}
+					// Nor for someone who can only read the room's settings.
+					line={loadFailure === "archived" ? null : readOnly ? (loaded && (configured.length > 0 || granted.length > 0) ? toolLine : null) : nothingYet ? null : loaded ? (choosesInSettings ? "In Settings you choose what each may do without asking" : toolLine) : null}
+					actions={openConnectors && !nothingYet && <button type="button" className="rs-btn rs-btn-sm" aria-label={words.manage} onClick={openConnectors}>Manage</button>}
 				/>
+				{nothingYet && loadFailure !== "archived" && <SettingsEmpty icon={SETTINGS_ICONS.connectors} line={`A connector lets a room work in your other apps, like Jira or Notion${!readOnly && (remoteClient.sharedServer || remote) ? `. ${emptyWay}` : ""}`}>
+					{openConnectors && <button type="button" className="rs-btn" onClick={openConnectors}>Add a connector</button>}
+				</SettingsEmpty>}
 				{loadFailure === "archived" && <div className="checkpoint-proposal-error is-archived">{words.archived}</div>}
 				{loadFailure === "failed" && (
 					<div className="checkpoint-proposal-error connector-load-error">
@@ -300,9 +312,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 						<button type="button" className="rs-btn rs-btn-sm" onClick={() => setReadCount((count) => count + 1)}>{CONNECTOR_WORDS.loadAgain}</button>
 					</div>
 				)}
-				{!loaded && loadFailure === null && <p className="ai-setup-copy">Loading connectors…</p>}
-				{/* At the computer, the way to add one is at the end of the lead. */}
-				{nothingYet && <p className="settings-empty">{CONNECTOR_WORDS.noneYet}{(remoteClient.sharedServer || remote) && ` ${emptyWay}`}</p>}
+				{!loaded && loadFailure === null && <p className="ai-setup-copy loads-late">Loading connectors…</p>}
 				{loaded && rows.length > 0 && (
 					<>
 						{error && <div ref={errorRef} className="checkpoint-proposal-error" role="alert">{error}</div>}
@@ -321,7 +331,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 											return (
 												<div key={busyTool(connector, tool)} className="room-connector-answer">
 													<span className="room-connector-answer-text"><span className="room-connector-tool">{shown}</span><span className="room-connector-of">{shownOf(connector)}</span></span>
-													{!remote && (
+													{!remote && !readOnly && (
 														<button type="button" className="rs-btn rs-btn-sm" disabled={busy} aria-label={`Remove ${shown}`} onClick={(e) => void toggle(connector, "forget-tool", tool, document.activeElement === e.currentTarget ? { saved: { oldAnswer: at, connector }, refused: { oldAnswer: at, connector } } : undefined)}>
 															{busy ? "Removing…" : "Remove"}
 														</button>
@@ -348,7 +358,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 					<RsInfo text="This room can only see and call the connectors enabled here. Enabling or disabling takes effect right away, from the room's next reply on, and scheduled runs of this room use the same list. Deleting a connector on the Connectors page disables it in every room. Connectors are added and managed globally in Settings, Connectors (the gear at the bottom of the sidebar)." />
 					{loaded && (configured.length > 0 || granted.length > 0) && <><br />{toolLine}</>}
 				</>}
-				actions={loaded && enableable.length > 0 && !pickerOpen
+				actions={loaded && enableable.length > 0 && !pickerOpen && !readOnly
 					? <button className="rs-btn" onClick={() => { setPickerOpen(true); setQuery(""); }}>Enable connectors</button>
 					: loaded && enableable.length === 0 && !pickerOpen && openConnectors
 						? <button className="rs-btn" type="button" onClick={openConnectors}>Open connectors</button>
@@ -361,7 +371,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 					<button type="button" className="rs-btn" onClick={() => setReadCount((count) => count + 1)}>{CONNECTOR_WORDS.loadAgain}</button>
 				</div>
 			)}
-			{!loaded && loadFailure === null && <p className="ai-setup-copy">Loading connectors…</p>}
+			{!loaded && loadFailure === null && <p className="ai-setup-copy loads-late">Loading connectors…</p>}
 			{nothingYet && (
 				<p className="settings-empty">{CONNECTOR_WORDS.noneYet} {emptyWay}</p>
 			)}
@@ -392,11 +402,13 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 											<span className="room-skills-warn">{lineText(words.gone, remote)}</span>
 										)}
 									</div>
-									<div className="room-skills-row-actions">
-										<button className="rs-btn" disabled={busyName === entry.name} title={entry.configured ? words.removeTitle : words.removeGoneTitle} onClick={() => void toggle(entry.name, "revoke")}>
-											{busyName === entry.name ? "Removing…" : "Remove"}
-										</button>
-									</div>
+									{!readOnly && (
+										<div className="room-skills-row-actions">
+											<button className="rs-btn" disabled={busyName === entry.name} title={entry.configured ? words.removeTitle : words.removeGoneTitle} onClick={() => void toggle(entry.name, "revoke")}>
+												{busyName === entry.name ? "Removing…" : "Remove"}
+											</button>
+										</div>
+									)}
 									{(Object.hasOwn(allowedTools, entry.name) ? allowedTools[entry.name] : []).length > 0 && (
 										// Its own line under the connector, so each Remove sits by what it takes back; only at the computer, as a phone can't change the room's connectors.
 										<div className="room-connector-allowed">
@@ -405,7 +417,7 @@ export function RoomConnectorsSection({ status, onOpenConnectors }: { status: Pe
 												{allowedTools[entry.name].map(({ tool, shown }) => (
 													<li key={tool}>
 														<span>{shown}</span>
-														{!remote && (
+														{!remote && !readOnly && (
 															<button type="button" className="rs-btn rs-btn-sm" disabled={busyName === busyTool(entry.name, tool)} aria-label={`Remove ${shown}`} onClick={() => void toggle(entry.name, "forget-tool", tool)}>
 																{busyName === busyTool(entry.name, tool) ? "Removing…" : "Remove"}
 															</button>
@@ -490,18 +502,18 @@ interface LookRow {
 
 /**
  * A row's second line in the settings look, from the state the connectors'
- * list reads: a healthy one's place and tool count, with no dot; one that
- * needs a sign-in its state; a broken one what went wrong. It says the same
+ * list reads: none for a healthy one; one that needs a sign-in its state; a
+ * broken one what went wrong. It says the same
  * whether the row's switch is on or off, so a switch flipped moves nothing.
  * opens: "Open connectors" follows, on a row that needs a sign-in and a broken
  * one, where the person can add or fix one.
  */
-function lookLine(server: McpConnectorStatus, remote: boolean, place: string, canOpen: boolean): { text: string; dot: DotLook | null; soft: boolean; opens: boolean } {
+function lookLine(server: McpConnectorStatus, remote: boolean, canOpen: boolean): { text: string; dot: DotLook | null; soft: boolean; opens: boolean } | null {
 	const state = connectorRowState(server, server.lastCheck, null);
-	const look = rowLook(state, remote);
+	const look = rowLook(state);
 	if (state.kind === "not-connected" || state.kind === "needs-reconnecting") return { text: look.status, dot: look.dot, soft: look.broken, opens: canOpen };
 	if (look.broken) return { text: wentWrongLine(server, state, remote)?.line.fact ?? look.status, dot: look.dot, soft: true, opens: canOpen };
-	return { text: server.tools ? `${place} · ${CONNECTOR_WORDS.toolCount(server.tools.count)}` : place, dot: null, soft: false, opens: false };
+	return null;
 }
 
 /** A refusal with one of these statuses: 410, the room is archived; 400 on turning one on, the connector is gone. */

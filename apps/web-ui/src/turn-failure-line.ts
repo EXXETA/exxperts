@@ -5,9 +5,8 @@
 // Details holds the provider's own sentence, keys masked; the whole words go
 // only to the console.
 
-import type { CredentialKey } from "../../web-server/src/model-not-offered";
 import type { AwayLimitFailure } from "../../web-server/src/thread-items-by-id";
-import { STOP_CUT_ANSWER_SENTENCE, type TurnEndedBy } from "../../web-server/src/turn-ended-by";
+import { STOP_CUT_ANSWER_FIRST, STOP_CUT_ANSWER_SENTENCE, type TurnEndedBy } from "../../web-server/src/turn-ended-by";
 
 /** A model that could not be reached: over the internet, or at an address on this computer, where a local model's app answers. */
 export type Unreached = "connection" | "local-connection";
@@ -107,7 +106,7 @@ export const GATEWAY_REFUSED_CAUSE = "refused this request: the gateway may not 
 
 /** A gateway's bare 403's way on: on a shared server the gateway's key is the admin's, so the admin is the way on. */
 export function gatewayRefusedWayOn(shared: boolean): string {
-	return shared ? "Tell your admin" : "Replace the gateway's key in Settings, AI setup";
+	return shared ? "Tell your admin" : "Replace the gateway's key in Settings, AI models";
 }
 
 /**
@@ -124,9 +123,9 @@ export function gatewayNotFoundLine(gateway: string, modelName: string, find: Ga
 	const admin = gatewayRefusedWayOn(true);
 	switch (find) {
 		case "model-gone": return { cause: `${gateway} no longer has ${modelName}.`, wayOn: shared ? `Choose one of its current models, or ${admin.toLowerCase()}.` : "Choose one of its current models." };
-		case "address": return { cause: `${gateway} isn't answering at its saved address.`, wayOn: shared ? `${admin}.` : "Check the address in AI setup." };
+		case "address": return { cause: `${gateway} isn't answering at its saved address.`, wayOn: shared ? `${admin}.` : "Check the address in AI models." };
 		case "model-listed": return { cause: `${gateway} lists ${modelName} but couldn't run it.`, wayOn: shared ? `Try again later, or ${admin.toLowerCase()}.` : "Try again later, or tell whoever runs the gateway." };
-		default: return { cause: `${gateway} could not find ${modelName}.`, wayOn: shared ? `${admin}.` : "Check the gateway in AI setup." };
+		default: return { cause: `${gateway} could not find ${modelName}.`, wayOn: shared ? `${admin}.` : "Check the gateway in AI models." };
 	}
 }
 
@@ -159,34 +158,53 @@ export interface FailureLineParts {
 }
 
 /** A failure line as its item keeps it. */
-export type SavedFailureLine = { text: string; parts?: FailureLineParts; details?: string; failure?: FailureCause; quotaWay?: QuotaWay; gatewayFind?: GatewayFind; messageAbove?: true; messageBack?: true };
+export type SavedFailureLine = { text: string; parts?: FailureLineParts; details?: string; failure?: FailureCause; quotaWay?: QuotaWay; gatewayFind?: GatewayFind; messageAbove?: true; messageBack?: true; messageHeld?: true };
 
-/** Where a failed message is: nothing of it lost, still above (Try again continues its turn), or back in the box. */
-export type MessageWhere = "lost" | "above" | "back";
+/**
+ * Where a failed message is: nothing of it lost, still above (Try again continues its turn), back in the box, or, in a
+ * shared room, back with its sender as their held message (its own Send sends it again, so its line offers no Try again).
+ */
+export type MessageWhere = "lost" | "above" | "back" | "held";
 
-const WHERE_SENTENCE: Record<MessageWhere, string> = { lost: "Nothing was lost.", above: "Your message is still above.", back: "" };
+/** A failure line's words once a shared room gave its message back to its sender as their held message. */
+export const MESSAGE_WENT_BACK = "The message went back to its sender.";
+
+/** The same, where the line is its one sender's alone (the desktop): their message is below, not sent, with Try again. */
+export const MESSAGE_NOT_SENT_BELOW = "Your message wasn't sent: it's below.";
+
+/**
+ * Whether a line is drawn, as the not-sent messages below stand (their ids, and the ids of the messages whose words they
+ * hold): one that says its message is below, not sent, only while that message is there, so a Remove takes it too.
+ * Every other line is.
+ */
+export const heldLineShown = (item: { kind: string; messageHeld?: true; returnedId?: string }, notSent: ReadonlySet<string>): boolean => item.kind !== "system" || !item.messageHeld || (item.returnedId !== undefined && notSent.has(item.returnedId));
+
+const WHERE_SENTENCE: Record<MessageWhere, string> = { lost: "Nothing was lost.", above: "Your message is still above.", back: "", held: MESSAGE_WENT_BACK };
 
 /** Where the message is as saved lines say it: older builds also said when a message was back in the box. */
 const SAVED_WHERE_SENTENCE: Record<MessageWhere, string> = { ...WHERE_SENTENCE, back: "Your message is back in the box." };
 
-/** A failure line's text, from its parts and where its message is. */
-export function failureLineText(parts: FailureLineParts, where: MessageWhere): string {
-	const said = parts.wayOn !== undefined || where !== "lost" ? WHERE_SENTENCE[where] : "";
+/** A failure line's text, from its parts and where its message is. `heldWords`: what a held message's line says of it. */
+export function failureLineText(parts: FailureLineParts, where: MessageWhere, heldWords = MESSAGE_WENT_BACK): string {
+	const said = parts.wayOn !== undefined || where !== "lost" ? (where === "held" ? heldWords : WHERE_SENTENCE[where]) : "";
 	return [parts.cause, said, parts.wayOn ?? ""].filter(Boolean).join(" ");
 }
 
 /** A failure line's words and where its message is, as its item keeps them: the text and the fields say it together. */
-export function failureLine(parts: FailureLineParts, where: MessageWhere): { text: string; parts: FailureLineParts; messageAbove?: true; messageBack?: true } {
-	return { text: failureLineText(parts, where), parts, ...(where === "above" ? { messageAbove: true as const } : where === "back" ? { messageBack: true as const } : {}) };
+export function failureLine(parts: FailureLineParts, where: MessageWhere, heldWords?: string): { text: string; parts: FailureLineParts; messageAbove?: true; messageBack?: true; messageHeld?: true } {
+	return { text: failureLineText(parts, where, heldWords), parts, ...(where === "above" ? { messageAbove: true as const } : where === "back" ? { messageBack: true as const } : where === "held" ? { messageHeld: true as const } : {}) };
 }
+
+/** Where a saved line says its message is. */
+export const messageWhereOf = (line: SavedFailureLine): MessageWhere => (line.messageAbove ? "above" : line.messageBack ? "back" : line.messageHeld ? "held" : "lost");
 
 /** A failure line's way on when Try again cannot send its message again whole and cannot give its words back to the box. */
 export const NOT_SENT_AGAIN = "It can't be sent again as it was. Send what you need in a new message.";
 
 /** A failure line once its message is somewhere else. A line saved without parts keeps its text as its cause. */
-export function lineWithMessage<T extends SavedFailureLine>(line: T, where: MessageWhere): T & SavedFailureLine {
-	const { messageAbove: _above, messageBack: _back, ...rest } = line;
-	return { ...rest, ...failureLine(line.parts ?? { cause: line.text }, where) } as T & SavedFailureLine;
+export function lineWithMessage<T extends SavedFailureLine>(line: T, where: MessageWhere, heldWords?: string): T & SavedFailureLine {
+	const { messageAbove: _above, messageBack: _back, messageHeld: _held, ...rest } = line;
+	return { ...rest, ...failureLine(line.parts ?? { cause: line.text }, where, heldWords) } as T & SavedFailureLine;
 }
 
 const CHOOSE_MODEL = "Choose another model in Room settings, Model.";
@@ -203,8 +221,8 @@ export function turnFailureLine(modelName: string, failure: TurnFailure | undefi
 	if (failure === "still-busy") return { cause: `${modelName} is still busy after several tries.`, wayOn: "Try again later." };
 	if (failure === "empty-answer") return { cause: `${modelName} sent back an empty answer.`, wayOn: "Try again; if it repeats, choose another model in Room settings, Model." };
 	if (failure === "connection" || failure === "local-connection") return { cause: `${modelName} ${unreachedCause(failure, shared)}.`, wayOn: unreachedWayOn(failure, shared) };
-	if (failure === "refused") return { cause: `${modelName} declined to answer this message.`, wayOn: "You can reword it, or choose another model in Room settings, Model." };
-	if (failure === "too-large") return { cause: `${modelName} can't take this much at once on your account.`, wayOn: "Remember, then continue, or choose another model in Room settings, Model." };
+	if (failure === "refused") return { cause: `${modelName} declined to answer this message.`, wayOn: "You can reword it, or choose another model." };
+	if (failure === "too-large") return { cause: `${modelName} can't take this much at once on your account.`, wayOn: shared ? "Remember, then continue, or choose another model in Room settings, Model." : CHOOSE_MODEL };
 	if (failure === "request-size") return { cause: `${modelName} can't take this much at once.`, wayOn: "Ask for fewer pictures or files at a time." };
 	if (failure === "cut-off") return { cause: `${modelName} stopped in the middle of its answer.`, wayOn: "Try again." };
 	return { cause: `${modelName} could not answer this message.`, wayOn: "Try again; if it repeats, choose another model in Room settings, Model." };
@@ -217,7 +235,7 @@ export function turnFailureLine(modelName: string, failure: TurnFailure | undefi
  */
 export function failureLineForMember<T extends SavedFailureLine>(line: T): T {
 	if (line.failure !== "other" || !line.parts || line.parts.wayOn === NOT_SENT_AGAIN) return line;
-	return { ...line, ...failureLine({ ...line.parts, wayOn: TELL_ADMIN_IF_IT_KEEPS_FAILING }, line.messageAbove ? "above" : line.messageBack ? "back" : "lost") };
+	return { ...line, ...failureLine({ ...line.parts, wayOn: TELL_ADMIN_IF_IT_KEEPS_FAILING }, messageWhereOf(line)) };
 }
 
 /** A line the room's model row says too, in its words with its way out: where the message is goes before that way out. */
@@ -230,15 +248,19 @@ export function lineBeforeChooseModel(line: string): FailureLineParts {
  * the conversation and memory more than it reads at once, the message alone more than that, the conversation alone in a room with nothing
  * in memory, or a model that reads less than the window set for it), or an away limit that stopped a turn nobody watched.
  */
-export type FailureCause = TurnFailure | "not-on-account" | "message-over-window" | "conversation-over-window" | "window-set-larger" | "could-not-shorten" | AwayLimitFailure;
+export type FailureCause = TurnFailure | "not-on-account" | "message-over-window" | "conversation-over-window" | "window-set-larger" | "could-not-shorten" | "chat-cannot-go-on" | AwayLimitFailure;
 
 /** A stop by an away limit: Try again sends its message again, since a stopped answer is not one the runtime continues. */
 export function isAwayLimitStop(cause: FailureCause | undefined): boolean {
 	return cause === "away-no-progress" || cause === "away-time-limit";
 }
 
-/** The conversation and the room's memory are more than the model reads at once: Review shrinks memory, a larger model reads more. */
-export function overflowLine(modelName: string): FailureLineParts {
+/**
+ * The conversation and the room's memory are more than the model reads at once: Review shrinks memory, a larger model reads more.
+ * `shared`: Review is there; on the desktop it is gone, and a larger model is the way on.
+ */
+export function overflowLine(modelName: string, shared = true): FailureLineParts {
+	if (!shared) return { cause: `${modelName} can't read this chat and the room's notes at once.`, wayOn: "Continue on a model that can read more at once in Room settings, Model." };
 	return { cause: `${modelName} can't read this conversation and the room's memory at once.`, wayOn: "Shrink memory with Review from Maintain, or continue on a model that can read more at once in Room settings, Model." };
 }
 
@@ -257,10 +279,13 @@ export function conversationOverWindowLine(modelName: string): FailureLineParts 
  * that writes longer answers (`summaryCut`), anything else one that reads more at once. `messageAbove`: a message failed for it and is
  * still above, said right after the cause; with none, the line says nothing of a message until one moves.
  */
-export function couldNotShortenLine(modelName: string, summaryCut: boolean, messageAbove = false): FailureLineParts {
-	const cause = `The room could not shorten this conversation enough for ${modelName}.`;
-	const wayOn = `Your memory is unchanged. Remember, then continue, or choose a model that ${summaryCut ? "writes longer answers" : "reads more at once"} in Room settings, Model.`;
-	return messageAbove ? { cause, wayOn } : { cause: `${cause} ${wayOn}` };
+export function couldNotShortenLine(modelName: string, summaryCut: boolean, messageAbove = false, desktop?: { noModelReadsMore: boolean }): { parts: FailureLineParts; failure: FailureCause } {
+	// On the desktop Remember is gone, so the way on is another model; on the model that reads the most there is none, and no button.
+	if (desktop?.noModelReadsMore && !summaryCut) return { parts: { cause: `The room couldn't shorten this chat enough for ${modelName}, and no model here reads more at once, so this chat can't go on.` }, failure: "chat-cannot-go-on" };
+	const cause = desktop ? `The room couldn't shorten this chat enough for ${modelName}.` : `The room could not shorten this conversation enough for ${modelName}.`;
+	const better = summaryCut ? "writes longer answers" : "reads more at once";
+	const wayOn = desktop ? `Continue on a model that ${summaryCut ? "writes longer answers" : "can read more at once"} in Room settings, Model.` : `Your memory is unchanged. Remember, then continue, or choose a model that ${better} in Room settings, Model.`;
+	return { parts: messageAbove ? { cause, wayOn } : { cause: `${cause} ${wayOn}` }, failure: "could-not-shorten" };
 }
 
 // Grouped as the other token counts on screen (fmtTokenCount in memory-v2-copy.ts, which imports this file).
@@ -273,7 +298,7 @@ const tokenCount = (value: number) => Math.round(value).toLocaleString("en-US");
 export function windowSetLargerLine(modelName: string, limit: number, window: number, shared = false): FailureLineParts {
 	return shared
 		? { cause: `${modelName} can read only ${tokenCount(limit)} tokens at once, less than the context window set for it (${tokenCount(window)}).`, wayOn: "Tell your admin, or choose another model in Room settings, Model." }
-		: { cause: `${modelName} can read only ${tokenCount(limit)} tokens at once, less than the context window set in AI setup (${tokenCount(window)}).`, wayOn: "Correct it in AI setup, or choose another model in Room settings, Model." };
+		: { cause: `${modelName} can read only ${tokenCount(limit)} tokens at once, less than the context window set in AI models (${tokenCount(window)}).`, wayOn: "Correct it in AI models, or choose another model in Room settings, Model." };
 }
 
 // How providers name the most a model reads at once, from their documented
@@ -326,7 +351,7 @@ export function overflowLineOf(facts: OverflowFacts): { parts: FailureLineParts;
 	}
 	if (facts.messageOverWindow) return { parts: messageOverWindowLine(facts.modelName), failure: "message-over-window" };
 	if (facts.memoryEmpty) return { parts: conversationOverWindowLine(facts.modelName), failure: "conversation-over-window" };
-	return { parts: overflowLine(facts.modelName), failure: "overflow" };
+	return { parts: overflowLine(facts.modelName, facts.shared), failure: "overflow" };
 }
 
 /** The buttons of the newest failure line, one for each way on its words name. */
@@ -338,8 +363,8 @@ export interface FailureButtons {
 	aiSetup: boolean;
 }
 
-// Try again only where trying now can work: never for credit, a plan whose reset is ahead or unknown, a model the account, region or plan lacks, a refusal or a request too long.
-const TRYING_AGAIN_CAN_WORK: ReadonlySet<FailureCause> = new Set<FailureCause>(["connection", "local-connection", "other", "cut-off", "empty-answer", "still-busy", "away-no-progress", "away-time-limit"]);
+// Try again only where trying now can work: never for credit, a plan whose reset is ahead or unknown, a model the account, region or plan lacks, or a request too long. A declined message may pass the next time.
+const TRYING_AGAIN_CAN_WORK: ReadonlySet<FailureCause> = new Set<FailureCause>(["connection", "local-connection", "other", "cut-off", "empty-answer", "still-busy", "refused", "away-no-progress", "away-time-limit"]);
 const ANOTHER_MODEL_NAMED: ReadonlySet<FailureCause> = new Set<FailureCause>(["quota", "region-or-plan", "gateway-refused", "refused", "too-large", "empty-answer", "other", "not-on-account", "not-offered", "overflow", "message-over-window", "conversation-over-window", "window-set-larger", "could-not-shorten"]);
 
 /**
@@ -353,19 +378,27 @@ export function failureButtons(cause: FailureCause | undefined, quotaWay: QuotaW
 		tryAgain: TRYING_AGAIN_CAN_WORK.has(cause) || (cause === "quota" && quotaWay?.kind === "sign-in" && planResetPassed(quotaWay.resetsAt)) || (notFound && gatewayFind === "model-listed"),
 		chooseModel: ANOTHER_MODEL_NAMED.has(cause) || (notFound && gatewayFind === "model-gone"),
 		replaceKey: cause === "gateway-refused" && !shared,
-		reviewMemory: cause === "overflow",
+		reviewMemory: cause === "overflow" && shared,
 		aiSetup: notFound && !shared && (gatewayFind === undefined || gatewayFind === "address" || gatewayFind === "unread"),
 	};
 }
 
-/** The newest line's words: a button takes the place of the words that say where its way on is, and of a sentence that says only what it does. */
-export function failureLineWords(text: string, buttons: FailureButtons): string {
+/**
+ * The newest line's words: a button takes the place of the words that say where its way on is, and of a sentence that says only what it does.
+ * `othersChoose`: for someone who can only chat, who can choose another model, said in place of sending them to Room settings, Model.
+ */
+export function failureLineWords(text: string, buttons: FailureButtons, othersChoose?: string): string {
 	let words = text;
+	if (othersChoose) {
+		words = words
+			.replace(/(^|\s)(?:Choose another model|Continue on a model that can read more at once) in Room settings, Model\.(?=\s|$)/g, `$1${othersChoose}`)
+			.replace(/[,;] (?:or |if it repeats, )?(?:choose another model|continue on a model that can read more at once)(?: in Room settings, Model)?\./g, `. ${othersChoose}`);
+	}
 	if (buttons.tryAgain) words = words.replace(/(^|\s)Try again\.(?=\s|$)/g, "$1");
 	if (buttons.chooseModel) words = words.replace(/(^|\s)Choose another model in Room settings, Model\.(?=\s|$)/g, "$1").replace(/ in Room settings, Model(?=[.,;:])/g, "");
-	if (buttons.replaceKey) words = words.replace(/ in Settings, AI setup(?=[.,;:])/g, "");
+	if (buttons.replaceKey) words = words.replace(/ in Settings, AI (?:models|setup)(?=[.,;:])/g, "");
 	if (buttons.reviewMemory) words = words.replace(/ with Review from Maintain(?=[.,;:])/g, " with Review");
-	if (buttons.aiSetup) words = words.replace(/ in AI setup(?=[.,;:])/g, "");
+	if (buttons.aiSetup) words = words.replace(/ in AI (?:models|setup)(?=[.,;:])/g, "");
 	return words.replace(/\s{2,}/g, " ").trim();
 }
 
@@ -376,8 +409,8 @@ export interface CarriedFile {
 	extension: string;
 }
 
-/** What Try again sends again for a line whose message stayed above; null when the page cannot send it whole or it holds nothing. `existingNames`: the room's files, once listed. */
-export function messageSentAgain(items: ReadonlyArray<{ kind: string; id: string; text?: string; attachments?: CarriedFile[] }>, lineId: string, existingNames?: ReadonlySet<string>): { text: string; attachments: CarriedFile[] } | null {
+/** What Try again sends again for a line whose message stayed above, with the page's id for that message; null when the page cannot send it whole or it holds nothing. `existingNames`: the room's files, once listed. */
+export function messageSentAgain(items: ReadonlyArray<{ kind: string; id: string; text?: string; attachments?: CarriedFile[] }>, lineId: string, existingNames?: ReadonlySet<string>): { id: string; text: string; attachments: CarriedFile[] } | null {
 	const lastUserBefore = (end: number) => {
 		for (let index = end - 1; index >= 0; index--) if (items[index]!.kind === "user") return index;
 		return -1;
@@ -389,7 +422,15 @@ export function messageSentAgain(items: ReadonlyArray<{ kind: string; id: string
 	const text = String(items[user]!.text ?? "");
 	const attachments = items[user]!.attachments ?? [];
 	if (existingNames && attachments.some((file) => !existingNames.has(file.name))) return null;
-	return text.trim() || attachments.length > 0 ? { text, attachments } : null;
+	return text.trim() || attachments.length > 0 ? { id: items[user]!.id, text, attachments } : null;
+}
+
+/**
+ * What a message tells the room of Memory as it goes. A Try again that sends a message again names it (`again`), so the
+ * room takes that message's own decision as it first reached the assistant; any other says when the page showed Memory off.
+ */
+export function memoryOfSend(againOf: string | undefined, shownOff: boolean): { again: string } | { memoryOff: true } | Record<string, never> {
+	return againOf ? { again: againOf } : shownOff ? { memoryOff: true } : {};
 }
 
 /** A failure line as its row shows it: the cause its parts keep, whatever full stops the model's name holds, then the rest; a line with nothing after its cause, or none kept, by its first sentence. */
@@ -432,9 +473,6 @@ function shownStopLine(note: string): string {
 	return note === STOPPED_FOR_NEXT_LINE ? STOPPED_FOR_NEXT_LINE : STOPPED_LINE;
 }
 
-/** The server stop's line without its "send again": its first sentence, cut from the one saved line so both say the same. */
-const STOP_CUT_ANSWER_FIRST = STOP_CUT_ANSWER_SENTENCE.slice(0, STOP_CUT_ANSWER_SENTENCE.indexOf(". ") + 1);
-
 /**
  * A line or answer as the page shows it once something follows it: a message
  * sent after it, or queued or held messages waiting under it. The server
@@ -459,29 +497,6 @@ export function turnEndedLine(endedBy: TurnEndedBy): string {
 		case "left": return "Response interrupted because you left the room.";
 		case "failed": return "Response interrupted.";
 	}
-}
-
-/** A message handed back by the server, with the cause and the model its last attempt ran on. */
-export interface ReturnedPromptFrame {
-	/** The step back's id: the line that says it carries it, so a later open adds none. */
-	id?: string;
-	text: string;
-	failure?: string;
-	model?: { provider: string; model: string };
-	quotaWay?: QuotaWay;
-	/** After a gateway's bare "not found": what its model list said. */
-	gatewayFind?: GatewayFind;
-	/** The failed attempt's own words, from which the page says the live line again. */
-	words?: string;
-	notice?: true;
-	/** For the key notice: the key is missing, refused, or made outside a workspace. */
-	key?: CredentialKey;
-	stopped?: true;
-}
-
-/** A failure that ended while nobody was in the room, worded on the way in from what the server kept. */
-export function returnedFailureLine(modelName: string, returned: ReturnedPromptFrame, shared: boolean, gateway?: string): FailureLineParts {
-	return returned.stopped ? { cause: STOPPED_LINE } : turnFailureLine(modelName, returned.failure as TurnFailure | undefined, returned.model?.provider, returned.quotaWay, shared, gateway, returned.gatewayFind);
 }
 
 /** The line under an edit the server refused because the conversation moved on; the edit is in the box. */
@@ -578,7 +593,7 @@ export function savedFailureLineShown<T extends SavedFailureLine>(line: T): T & 
 	// A line whose message is back is worded again from its parts: older builds said so in its text.
 	const read = !line.parts ? savedLineRead(line) : line.messageBack ? { ...line, text: failureLineText(line.parts, "back") } : line;
 	if (read.failure !== "quota" || read.quotaWay?.kind !== "sign-in" || read.parts?.wayOn === undefined) return read;
-	return { ...read, ...failureLine({ ...read.parts, wayOn: quotaChatWayOn(read.quotaWay) }, read.messageAbove ? "above" : read.messageBack ? "back" : "lost") };
+	return { ...read, ...failureLine({ ...read.parts, wayOn: quotaChatWayOn(read.quotaWay) }, messageWhereOf(read)) };
 }
 
 /**

@@ -8,16 +8,16 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { absorbRunFailedSessionNote, absorbRunFastPathBlockers, absorbRunNotDoneSentence, changeBesideTag, changeKindLabel, HISTORY_ROW_LINE, KEEP_BOTH_LABEL, MAY_DISAGREE_TAG, REPLACE_OLDER_LABEL, REPLACE_PINNED_LABEL, absorbRunGuidanceSummary, absorbRunIsWorking, absorbRunNewTopics, absorbRunProgressLine, absorbRunSavedSentence, absorbRunScreen, absorbRunSessionLine, ARCHIVE_EXPLANATION, ARCHIVE_ROW_TAG_INSTEAD, ARCHIVE_ROW_TAG_STAYS, archiveCountsLine, archiveHeading, archiveLimitSummary, archivedDuplicateReason, archiveReasonLabel, archiveRowTag, archiveTopicGroupSummary, archiveTopicKey, AUTOMATIC_APPLY_ON_SENTENCE, AUTOMATIC_APPLY_SETTING_LABEL, automaticApplyNeedsReviewSentence, DISCUSS_FIRST_LABEL, maintainChooserFootnote, memorizeChooserText, entryFirstLine, entryGroupPage, entryOriginSentence, filterEntriesByText, fmtTokenCount, fmtTokenLimit, groupEntriesByTopic, KEEP_NOTE_HINT, KEEP_TOPIC_LABEL, keepBatchAction, LIMIT_LOWERED_ON_UNDO_SENTENCE, LIMIT_RAISED_ON_SAVE_SENTENCE, MEMORY_LIMIT_BAR_LABEL, MEMORY_LIMIT_CEILING_TOKENS, memoryFullPercent, NEW_TOPIC_TAG, nextKeepIds, nextKeepTopics, overLimitFirstRead, raiseLimitTarget, REVIEW_DEPTH_ORDER, REVIEW_DEPTH_ROWS, REVIEW_FIRST_LABEL, reviewCardHeadline, reviewCardSentence, reviewChangeCounts, reviewChangeKindLabel, reviewDepthSentence, reviewRunArchiveCount, reviewRunFastPathBlockers, reviewRunFullPercent, reviewRunGuidanceSummary, reviewRunIsWorking, reviewRunProgressLine, reviewSavedArchiveSentence, reviewSavedHeadline, reviewSavedSentence, reviewTopicFoldedLine, reviewTopicGroupSummary, reviewTopicName, roundUpToThousand, showMoreLabel, topicKept, type ReviewChange } from "../../web-ui/src/memory-v2-copy.js";
-import { AUTOMATIC_APPLY_INFO } from "../../web-ui/src/memory-surface-copy.js";
-import { allRoomsFactsLine, allRoomsNotesShown, archivedLabel, archiveRowMeta, asOfSentence, budgetSettledHint, CHANGE_CONVERSATIONS_BLOCK, CHANGE_LINES_META, CHANGE_META, CHANGE_NONE, CHANGE_READ_ERROR, CHANGE_READING, CHANGE_UNVERIFIED, changeMetaLine, countNoteChanges, emptyNoteChangeCounts, fmtMemoryDay, fmtMemoryMoment, HIDE_CHANGE_LABEL, inMemorySinceLine, memorizedConversationsTitle, MEMORY_OVER_LIMIT_SENTENCE, memoryArchiveReason, memoryFullLine, memoryFullShort, memoryHistoryRows, memoryPercentFull, memoryTopicName, memoryUsageTitle, movedLabel, noteChangeTotals, noteFlagLabel, noteRowMeta, notesSummaryLine, roomMemoryFactsLine, topicChangeSummary, topicRowLine, type MemorySaveEvent, undoableHistoryRow, WHAT_CHANGED_LABEL } from "../../web-ui/src/memory-surface-copy.js";
+import { absorbRunFailedSessionNote, heldDoneHeadline, absorbRunFastPathBlockers, absorbRunNotDoneSentence, changeBesideTag, changeKindLabel, HISTORY_ROW_LINE, KEEP_BOTH_LABEL, MAY_DISAGREE_TAG, REPLACE_OLDER_LABEL, REPLACE_PINNED_LABEL, absorbRunGuidanceSummary, absorbRunIsWorking, absorbRunNewTopics, absorbRunProgressLine, absorbRunSavedSentence, absorbRunScreen, absorbRunSessionLine, ARCHIVE_EXPLANATION, ARCHIVE_ROW_TAG_INSTEAD, ARCHIVE_ROW_TAG_STAYS, archiveCountsLine, archiveHeading, archiveLimitSummary, archivedDuplicateReason, archiveReasonLabel, archiveRowTag, archiveTopicGroupSummary, archiveTopicKey, AUTOMATIC_APPLY_ON_SENTENCE, AUTOMATIC_APPLY_SETTING_LABEL, automaticApplyNeedsReviewSentence, DISCUSS_FIRST_LABEL, maintainChooserFootnote, memorizeChooserText, entryFirstLine, entryGroupPage, entryOriginSentence, filterEntriesByText, fmtTokenCount, fmtTokenLimit, groupEntriesByTopic, KEEP_NOTE_HINT, KEEP_TOPIC_LABEL, keepBatchAction, LIMIT_LOWERED_ON_UNDO_SENTENCE, LIMIT_RAISED_ON_SAVE_SENTENCE, MEMORY_LIMIT_BAR_LABEL, MEMORY_LIMIT_CEILING_TOKENS, memoryFullPercent, NEW_TOPIC_TAG, nextKeepIds, nextKeepTopics, overLimitFirstRead, raiseLimitTarget, REVIEW_DEPTH_ORDER, REVIEW_DEPTH_ROWS, REVIEW_FIRST_LABEL, reviewCardHeadline, reviewCardSentence, reviewChangeCounts, reviewChangeKindLabel, reviewDepthSentence, reviewRunArchiveCount, reviewRunFastPathBlockers, reviewRunFullPercent, reviewRunGuidanceSummary, reviewRunIsWorking, reviewRunProgressLine, reviewSavedArchiveSentence, reviewSavedHeadline, reviewSavedSentence, reviewTopicFoldedLine, reviewTopicGroupSummary, reviewTopicName, roundUpToThousand, showMoreLabel, topicKept, type ReviewChange } from "../../web-ui/src/memory-v2-copy.js";
+import { archiveDeleteCopy, archivedDeleteBody, AUTOMATIC_APPLY_INFO, deleteKeepsEarlierVersions } from "../../web-ui/src/memory-surface-copy.js";
+import { changedAgainSentence } from "../src/memory-undo-refusal.js";
+import { archiveRowMeta, noteIsHers, noteRowMetaParts, budgetSettledHint, fmtMemoryDay, fmtMemoryMoment, MEMORY_OVER_LIMIT_SENTENCE, memoryArchiveReason, memoryFullShort, memoryPercentFull, memoryTopicName, memoryUsageTitle, noteRowMeta, type MemorySaveEvent, memoryChangeWords, memoryChangeListRows, changesDayHead, undoneSavedSentence } from "../../web-ui/src/memory-surface-copy.js";
 import { diffWords, plainNoteText } from "../../web-ui/src/memory-diff.js";
 import { recommendedReviewDepth } from "../src/review-assess.js";
-import { readPageStyles } from "./page-styles.js";
 import type { AbsorbRun, AbsorbRunSession, ArchiveRow, EntryCard, ReviewRun, RunBudget, RunDemotion } from "../../web-ui/src/types.js";
 
 // App.tsx and the files its top-level code moved into: a check that the page never says something reads them all.
-const PAGE_FILES = ["App.tsx", "maintain-workflow-state.ts", "maintenance-errors.ts", "components/maintain-workflow-screens.tsx", "components/remember-dialog.tsx", "components/landing.tsx", "components/ai-profile-switcher.tsx", "components/memory-shell.tsx", "components/room-file-dialogs.tsx", "components/task-store-gc.tsx", "room-thread-items.ts"];
+const PAGE_FILES = ["App.tsx", "maintain-workflow-state.ts", "maintenance-errors.ts", "components/maintain-workflow-screens.tsx", "components/remember-dialog.tsx", "components/landing.tsx", "components/ai-profile-switcher.tsx", "components/memory-home.tsx", "components/memory-ask.tsx", "components/room-file-dialogs.tsx", "components/task-store-gc.tsx", "room-thread-items.ts"];
 const pageText = () => PAGE_FILES.map((file) => fs.readFileSync(new URL(`../../web-ui/src/${file}`, import.meta.url), "utf8")).join("\n");
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -159,7 +159,7 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	for (const text of [over.fillLabel, over.overflowLabel, over.countsLine, fits.fitsSentence ?? "", past.raise?.ceilingSentence ?? "", ARCHIVE_EXPLANATION]) {
 		assert(!/token/i.test(text), `no token count outside the raise button (got: ${text})`);
 	}
-	assert(ARCHIVE_EXPLANATION === "Keep holds a note for this update only; another note leaves in its place. The budget decides how many stay. Notes in the archive stay readable in Room settings and can come back any time.", `the one explanation above the list (got: ${ARCHIVE_EXPLANATION})`);
+	assert(ARCHIVE_EXPLANATION === "Keep holds a note for this update only; another note leaves in its place. The budget decides how many stay. Notes that leave stay under Archived notes in the Memory tab and can come back any time.", `the one explanation above the list (got: ${ARCHIVE_EXPLANATION})`);
 	assert(!/least[- ]used/i.test(ARCHIVE_EXPLANATION), "nothing records chat use, so the copy never claims least-used");
 }
 
@@ -379,8 +379,6 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	assert(/storedMemoryBody\(approvedFields\.body, proposal\.fields\.body\)/.test((await import("node:fs")).readFileSync(new URL("../../web-ui/src/components/remember-dialog.tsx", import.meta.url), "utf-8")), "the reviewed save compares against the proposal's own page");
 	const appSource = pageText();
 	assert(!/<span>(Session arc|Body|Parked \/ Open items)<\/span>/.test(appSource), "the editor's labels are plain");
-	const memorySource = (await import("node:fs")).readFileSync(new URL("../../web-ui/src/components/Memory.tsx", import.meta.url), "utf-8");
-	assert(memorySource.includes("plainMemoryText(s.content)"), "a saved page on the Memory page is shown plain");
 }
 
 // 10d. Home and Room settings speak plainly: no runtime, thread or Bash in a
@@ -416,10 +414,16 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 		const found = read(file).match(banned);
 		assert(!found, `${file} still says ${JSON.stringify(found?.[0])}`);
 	}
-	assert(read("components/topic-move.tsx").includes('<label className="memory-entry-move-label"') && read("components/room-memory-entries.tsx").includes("<TopicMove ") && read("components/absorb-run-screen.tsx").includes("<TopicMove "), "the Move box says what it does, and Room settings and the Memorize card share it");
-	// Deleting an archived note is true about what stays: earlier versions in the memory's history still hold it.
-	const entriesSource = read("components/room-memory-entries.tsx");
-	assert(entriesSource.includes('"Delete this archived note?"') && entriesSource.includes('"It leaves the archive and cannot be brought back. Earlier versions in this memory\'s history still show it."') && entriesSource.includes('const DELETE_ARCHIVED_NOTE_LABEL = "Delete";') && !/for good|or undone/.test(entriesSource), "the archive delete says what it does and what stays");
+	assert(read("components/topic-move.tsx").includes('<label className="memory-entry-move-label"') && read("components/absorb-run-screen.tsx").includes("<TopicMove "), "the Memorize card's Move box says what it does");
+	const notesSource = read("components/memory-notes.tsx");
+	assert(notesSource.includes('role="menu" aria-label="Topic"') && (notesSource.match(/<TopicPick /g) ?? []).length === 2, "in the Memory tab a new note and an open one pick their topic from one menu named Topic");
+	// Deleting an archived note is true about what stays: nothing on the desktop, earlier versions on a shared server.
+	assert(archivedDeleteBody(1) === "It leaves the archive and cannot be brought back. Earlier versions in this memory's history still show it." && archivedDeleteBody(2) === "They leave the archive and cannot be brought back. Earlier versions in this memory's history still show them.", "the chat's delete words for a forgotten note say what it does and what stays");
+	assert(archivedDeleteBody(1, false) === "It leaves the archive and cannot be brought back." && archivedDeleteBody(2, false) === "They leave the archive and cannot be brought back.", "on the desktop the archive's delete promises nothing stays");
+	// On the desktop only one row under the id of a note in use goes from the archive alone, and only its question says what stays.
+	assert(deleteKeepsEarlierVersions(false, [{ id: "m-1", idInUse: true }]) && !deleteKeepsEarlierVersions(false, [{ id: "m-1" }]) && !deleteKeepsEarlierVersions(false, [{ id: "m-1", idInUse: true }, { id: "m-2" }]) && deleteKeepsEarlierVersions(true, [{ id: "m-1" }, { id: "m-2" }]), "earlier versions stay for a shared server's delete and for one desktop row under an id in use alone");
+	const desktopAsks = archiveDeleteCopy(false).question;
+	assert(desktopAsks([{ id: "m-1", idInUse: true }]) === "Delete this note? You can't bring it back. Earlier versions in this memory's history still show it." && desktopAsks([{ id: "m-1" }]) === "Delete this note? You can't bring it back." && desktopAsks([{ id: "m-1", idInUse: true }, { id: "m-2" }]) === "Delete all 2 notes? You can't bring them back.", "on the desktop the Memory tab says earlier versions stay only for the row under an id in use");
 	// Leaving a discussion says it is kept, as it is; one on a missing first read is never kept, so its confirm says so.
 	const words = await import("../../web-ui/src/memory-v2-copy.js") as any;
 	assert(words.discussionKeptSentence?.("Review", true) === "With no first read, your discussion is not kept: it does not come back when you open Review again." && words.discussionKeptSentence?.("Memorize", true) === "With no first read, your discussion is not kept: it does not come back when you open Memorize again.", "a discussion on a missing first read is not promised back");
@@ -487,7 +491,7 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	const appSource = pageText();
 	assert(!appSource.includes("maintain-hint") && !appSource.includes("unsortedAfterReread"), "the Maintain chooser shows no Unsorted hint and no Review button for it");
 	assert(AUTOMATIC_APPLY_INFO.startsWith("Start on Memorize goes straight to the update, with no first read; Discuss first still reads the conversations with you."), `the setting's info says the first read is skipped (got: ${AUTOMATIC_APPLY_INFO})`);
-	assert(AUTOMATIC_APPLY_INFO.endsWith("A memory update with nothing to weigh is saved as soon as it is ready, instead of being shown to you one last time. Anything you need to weigh always waits for you, for example a note leaving memory or a new note that may disagree with another. You can always see what changed afterwards in History."), `the setting's info says anything to weigh waits, not only three of the reasons the card stays (got: ${AUTOMATIC_APPLY_INFO})`);
+	assert(AUTOMATIC_APPLY_INFO.endsWith("A memory update with nothing to weigh is saved as soon as it is ready, instead of being shown to you one last time. Anything you need to weigh always waits for you, for example a note leaving memory or a new note that may disagree with another. You can always see what changed afterwards under Changes, on the Memory tab in the room."), `the setting's info says anything to weigh waits, not only three of the reasons the card stays (got: ${AUTOMATIC_APPLY_INFO})`);
 	assert(DISCUSS_FIRST_LABEL === "Discuss first", "the way to a first read there keeps the name it has on the first read");
 	assert(AUTOMATIC_APPLY_ON_SENTENCE === "This room applies memory updates automatically", "and the sentences build on that same name");
 	const sentence = automaticApplyNeedsReviewSentence(["2 entries would move to the archive to stay under budget", "1 session did not finish."]);
@@ -832,8 +836,15 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 		assert(discussionAside.includes("What you agree here goes into the {outcome}, not into this list.") && /aside=\{<ReviewFirstReadSections fields=\{assessment\.fields\} compact missing=\{Boolean\(assessment\.firstReadMissing\)\} \/>\}\s*outcome="tidy"/.test(reviewShell), "Review's discussion says what you agree goes into the tidy");
 		assert(!pageText().includes("runReviewTidyAgain") && /onTryAgain=\{onResumeRun\}/.test(reviewShell), "Try again on the card resumes the same run; nothing starts Review over");
 		// The saved screen after a save that tidied nothing: Try again starts a Review of only the topics left, at the run's depth.
-		const savedScreen = (counts: ReturnType<typeof reviewChangeCounts>, topicsLeft: string[], done = false, stop?: unknown) => renderToStaticMarkup(createElement(screen.ReviewSavedScreen, { roomName: "Supplier Desk", counts, topicsLeft, percent: 40, over: false, archivedEntries: 1, archivedForBudget: 1, warnings: [], undo: { busy: false, done, error: null }, onUndo: noop, onTryAgain: noop, onChooseModel: noop, onReturn: noop, returnLabel: "Done", ...(stop ? { stop } : {}) })) as string;
+		const savedScreen = (counts: ReturnType<typeof reviewChangeCounts>, topicsLeft: string[], done = false, stop?: unknown) => renderToStaticMarkup(createElement(screen.ReviewSavedScreen, { roomName: "Supplier Desk", heldPicks: { picks: {}, pick: async () => {} }, counts, topicsLeft, percent: 40, over: false, archivedEntries: 1, archivedForBudget: 1, warnings: [], undo: { busy: false, done, error: null }, onUndo: noop, onTryAgain: noop, onChooseModel: noop, onReturn: noop, returnLabel: "Done", ...(stop ? { stop } : {}) })) as string;
 		const savedLeft = savedScreen(none, ["Office move"]);
+		// A save told again once every held change has her pick: no list is left, and the screen reads as done.
+		const toldAgain = renderToStaticMarkup(createElement(screen.ReviewSavedScreen, { roomName: "Supplier Desk", held: [], heldOnly: true, heldPicks: { picks: {}, pick: async () => {} }, counts: none, topicsLeft: [], percent: 40, over: false, archivedEntries: 0, archivedForBudget: 0, warnings: [], undo: { busy: false, done: false, error: null }, onUndo: noop, onReturn: noop, returnLabel: "Done" })) as string;
+		assert(toldAgain.includes("<h2>Done.</h2>") && !toldAgain.includes("Choose"), `a save told again with nothing waiting reads as done, got ${JSON.stringify(toldAgain.slice(0, 300))}`);
+		// Once every held note has her pick, the heading is what memory holds now.
+		const heldDone = heldDoneHeadline;
+		const doneWords = [heldDone("Review", 1, 1), heldDone("Review", 0, 1), heldDone("Memorize", 2, 2), heldDone("Memorize", 0, 2), heldDone("Review", 1, 3)];
+		assert(JSON.stringify(doneWords) === JSON.stringify(["Review's version is saved.", "Yours is kept.", "Memorize's versions are saved.", "Yours are kept.", "Review's version is saved for 1 of 3 notes. Yours is kept for the rest."]), `the done heading says what memory holds, got ${JSON.stringify(doneWords)}`);
 		assert(savedLeft.includes("<h2>Supplier Desk made room in its memory.</h2>") && savedLeft.includes("1 note moved to the archive to stay within the budget. The Memory model could not tidy Office move this time; it is unchanged. Try again tidies it; if it repeats, choose another model.") && (savedLeft.match(/moved to the archive to stay within the budget/g) ?? []).length === 1 && !savedLeft.includes("could not finish"), `the saved screen after a budget-only save says what it saved, once, and what Try again does (got: ${savedLeft.slice(0, 700)})`);
 		assert(rowButtons(savedLeft).join("|") === "Undo|Done|Choose another model|Try again" && /rs-btn rs-btn-primary"[^>]*>Try again</.test(savedLeft) && !/rs-btn rs-btn-primary"[^>]*>Choose another model</.test(savedLeft), `the saved screen offers Try again for the topics left, the main button, with Choose another model beside it (got: ${rowButtons(savedLeft).join("|")})`);
 		// The saved run's stop decides Try again, by the card's own rule: the same failure twice can still be tried again.
@@ -901,34 +912,50 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	assert(fmtMemoryDay("2026-09-12") === "12 Sep", `a saved day reads as a day (got: ${fmtMemoryDay("2026-09-12")})`);
 	assert(fmtMemoryMoment(day) === "13 Sep, 14:02", `a history row names its moment (got: ${fmtMemoryMoment(day)})`);
 	assert(memoryPercentFull(19_963, 20_000) === 100 && memoryPercentFull(1, 0) === 0, "percent full rounds and survives a missing limit");
-	assert(memoryFullLine(99) === "memory 99% full" && memoryFullShort(99) === "99% full", "how full memory is, in the two shapes the surfaces use");
 	assert(MEMORY_OVER_LIMIT_SENTENCE === "Above its budget. Memorize or Review brings it back.", "above the budget names the two ways back, without sounding like an error");
 	assert(memoryUsageTitle(12_400, 20_000) === "Memory 62% full of its budget." && memoryUsageTitle(20_200, 20_000) === "Memory 101% full, above its budget.", `the meter's hover says how full, never a token count (got: ${memoryUsageTitle(12_400, 20_000)} / ${memoryUsageTitle(20_200, 20_000)})`);
-	assert(notesSummaryLine(953, 42) === "953 notes in 42 topics", `the Notes heading (got: ${notesSummaryLine(953, 42)})`);
-	assert(topicRowLine("Team and roles", 10) === "Team and roles · 10 notes", `a closed topic (got: ${topicRowLine("Team and roles", 10)})`);
 	assert(memoryTopicName("Active Items") === "Open items" && memoryTopicName("Team and roles") === "Team and roles", "the open-items section gets the person's word");
-	assert(noteRowMeta({ kind: "fact", saved: "2026-09-12", pinned: true }) === "fact · saved 12 Sep · pinned", `a note's meta (got: ${noteRowMeta({ kind: "fact", saved: "2026-09-12", pinned: true })})`);
+	assert(noteRowMeta({ kind: "fact", saved: "2026-09-12", pinned: true }) === "Saved 12 Sep · pinned", `a note's meta (got: ${noteRowMeta({ kind: "fact", saved: "2026-09-12", pinned: true })})`);
+	// Where a note came from, in the person's words; a note from before the update keeps its saved day, and an old pin reads "pinned".
+	for (const [note, line] of [
+		[{ kind: "fact", saved: "2026-11-24", origin: "you" }, "Added by you"],
+		// "Kept by you" says she keeps it, so her own note she keeps does not say "Added by you" too; a read note she keeps still says where it came from.
+		[{ kind: "fact", saved: "2026-11-20", learned: "2026-11-24", origin: "you", pinned: true, pinnedOn: "2026-11-26" }, "Kept by you, 26 Nov"],
+		[{ kind: "fact", saved: "2026-12-03", origin: "email", source: "Nordwind Supplies", pinned: true, pinnedOn: "2026-12-04" }, "Per Nordwind Supplies's email, 3 Dec · kept by you, 4 Dec"],
+		[{ kind: "fact", saved: "2026-11-25", learned: "2026-11-24", origin: "chat", pinned: true, pinnedOn: "2026-11-26" }, "From the chat, 24 Nov · kept by you, 26 Nov"],
+		[{ kind: "fact", saved: "2026-11-25", learned: "2026-11-24", origin: "chat" }, "From the chat, 24 Nov"],
+		[{ kind: "fact", saved: "2026-12-03", origin: "email", source: "Nordwind Supplies" }, "Per Nordwind Supplies's email, 3 Dec"],
+		[{ kind: "fact", saved: "2026-12-03", origin: "email" }, "Per an email, 3 Dec"],
+		[{ kind: "fact", saved: "2026-12-03", origin: "file", source: "pricing.xlsx" }, "Per pricing.xlsx, 3 Dec"],
+		[{ kind: "fact", saved: "2026-12-03", origin: "web", source: "nordwind.example" }, "Per nordwind.example, 3 Dec"],
+		[{ kind: "fact", saved: "2026-12-03", origin: "web" }, "Per a web page, 3 Dec"],
+		[{ kind: "fact", saved: "2026-12-03", origin: "tool", source: "crm_lookup" }, "Per a tool's result, 3 Dec"],
+		[{ kind: "fact", saved: "2026-09-12", pinned: true, pinnedOn: "2026-09-14" }, "Saved 12 Sep · kept by you, 14 Sep"],
+	] as const) assert(noteRowMeta(note) === line, `a note's line (got: ${noteRowMeta(note)}, want: ${line})`);
+	// Hers are the notes her line says are hers, "Added by you" or "kept by you": a pin from before is nobody's she can name.
+	for (const [note, hers] of [
+		[{ origin: "you" }, true],
+		[{ origin: "chat", pinned: true, pinnedOn: "2026-11-26" }, true],
+		[{ pinned: true, pinnedOn: "2026-09-14" }, true],
+		[{ origin: "chat", pinned: true }, false],
+		[{ origin: "email" }, false],
+		[{}, false],
+	] as const) assert(noteIsHers(note) === hers, `whose note ${JSON.stringify(note)} is (got: ${noteIsHers(note)}, want: ${hers})`);
+	// The row draws the line from these parts: each "·" leads its part with a no-break space, so it goes down with the part
+	// where the line wraps, and each day is its own piece, which the row keeps whole.
+	const rowParts = noteRowMetaParts({ kind: "fact", saved: "2026-12-03", origin: "email", source: "Nordwind Supplies", pinned: true, pinnedOn: "2026-12-04" });
+	// The last four letters are whole letters: an emoji or a letter with a combining accent is never cut in two.
+	const tails = ["Plan 🚀.md", "Menu\u0308.md"].map((source) => noteRowMetaParts({ kind: "fact", saved: "2026-12-03", origin: "file", source })[0].tail);
+	assert(JSON.stringify(tails) === JSON.stringify(["🚀.md", "u\u0308.md"]), `a file name is cut at whole letters (got: ${JSON.stringify(tails)})`);
+	assert(JSON.stringify(rowParts) === JSON.stringify([{ lead: "", words: "Per Nordwind Supplies's e", tail: "mail", at: ", 3 Dec", whole: false }, { lead: " ·\u00a0", words: "kept by", tail: " you", at: ", 4 Dec", whole: true }]), `the row's parts: only the one that names a source may break inside (got: ${JSON.stringify(rowParts)})`);
+	assert(noteRowMetaParts({ kind: "fact", saved: "2026-12-03", learned: "2026-11-24", origin: "chat" }).every((part) => part.whole), "a line with no source name never breaks inside a part");
+	assert(memoryFullShort(99) === "99% full", "how full memory is");
 	assert(memoryArchiveReason("budget") === "to make room" && memoryArchiveReason("done") === "finished" && memoryArchiveReason("superseded") === "replaced", "the archive says why in plain words");
 	assert(archiveRowMeta("2026-09-13", "budget") === "archived 13 Sep · to make room", `an archived row (got: ${archiveRowMeta("2026-09-13", "budget")})`);
-	assert(roomMemoryFactsLine({ notes: 953, waiting: 10, lastMemorizedAt: Date.now() - 86_400_000 }) === "953 notes · 10 conversations waiting · saved 1d ago", `a room's one line (got: ${roomMemoryFactsLine({ notes: 953, waiting: 10, lastMemorizedAt: Date.now() - 86_400_000 })})`);
-	// At a glance counts the notes the rows show: a room never saved shows none, so its starter notes are not counted.
-	const glanceRooms = [{ notes: 13, lastCheckpointAt: 1 }, { notes: 2, lastCheckpointAt: 2 }, { notes: 2, lastCheckpointAt: null }, { notes: 2, lastCheckpointAt: null }];
-	assert(allRoomsNotesShown(glanceRooms) === 15 && /notes: allRoomsNotesShown\(data\.rooms\)/.test(fs.readFileSync(new URL("../../web-ui/src/components/Memory.tsx", import.meta.url), "utf-8")), "at a glance adds up to the rows");
-	assert(roomMemoryFactsLine({ notes: 2, waiting: 1, lastMemorizedAt: null }) === "no memories saved yet \u00b7 1 conversation waiting", `a room never saved, with a conversation waiting, says the card's words and what waits (got: ${roomMemoryFactsLine({ notes: 2, waiting: 1, lastMemorizedAt: null })})`);
-	assert(roomMemoryFactsLine({ notes: 2, waiting: 0, lastMemorizedAt: null }) === "no memories saved yet", `a room never saved says what its Home card says, not its starter text as notes (got: ${roomMemoryFactsLine({ notes: 2, waiting: 0, lastMemorizedAt: null })})`);
-	// Counts follow the machine's number format: "1'204" on a Swiss one.
-	assert(allRoomsFactsLine({ rooms: 3, notes: 1_204, waiting: 12 }) === `3 rooms · ${(1_204).toLocaleString()} notes · 12 conversations waiting`, `the cross-room line (got: ${allRoomsFactsLine({ rooms: 3, notes: 1_204, waiting: 12 })})`);
-	const viewed = new Date(2026, 8, 12, 9, 0).getTime();
-	const changedNext = new Date(2026, 8, 14, 9, 0).getTime();
-	assert(asOfSentence(viewed, changedNext) === "Viewing this room's memory as it was on 12 Sep. It changed next on 14 Sep.", `the banner names the viewed day and the next change (got: ${asOfSentence(viewed, changedNext)})`);
-	assert(asOfSentence(viewed, null) === "Viewing this room's memory as it was on 12 Sep. Nothing was saved after that moment, so this is today's memory.", `the banner says when the copy is today's (got: ${asOfSentence(viewed, null)})`);
-	assert(memorizedConversationsTitle(12) === "Memorized conversations (12)", `the memorized fold counts its rows (got: ${memorizedConversationsTitle(12)})`);
-	const began = new Date(2026, 8, 3, 10, 0).getTime();
-	assert(inMemorySinceLine(began, "953 notes · 10 conversations waiting") === "In memory since 3 Sep · 953 notes · 10 conversations waiting", `the strip leads with the day memory began (got: ${inMemorySinceLine(began, "953 notes · 10 conversations waiting")})`);
 	assert(budgetSettledHint(75_000) === "Set to 75k when this room came to 0.12, so nothing it already had leaves. Lower it whenever you want.", `the hint under the slider of a room whose budget started at its size (got: ${budgetSettledHint(75_000)})`);
 
 	const event = (overrides: Partial<MemorySaveEvent> & { kind: MemorySaveEvent["kind"] }): MemorySaveEvent => ({ ts: day, saveId: `s-${Math.random().toString(36).slice(2, 7)}`, ...overrides });
-	const rows = memoryHistoryRows([
+	const rows = memoryChangeListRows([
 		event({ kind: "learn", saveId: "ab_1", sessions: 10 }),
 		event({ kind: "user_edit", saveId: "me_1" }),
 		event({ kind: "user_edit", saveId: "me_2" }),
@@ -941,18 +968,49 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	]);
 	const words = rows.map((row) => row.words);
 	assert(
-		words.join(" | ") === "Memorized 10 conversations | 3 edits by hand | Tidied 5 topics | Tidied the notes | Remembered a conversation | Notes given their ids | Undone: the Review of 13 Sep",
-		`the history rows, in the words both surfaces read (got: ${words.join(" | ")})`,
+		words.join(" | ") === "Memorized 10 conversations | Edited by hand | Edited by hand | Edited by hand | Tidied 5 topics | Tidied the notes | Remembered a conversation | Notes given their ids | Undone: the Review of 13 Sep",
+		`saves from before the change log, each as one row in its own words (got: ${words.join(" | ")})`,
 	);
 	for (const text of words) assert(!/session|entry|entries|budget|fold|absorb|prune|timeline/i.test(text), `no engine words in a history row (got: ${text})`);
-	assert(rows[0].saveId === "ab_1" && rows[1].saveId === null, "only a Memorize or Review row carries the key undo needs");
-	assert(undoableHistoryRow(rows)?.saveId === "ab_1", "Undo is offered on the newest save, while it is still the newest change");
-	assert(undoableHistoryRow(rows.slice(1)) === null, "Undo is not offered when hand edits came after the save");
-	assert(undoableHistoryRow(memoryHistoryRows([event({ kind: "learn", saveId: "ab_2", sessions: 1, undone: true })])) === null, "a save already taken back is not offered again");
-	assert(memoryHistoryRows([event({ kind: "learn", saveId: "ab_3", sessions: 1, undone: true })])[0].undone === true, "an undone save keeps its row and says so");
-	// A note deleted for good is its own row, never folded into a run of hand
-	// edits, and never offered Undo: nothing brings it back.
-	const goneRows = memoryHistoryRows([
+	// Each change a save made is a row of its own.
+	const window6 = "- The delivery window is six weeks.";
+	const window4 = "- The delivery window is four weeks.";
+	const logged = memoryChangeListRows([
+		event({ kind: "user_edit", saveId: "me_20", changes: [{ change: "pinned", note: "m-0001", before: "- Prices follow the schedule.", after: "- Prices follow the schedule.", topic: "Commercial terms" }] }),
+		event({ kind: "user_edit", saveId: "me_21", changes: [{ change: "changed", note: "m-0002", before: window4, after: window6, topic: "Commercial terms" }] }),
+		event({ kind: "learn", saveId: "ab_20", sessions: 1, changes: [{ change: "changed", note: "m-0002", before: window6, after: window4, topic: "Commercial terms" }, { change: "folded", note: null, before: "Addendum signed" }] }),
+		event({ kind: "learn", saveId: "ab_21", sessions: 1, undone: true, changes: [{ change: "added", note: "m-0003", after: "- A note.", undone: true }] }),
+		event({ kind: "user_edit", saveId: "me_22", operation: "archive_delete", topic: "Commercial terms", changes: [{ change: "deleted", note: null, before: "- The old office closes on Fridays.", topic: "Commercial terms" }] }),
+		event({ kind: "undo", saveId: "me_23", undoneKind: "edit", undoneNote: "m-0002", undoneAt: "2026-09-13T08:00:00.000Z", changes: [{ change: "changed", note: "m-0002", before: window6, after: window4 }] }),
+	]);
+	assert(
+		logged.map((row) => row.words).join(" | ") === [
+			'Pinned: "Prices follow the schedule."',
+			'Changed: "The delivery window is six weeks.", was "The delivery window is four weeks."',
+			'Changed: "The delivery window is four weeks.", was "The delivery window is six weeks."',
+			'Memorized the conversation "Addendum signed"',
+			'Added: "A note."',
+			'Deleted from the archive: "The old office closes on Fridays."',
+			'Changed: "The delivery window is four weeks.", was "The delivery window is six weeks."',
+		].join(" | "),
+		`each change, in the words a person reads (got: ${logged.map((row) => row.words).join(" | ")})`,
+	);
+	assert(JSON.stringify(logged.map((row) => row.undo?.saveId ?? null)) === JSON.stringify(["me_20", "me_21", "ab_20", null, null, null, "me_23"]), `each note's change has its own save's Undo; a memorized conversation, a change already taken back and a delete for good have none (got: ${JSON.stringify(logged.map((row) => row.undo))})`);
+	// The change taken back names its note, so only its being taken back keeps Undo away.
+	assert(logged[4].undone && logged[4].undo === null, `a change already taken back says so and is not offered again (got: ${JSON.stringify(logged[4])})`);
+	for (const change of ["added", "restored", "changed", "moved", "pinned", "unpinned", "finished", "reopened", "archived", "removed", "kept", "deleted", "remembered", "folded", "page-changed"] as const) {
+		const text = memoryChangeWords({ change, note: null, before: "- one", after: "- two", topic: "Active Items", fromTopic: "Commercial terms" });
+		assert(!/session|entry|entries|budget|fold|absorb|prune|timeline|Active Items|undefined/i.test(text), `no engine words in a change line (got: ${text})`);
+	}
+	assert(memoryChangeWords({ change: "remembered", note: null, after: "Addendum signed" }, "undo") === 'Waiting again: the conversation "Addendum signed"' && memoryChangeWords({ change: "remembered", note: null, after: "Addendum signed" }, "checkpoint") === 'Remembered the conversation "Addendum signed"', "a conversation an undo brought back waits again; one Remember kept was remembered");
+	assert(undoneSavedSentence("Northwind", "update", 0) === "This update of Northwind's memory is undone." && undoneSavedSentence("Northwind", "tidy", 1) === "This tidy of Northwind's memory is undone, except for one note changed again since.", "a saved screen once its Undo went through, true when later changes to other notes stay");
+	assert(memoryChangeWords({ change: "page-changed", note: null, before: "Northwind kickoff", after: "Southwind kickoff" }, "rename") === 'The room\'s new name written into the conversation "Southwind kickoff"' && memoryChangeWords({ change: "page-changed", note: null, before: "a", after: "Kickoff" }, "learn") === 'Reworded the conversation "Kickoff"', "a rename's waiting conversation says the new name was written into it");
+	// The refusal for a note changed since, written out by hand: the archived words of a note may go while the note
+	// stays, and earlier wordings stay readable in History, so the sentence names what went and never says "for good".
+	assert(changedAgainSentence("13 Sep, 14:02", false) === "This note changed again on 13 Sep, 14:02. Undo that change first.", `the refusal for a note changed again (got: ${changedAgainSentence("13 Sep, 14:02", false)})`);
+	assert(changedAgainSentence("13 Sep, 14:02", true) === "This note's archived words were deleted on 13 Sep, 14:02, so Undo can't bring them back.", `the refusal for a note whose archived words were deleted (got: ${changedAgainSentence("13 Sep, 14:02", true)})`);
+	// A note deleted for good says which topic lost it, and is never offered Undo: nothing brings it back.
+	const goneRows = memoryChangeListRows([
 		event({ kind: "user_edit", saveId: "me_4", operation: "archive_delete", topic: "Commercial terms" }),
 		event({ kind: "user_edit", saveId: "me_5", operation: "edit" }),
 		event({ kind: "user_edit", saveId: "me_6", operation: "archive_delete", topic: "Active Items" }),
@@ -960,56 +1018,68 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 		event({ kind: "learn", saveId: "ab_4", sessions: 1 }),
 	]);
 	assert(
-		goneRows.map((row) => row.words).join(" | ") === 'Deleted an archived note from "Commercial terms" | Edited by hand | Deleted 2 archived notes | Memorized 1 conversation',
-		`a delete for good has its own row, and two in a row are counted (got: ${goneRows.map((row) => row.words).join(" | ")})`,
+		goneRows.map((row) => row.words).join(" | ") === 'Deleted an archived note from "Commercial terms" | Edited by hand | Deleted an archived note from "Open items" | Deleted an archived note from "Working style" | Memorized 1 conversation',
+		`a delete for good has its own row, with the topic in the words a person reads (got: ${goneRows.map((row) => row.words).join(" | ")})`,
 	);
-	assert(memoryHistoryRows([event({ kind: "user_edit", saveId: "me_8", operation: "archive_delete", topic: "Active Items" })])[0].words === 'Deleted an archived note from "Open items"', "the row names the topic in the words a person reads");
-	assert(goneRows.every((row) => row.kind !== "user_edit" || row.saveId === null) && undoableHistoryRow(goneRows) === null, "a delete for good is never offered Undo");
+	assert(goneRows.every((row) => row.undo === null), "a delete for good is never offered Undo");
 
-	// "What changed" is offered on a row that is exactly one recorded save with
-	// its stored copies still on disk: a folded run of hand edits has no single
-	// before and after, and a remembered conversation changes no note yet.
-	const changeRows = memoryHistoryRows([
-		event({ kind: "learn", saveId: "ab_9", sessions: 2, diffable: true }),
-		event({ kind: "user_edit", saveId: "me_9", diffable: true }),
-		event({ kind: "user_edit", saveId: "me_10", diffable: true }),
-		event({ kind: "undo", saveId: "me_11", undoneKind: "memorize", diffable: true }),
-		event({ kind: "checkpoint", saveId: "cp_9", diffable: true }),
-		event({ kind: "review", saveId: "rv_9" }),
+	// The Memory tab's Changes: one row per change, not per save, each with what its own Undo or Redo sends.
+	const listed = memoryChangeListRows([
+		event({ kind: "user_edit", saveId: "me_20", changes: [
+			{ change: "changed", note: "n-1", before: "- Offer ends 1 July.", after: "- Offer ends 1 August.", topic: "Prices" },
+			{ change: "pinned", note: "n-2", after: "- Copy Jonas on prices.", topic: "Prices" },
+		] }),
+		event({ kind: "learn", saveId: "ab_20", changes: [
+			{ change: "added", note: null, undone: true, redo: { saveId: "un_20", note: "n-3" }, after: "- Pallets ship on Tuesdays.", topic: "Shipping" },
+			{ change: "archived", note: null, undone: true, before: "- Old depot hours.", topic: "Site" },
+			{ change: "kept", note: null, after: "- Offer ends 1 July.", topic: "Prices" },
+		] }),
+		event({ kind: "learn", saveId: "ab_19", sessions: 3 }),
 	]);
 	assert(
-		changeRows.map((row) => `${row.diffable}:${row.eventId}`).join(" | ") === "true:ab_9 | false:null | true:me_11 | false:cp_9 | false:rv_9",
-		`which rows can show what changed, and by which id (got: ${changeRows.map((row) => `${row.diffable}:${row.eventId}`).join(" | ")})`,
+		JSON.stringify(listed.map((row) => [row.words, row.undo, row.redo, row.undone])) === JSON.stringify([
+			['Changed: "Offer ends 1 August.", was "Offer ends 1 July."', { saveId: "me_20", note: "n-1" }, null, false],
+			['Pinned: "Copy Jonas on prices."', { saveId: "me_20", note: "n-2" }, null, false],
+			['Added: "Pallets ship on Tuesdays."', null, { saveId: "un_20", note: "n-3" }, true],
+			['Moved to the archive: "Old depot hours."', null, null, true],
+			['Earlier words kept in the archive: "Offer ends 1 July."', null, null, false],
+			["Memorized 3 conversations", null, null, false],
+		]),
+		`each change its own row, newest save first: Undo on a note's row, Redo on an undone one the undo's row names, none on a row without a note, and a save from before the change log as one row in its own words (got: ${JSON.stringify(listed.map((row) => [row.words, row.undo, row.redo, row.undone]))})`,
 	);
-	const oneEdit = memoryHistoryRows([event({ kind: "user_edit", saveId: "me_12", diffable: true })])[0];
-	assert(oneEdit.diffable && oneEdit.eventId === "me_12" && oneEdit.saveId === null, "a single hand edit shows what changed without being offered Undo");
-	assert(WHAT_CHANGED_LABEL === "What changed" && HIDE_CHANGE_LABEL === "Hide", "the fold's button, closed and open");
-	assert(changeMetaLine("learn", true) === "Added notes are marked +, archived notes are struck, an updated note shows its old text struck above the new one.", `the fold's line above the notes (got: ${changeMetaLine("learn", true)})`);
-	assert(changeMetaLine("review", null) === CHANGE_META, "an after side the record cannot vouch for or against says nothing more");
+	assert(new Set(listed.map((row) => row.key)).size === listed.length, "every row of Changes has its own key, two changes of one save included");
+	// A conversion's save: its notes as Added rows, a note's in parts, then the summaries that became them, newest first,
+	// as the Memory tab listed them, each in its own words with no note's parts. A Memorize's conversations keep their
+	// stored order and words.
+	const converted = memoryChangeListRows([
+		event({ kind: "chat-learn", saveId: "cl_1", changes: [
+			{ change: "added", note: "n-7", after: "- The courier is Hermes.", topic: "Shipping" },
+			{ change: "folded", note: null, before: "Setting up the room" },
+			{ change: "folded", note: null, before: "Opening hours" },
+			{ change: "folded", note: null, before: "Fifth branch" },
+		] }),
+		event({ kind: "learn", saveId: "ab_30", changes: [
+			{ change: "folded", note: null, before: "Kickoff" },
+			{ change: "folded", note: null, before: "Pricing call" },
+		] }),
+	]);
 	assert(
-		changeMetaLine("undo", false) === "What this undo put back. Added notes are marked +, archived notes are struck, an updated note shows its old text struck above the new one. The after side is the next recorded state and may include a change made outside this save.",
-		`an undo's fold says what came back first, and an unverified after side last (got: ${changeMetaLine("undo", false)})`,
+		JSON.stringify(converted.map((row) => [row.words, row.said])) === JSON.stringify([
+			['Added: "The courier is Hermes."', { act: "Added", note: "The courier is Hermes.", was: null }],
+			['Became notes: "Fifth branch"', null],
+			['Became notes: "Opening hours"', null],
+			['Became notes: "Setting up the room"', null],
+			['Memorized the conversation "Kickoff"', null],
+			['Memorized the conversation "Pricing call"', null],
+		]),
+		`a conversion's summaries read like the rows around them, newest first, and a Memorize's conversations as they were (got: ${JSON.stringify(converted.map((row) => [row.words, row.said]))})`,
 	);
-	assert(changeMetaLine("learn", true, false) === "Removed lines are struck, added lines marked +." && changeMetaLine("undo", null, false) === `What this undo put back. ${CHANGE_LINES_META}`, `two copies compared line by line say what their marks mean (got: ${changeMetaLine("learn", true, false)})`);
-	assert(memoryTopicName("Team and roles · open items") === "Team and roles · open items" && memoryTopicName("Waiting conversations") === "Waiting conversations", "a changed section's name passes through as the server wrote it");
-	for (const text of [WHAT_CHANGED_LABEL, HIDE_CHANGE_LABEL, CHANGE_READING, CHANGE_READ_ERROR, CHANGE_NONE, CHANGE_META, CHANGE_LINES_META, CHANGE_UNVERIFIED, CHANGE_CONVERSATIONS_BLOCK]) {
-		assert(!/token|snapshot|event|section|entry/i.test(text), `no engine words in the fold (got: ${text})`);
-	}
+	assert(new Set(converted.map((row) => row.key)).size === converted.length, "each summary's row keeps its own key in the new order");
+	const noon = new Date(2026, 8, 13, 12, 0).getTime();
+	assert(changesDayHead(new Date(2026, 8, 13, 0, 5).getTime(), noon) === "Today" && changesDayHead(new Date(2026, 8, 12, 23, 55).getTime(), noon) === "12 Sep", `a day head reads Today for today and the day otherwise (got: ${changesDayHead(new Date(2026, 8, 12, 23, 55).getTime(), noon)})`);
 
-	// The note view counts what a save did, in a fixed order, the first count
-	// naming what is counted and the rest the bare number and word.
-	const counts = { ...emptyNoteChangeCounts(), added: 5, updated: 2, moved: 1, archived: 7, left: 10 };
-	assert(noteChangeTotals(counts) === "5 notes added · 2 updated · 1 moved · 7 archived · 10 conversations left the waiting list", `the totals line (got: ${noteChangeTotals(counts)})`);
-	assert(noteChangeTotals({ ...emptyNoteChangeCounts(), archived: 1, joined: 1 }) === "1 note archived · 1 conversation came back to the waiting list", `one of each is singular, and an undo's conversations come back (got: ${noteChangeTotals({ ...emptyNoteChangeCounts(), archived: 1, joined: 1 })})`);
-	assert(noteChangeTotals({ ...emptyNoteChangeCounts(), closed: 2, reopened: 1, pinned: 3, unpinned: 1 }) === "2 notes closed · 1 reopened · 3 pinned · 1 unpinned", `the flag changes follow the text changes in order (got: ${noteChangeTotals({ ...emptyNoteChangeCounts(), closed: 2, reopened: 1, pinned: 3, unpinned: 1 })})`);
-	assert(noteChangeTotals({ ...emptyNoteChangeCounts(), left: 3 }) === "3 conversations left the waiting list" && noteChangeTotals(emptyNoteChangeCounts()) === "", "a save that only cleared the waiting list says so alone; nothing changed says nothing");
-	const topicCounts = countNoteChanges([{ change: "updated" }, { change: "added" }, { change: "added" }, { change: "archived" }]);
-	assert(topicChangeSummary(topicCounts) === "2 added · 1 updated · 1 archived", `beside a topic's heading, bare numbers in the same order (got: ${topicChangeSummary(topicCounts)})`);
-	assert(topicChangeSummary({ ...topicCounts, left: 4, joined: 2 }) === "2 added · 1 updated · 1 archived", "a topic's summary never counts conversations");
-	assert(archivedLabel(undefined) === "archived" && archivedLabel(null) === "archived" && archivedLabel("") === "archived", "an archived note without a reason says only that it was");
-	assert(archivedLabel("budget") === "archived · to make room" && archivedLabel("superseded") === "archived · replaced" && archivedLabel("user") === "archived · removed by you", `an archived note's reason in the archive list's own words (got: ${archivedLabel("budget")})`);
-	assert(movedLabel("Team and roles") === 'moved from "Team and roles"' && movedLabel("Active Items") === 'moved from "Open items"', `a moved note names where it came from, in the words a person reads (got: ${movedLabel("Active Items")})`);
-	assert(["pinned", "unpinned", "closed", "reopened"].every((flag) => noteFlagLabel(flag as "pinned") === flag), "a flag change is labelled by its one word");
+	assert(memoryTopicName("Team and roles · open items") === "Team and roles · open items" && memoryTopicName("Waiting conversations") === "Waiting conversations", "a changed section's name passes through as the server wrote it");
+
 	const updatedWords = diffWords("the cat sat on the mat", "the cat lay on the rug");
 	assert(updatedWords.map((t) => `${t.type}:${t.text}`).join(" ") === "same:the same:cat del:sat add:lay same:on same:the del:mat add:rug", `an updated note's words, each with its type (got: ${updatedWords.map((t) => `${t.type}:${t.text}`).join(" ")})`);
 	assert(diffWords("", "").length === 0 && diffWords("  a  b ", "a b").every((t) => t.type === "same"), "whitespace is not a word");
@@ -1041,11 +1111,11 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	// without that name, and for a known provider, it is "{model}'s provider", the model named without its provider.
 	const gatewayOutage = copy.absorbRunOutageSentence as (model: string, cause: "signed-out", waiting: number, provider?: string, key?: "refused", unreached?: undefined, quotaWay?: undefined, gateway?: string) => string;
 	const gatewayRefused = gatewayOutage("Test Model (test-gateway)", "signed-out", 1, "test-gateway", "refused", undefined, undefined, "Test Gateway");
-	assert(gatewayRefused === "Memorize paused: Test Gateway did not accept the saved key. 1 conversation is still waiting.", `a gateway's refused key names the gateway as AI setup does (got: ${gatewayRefused})`);
+	assert(gatewayRefused === "Memorize paused: Test Gateway did not accept the saved key. 1 conversation is still waiting.", `a gateway's refused key names the gateway as AI models does (got: ${gatewayRefused})`);
 	const reviewPaused = copy.reviewRunPausedSentence as (model: string, stop: { cause: "signed-out"; model: { provider: string }; key: "refused"; gateway?: string }, tidied: boolean) => string;
 	// Nothing tidied: the card's headline says "Review paused.", so the line is the cause alone.
 	const reviewGateway = reviewPaused("Test Model (test-gateway)", { cause: "signed-out", model: { provider: "test-gateway" }, key: "refused", gateway: "Test Gateway" }, false);
-	assert(reviewGateway === "Test Gateway did not accept the saved key. Nothing was lost.", `Review's paused line names the gateway as AI setup does (got: ${reviewGateway})`);
+	assert(reviewGateway === "Test Gateway did not accept the saved key. Nothing was lost.", `Review's paused line names the gateway as AI models does (got: ${reviewGateway})`);
 	const unnamed = reviewPaused("Test Model (gateway-acme)", { cause: "signed-out", model: { provider: "gateway-acme" }, key: "refused" }, false);
 	assert(unnamed === "Test Model's provider did not accept the saved key. Nothing was lost.", `a gateway with no name on the stop is the model's provider, never its id (got: ${unnamed})`);
 	const tidiedGateway = reviewPaused("Test Model (test-gateway)", { cause: "signed-out", model: { provider: "test-gateway" }, key: "refused", gateway: "Test Gateway" }, true);
@@ -1121,7 +1191,7 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 
 // 13. The summary notes a run reads again: rows like any conversation's.
 {
-	const { absorbRunAllSummarized, absorbRunNotesChanged, absorbRunRows, archivedEntryRestorable } = await import("../../web-ui/src/memory-v2-copy.js");
+	const { absorbRunAllSummarized, absorbRunNotesChanged, absorbRunNotesSaved, absorbRunRows, archivedEntryRestorable } = await import("../../web-ui/src/memory-v2-copy.js");
 	const reread = (overrides: Partial<AbsorbRunSession> = {}): AbsorbRunSession => session({ id: "m-0101", title: "Call about the renewal", date: "2026-08-01", summary: { added: 2, updated: 0, superseded: 0, closed: 0 }, ...overrides });
 	// A re-read's note that may disagree holds the automatic save like any row.
 	const tagged = run({ sessions: [session({ summary: { added: 1, updated: 0, superseded: 0, closed: 0 } })], rereads: [reread({ changes: [{ kind: "added", id: "m-0901", section: "Deep Memory", topic: "Maintenance terms", after: "- It renews on 1 July.", beside: "may-disagree", besideOf: "m-0003" } as any] })] });
@@ -1134,6 +1204,10 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	const unfinished = run({ sessions: [session()], rereads: [reread({ outcome: "failed" }), reread({ id: "m-0102", outcome: "pending" })] });
 	assert(unfinished.sessions.length === 1 && absorbRunFastPathBlockers(run({ sessions: [session({ summary: { added: 1, updated: 0, superseded: 0, closed: 0 } })], rereads: [reread({ outcome: "failed" })] })).length === 0, "an unsorted note is not an unfinished conversation, and does not hold the automatic save");
 	assert(absorbRunNotesChanged(run({ sessions: [session({ summary: { added: 1, updated: 0, superseded: 0, closed: 0 } })], rereads: [reread()] })) === 3, "the notes a re-read added are counted with the rest");
+	// The saved screen counts what landed: a held add is not saved, a held archive or sort was never counted.
+	const twoAdded = run({ sessions: [session({ summary: { added: 2, updated: 0, superseded: 0, closed: 0 }, changes: [{ kind: "added", id: "m-0901", topic: "Pricing", after: "- A." }, { kind: "added", id: "m-0902", topic: "Pricing", after: "- B." }] as any })] });
+	assert(absorbRunNotesSaved(twoAdded, new Set(["m-0050"])) === 2, `a held archive leaves both adds counted (got: ${absorbRunNotesSaved(twoAdded, new Set(["m-0050"]))})`);
+	assert(absorbRunNotesSaved(twoAdded, new Set(["m-0901", "m-0050"])) === 1, `a held add is not counted (got: ${absorbRunNotesSaved(twoAdded, new Set(["m-0901", "m-0050"]))})`);
 	assert(absorbRunAllSummarized(run({ sessions: [session({ outcome: "summarized" })], rereads: [reread()] })), "a sorted note does not stop the all-summaries notice");
 	// An outage in the re-read pass: the notice names no notes and never "0 conversations".
 	const { absorbRunOutageSentence, absorbRunWaitingCount } = await import("../../web-ui/src/memory-v2-copy.js");
@@ -1172,6 +1246,7 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	const savedScreen = fs.readFileSync(new URL("../../web-ui/src/components/maintain-workflow-screens.tsx", import.meta.url), "utf8");
 	assert((savedScreen.match(/sortedNotes: absorbRunSortedRows\(state\.run\)\.length/g) ?? []).length === 2, "the saved screen counts the notes the run's sort moved");
 	assert(archiveReasonLabel("sorted") === "sorted into topics" && memoryArchiveReason("sorted") === "sorted into topics" && archivedEntryRestorable({ why: "sorted" }), "a sorted note's archive row names why, and can be brought back");
+	assert(!archivedEntryRestorable({ why: "history" }) && archivedEntryRestorable({ why: "superseded" }), "an older value kept as history can't be brought back; a replaced note can");
 }
 
 // A scheduled task waits after every Remember and Forget, not only a full room's, until the next conversation starts.
@@ -1236,11 +1311,11 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	assert(/items=\{fields\.whatToRemember\.map\(plainFirstReadLine\)\}/.test(app) && /function ReadSection[\s\S]{0,400}plainFirstReadLine/.test(review), "both first reads show their lines plainly");
 }
 
-// In Room settings the budget refusal points at the Model pane above, not at Room settings.
+// In Room settings the budget refusal points at General, where the Memory model row stands, not at Room settings.
 {
-	const { roomSettingsBudgetRefusal } = await import("../../web-ui/src/memory-v2-copy.js") as any;
+	const { BUDGET_REFUSAL_WAY_ON, roomSettingsBudgetRefusal } = await import("../../web-ui/src/memory-v2-copy.js") as any;
 	const refused = "A memory budget of 20k needs a larger Memory model than Team Small 32k. Choose one in Room settings, Model first.";
-	assert(roomSettingsBudgetRefusal(refused) === "A memory budget of 20k needs a larger Memory model than Team Small 32k. Choose a larger Memory model in Model first.", `got ${roomSettingsBudgetRefusal(refused)}`);
+	assert(roomSettingsBudgetRefusal(refused) === `A memory budget of 20k needs a larger Memory model than Team Small 32k. ${BUDGET_REFUSAL_WAY_ON}`, `got ${roomSettingsBudgetRefusal(refused)}`);
 	const section = fs.readFileSync(new URL("../../web-ui/src/components/RoomMaintenanceSection.tsx", import.meta.url), "utf8");
 	assert((section.match(/text: roomSettingsBudgetRefusal\(/g) ?? []).length === 2, "the Memory pane shows the refusal in its own words, at a save and when it asks again after the Memory model changes");
 }
@@ -1255,44 +1330,47 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	want("- Nordwind pricing\n  - The rate holds.\n  - **must-keep:** Renewal in April.", [{ line: "Nordwind pricing" }, { points: ["The rate holds.", "Renewal in April."] }], "a Memorize note keeps its first line plain and its points as a list");
 	want("First\n\n\nSecond\n* one\nThird\n+ two\n\u2022 three", [{ line: "First" }, { gap: true }, { line: "Second" }, { points: ["one"] }, { line: "Third" }, { points: ["two", "three"] }], "blank lines show as one gap, and each run of points is its own list");
 	want("-dash without a space\n  indented line", [{ line: "-dash without a space" }, { line: "indented line" }], "a dash with no space after it is not a point");
-	const entries = fs.readFileSync(new URL("../../web-ui/src/components/room-memory-entries.tsx", import.meta.url), "utf8");
-	assert(!entries.includes('<p className="memory-entry-text">{entry.text}</p>') && (entries.match(/<NoteText text=\{entry\.text\} \/>/g) ?? []).length === 2, "both lists show a note through its lines");
+	const entries = ["room-memory-entries", "memory-notes"].map((file) => fs.readFileSync(new URL(`../../web-ui/src/components/${file}.tsx`, import.meta.url), "utf8")).join("\n");
+	assert(!entries.includes('<p className="memory-entry-text">{entry.text}</p>') && (entries.match(/<NoteText text=\{(entry\.text|words)\}( query=\{query\})? \/>/g) ?? []).length === 2, "both lists, the notes and their archive, show a note through its lines");
 }
 
-// Scheduled tasks speak the app's dates and clock: "11 Oct, 17:18", never the browser's "10/11/2026, 5:18:23 PM".
+// Scheduled tasks speak the app's dates and clock: "11 Oct at 17:18", never the browser's "10/11/2026, 5:18:23 PM".
 {
-	const presets = await import("../../web-ui/src/persistent-room-schedule-presets.js") as any;
-	const at = new Date(2026, 9, 11, 17, 18);
-	const later = new Date(2026, 9, 20, 9, 5);
-	assert(presets.formatFriendlyWhenForJob({ type: "once", schedule: later.toISOString() }, at) === "Once on 20 Oct at 09:05.", `got ${presets.formatFriendlyWhenForJob({ type: "once", schedule: later.toISOString() }, at)}`);
-	assert(presets.formatNativeTimeSummary("17:18") === "17:18", `got ${presets.formatNativeTimeSummary("17:18")}`);
-	// The weekly row's sentence ends once, on this computer and on a shared server; the summary said on its own keeps its full stop.
-	const weeklyDraft = (days: number[]) => presets.createDefaultScheduleRecurrenceDraft({ mode: "weekly", weekly: { days, time: "08:30" } });
-	for (const [days, zone, said] of [
-		[[1], null, "Runs every Monday at 08:30, in this computer's time."],
-		[[1, 5], null, "Runs every Monday and Friday at 08:30, in this computer's time."],
-		[[1, 2, 3, 4, 5], null, "Runs every weekday at 08:30, in this computer's time."],
-		[[1], "Europe/Berlin", "Every Monday at 08:30, in Europe/Berlin time."],
-		[[], null, "Choose the days this task should run."],
-		[[], "Europe/Berlin", "Choose the days this task should run."],
-	] as const) {
-		const line = presets.formatWeeklyTimeLine(weeklyDraft([...days]).weekly, zone);
-		assert(line === said, `the weekly row says ${said}, got ${line}`);
+	const { isOver, momentWords, timingOf, whenOf, whenWords, lastWords } = await import("../../web-ui/src/components/scheduled-tasks.js");
+	const at = new Date();
+	at.setDate(at.getDate() + 20);
+	at.setHours(9, 5, 0, 0);
+	const day = `${at.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][at.getMonth()]}`;
+	assert(momentWords(at.getTime()).startsWith(day) && momentWords(at.getTime()).endsWith(" at 09:05"), `got ${momentWords(at.getTime())}`);
+	assert(whenWords({ type: "once", schedule: at.toISOString() }) === momentWords(at.getTime()), `got ${whenWords({ type: "once", schedule: at.toISOString() })}`);
+	// What the window's controls store reads back as the same sentence everywhere.
+	for (const [days, said] of [[[1], "Every Monday at 08:30"], [[1, 5], "Every Monday and Friday at 08:30"], [[1, 2, 3, 4, 5], "Every weekday at 08:30"], [[0, 1, 2, 3, 4, 5, 6], "Every day at 08:30"]] as const) {
+		const timing = timingOf({ ...whenOf({ type: "cron", schedule: "0 30 8 * * 1" }), days: [...days] });
+		assert(!("problem" in timing) && whenWords(timing) === said, `a weekly task says ${said}, got ${JSON.stringify(timing)}`);
 	}
-	assert(presets.formatScheduleRecurrenceDraftSummary(weeklyDraft([1])) === "Runs every Monday at 08:30.", `the summary alone, got ${presets.formatScheduleRecurrenceDraftSummary(weeklyDraft([1]))}`);
-	const fields = presets.recurrenceDraftToCreateRequestFields(weeklyDraft([1]));
-	assert(fields.ok && fields.summary === "Runs every Monday at 08:30.", `the saved fields' summary, got ${JSON.stringify(fields)}`);
-	const pane = fs.readFileSync(new URL("../../web-ui/src/components/RoomScheduledTasksSection.tsx", import.meta.url), "utf8");
-	assert(!pane.includes("toLocaleString()") && pane.includes("fmtMemoryMoment("), "the pane's timestamps are the app's");
-	// A task that only waits (decision 47) reads as a wait in the pane's neutral tone, never as a red block.
+	const none = timingOf({ ...whenOf({ type: "cron", schedule: "0 30 8 * * 1" }), days: [] });
+	assert("problem" in none && none.problem === "Choose at least one day.", `a week with no day chosen says so, got ${JSON.stringify(none)}`);
+	const zoned = fs.readFileSync(new URL("../../web-ui/src/components/room-task-window.tsx", import.meta.url), "utf8");
+	assert(/`Times are in \$\{elsewhere/.test(zoned), "a server in another time zone is named under the time");
+	// A task that only waits reads as a wait in the row's neutral tone, never as a red block.
 	const { runShownStatus } = await import("../../web-ui/src/scheduled-run-reason.js") as { runShownStatus: (run: unknown) => string };
-	for (const reason of ["prepared_runtime_boundary", "room_in_use", "active_turn_in_flight"]) assert(runShownStatus({ status: "blocked", reason }) === "deferred", `a run blocked for ${reason} only waits`);
+	const row = (run: object, job: object = {}) => ({ room: { status: {} }, job: { enabled: true, type: "interval", schedule: "1h", ...job }, run: { warnings: [], ...run } }) as any;
+	for (const reason of ["prepared_runtime_boundary", "room_in_use", "active_turn_in_flight"]) {
+		assert(runShownStatus({ status: "blocked", reason }) === "deferred", `a run blocked for ${reason} only waits`);
+		const said = lastWords(row({ status: "blocked", reason }));
+		// A run held for the room's next conversation says so: the room may well be free.
+		const waits = reason === "prepared_runtime_boundary" ? "Waits until the next conversation in this room has started" : "Waiting for the room to be free";
+		assert(said?.text === waits && said.tone === undefined, `a run that waits is neutral, got ${JSON.stringify(said)}`);
+	}
 	assert(runShownStatus({ status: "blocked", reason: "model_not_found" }) === "blocked" && runShownStatus({ status: "blocked", reason: "prepared_conversation_ended" }) === "blocked", "a run that cannot go on stays blocked");
-	assert(!/formatRunStatus\((?:latestRun|run)\.status\)|status-\$\{run\.status\}/.test(pane) && /case "deferred": return \{ label: "Waiting", tone: "default" \}/.test(pane), "every status in the pane is the shown one, and a wait is neutral");
-	const css = readPageStyles();
-	assert(!/\.room-schedules-run-status\.status-deferred[^{]*\{[^}]*--warning/.test(css), "a waiting run's chip is neutral");
-	// A completed one-time task is no longer enabled in the summary's count.
-	assert(/enabledCount=\{activeScheduleRows\.filter\(\(\{ job \}\) => job\.enabled\)\.length\}/.test(pane) && /\$\{enabledCount\} enabled/.test(pane), "the summary counts only the schedules still to run as enabled");
+	assert(lastWords(row({ status: "blocked", reason: "model_not_found" }))?.tone === "bad", "a run that cannot go on is red");
+	// A one-time task that ran is done: it stands under Done, not among the tasks still to run.
+	assert(isOver(row({ status: "succeeded" }, { type: "once" })) && !isOver(row({ status: "running" }, { type: "once" })) && !isOver(row({ status: "succeeded" })), "only a one-time task that ran is done");
+	// One whose time went by while its room was archived didn't run, until it is given a new time: then it will.
+	const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+	const missed = (enabled: boolean) => ({ room: { status: {} }, job: { type: "once", schedule: tomorrow, nextRunAt: tomorrow, enabled, lastStatus: "missed" }, run: null }) as any;
+	assert(isOver(missed(false)) && lastWords(missed(false))?.text === "Didn't run", "a missed one-time task didn't run");
+	assert(!isOver(missed(true)) && lastWords(missed(true))?.text !== "Didn't run", `one given a new time will run, got ${JSON.stringify(lastWords(missed(true)))}`);
 }
 
 // A Review archive line is judged by the note it names first: a second id in its reason is not what it asked to archive.
@@ -1415,8 +1493,8 @@ function run(overrides: Partial<AbsorbRun> = {}): AbsorbRun {
 	assert(!/What these \$\{assessment\.availability\.recentContextEntryCount\} conversations hold/.test(memorizeShell) || /recentContextEntryCount === 0/.test(memorizeShell.slice(memorizeShell.indexOf("<h2>{assessment.availability"), memorizeShell.indexOf("<h2>{assessment.availability") + 300)), "a first read with no conversation names no zero");
 	// Undo on Memorize's saved screen, as on Review's.
 	const savedBlock = memorizeShell.slice(memorizeShell.indexOf('state.step === "saved" && state.approvalResult && state.run'), memorizeShell.indexOf('state.step === "error"', memorizeShell.indexOf('state.step === "saved" && state.approvalResult && state.run')));
-	assert(/onClick=\{onUndo\}/.test(savedBlock) && app.includes("function undoAbsorbSave()") && /undoMemorySave\(target\.agentId, saveId\)/.test(app.slice(app.indexOf("async function performAbsorbUndo"))), "Memorize's saved screen offers Undo through the same undo route");
-	assert(savedBlock.includes("{!state.undo?.done && (absorbRunNotesChanged(state.run) > 0 || (state.approvalResult.archivedEntries ?? 0) > 0 || absorbRunSortedRows(state.run).length > 0) && <button"), "a save that only sorted notes into topics offers Undo too");
+	assert(/onClick=\{onUndo\}/.test(savedBlock) && app.includes("function undoAbsorbSave()") && /undoMemorySave\(target\.agentId, saveId[,)]/.test(app.slice(app.indexOf("async function performAbsorbUndo"))), "Memorize's saved screen offers Undo through the same undo route");
+	assert(savedBlock.includes("{!state.undo?.done && !state.approvalResult.heldOnly && pinnedAfterRun !== state.run.runId && (absorbRunNotesChanged(state.run) > 0 || (state.approvalResult.archivedEntries ?? 0) > 0 || absorbRunSortedRows(state.run).length > 0) && <button"), "a save that only sorted notes into topics offers Undo too");
 	// The Discuss first titles agree with the leave confirm: the discussion is kept, and never saved to memory.
 	assert(!pageText().includes("the discussion itself is not saved") && !pageText().includes("The discussion itself is not saved."), "neither Discuss first title says the discussion is not kept");
 	assert(screens.includes('title="Talk the first read through before anything is tidied. The discussion is not saved to memory.">Discuss first</button>'), "Review's Discuss first title says what Memorize's says");

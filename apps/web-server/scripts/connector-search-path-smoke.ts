@@ -2,9 +2,7 @@
 // one, as an app opened from the Dock has it, row by row:
 //
 //  found      a program in one of the usual install folders (~/.local/bin
-//             here) is found and started; the start check judges that same
-//             file: a room that can change that folder refuses it, a room
-//             elsewhere doesn't.
+//             here) is found and started.
 //  causes     each of the four ways a program fails to start keeps its own
 //             cause with the check, and the row says its own sentence, with
 //             the program's last lines under Technical details: a program that
@@ -43,11 +41,10 @@ if (process.platform === "win32") {
 
 const tempHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "connector-search-path-")));
 const SHORT_PATH = "/usr/bin:/bin";
-// This process reads the start check as the server does: the short PATH, the temp home.
+// Set as the server has them, the short PATH and the temp home, before any import that reads them.
 process.env.HOME = tempHome;
 process.env.PATH = SHORT_PATH;
 
-const { connectorStartRefusal } = await import("../src/connector-start-check.js");
 const { connectorRowState, wentWrongLine, technicalDetails, lineText, rowLook, CONNECTOR_WORDS } = await import("../../web-ui/src/connector-rows.js");
 const { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } = await import("./smoke-server-process.js");
 
@@ -160,14 +157,6 @@ fs.symlinkSync(process.execPath, path.join(fakeBin, "node"));
 const lines = (file: string): any[] => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
 const startsAs = (as: string) => lines(startedFile).filter((start) => start.as === as);
 
-// ── The start check judges the file the start runs ──────────────────────────
-const toolsRoom = { roomId: "tools", roomName: "Tools room" };
-const atLocalBin = connectorStartRefusal({ command: "row-connector", args: [] }, [{ path: fs.realpathSync(localBin), room: toolsRoom }]);
-check("found-start-check", atLocalBin?.roomId === "tools", `with the short PATH, the start check finds the program in ~/.local/bin and refuses it when a room can change that folder (${JSON.stringify(atLocalBin)})`);
-const elsewhere = path.join(tempHome, "Documents");
-fs.mkdirSync(elsewhere);
-check("found-start-check-elsewhere", connectorStartRefusal({ command: "row-connector", args: [] }, [{ path: elsewhere, room: toolsRoom }]) === null, "a room on another folder doesn't refuse it");
-
 // ── Against a server with the short PATH ────────────────────────────────────
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
@@ -209,7 +198,7 @@ async function rowSays(name: string): Promise<{ status: string; line: string; de
 	const server = await statusOf(name);
 	const state = connectorRowState(server, server.lastCheck, null);
 	const wrong = wentWrongLine(server, state, false);
-	const look = rowLook(state, false);
+	const look = rowLook(state);
 	return { status: look.status, line: wrong ? lineText(wrong.line, false) : "", details: technicalDetails(state), button: wrong?.button ?? null, rowButton: look.button };
 }
 

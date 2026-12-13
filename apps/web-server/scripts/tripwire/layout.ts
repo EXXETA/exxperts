@@ -4,15 +4,29 @@
 // TRIPWIRE_ROOT, since the recorder needs the folders it watches before the
 // run's code loads.
 import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 
 import type { Run } from "./known-sites.js";
+
+const stateProfiles = createRequire(import.meta.url)("../../../../bin/lib/state-profiles.cjs") as Record<"homePointerPath" | "homeMoveIntentPath" | "homeMoveRunningPath", (loginHome: string) => string>;
+
+/**
+ * Outside the test computer: which data folder this computer's installed app
+ * opens, a data folder move it is asked to make and one under way, in the
+ * account's own home. A server takes that home as its login home when nothing
+ * names one, whatever HOME says, and the app carries out a move it finds there
+ * at its next start. No test reaches them.
+ */
+export const ACCOUNT_HOME_FILES = [stateProfiles.homePointerPath, stateProfiles.homeMoveIntentPath, stateProfiles.homeMoveRunningPath].map((file) => file(os.userInfo().homedir));
+export const ACCOUNT_HOME_TREE = "this computer's own data folder and its move";
 
 /** The folders the recorder watches and leaves out, for TRIPWIRE_WATCH and TRIPWIRE_IGNORE. */
 export function recorderFolders(root: string, run: Run): { watch: string[]; ignore: string[] } {
 	const at = layout(root, run);
 	// The app's own data is left out, all but each room's box folder, which holds the turn's temp and caches.
-	return { watch: [root, path.join(at.agentsRoot, "*", "runtime", "box")], ignore: [path.join(at.home, ".exxperts"), ...at.moved] };
+	return { watch: [root, path.join(at.agentsRoot, "*", "runtime", "box"), ...ACCOUNT_HOME_FILES], ignore: [path.join(at.home, ".exxperts"), ...at.moved] };
 }
 
 /** The moved run points the agent folder, the connector settings folder and the rooms' data outside `.exxperts`. */
@@ -118,6 +132,7 @@ export interface Tree {
 }
 
 export function treeOf(at: Layout, rooms: string[], target: string): Tree {
+	if (ACCOUNT_HOME_FILES.includes(target)) return { name: ACCOUNT_HOME_TREE, listed: false, why: "judged on their own, by accountHomeTouches (verdict.ts): no test reaches them" };
 	const inside = (folder: string) => target === folder || target.startsWith(folder + path.sep);
 	const box = target.startsWith(at.agentsRoot + path.sep) ? /^[^/]+\/runtime\/box(?:\/([^/]+))?/.exec(target.slice(at.agentsRoot.length + 1)) : null;
 	if (box) {

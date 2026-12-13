@@ -1,16 +1,26 @@
+import type { FastifyReply } from "fastify";
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { isValidPersistentAgentId, PERSISTENT_AGENTS_ROOT } from "./persistent-agents.js";
 import { settleRoom } from "./room-settle.js";
-import { sweepExpiredShelfTrash, replayShelfRenameJournals, listShelfFilesWithOrigin, persistentRoomShelfDirPath, allocateShelfFilename, PersistentRoomShelfError, resolveShelfFilePath, stageShelfFileDelete, undoShelfFileDelete, commitShelfFileDelete, renameShelfFile, validateShelfFilename, sanitizeShelfFilename } from "./persistent-room-shelf.js";
-import { cachedShelfPageCount, SHELF_READ_MAX_FILE_BYTES, sniffShelfFileBuffer, readShelfFileText } from "./persistent-room-shelf-reading.js";
+import { sweepExpiredShelfTrash, replayShelfRenameJournals, listShelfFilesWithOrigin, persistentRoomShelfDirPath, allocateShelfFilename, PersistentRoomShelfError, shelfNameTaken, resolveShelfFilePath, stageShelfFileDelete, undoShelfFileDelete, commitShelfFileDelete, renameShelfFile, validateShelfFilename, sanitizeShelfFilename } from "./persistent-room-shelf.js";
+import { SHELF_READ_MAX_FILE_BYTES, shelfFileReading, shelfUnreadableOf, shelfViewRefusal, sniffShelfFileBuffer, readShelfFileText, readShelfOfficeFile, shelfOfficeKind } from "./persistent-room-shelf-reading.js";
+import { SHELF_UNREADABLE_LINE, type ShelfUnreadable } from "./shelf-file-unreadable.js";
 import { stateHome } from "../../../pi-package/product-state-paths.js";
 import { app } from "./server-app.js";
+import { isSharedServer } from "./server-hooks.js";
 import { IN_FLIGHT_TEMPORARY_MARK } from "./room-files-folder.js";
 import { ARTIFACT_SECURITY_HEADERS, isLoopbackAddress, isLoopbackOrLocalhostOrigin, requestRemoteAddresses } from "./request-checks.js";
 import { artifactContentType, nameIsTaken, writeReplacingNoLink } from "./artifact-routes.js";
+import { readPersistentRoomDefaultCapabilityPolicy } from "./persistent-room-workspace-policy.js";
+import { RoomFilesError } from "./room-files.js";
+import { askerLeftSignal } from "./memorize-discussion-keep.js";
+import { stillTheShownFile } from "./shown-file-changed.js";
+import { chatFileOpenings, listRoomFolderLevel, openChatFileCopy, readRoomFolderFile, roomFolderFilePath, roomFolderPlaces, storedFileOpensAsNamed, takeFolderFileAction, viewRoomFolderFile, type WrittenCopy } from "./room-folder-files.js";
 
 // ── Room files routes (files UI slice) ─────────────────────────────────────
 // The shelf's HTTP face: list rows for the Attachments panel, take uploads onto the
@@ -55,6 +65,56 @@ const ROOM_FILES_PDF_SECURITY_HEADERS: Record<string, string> = {
 	"cache-control": "no-store",
 };
 
+const MAC_XATTR = "/usr/bin/xattr";
+
+/**
+ * Marks a copy of a chat file as downloaded, as a browser marks a download, so
+ * the Mac or Windows warns before it runs: on a Mac Gatekeeper's quarantine
+ * mark, set by the system's own xattr, by absolute path, with no shell; on
+ * Windows the Internet zone's stream beside the file. Linux has no such mark.
+ * A mark that can't be set (a disk without the place for it) is logged, the
+ * file stays and the answer is false. A shared server marks nothing: the copy
+ * it keeps is its own, and the person's browser marks the copy they download.
+ */
+async function markDownloaded(file: string, roomId: string): Promise<boolean> {
+	if (isSharedServer()) return true;
+	try {
+		if (process.platform === "darwin") {
+			const mark = `0081;${Math.floor(Date.now() / 1000).toString(16)};exxperts;`;
+			await new Promise<void>((resolve, reject) => {
+				execFile(MAC_XATTR, ["-s", "-w", "com.apple.quarantine", mark, file], { timeout: 5_000, env: {} }, (error) => (error ? reject(error) : resolve()));
+			});
+		} else if (process.platform === "win32") {
+			fs.writeFileSync(`${file}:Zone.Identifier`, "[ZoneTransfer]\r\nZoneId=3\r\n");
+		}
+		return true;
+	} catch (e) {
+		app.log.warn({ code: (e as NodeJS.ErrnoException).code ?? null, roomId }, "a chat file's downloaded mark could not be set");
+		return false;
+	}
+}
+
+/**
+ * Whether a copy carries the mark `markDownloaded` set, read back from the
+ * system before its program starts: on a Mac through xattr, on Windows from the
+ * Internet zone's stream. A disk that keeps no such mark, or a mark that can't
+ * be read, answers no, and so does any other system.
+ */
+async function carriesDownloadedMark(file: string): Promise<boolean> {
+	try {
+		if (process.platform === "darwin") {
+			const mark = await new Promise<string>((resolve, reject) => {
+				execFile(MAC_XATTR, ["-p", "com.apple.quarantine", file], { timeout: 5_000, env: {}, encoding: "utf8" }, (error, printed) => (error ? reject(error) : resolve(printed)));
+			});
+			return mark.startsWith("0081;");
+		}
+		if (process.platform === "win32") return /^ZoneId=3\r?$/m.test(fs.readFileSync(`${file}:Zone.Identifier`, "utf8"));
+	} catch {
+		// Unread is no mark.
+	}
+	return false;
+}
+
 function roomFilesRoomId(req: any): string | null {
 	const roomId = String((req.params as any).id ?? "").trim();
 	if (!isValidPersistentAgentId(roomId) || !fs.existsSync(path.join(PERSISTENT_AGENTS_ROOT, roomId))) return null;
@@ -62,32 +122,60 @@ function roomFilesRoomId(req: any): string | null {
 	return roomId;
 }
 
-function isLocalSaveFileRequest(req: any): boolean {
+// How each file route answers a room that isn't there. A route names its
+// answer in its config too, so a paired device asking for a room hidden from
+// it, or missing, gets exactly this answer (remote-routes.ts).
+const roomNotFound = (reply: FastifyReply) => reply.code(404).send({ error: "Room not found." });
+const fileNotFound = (reply: FastifyReply) => reply.code(404).send({ error: "File not found." });
+const servedFileNotFound = (reply: FastifyReply) => reply.headers(ARTIFACT_SECURITY_HEADERS).code(404).send({ error: "File not found." });
+// Save refuses any request but the app's own at the computer before it looks
+// for the room, so a paired device gets this whichever room it names.
+const saveNotLocal = (reply: FastifyReply) => reply.code(403).send({ error: "Saving to a folder is only available from the local Exxperts app.", code: "local_request_required" });
+
+/**
+ * A request from the app's own page at the computer, never a shared server's: a
+ * paired device's is refused here too, should the remote gate before it ever
+ * let one through.
+ */
+function atTheComputer(req: any, action: "folder-files" | "open-file"): boolean {
+	return !isSharedServer() && req.exxRemoteDevice === undefined && isLocalActionRequest(req, action);
+}
+
+/** A request from the app's own page at the computer, naming the action it asks for. */
+function isLocalActionRequest(req: any, action: "save-file" | "folder-files" | "open-file"): boolean {
 	const actionHeader = String(req.headers?.["x-exxperts-local-action"] ?? "").trim();
-	if (actionHeader !== "save-file") return false;
+	if (actionHeader !== action) return false;
 	if (!requestRemoteAddresses(req).some(isLoopbackAddress)) return false;
 	const origin = req.headers?.origin;
 	if (typeof origin === "string" && origin.trim() && !isLoopbackOrLocalhostOrigin(origin.trim())) return false;
 	return true;
 }
 
-app.get("/api/persistent-agents/:id/files", async (req, reply) => {
+app.get("/api/persistent-agents/:id/files", { config: { missingRoom: roomNotFound } }, async (req, reply) => {
 	const roomId = roomFilesRoomId(req);
-	if (!roomId) return reply.code(404).send({ error: "Room not found." });
+	if (!roomId) return roomNotFound(reply);
 	// Housekeeping rides the listing (the panel's entry point): finish staged
 	// deletes whose undo window expired without a commit (closed tab, crash) and
 	// heal any rename whose crash window left a journal. Both best-effort.
 	try { sweepExpiredShelfTrash(roomId); } catch {}
 	try { replayShelfRenameJournals(roomId); } catch {}
-	const files = listShelfFilesWithOrigin(roomId).map((entry) => ({
-		name: entry.name,
-		bytes: entry.bytes,
-		mtimeMs: entry.mtimeMs,
-		origin: entry.origin,
-		...(entry.madeAt ? { madeAt: entry.madeAt } : {}),
-		pages: cachedShelfPageCount(roomId, entry.name, entry),
-		extension: path.posix.extname(entry.name).toLowerCase(),
-	}));
+	// How a copy of each file opens in its program, at the computer only: a shared server opens nothing.
+	const opensAs = isSharedServer() ? () => null : chatFileOpenings();
+	const files = listShelfFilesWithOrigin(roomId).map((entry) => {
+		const opens = opensAs(entry.name);
+		const { pages, unreadable } = shelfFileReading(roomId, entry);
+		return {
+			name: entry.name,
+			bytes: entry.bytes,
+			mtimeMs: entry.mtimeMs,
+			origin: entry.origin,
+			...(entry.madeAt ? { madeAt: entry.madeAt } : {}),
+			pages,
+			extension: path.posix.extname(entry.name).toLowerCase(),
+			...(unreadable ? { unreadable } : {}),
+			...(opens ? { opens } : {}),
+		};
+	});
 	return { files };
 });
 
@@ -110,9 +198,10 @@ function landedUpload(shelfDir: string, unanswered: string, bytes: Buffer): stri
 }
 
 /** Lands the bytes under a free name. Another server on this folder can take the name first, so the landing refuses rather than replaces, and the next free name is tried. */
-function landUpload(shelfDir: string, unanswered: string, desiredName: string, bytes: Buffer): string {
+function landUpload(roomId: string, shelfDir: string, unanswered: string, desiredName: string, bytes: Buffer): string {
+	const taken = shelfNameTaken(roomId, shelfDir);
 	for (let tries = 1; ; tries += 1) {
-		const name = allocateShelfFilename(desiredName, (candidate) => fs.existsSync(path.join(shelfDir, candidate)));
+		const name = allocateShelfFilename(desiredName, taken);
 		writeFileAtomic(unanswered, JSON.stringify({ name }) + "\n");
 		try {
 			writeFileAtomic(path.join(shelfDir, name), bytes, { hiddenTemp: true, exclusive: true });
@@ -137,13 +226,14 @@ function removeUploadLeftovers(shelfDir: string): void {
 
 // Upload: base64 JSON like /api/skills/upload (no multipart anywhere in the
 // app). 40 MB body limit covers the 25 MB shelf cap plus base64 inflation.
-// The file is sniffed BEFORE landing: tier-3 formats refuse honestly with the
-// named safe path; accepted bytes take a collision-rule name on the shelf and
-// are parsed once (pdf/docx through the isolated worker) so the response can
-// state the parse result honestly — the staging chip shows exactly this.
-app.post("/api/persistent-agents/:id/files", { bodyLimit: 40 * 1024 * 1024 }, async (req, reply) => {
+// Every file within the cap is kept, whatever its kind: it takes a
+// collision-rule name on the shelf, carries the downloaded mark, and is read
+// once (pdf, docx, pptx and the xlsx check through the isolated worker) so the
+// response can state the result honestly: the staging chip shows exactly this.
+// A kind the room can't read, or a file over a cap, is kept with its reason.
+app.post("/api/persistent-agents/:id/files", { bodyLimit: 40 * 1024 * 1024, config: { missingRoom: roomNotFound } }, async (req, reply) => {
 	const roomId = roomFilesRoomId(req);
-	if (!roomId) return reply.code(404).send({ error: "Room not found." });
+	if (!roomId) return roomNotFound(reply);
 	const body = (req.body ?? {}) as { filename?: unknown; contentBase64?: unknown };
 	const desiredName = String(body.filename ?? "").trim();
 	if (!desiredName) return reply.code(400).send({ error: "filename is required." });
@@ -156,11 +246,7 @@ app.post("/api/persistent-agents/:id/files", { bodyLimit: 40 * 1024 * 1024 }, as
 	}
 	if (bytes.byteLength === 0) return reply.code(400).send({ error: "The file is empty." });
 	if (bytes.byteLength > SHELF_READ_MAX_FILE_BYTES) {
-		return reply.code(413).send({ error: `Files up to ${SHELF_READ_MAX_FILE_BYTES / (1024 * 1024)} MB can be added to this room's Attachments.` });
-	}
-	const sniff = sniffShelfFileBuffer(bytes.subarray(0, 8192), desiredName);
-	if (sniff.kind === "refused") {
-		return reply.code(415).send({ error: sniff.refusalReason ?? "This file type cannot be added.", code: "unsupported_format" });
+		return reply.code(413).send({ error: `Files up to ${SHELF_READ_MAX_FILE_BYTES / (1024 * 1024)} MB can be added to this room's Files.` });
 	}
 	const shelfDir = persistentRoomShelfDirPath(roomId);
 	fs.mkdirSync(shelfDir, { recursive: true, mode: 0o700 });
@@ -177,12 +263,15 @@ app.post("/api/persistent-agents/:id/files", { bodyLimit: 40 * 1024 * 1024 }, as
 			name = landed;
 		} else {
 			removeUploadLeftovers(shelfDir);
-			name = landUpload(shelfDir, unanswered, desiredName, bytes);
+			name = landUpload(roomId, shelfDir, unanswered, desiredName, bytes);
 		}
 	} catch (e) {
 		app.log.warn({ err: (e as Error).message, roomId }, "shelf upload write failed");
-		return reply.code(500).send({ error: "The file could not be saved to this room's Attachments." });
+		return reply.code(500).send({ error: "The file could not be saved to this room's Files." });
 	}
+	await markDownloaded(path.join(shelfDir, name), roomId);
+	// Sniffed by the name it is kept under, as the listing does, so both give the same reason.
+	const sniff = sniffShelfFileBuffer(bytes.subarray(0, 8192), name);
 	reply.raw.once("finish", () => {
 		try {
 			fs.rmSync(unanswered, { force: true });
@@ -196,19 +285,22 @@ app.post("/api/persistent-agents/:id/files", { bodyLimit: 40 * 1024 * 1024 }, as
 	// carries the truth before the user commits the message.
 	let pages: number | null = null;
 	let parseNote: string | null = null;
-	if (sniff.kind === "pdf" || sniff.kind === "docx") {
+	let unreadable: ShelfUnreadable | null = sniff.kind === "unreadable" ? sniff.reason : null;
+	if (sniff.kind === "pdf" || sniff.kind === "docx" || sniff.kind === "pptx" || sniff.kind === "xlsx") {
 		try {
 			const parsed = await readShelfFileText(roomId, name);
 			pages = parsed.pages;
-			parseNote = parsed.pages !== null ? `${parsed.pages} page${parsed.pages === 1 ? "" : "s"}` : "text extracted";
+			parseNote = parsed.pages !== null ? `${parsed.pages} page${parsed.pages === 1 ? "" : "s"}`
+				: parsed.slides !== null ? `${parsed.slides} slide${parsed.slides === 1 ? "" : "s"}`
+				: sniff.kind === "xlsx" ? "spreadsheet · previewed as a table" : "text extracted";
 		} catch (e) {
-			parseNote = e instanceof PersistentRoomShelfError ? e.message : "could not be parsed";
+			unreadable = shelfUnreadableOf(e);
+			if (!unreadable) parseNote = e instanceof PersistentRoomShelfError ? e.message : "could not be parsed";
 		}
-	} else if (sniff.kind === "xlsx") {
-		parseNote = "spreadsheet · previewed as a table";
 	} else if (sniff.kind === "image") {
 		parseNote = "image · the room reads it visually";
 	}
+	if (unreadable) parseNote = SHELF_UNREADABLE_LINE[unreadable];
 	return {
 		name,
 		bytes: bytes.byteLength,
@@ -216,25 +308,55 @@ app.post("/api/persistent-agents/:id/files", { bodyLimit: 40 * 1024 * 1024 }, as
 		extension: path.posix.extname(name).toLowerCase(),
 		...(pages !== null ? { pages } : {}),
 		...(parseNote ? { parseNote } : {}),
+		...(unreadable ? { unreadable } : {}),
 	};
 });
+
+/**
+ * The one check behind a chat file's download and its view: the room in the
+ * path, and a name among the room's files. A room that isn't there, a name
+ * outside its files and a dot name all get the same refusal, with the sandbox
+ * headers, and null comes back.
+ */
+function roomFileOrRefuse(req: any, reply: any): ReturnType<typeof resolveShelfFilePath> | null {
+	const roomId = roomFilesRoomId(req);
+	try {
+		if (roomId) return resolveShelfFilePath(roomId, String((req.params as { name?: string }).name ?? ""));
+	} catch {
+		// Not one of the room's files: refused below, as a room that isn't there.
+	}
+	servedFileNotFound(reply);
+	return null;
+}
+
+/** Whether the chat file in the path is still the one the page shows (shown-file-changed.ts). Every check of the request comes after it: the file may be another by then. */
+async function chatFileAsShown(req: any, reply: any): Promise<boolean> {
+	const roomId = roomFilesRoomId(req);
+	try {
+		return roomId !== null && await stillTheShownFile(req, reply, resolveShelfFilePath(roomId, String(req.params.name ?? "")).absolutePath);
+	} catch {
+		return false;
+	}
+}
+
+/** The same for a file of the room's folders. */
+async function folderFileAsShown(req: any, reply: any, roomId: string): Promise<boolean> {
+	const policy = readPersistentRoomDefaultCapabilityPolicy(roomId);
+	const asked = req.query?.path;
+	try {
+		return policy !== null && typeof asked === "string" && await stillTheShownFile(req, reply, roomFolderFilePath(policy, asked));
+	} catch {
+		return false;
+	}
+}
 
 // Serve a shelf file. Inline preview only for the sandbox-safe set (the
 // artifact CSP rides every response) plus images; everything else downloads
 // with ?download=1 or is refused — never sniffed into an inline document.
-app.get("/api/persistent-agents/:id/files/:name", async (req, reply) => {
-	const roomId = roomFilesRoomId(req);
-	if (!roomId) {
-		reply.headers(ARTIFACT_SECURITY_HEADERS);
-		return reply.code(404).send({ error: "File not found." });
-	}
-	let resolved: ReturnType<typeof resolveShelfFilePath>;
-	try {
-		resolved = resolveShelfFilePath(roomId, String((req.params as any).name ?? ""));
-	} catch {
-		reply.headers(ARTIFACT_SECURITY_HEADERS);
-		return reply.code(404).send({ error: "File not found." });
-	}
+app.get("/api/persistent-agents/:id/files/:name", { config: { missingRoom: servedFileNotFound } }, async (req, reply) => {
+	if (await chatFileAsShown(req, reply)) return reply.headers(ARTIFACT_SECURITY_HEADERS).code(304).send();
+	const resolved = roomFileOrRefuse(req, reply);
+	if (!resolved) return reply;
 	const extension = path.posix.extname(resolved.name).toLowerCase();
 	// PDFs sniff before they get the plugin-permitting header set: a non-PDF
 	// byte stream named .pdf keeps the full sandboxed headers.
@@ -252,6 +374,32 @@ app.get("/api/persistent-agents/:id/files/:name", async (req, reply) => {
 	return reply.type(inlineType ?? "application/octet-stream").send(fs.createReadStream(resolved.absolutePath));
 });
 
+// A Word, Excel or PowerPoint file's own bytes for the side panel, whose
+// engines draw it in a sealed frame with no network, sent only once the
+// server's checks pass them (readShelfOfficeFile); any other kind has no view.
+// A shared server has none at all: it keeps every file as it shows today
+// until a render process with no network exists, so it refuses this route itself.
+app.get("/api/persistent-agents/:id/files/:name/view", { config: { missingRoom: servedFileNotFound } }, async (req, reply) => {
+	if (isSharedServer()) {
+		reply.headers(ARTIFACT_SECURITY_HEADERS);
+		return reply.code(404).send({ error: "Not found." });
+	}
+	if (await chatFileAsShown(req, reply)) return reply.headers(ARTIFACT_SECURITY_HEADERS).code(304).send();
+	const resolved = roomFileOrRefuse(req, reply);
+	if (!resolved) return reply;
+	reply.headers(ARTIFACT_SECURITY_HEADERS);
+	try {
+		if (!shelfOfficeKind(resolved.name)) return reply.code(415).send({ error: "This kind of file has no view.", code: "kind" });
+		// A page that closes or moves on before the answer ends the check. The type is set only once the bytes pass,
+		// so a refusal below still goes out as JSON.
+		const bytes = await readShelfOfficeFile(resolved, askerLeftSignal(reply.raw));
+		return reply.type("application/octet-stream").send(bytes);
+	} catch (error) {
+		const refusal = shelfViewRefusal(error);
+		return reply.code(refusal.status).send(refusal.body);
+	}
+});
+
 // Unified delete (files-management slice): the ONE delete path with one
 // semantics — Delete really deletes (bytes + reading cache), with an undo
 // window. Stage moves the file into the hidden holding dir, so panel, folder
@@ -259,9 +407,9 @@ app.get("/api/persistent-agents/:id/files/:name", async (req, reply) => {
 // (toast expiry, or immediately for the staging chip's ✕) makes the bytes go.
 // The old direct DELETE route retired with this: it could delete
 // ledger-referenced room-made files with no undo and no confirm.
-app.post("/api/persistent-agents/:id/files/:name/delete", async (req, reply) => {
+app.post("/api/persistent-agents/:id/files/:name/delete", { config: { missingRoom: fileNotFound } }, async (req, reply) => {
 	const roomId = roomFilesRoomId(req);
-	if (!roomId) return reply.code(404).send({ error: "File not found." });
+	if (!roomId) return fileNotFound(reply);
 	try {
 		// The token names THIS delete's holding slot: undo/commit reference it, so
 		// two windows on the same name never collide or eat each other's bytes.
@@ -272,9 +420,9 @@ app.post("/api/persistent-agents/:id/files/:name/delete", async (req, reply) => 
 	}
 });
 
-app.post("/api/persistent-agents/:id/files/:name/delete/undo", async (req, reply) => {
+app.post("/api/persistent-agents/:id/files/:name/delete/undo", { config: { missingRoom: fileNotFound } }, async (req, reply) => {
 	const roomId = roomFilesRoomId(req);
-	if (!roomId) return reply.code(404).send({ error: "File not found." });
+	if (!roomId) return fileNotFound(reply);
 	const token = String(((req.body ?? {}) as { token?: unknown }).token ?? "");
 	try {
 		return { name: undoShelfFileDelete(roomId, token) };
@@ -284,9 +432,9 @@ app.post("/api/persistent-agents/:id/files/:name/delete/undo", async (req, reply
 	}
 });
 
-app.post("/api/persistent-agents/:id/files/:name/delete/commit", async (req, reply) => {
+app.post("/api/persistent-agents/:id/files/:name/delete/commit", { config: { missingRoom: fileNotFound } }, async (req, reply) => {
 	const roomId = roomFilesRoomId(req);
-	if (!roomId) return reply.code(404).send({ error: "File not found." });
+	if (!roomId) return fileNotFound(reply);
 	const token = String(((req.body ?? {}) as { token?: unknown }).token ?? "");
 	try {
 		commitShelfFileDelete(roomId, token);
@@ -299,9 +447,9 @@ app.post("/api/persistent-agents/:id/files/:name/delete/commit", async (req, rep
 // Inline rename (files-management slice): fs rename under the collision rule
 // plus the journal-guarded ledger rewrite, so room-made origin stories and
 // viewer links survive; the manifest picks the new name up next turn.
-app.post("/api/persistent-agents/:id/files/:name/rename", async (req, reply) => {
+app.post("/api/persistent-agents/:id/files/:name/rename", { config: { missingRoom: fileNotFound } }, async (req, reply) => {
 	const roomId = roomFilesRoomId(req);
-	if (!roomId) return reply.code(404).send({ error: "File not found." });
+	if (!roomId) return fileNotFound(reply);
 	const newName = String(((req.body ?? {}) as { newName?: unknown }).newName ?? "").trim();
 	if (!newName) return reply.code(400).send({ error: "newName is required." });
 	try {
@@ -317,12 +465,10 @@ app.post("/api/persistent-agents/:id/files/:name/rename", async (req, reply) => 
 // 💾 Save… — export a snapshot of a shelf file into a folder the user picked
 // with the native chooser. Local-action guarded like the chooser itself; the
 // destination must be an existing directory outside the app's own state.
-app.post("/api/persistent-agents/:id/files/:name/save", async (req, reply) => {
-	if (!isLocalSaveFileRequest(req)) {
-		return reply.code(403).send({ error: "Saving to a folder is only available from the local Exxperts app.", code: "local_request_required" });
-	}
+app.post("/api/persistent-agents/:id/files/:name/save", { config: { missingRoom: saveNotLocal } }, async (req, reply) => {
+	if (!isLocalActionRequest(req, "save-file")) return saveNotLocal(reply);
 	const roomId = roomFilesRoomId(req);
-	if (!roomId) return reply.code(404).send({ error: "File not found." });
+	if (!roomId) return fileNotFound(reply);
 	let resolved: ReturnType<typeof resolveShelfFilePath>;
 	try {
 		resolved = resolveShelfFilePath(roomId, String((req.params as any).name ?? ""));
@@ -408,5 +554,178 @@ app.post("/api/persistent-agents/:id/files/:name/save", async (req, reply) => {
 		}
 		return reply.code(500).send({ error: "The file could not be saved to the chosen folder." });
 	}
+	await markDownloaded(savedTo, roomId);
 	return { savedTo };
+});
+
+/** The most names a copy tries in Downloads before it gives up. */
+const DOWNLOAD_NAMES_TRIED = 8;
+
+/**
+ * A fresh copy of a chat file in the person's Downloads folder, written once,
+ * at a path of its own that no Open used before: the name with a random part,
+ * "name (3f9a0c12d4e7).docx", so a program that remembers a path, as Office
+ * remembers a document it was told to trust, never takes this copy for an
+ * earlier one. Never replaces a file there.
+ */
+function copyToDownloads(resolved: ReturnType<typeof resolveShelfFilePath>): { copy: string; written: WrittenCopy } {
+	const downloads = path.join(os.homedir(), "Downloads");
+	fs.mkdirSync(downloads, { recursive: true });
+	// The folder may be a link to another drive; the copy is checked by its real path before it opens.
+	const folder = fs.realpathSync.native(downloads);
+	const content = fs.readFileSync(resolved.absolutePath);
+	const { name, ext } = path.parse(resolved.name);
+	for (let tried = 0; tried < DOWNLOAD_NAMES_TRIED; tried += 1) {
+		const candidate = path.join(folder, `${name} (${crypto.randomBytes(6).toString("hex")})${ext}`);
+		let fd: number;
+		try {
+			fd = fs.openSync(candidate, "wx", 0o644);
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+			continue;
+		}
+		try {
+			fs.writeFileSync(fd, content);
+			return { copy: candidate, written: { file: fs.fstatSync(fd, { bigint: true }), digest: crypto.createHash("sha256").update(content).digest("hex") } };
+		} finally {
+			fs.closeSync(fd);
+		}
+	}
+	throw new Error("no free name in Downloads");
+}
+
+/** The room a chat file's Open names, as the request gives it: the file itself is checked by roomFileOrRefuse. */
+type ChatFileParams = { id?: unknown };
+
+// Open in its program: a fresh copy of a chat file, outside the room, opened on
+// the person's click at the computer. The stored file is never opened. Only the
+// app's own page there, never a paired device (remote-route-policy.ts) or a
+// shared server; a kind a chat file doesn't open in (room-folder-files.ts,
+// chatFileOpens) makes no copy. The copy carries the downloaded mark, read back
+// before any program sees it.
+app.post("/api/persistent-agents/:id/files/:name/open", async (req, reply) => {
+	const { id: roomId } = req.params as ChatFileParams;
+	if (!atTheComputer(req, "open-file")) {
+		return reply.code(403).send({ error: "A file opens in its program only in the app on its computer.", code: "local_request_required" });
+	}
+	const resolved = roomFileOrRefuse(req, reply);
+	if (!resolved) return reply;
+	// A kind that doesn't open, or a .docx, .xlsx or .pptx that is no zip package, makes no copy.
+	if (!chatFileOpenings()(resolved.name) || !storedFileOpensAsNamed(resolved.absolutePath)) return reply.code(400).send({ error: "This doesn't open from here.", code: "not_opened_here" });
+	let copy: string;
+	let written: WrittenCopy;
+	try {
+		({ copy, written } = copyToDownloads(resolved));
+	} catch (e) {
+		app.log.warn({ code: (e as NodeJS.ErrnoException).code ?? null }, "a chat file's copy could not be made in Downloads");
+		return reply.code(500).send({ error: "That file couldn't be opened.", code: "open_failed" });
+	}
+	// Without its mark the system wouldn't warn before the copy runs anything: it stays, as a download would, and nothing opens.
+	if (!(await markDownloaded(copy, String(roomId ?? "")))) return reply.code(500).send({ error: "That file couldn't be opened.", code: "open_failed" });
+	try {
+		const outcome = await openChatFileCopy(copy, written, () => carriesDownloadedMark(copy));
+		if (!outcome.ok) return reply.code(outcome.status).send({ error: outcome.code === "open_failed" ? "That file couldn't be opened." : "This doesn't open from here.", code: outcome.code });
+		return { ok: true };
+	} catch (e) {
+		const refused = folderRefusal(e);
+		return reply.code(refused.status).send(refused.body);
+	}
+});
+
+// The room's folder and its Also allowed folders, for the Files panel at the
+// computer (room-folder-files.ts): only the app's own page there, never a
+// paired device (remote-route-policy.ts) and never a shared server, where a
+// room has no folder on a computer. Each request goes through the room's fence.
+function folderFilesRoom(req: any): { roomId: string } | { status: number; body: { error: string; code: string } } {
+	if (!atTheComputer(req, "folder-files")) return { status: 403, body: { error: "A room's folder opens only in the app on its computer.", code: "local_request_required" } };
+	const roomId = roomFilesRoomId(req);
+	return roomId ? { roomId } : { status: 404, body: { error: "Room not found.", code: "room_not_found" } };
+}
+
+/** A path the fence refused, as the panel is told: it says only that the place doesn't open. */
+function folderRefusal(e: unknown): { status: number; body: { error: string; code: string } } {
+	if (e instanceof RoomFilesError) return { status: e.code === "file_not_found" || e.code === "path_not_found" ? 404 : 403, body: { error: "This doesn't open from here.", code: e.code } };
+	return { status: 500, body: { error: "This folder can't be read right now.", code: "not_readable" } };
+}
+
+// No path: the places the room reads files from. A path: one level of one of them.
+app.get("/api/persistent-agents/:id/folder", async (req, reply) => {
+	const room = folderFilesRoom(req);
+	if ("status" in room) return reply.code(room.status).send(room.body);
+	const policy = readPersistentRoomDefaultCapabilityPolicy(room.roomId);
+	const asked = (req.query as { path?: unknown } | undefined)?.path;
+	if (asked === undefined) return roomFolderPlaces(policy);
+	if (typeof asked !== "string" || !policy) return reply.code(400).send({ error: "Name a folder of this room's.", code: "path_required" });
+	try {
+		return await listRoomFolderLevel(policy, asked);
+	} catch (e) {
+		const refused = folderRefusal(e);
+		return reply.code(refused.status).send(refused.body);
+	}
+});
+
+// Open a file in its program, or show a file or folder in Finder or Explorer. Nothing is changed.
+app.post("/api/persistent-agents/:id/folder/open", async (req, reply) => {
+	const room = folderFilesRoom(req);
+	if ("status" in room) return reply.code(room.status).send(room.body);
+	const { path: asked, action } = (req.body ?? {}) as { path?: unknown; action?: unknown };
+	const policy = readPersistentRoomDefaultCapabilityPolicy(room.roomId);
+	if (typeof asked !== "string" || (action !== "open" && action !== "show") || !policy) return reply.code(400).send({ error: "Name a file of this room's folders, and open or show.", code: "path_required" });
+	try {
+		const outcome = await takeFolderFileAction(policy, asked, action);
+		if (!outcome.ok) return reply.code(outcome.status).send({ error: outcome.code === "open_failed" ? "That file couldn't be opened." : "This doesn't open from here.", code: outcome.code });
+		return { ok: true };
+	} catch (e) {
+		const refused = folderRefusal(e);
+		return reply.code(refused.status).send(refused.body);
+	}
+});
+
+// A folder file's bytes, for the side panel to draw at the computer: only ever
+// a download, with the sandbox headers, so nothing in it is a page of the app's
+// own. Past the size a chat file is read at, no bytes and the too-big line.
+app.get("/api/persistent-agents/:id/folder/file", async (req, reply) => {
+	reply.headers(ARTIFACT_SECURITY_HEADERS);
+	const room = folderFilesRoom(req);
+	if ("status" in room) return reply.code(room.status).send(room.body);
+	if (await folderFileAsShown(req, reply, room.roomId)) return reply.code(304).send();
+	const asked = (req.query as { path?: unknown } | undefined)?.path;
+	const policy = readPersistentRoomDefaultCapabilityPolicy(room.roomId);
+	if (typeof asked !== "string" || !policy) return reply.code(400).send({ error: "Name a file of this room's folders.", code: "path_required" });
+	try {
+		const { bytes } = await readRoomFolderFile(policy, asked);
+		// No name: the page draws the bytes and never saves them under it, and a name outside Latin-1 can't go in a header.
+		reply.header("content-disposition", "attachment");
+		reply.header("content-length", String(bytes.length));
+		return reply.type("application/octet-stream").send(bytes);
+	} catch (e) {
+		if (shelfUnreadableOf(e) === "too_large") return reply.code(413).send({ error: "The file is too large to show.", code: "too_large" });
+		const refused = folderRefusal(e);
+		return reply.code(refused.status).send(refused.body);
+	}
+});
+
+// A folder Word, Excel or PowerPoint file's own bytes once the same checks as a
+// chat file's view pass them, and only ever as a download.
+app.get("/api/persistent-agents/:id/folder/view", async (req, reply) => {
+	reply.headers(ARTIFACT_SECURITY_HEADERS);
+	const room = folderFilesRoom(req);
+	if ("status" in room) return reply.code(room.status).send(room.body);
+	if (await folderFileAsShown(req, reply, room.roomId)) return reply.code(304).send();
+	const asked = (req.query as { path?: unknown } | undefined)?.path;
+	const policy = readPersistentRoomDefaultCapabilityPolicy(room.roomId);
+	if (typeof asked !== "string" || !policy) return reply.code(400).send({ error: "Name a file of this room's folders.", code: "path_required" });
+	try {
+		const bytes = await viewRoomFolderFile(policy, asked, askerLeftSignal(reply.raw));
+		if (bytes === null) return reply.code(415).send({ error: "This kind of file has no view.", code: "kind" });
+		reply.header("content-disposition", "attachment");
+		return reply.type("application/octet-stream").send(bytes);
+	} catch (e) {
+		if (e instanceof RoomFilesError) {
+			const refused = folderRefusal(e);
+			return reply.code(refused.status).send(refused.body);
+		}
+		if (shelfUnreadableOf(e) === "too_large") return reply.code(413).send({ error: "The file is too large to show.", code: "too_large" });
+		return reply.code(422).send({ error: "The file could not be shown.", code: "damaged" });
+	}
 });

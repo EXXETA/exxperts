@@ -332,11 +332,13 @@ No checkpointed sessions yet.
 
 	// A marked file that still holds the scaffold's starter goal without a marker:
 	// the room reads it every turn, so it is a note the person can see and change.
+	// Rooms start without it now; a room made before holds it as the scaffold wrote it.
 	const starterRoom = createPersistentAgentFromScaffoldInput({ displayName: "Starter Goal Smoke Room", userName: "Synthetic User", preferredUserAddress: "Sam" }).agent.agentId;
 	const starterL1bPath = path.join(root, starterRoom, "L1b", "current.md");
-	const scaffolded = fs.readFileSync(starterL1bPath, "utf-8");
 	const starterLine = "- Get to know Sam: current projects, priorities, and how they prefer to work.";
-	assert(scaffolded.includes(starterLine), "the scaffold writes the starter goal");
+	const madeNow = fs.readFileSync(starterL1bPath, "utf-8");
+	assert(!madeNow.includes("Get to know") && madeNow.includes("## Active Items\n\n## Recent Context"), "a room made now starts with an empty Open items section");
+	const scaffolded = madeNow.replace("## Active Items\n\n", `## Active Items\n\n${starterLine}\n\n`);
 	const markedDeep = "## Deep Memory\n\n<!-- entries: next=2 -->\n\n### Team\n\n<!-- e: id=m-0001 kind=fact saved=2026-09-01 -->\n- Jonas leads billing.\n\n";
 	const seeded = scaffolded.replace(/## Deep Memory[\s\S]*?(?=## Active Items)/, markedDeep);
 	const afterSave = seeded.replace(starterLine, `${starterLine}\n\n<!-- e: id=m-0002 kind=item saved=2026-10-11 status=open -->\n- Book the offsite venue.`).replace("next=2", "next=3");

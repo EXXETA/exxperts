@@ -63,15 +63,24 @@ export function getModels<TProvider extends KnownProvider>(
  */
 const ONE_HOUR_CACHE_WRITE_INPUT_MULTIPLIER = 2;
 
-/** Takes only the price, so a stored usage row can be repriced with the same rule. */
+/** The prices one request pays, chosen by its prompt: input, cache reads and cache writes. */
+export function requestPrice(cost: Model<Api>["cost"], promptTokens: number): Omit<Model<Api>["cost"], "longPrompt"> {
+	return cost.longPrompt && promptTokens > cost.longPrompt.over ? cost.longPrompt : cost;
+}
+
+/**
+ * Takes only the price, so a stored usage row can be repriced with the same rule.
+ * `usage` is one request's: its prompt chooses the price (requestPrice).
+ */
 export function calculateCost(model: { cost: Model<Api>["cost"] }, usage: Usage): Usage["cost"] {
+	const price = requestPrice(model.cost, usage.input + usage.cacheRead + usage.cacheWrite);
 	const oneHourWrites = Math.min(usage.cacheWrite1h ?? 0, usage.cacheWrite);
-	usage.cost.input = (model.cost.input / 1000000) * usage.input;
-	usage.cost.output = (model.cost.output / 1000000) * usage.output;
-	usage.cost.cacheRead = (model.cost.cacheRead / 1000000) * usage.cacheRead;
+	usage.cost.input = (price.input / 1000000) * usage.input;
+	usage.cost.output = (price.output / 1000000) * usage.output;
+	usage.cost.cacheRead = (price.cacheRead / 1000000) * usage.cacheRead;
 	usage.cost.cacheWrite =
-		(model.cost.cacheWrite / 1000000) * (usage.cacheWrite - oneHourWrites) +
-		((model.cost.input * ONE_HOUR_CACHE_WRITE_INPUT_MULTIPLIER) / 1000000) * oneHourWrites;
+		(price.cacheWrite / 1000000) * (usage.cacheWrite - oneHourWrites) +
+		((price.input * ONE_HOUR_CACHE_WRITE_INPUT_MULTIPLIER) / 1000000) * oneHourWrites;
 	usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
 	return usage.cost;
 }

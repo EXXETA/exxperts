@@ -1,0 +1,141 @@
+/* SCHEDULED: the week with its tasks, then every task as a line. The cards are the Usage page's (55-usage.css). */
+.sched-page ul { margin: 0; padding: 0; list-style: none; }
+:is(.landing, .sched-dialog) .sched-line { grid-column: 1 / -1; max-width: none; margin: 4px 0 12px; color: var(--exx-text-muted); font-size: 13.5px; }
+:is(.landing, .sched-dialog) .sched-line.is-bad { color: var(--error); }
+
+.sched-page .usage-card.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; min-height: 190px; padding: 18px 12px; }
+.week-day { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 0 8px; }
+.week-day + .week-day { border-left: 1px solid color-mix(in srgb, var(--exx-text) 7%, transparent); }
+.week-day h2 { margin: 0 0 8px; color: var(--exx-text-muted); font-family: var(--exx-font-sans); font-size: 12.5px; font-weight: 400; line-height: 18px; }
+.week-day.is-today h2 { color: var(--exx-text); font-weight: 600; }
+.week-run { display: grid; gap: 1px; width: 100%; padding: 7px 10px 8px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--exx-plan-shape) 14%, transparent); color: var(--exx-text); font: inherit; text-align: left; cursor: pointer; }
+.week-run:hover { background: color-mix(in srgb, var(--exx-plan-shape) 24%, transparent); }
+.week-run small { display: flex; align-items: center; gap: 5px; color: var(--exx-text-muted); font-size: 11.5px; line-height: 15px; white-space: nowrap; }
+.week-run span { display: -webkit-box; overflow: hidden; font-size: 13px; line-height: 17px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.week-run.is-next { background: var(--exx-plan-shape); color: var(--exx-plan-shape-ink); } .week-run.is-next small { color: color-mix(in srgb, var(--exx-plan-shape-ink) 72%, transparent); } .week-run.is-next:hover { background: color-mix(in srgb, var(--exx-plan-shape), #fff 15%); }
+.week-run.is-done { background: color-mix(in srgb, var(--exx-text) 5%, transparent); color: var(--exx-text-muted); }
+.week-run.is-now small { color: var(--exx-text); }
+.sched-page .usage-card.task-list { margin: 0; padding: 6px 12px; list-style: none; }
+.task-row { position: relative; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, .9fr) minmax(0, 1.5fr) auto; align-items: center; gap: 20px; min-height: 66px; padding: 8px 12px; }
+.task-row + .task-row { border-top: 1px solid color-mix(in srgb, var(--exx-text) 6%, transparent); }
+.task-name { display: grid; justify-items: start; gap: 1px; min-width: 0; }
+.task-name button { max-width: 100%; overflow: hidden; padding: 0; border: 0; background: none; color: var(--exx-text); font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.task-name .sched-task { font-size: 14.5px; font-weight: 600; line-height: 20px; outline: none; }
+.task-name .sched-task:disabled { cursor: default; }
+/* The whole row opens the task. */
+.sched-task:not(:disabled)::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.sched-task:focus-visible::after { outline: 2px solid var(--exx-focus); outline-offset: -2px; }
+.task-name .task-room { color: var(--exx-text-muted); font-size: 12.5px; line-height: 17px; }
+.task-name .task-room:hover { color: var(--exx-text); }
+:is(.task-when, .task-last) { overflow: hidden; color: var(--exx-text-muted); font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+.task-when { color: var(--exx-text); }
+.task-last:is(.is-ask, .is-bad, .is-now)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--exx-input-needed); }
+.task-last.is-bad::before { background: var(--exx-danger); } .task-last.is-now::before { background: var(--exx-unseen); }
+.task-last:is(.is-ask, .is-bad, .is-now) { color: var(--exx-text); white-space: normal; }
+.task-row.is-quiet :is(.sched-task, .task-when) { color: var(--exx-text-muted); }
+.task-side { display: flex; align-items: center; gap: 10px; }
+/* The name's click area covers its row; what does something else stands above it, an open menu above the rows after it. */
+.task-row :is(.task-room, .task-side, .sched-sure) { position: relative; z-index: 1; }
+.task-row .task-side:has([aria-expanded="true"]) { z-index: 5; }
+.task-row .sched-sure { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.sched-sure > span { margin-right: auto; }
+@media (max-width: 900px) {
+	.sched-page .usage-card.week { grid-template-columns: minmax(0, 1fr); gap: 14px; min-height: 0; padding: 16px; }
+	.week-day { padding: 0; }
+	.week-day + .week-day { border: 0; }
+	.week-day:is(.is-free, :nth-child(n+3)) { display: none; }
+	.week:not(:has(.week-day:nth-child(-n+2):not(.is-free))) { display: none !important; }
+	.week-day h2 { margin-bottom: 2px; }
+	.task-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 14px 4px; }
+	.task-row :is(.task-when, .task-last, .sched-sure) { grid-column: 1 / -1; white-space: normal; }
+	.task-row .task-side { grid-column: 2; grid-row: 1; }
+	.task-last:empty { display: none; }
+}
+
+.sched-fold { grid-column: 1 / -1; justify-self: start; display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 4px 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 14px; cursor: pointer; }
+.sched-fold:hover { color: var(--exx-text); }
+.sched-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+
+/* nothing planned yet: three tasks to start from */
+.sched-page .usage-page .sched-start.is-wide > .usage-figure { font-size: 34px; line-height: 1.2; white-space: normal; }
+.sched-page .sched-start ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
+.sched-start li { display: grid; }
+.sched-start li button { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--exx-text) 5%, transparent); color: var(--exx-text); font: inherit; text-align: left; cursor: pointer; }
+.sched-start li button:hover { background: color-mix(in srgb, var(--exx-text) 9%, transparent); }
+.sched-start strong { font-size: 15px; font-weight: 600; line-height: 20px; }
+.sched-start li span { flex: 1; color: var(--exx-text-muted); font-size: 13px; line-height: 19px; }
+:root[data-theme="light"] .sched-start li button { background: var(--exx-surface-inset); }
+:root[data-theme="light"] .sched-start li button:hover { background: var(--exx-surface-raised); }
+.sched-start .usage-line a { color: var(--exx-text); }
+.sched-start em { margin-top: 8px; color: var(--exx-plan); font-size: 12.5px; font-style: normal; }
+
+/* ONE TASK, the dialog for a new one and an old one */
+.sched-dialog { display: flex; flex-direction: column; width: 100%; max-width: 560px; max-height: min(860px, calc(100dvh - 48px)); border: 1px solid var(--exx-edge-dialog); border-radius: 16px; background: var(--panel); box-shadow: 0 16px 48px rgba(0, 0, 0, .24); box-sizing: border-box; outline: none; color-scheme: dark; }
+:root[data-theme="light"] .sched-dialog { color-scheme: light; box-shadow: 0 12px 40px rgba(17, 17, 17, .12); }
+.sched-dialog header { display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 4px 24px; }
+.sched-dialog h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 24px; }
+.sched-close { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--exx-text-muted); cursor: pointer; }
+.sched-close:hover { background: color-mix(in srgb, var(--exx-text) 8%, transparent); color: var(--exx-text); }
+.sched-fields { display: flex; flex-direction: column; gap: 18px; min-height: 0; padding: 12px 24px 8px; overflow-y: auto; }
+.sched-field { display: flex; flex-direction: column; min-width: 0; }
+.sched-field > span:first-child { margin-bottom: 7px; color: var(--exx-text); font-size: 13.5px; font-weight: 500; line-height: 18px; }
+/* A field left empty says so as in the settings window: a red edge, and the reason after a red dot. */
+.sched-field .settings-needed-line { position: relative; margin-top: 6px; padding-left: 18px; color: var(--fg); font-size: 13px; line-height: 18px; }
+.sched-field .settings-needed-line::before { content: ""; position: absolute; top: 5px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--error); }
+.sched-dialog .sched-input { width: 100%; height: 40px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); border-radius: 10px; background: var(--exx-surface-box); color: var(--exx-text); font: inherit; font-size: 14.5px; box-sizing: border-box; outline: none; }
+.sched-dialog .sched-input:focus { border-color: color-mix(in srgb, var(--fg) 34%, transparent); }
+.sched-dialog .sched-input[aria-invalid="true"] { border-color: var(--error); }
+.sched-dialog :is(.sched-input, textarea)::placeholder { color: var(--exx-text-muted); opacity: .8; }
+/* It borrows the message box's look, never its ride up with a phone's keyboard (38-phone.css): it scrolls with the window. */
+.sched-dialog .sched-box { display: block; width: 100%; max-width: none; margin: 0; padding: 0; border: 0; background: none; transform: none; transition: none; will-change: auto; }
+:root:root .sched-box .composer-box { display: flex; min-height: 0; padding: 12px 8px 12px 14px; border-radius: 14px; box-shadow: none; }
+:root:root[data-theme] .sched-box .composer-box:focus-within { border-color: color-mix(in srgb, var(--fg) 34%, transparent); box-shadow: none; }
+:root:root[data-theme] .sched-box .composer-box:has([aria-invalid="true"]) { border-color: var(--error); }
+:root:root .sched-box textarea { width: 100%; min-height: 132px; max-height: 34vh; padding: 0 6px 0 0; border: 0; background: none; color: var(--fg); font: inherit; font-size: 14.5px; line-height: 22px; resize: none; outline: none; box-shadow: none; field-sizing: content; }
+.sched-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sched-dialog .sched-chip { display: inline-flex; align-items: center; gap: 8px; width: auto; height: 40px; margin: 0; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); border-radius: 10px; background: var(--exx-surface-box); color: var(--exx-text); font: inherit; font-size: 14.5px; box-sizing: border-box; outline: none; cursor: pointer; }
+.sched-dialog .sched-chip:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--exx-text) 6%, transparent); }
+.sched-dialog .sched-chip:disabled { background: var(--exx-surface-box); cursor: default; }
+.sched-dialog .sched-chip:focus-visible { border-color: color-mix(in srgb, var(--fg) 34%, transparent); }
+.sched-pick-root { min-width: 0; }
+.sched-pick > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-pick svg { flex: none; color: var(--exx-text-muted); }
+.sched-pick.is-empty > span { color: var(--exx-text-muted); }
+.sched-dialog .sched-pick { max-width: 100%; }
+.sched-dialog input.sched-chip { cursor: text; font-variant-numeric: tabular-nums; }
+.sched-dialog .sched-number { width: 64px; }
+.sched-word { color: var(--exx-text-muted); font-size: 13.5px; }
+.sched-days { display: flex; gap: 4px; }
+.sched-days button { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--exx-text) 7%, transparent); color: var(--exx-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.sched-days button:hover { color: var(--exx-text); }
+.sched-days button[aria-pressed="true"] { background: var(--exx-plan); color: var(--exx-plan-ink); }
+.sched-switches { display: grid; gap: 6px; padding-top: 2px; }
+.sched-switches label { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 32px; margin: 0; color: var(--exx-text); font-size: 13.5px; font-weight: 500; line-height: 18px; cursor: pointer; }
+.sched-switches .workspaces-tool-switch { flex: none; margin: 0; }
+.sched-switches label:has(:disabled) { cursor: default; }
+/* Every control of these windows: one height, one edge on the left and on the right. */
+.sched-fields .sched-row > :is(.sched-pick-root, input.sched-chip:not(.sched-number)) { flex: 1 1 0; min-width: 120px; }
+.sched-fields .sched-pick { width: 100%; justify-content: space-between; }
+.sched-fields input.sched-chip { position: relative; }
+.sched-fields input.sched-chip::-webkit-calendar-picker-indicator { position: absolute; right: 12px; margin: 0; padding: 0; }
+.sched-dialog .sched-hint { margin: 9px 0 0; color: var(--exx-text-muted); font-size: 12.5px; line-height: 18px; }
+:root:root .sched-menu { position: fixed; z-index: 90; max-width: 320px; overflow-y: auto; }
+:root:root .sched-menu > button { flex: none; }
+:root:root .sched-menu > button > span { overflow: hidden; text-overflow: ellipsis; }
+.sched-dialog footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px 20px; }
+.sched-delete { margin-right: auto; padding: 8px 0; border: 0; background: none; color: var(--error); font: inherit; font-size: 14px; cursor: pointer; }
+.sched-delete:hover { text-decoration: underline; }
+.sched-ask { margin-right: auto; font-size: 14px; }
+
+@media (max-width: 760px) {
+	.sched-page .usage-page .sched-start.is-wide > .usage-figure { font-size: 28px; }
+	.sched-page .sched-start ul { grid-template-columns: minmax(0, 1fr); }
+	.sched-dialog { align-self: stretch; max-height: none; border: 0; border-radius: 0; padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0); }
+	.sched-fields { flex: 1; }
+	.sched-dialog :is(.sched-input, .sched-chip, textarea) { font-size: 16px; }
+	.sched-days { flex: 0 1 296px; gap: 5px; }
+	.sched-days button { flex: 1; width: auto; height: auto; aspect-ratio: 1; font-size: 14px; }
+}
+
+/* Over the settings window it was opened from. */
+.room-tasks-window { position: relative; z-index: 95; }

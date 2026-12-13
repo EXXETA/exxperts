@@ -1,17 +1,17 @@
-// The room's sidebar: its first entry says "Rooms", as the first page's does,
-// and opens that page, light and dark; "Attachments" is one row under it, in
-// the page against a real server. On a wide screen, in the browser and in the
-// mac app's look, light and dark: the wordmark, Rooms and the entry's word
-// start on --sidebar-text-left, the entry reads as Rooms reads, its count sits
-// at the right in plain muted digits, and no per-file list is left. A room with
-// no files shows the entry without a number. Rows step 36px in the browser and
-// 32px in the mac app, in the room and on the first page, and the logo is 22 in
-// both. At phone width the entry sits under Rooms in the drawer. Offline: a
-// synthetic model. Throwaway HOME.
+// A room's Files entry sits in the room's top bar, after the room's gear: one
+// icon that opens the panel beside the chat, named for what it holds, with the
+// same name whether the room has files or not; the sidebar has none. In the page
+// against a real server, light and dark: Enter opens the panel with the focus on
+// its close button, and Space there closes it and brings the focus back. At phone
+// width the entry stays in the top bar with the drawer closed, no wider than the
+// gear, and a tap opens the files. The sidebar keeps its line: the pages' icons
+// and a room's row start on --sidebar-text-left, All rooms' word after its icon,
+// the wordmark right of the sidebar button in the browser and on the line in the
+// mac app's look, and the logo is 22 high. Offline: a synthetic model. Throwaway HOME.
 import fs from "node:fs";
 import { chromium, type Page } from "playwright";
 import { assert, baseUrl, openRoom, requestJson, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
-import { SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
 import { closeBrowser } from "./smoke-close-context.js";
 
 {
@@ -25,63 +25,53 @@ import { closeBrowser } from "./smoke-close-context.js";
 const ROOM = "Garden Plans";
 const EMPTY_ROOM = "Quiet Plot";
 const FILES = ["watering.md", "bed-layout.md", "seed-order.md"];
-const STEP = { browser: 36, mac: 32 };
 const LOGO_HEIGHT = 22;
 
-interface Sidebar {
-	edge: number;
-	logoLeft: number;
-	logoHeight: number;
-	homeWord: number;
-	homeBox: { left: number; top: number; right: number; bottom: number };
-	entryWord: number;
-	entryBox: { left: number; top: number; right: number; bottom: number };
-	home: { fontSize: string; fontWeight: string; color: string };
-	entry: { fontSize: string; fontWeight: string; color: string };
-	count: { text: string; color: string; right: number; background: string } | null;
-	muted: string;
-	fileRows: number;
+interface Entry {
+	inTopBar: boolean;
+	afterGear: boolean;
+	inSidebar: number;
+	words: string;
+	iconShown: boolean;
 }
 
-// The page's edges, read in one evaluate. No named function inside it: tsx
-// wraps those in a helper the page does not have.
-async function sidebar(page: Page): Promise<Sidebar> {
+// The entry as the page draws it, read in one evaluate. No named function
+// inside it: tsx wraps those in a helper the page does not have.
+async function entry(page: Page): Promise<Entry> {
 	return page.evaluate(() => {
-		const home = document.querySelector(".sidebar-home-btn")!;
-		const entry = document.querySelector(".attachments-entry")!;
-		const [homeWord, entryWord] = [home, entry.firstElementChild!].map((element) => {
+		const button = document.querySelector<HTMLElement>(".topbar .attachments-entry")!;
+		return {
+			inTopBar: !!button.closest(".topbar"),
+			afterGear: button.previousElementSibling?.getAttribute("aria-label") === "Room settings",
+			inSidebar: document.querySelectorAll(".sidebar .attachments-entry").length,
+			words: (button.textContent ?? "").trim(),
+			iconShown: (button.querySelector("svg")?.getBoundingClientRect().width ?? 0) > 0,
+		};
+	});
+}
+
+/** Where the sidebar's text starts: its edge, the wordmark, All rooms' icon and its word's own text, and a room row's word. */
+async function lineup(page: Page): Promise<{ edge: number; logoLeft: number; logoHeight: number; allRoomsIcon: number; allRoomsIconRight: number; allRoomsWord: number; roomRow: number }> {
+	return page.evaluate(() => {
+		const allRoomsButton = document.querySelector(".rooms-sidebar .sidebar-home-btn");
+		const icon = allRoomsButton?.querySelector("svg")?.getBoundingClientRect();
+		const word = [...(allRoomsButton?.childNodes ?? [])].find((node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim());
+		// A function in a const would be wrapped by tsx in a helper the page does not have.
+		const [allRoomsWord, roomRow] = [word, document.querySelector(".rooms-sidebar .rooms-sidebar-row .rooms-sidebar-name")].map((node) => {
+			if (!node) return Number.NaN;
 			const range = document.createRange();
-			range.selectNodeContents(element);
+			range.selectNodeContents(node);
 			return range.getClientRects()[0]?.left ?? Number.NaN;
 		});
-		const [homeBox, entryBox] = [home, entry].map((element) => {
-			const { left, top, right, bottom } = element.getBoundingClientRect();
-			return { left, top, right, bottom };
-		});
-		const [homeType, entryType] = [home, entry].map((element) => {
-			const { fontSize, fontWeight, color } = getComputedStyle(element);
-			return { fontSize, fontWeight, color };
-		});
-		const count = entry.querySelector(".attachments-entry-count");
-		const probe = document.createElement("span");
-		probe.style.color = "var(--muted)";
-		entry.append(probe);
-		const muted = getComputedStyle(probe).color;
-		probe.remove();
 		const logo = document.querySelector(".sidebar-header .brand img.logo")?.getBoundingClientRect();
 		return {
-			edge: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-text-left")),
+			edge: parseFloat(getComputedStyle(document.querySelector(".rooms-sidebar")!).getPropertyValue("--sidebar-text-left")),
 			logoLeft: logo?.left ?? Number.NaN,
 			logoHeight: logo?.height ?? Number.NaN,
-			homeWord,
-			homeBox: homeBox!,
-			entryWord,
-			entryBox: entryBox!,
-			home: homeType!,
-			entry: entryType!,
-			count: count ? { text: (count.textContent ?? "").trim(), color: getComputedStyle(count).color, right: count.getBoundingClientRect().right, background: getComputedStyle(count).backgroundColor } : null,
-			muted,
-			fileRows: document.querySelectorAll(".sidebar .assets-row, .sidebar .sidebar-assets").length,
+			allRoomsIcon: icon?.left ?? Number.NaN,
+			allRoomsIconRight: icon?.right ?? Number.NaN,
+			allRoomsWord,
+			roomRow,
 		};
 	});
 }
@@ -107,92 +97,70 @@ try {
 
 	browser = await chromium.launch();
 	const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	if (await page.locator(".whats-new-close").count()) await page.locator(".whats-new-close").click();
-	const enter = (room: string) => page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await openAppHome(page, baseUrl);
+	const enter = (room: string) => page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 	const macLook = (on: boolean) => page.evaluate((mac) => document.documentElement.classList.toggle("desktop-app-mac", mac), on);
-
-	// The first page's list takes the same step before any room opens.
-	for (const mac of [false, true]) {
-		await macLook(mac);
-		const tops = await page.evaluate(() => [...document.querySelectorAll(".product-nav .list-btn")].map((row) => row.getBoundingClientRect().top));
-		const steps = tops.slice(1).map((top, index) => top - tops[index]!);
-		const step = STEP[mac ? "mac" : "browser"];
-		check(steps.length >= 2 && steps.every((each) => near(each, step)), `the first page's rows in the ${mac ? "mac app" : "browser"} step ${JSON.stringify(steps)}, not ${step}`);
-	}
-	await macLook(false);
+	const button = page.locator(".topbar .attachments-entry");
 
 	await enter(EMPTY_ROOM);
-	await page.locator(".attachments-entry").waitFor({ timeout: 15_000 });
-	const empty = await sidebar(page);
-	check(empty.count === null && (await page.locator(".attachments-entry").innerText()).trim() === "Attachments", `at 0 the entry reads ${JSON.stringify(await page.locator(".attachments-entry").innerText())}, with no number`);
-	await page.locator(".sidebar-home-btn").click();
+	await button.waitFor({ timeout: 15_000 });
+	const name = await button.getAttribute("aria-label");
+	check(name === "Files and Memory", `with no files the entry is named ${JSON.stringify(name)}`);
+	await page.locator(".rooms-sidebar .sidebar-home-btn").click();
 	await enter(ROOM);
-	await waitUntil(async () => (await page.locator(".attachments-entry-count").count()) === 1, "the entry counts the room's files", 15_000);
+	await button.waitFor({ timeout: 15_000 });
+	check((await button.getAttribute("aria-label")) === name, `with ${FILES.length} files the entry keeps its name`);
 
-	for (const mac of [false, true]) {
-		await macLook(mac);
-		for (const scheme of ["light", "dark"] as const) {
-			await page.emulateMedia({ colorScheme: scheme });
-			const look = `1280 wide, ${mac ? "mac app" : "browser"}, ${scheme}`;
-			const at = await sidebar(page);
-			check(at.edge === (mac ? 27 : 41), `${look}: the sidebar's text edge is ${at.edge}`);
-			check(near(at.logoLeft, at.edge), `${look}: the wordmark starts at ${at.logoLeft}, the edge is ${at.edge}`);
-			check(near(at.logoHeight, LOGO_HEIGHT), `${look}: the logo is ${at.logoHeight} high, not ${LOGO_HEIGHT}`);
-			check(near(at.homeWord, at.edge), `${look}: Rooms starts at ${at.homeWord}, the edge is ${at.edge}`);
-			check(near(at.entryWord, at.edge), `${look}: the entry's word starts at ${at.entryWord}, the edge is ${at.edge}`);
-			check(near(at.entryBox.left, at.homeBox.left) && near(at.entryBox.right, at.homeBox.right), `${look}: the entry's box runs ${at.entryBox.left} to ${at.entryBox.right}, Rooms' ${at.homeBox.left} to ${at.homeBox.right}`);
-			check(near(at.entryBox.top - at.homeBox.top, STEP[mac ? "mac" : "browser"]), `${look}: the entry sits ${at.entryBox.top - at.homeBox.top}px under Rooms, the list's step is ${STEP[mac ? "mac" : "browser"]}`);
-			check(JSON.stringify(at.entry) === JSON.stringify(at.home), `${look}: the entry reads ${JSON.stringify(at.entry)}, Rooms ${JSON.stringify(at.home)}`);
-			check(at.count?.text === String(FILES.length) && at.count.color === at.muted && at.count.background === "rgba(0, 0, 0, 0)" && at.entryBox.right - at.count.right <= 14, `${look}: the count is ${JSON.stringify(at.count)}, plain muted digits at the right, the muted colour ${at.muted}`);
-			check(at.fileRows === 0, `${look}: ${at.fileRows} per-file rows are left in the sidebar`);
-		}
-	}
-	await macLook(false);
-
-	// The way back to the rooms has one name: the same word in a room and on the page it opens.
 	for (const scheme of ["light", "dark"] as const) {
 		await page.emulateMedia({ colorScheme: scheme });
-		const inRoom = (await page.locator(".sidebar-primary-nav .list-btn").first().innerText()).trim();
-		check(inRoom === "Rooms", `1280 wide, ${scheme}: in a room the sidebar's first entry says ${JSON.stringify(inRoom)}, not "Rooms"`);
-		await page.locator(".sidebar-primary-nav .list-btn").first().click();
-		await page.locator(".home-page .persistent-agent-card").filter({ hasText: ROOM }).waitFor({ timeout: 15_000 });
-		const onPage = (await page.locator(".product-nav .list-btn.active").innerText()).trim();
-		check(onPage === "Rooms", `1280 wide, ${scheme}: the page it opens is ${JSON.stringify(onPage)} in its own sidebar, not "Rooms"`);
-		await enter(ROOM);
-		await waitUntil(async () => (await page.locator(".attachments-entry-count").count()) === 1, "back in the room, the entry counts its files", 15_000);
+		const look = `1280 wide, ${scheme}`;
+		const at = await entry(page);
+		check(at.inTopBar && at.afterGear, `${look}: the entry is ${at.inTopBar ? "" : "not "}in the top bar, ${at.afterGear ? "" : "not "}right after Room settings`);
+		check(at.inSidebar === 0, `${look}: ${at.inSidebar} entries are left in the sidebar`);
+		check(at.words === "" && at.iconShown, `${look}: the entry shows ${JSON.stringify(at.words)}, its icon ${at.iconShown ? "shown" : "hidden"}`);
 	}
 	await page.emulateMedia({ colorScheme: "light" });
 
-	const entry = page.locator(".attachments-entry");
-	check(await page.getByRole("button", { name: `Attachments ${FILES.length}`, exact: true }).count() === 1, `the entry's accessible name is "Attachments ${FILES.length}"`);
-	await entry.focus();
+	for (const mac of [false, true]) {
+		await macLook(mac);
+		const look = `1280 wide, ${mac ? "mac app" : "browser"}`;
+		const at = await lineup(page);
+		check(at.edge === 24, `${look}: the sidebar's text edge is ${at.edge}`);
+		check(near(at.logoLeft, mac ? at.edge : 52) && near(at.allRoomsIcon, at.edge) && near(at.roomRow, at.edge), `${look}: the wordmark starts at ${at.logoLeft}, All rooms' icon at ${at.allRoomsIcon}, a room's row at ${at.roomRow}; the edge is ${at.edge}`);
+		check(at.allRoomsWord > at.allRoomsIconRight, `${look}: All rooms' word starts at ${at.allRoomsWord}, not after its icon, which ends at ${at.allRoomsIconRight}`);
+		check(near(at.logoHeight, LOGO_HEIGHT), `${look}: the logo is ${at.logoHeight} high, not ${LOGO_HEIGHT}`);
+	}
+	await macLook(false);
+
+	// Enter opens the panel with the focus on its close button; Space there closes it, and the focus is back on the entry.
+	const close = page.locator(".att-head .artifact-viewer-close");
+	await button.focus();
 	await page.keyboard.press("Enter");
-	await waitUntil(async () => (await entry.getAttribute("aria-expanded")) === "true", "Enter opens the Attachments", 3_000);
+	await waitUntil(() => close.evaluate((element) => element === document.activeElement).catch(() => false), "Enter opens Files, with the focus on its close button", 3_000);
+	check((await button.count()) === 0, "the entry makes way for the open panel");
 	await page.keyboard.press("Space");
-	await waitUntil(async () => (await entry.getAttribute("aria-expanded")) === "false", "Space closes the Attachments", 3_000);
+	await waitUntil(() => button.evaluate((element) => element === document.activeElement).catch(() => false), "Space closes Files, with the focus back on the entry", 3_000);
 
 	// Narrowing to phone width closes the drawer (sidebar-collapse.tsx), on the
-	// media query's change event; the smoke waits for that, then opens it as a
-	// person does and waits for its slide to end.
+	// media query's change event; the entry stays in the top bar.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await waitUntil(() => page.evaluate(() => document.documentElement.classList.contains("sidebar-collapsed")), "the phone's drawer starts closed", 5_000);
-	await page.getByRole("button", { name: "Show sidebar" }).first().click();
-	await entry.waitFor({ state: "visible", timeout: 10_000 });
-	await waitUntil(async () => near((await sidebar(page)).homeBox.left, 12), "the phone's drawer has opened", 5_000);
-	const phone = await sidebar(page);
-	// The drawer's rows are tap-sized, so the gap is what carries over.
-	check(near(phone.entryBox.left, phone.homeBox.left) && near(phone.entryBox.top - phone.homeBox.bottom, 4), `at phone width the entry starts at ${phone.entryBox.left}, ${phone.entryBox.top - phone.homeBox.bottom}px under Rooms`);
-	check(phone.count?.text === String(FILES.length), `at phone width the count reads ${JSON.stringify(phone.count)}`);
-	check(phone.fileRows === 0, `at phone width ${phone.fileRows} per-file rows are left in the drawer`);
+	const phone = await entry(page);
+	const box = await button.boundingBox();
+	check(phone.inTopBar && box !== null && box.x >= 0 && box.x + box.width <= 390, `at phone width the entry sits at ${JSON.stringify(box)}, ${phone.inTopBar ? "" : "not "}in the top bar`);
+	check(phone.words === "" && phone.iconShown, `at phone width the entry shows ${JSON.stringify(phone.words)}, its icon ${phone.iconShown ? "shown" : "hidden"}`);
+	// The entry takes no more width than the gear beside it, so the room's name keeps its room.
+	const gearBox = await page.locator(".topbar-actions").getByRole("button", { name: "Room settings" }).boundingBox();
+	check(box !== null && gearBox !== null && box.width <= gearBox.width, `at phone width the entry is ${box?.width} wide, the gear ${gearBox?.width}`);
+	await button.click();
+	await waitUntil(async () => (await close.filter({ visible: true }).count()) === 1, "a tap opens Files at phone width", 3_000);
+	passes += 1;
 
-	assert(failures.length === 0, `the sidebar's Attachments entry:\n  ${failures.join("\n  ")}`);
-	console.log("  ok at 1280 wide, browser and mac look, light and dark: the wordmark, Rooms and the entry start on the sidebar's text edge, the entry reads as Rooms reads, the count is plain muted digits at the right, and no per-file row is left");
-	console.log(`  ok rows step ${STEP.browser}px in the browser and ${STEP.mac}px in the mac app, in a room and on the first page, and the logo is ${LOGO_HEIGHT} in both`);
-	console.log("  ok at 1280 wide, light and dark: in a room the sidebar's first entry says Rooms and opens the page whose own sidebar says Rooms");
-	console.log("  ok a room with no files shows the entry with no number; Enter and Space work it from the keyboard");
-	console.log("  ok at phone width the entry sits under Rooms in the drawer");
+	assert(failures.length === 0, `the room's Files entry:\n  ${failures.join("\n  ")}`);
+	console.log("  ok at 1280 wide, light and dark: the entry sits in the top bar after Room settings, an icon alone, and none is left in the sidebar");
+	console.log(`  ok in the browser and the mac app's look the pages' icons and the rooms start on the sidebar's text edge, All rooms' word after its icon, and the logo is ${LOGO_HEIGHT} high`);
+	console.log("  ok the entry has one name with and without files; Enter opens the panel and Space closes it, the focus kept");
+	console.log("  ok at phone width the entry stays in the top bar with the drawer closed, no wider than the gear, and a tap opens the files");
 	console.log(`sidebar-files-lineup-ui-smoke: ${passes} checks passed`);
 } catch (caught) {
 	error = caught;

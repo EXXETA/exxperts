@@ -33,32 +33,6 @@
 .rs-shell .room-skills-picker-list {
 	gap: 0;
 }
-/* Choice chips rest transparent at chip weight; the selected one keeps the
-   app's filled-selection treatment from the base rules. */
-.rs-shell .room-schedules-day-chip {
-	background: transparent;
-	font-weight: 400;
-}
-.rs-shell .room-schedules-day-chip.active {
-	background: var(--fg);
-}
-/* Task cards flatten to rows of the soft box. */
-.rs-shell .room-schedules-list {
-	gap: 0;
-}
-.rs-shell .room-schedules-job {
-	border: none;
-	border-radius: 0;
-	padding: 12px 0;
-}
-/* Status reads as colored caps text rather than an outlined pill, the way
-   the Settings tables show provenance as muted text instead of chips. */
-.rs-shell .room-schedules-record-state,
-.rs-shell .room-schedules-run-status {
-	border: none;
-	border-radius: 0;
-	padding: 0;
-}
 
 /* Review: the depth picker borrows the chooser's rows; the picked row shows a check. */
 .review-depth-section .maintain-actions { margin-top: 12px; }
@@ -78,3 +52,8 @@
 .absorb-run-card-working { display: flex; align-items: center; gap: 10px; }
 .absorb-run-card-working .spinner { width: 18px; height: 18px; flex: none; }
 
+/* Room settings: a task's row opens it, in its window over the settings window. */
+.room-tasks { display: flex; flex-direction: column; gap: 12px; }
+.room-task-open { min-width: 0; padding: 0; overflow-wrap: anywhere; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.room-task-open:hover .settings-row-label { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.room-task-open:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 4px; border-radius: 6px; }

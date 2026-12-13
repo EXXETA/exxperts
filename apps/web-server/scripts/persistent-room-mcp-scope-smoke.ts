@@ -834,32 +834,28 @@ try {
 	assert(JSON.stringify(askConnector.called) === JSON.stringify(["create_note"]), `only the allowed tool reached the connector, got ${JSON.stringify(askConnector.called)}`);
 
 	// The card shows what's sent: the connector by its name, hidden characters
-	// written out, and how much was cut from the end.
+	// written out, and the whole text, however long.
 	const carded = person();
 	const hidden = call(piAsk, carded.ctx, { tool: "asana_delete_project", args: JSON.stringify({ project: "Q3\u200b\u202e\u0085\u{e0041}", note: "a\nb" }) });
 	await askedYet(carded.asked, 1, "hidden characters");
 	carded.asked[0].answer(false);
 	await hidden;
 	const shownCard = carded.asked[0].card;
-	assert(shownCard.connector === "Asana" && shownCard.sent === String.raw`{"project":"Q3[U+200B][U+202E][U+0085][U+E0041]","note":"a\nb"}` && shownCard.cut === 0, `the card's fields, got ${JSON.stringify(shownCard)}`);
+	assert(shownCard.connector === "Asana" && shownCard.sent === String.raw`{"project":"Q3[U+200B][U+202E][U+0085][U+E0041]","note":"a\nb"}` && !("cut" in shownCard), `the card's fields, got ${JSON.stringify(shownCard)}`);
+	// 70,000 characters, with a hidden one at the very end: the card shows all of it, the end written out.
 	const longCard = person();
-	const long = call(piAsk, longCard.ctx, { tool: "asana_delete_project", args: JSON.stringify({ text: "x".repeat(25_000) }) });
-	await askedYet(longCard.asked, 1, "cut");
+	const long = call(piAsk, longCard.ctx, { tool: "asana_delete_project", args: JSON.stringify({ text: `${"x".repeat(70_000)}\u202e` }) });
+	await askedYet(longCard.asked, 1, "long");
 	longCard.asked[0].answer(false);
 	await long;
-	assert(longCard.asked[0].card.sent.length === 20_000 && longCard.asked[0].card.cut === 5011, `a long call is cut at 20,000 characters, and says by how much, got ${longCard.asked[0].card.sent.length} / ${longCard.asked[0].card.cut}`);
-	const wholeCard = person();
-	const whole = call(piAsk, wholeCard.ctx, { tool: "asana_delete_project", args: JSON.stringify({ text: "x".repeat(15_000) }) });
-	await askedYet(wholeCard.asked, 1, "whole");
-	wholeCard.asked[0].answer(false);
-	await whole;
-	assert(wholeCard.asked[0].card.sent.length === 15_011 && wholeCard.asked[0].card.cut === 0, `15,000 characters show whole, got ${wholeCard.asked[0].card.sent.length} / ${wholeCard.asked[0].card.cut}`);
+	const longSent = longCard.asked[0].card.sent;
+	assert(longSent === `{"text":"${"x".repeat(70_000)}[U+202E]"}` && !("cut" in longCard.asked[0].card), `a 70,000-character call shows whole, its hidden end written out, got ${longSent.length} characters ending ${JSON.stringify(longSent.slice(-20))}`);
 	const shortCard = person();
 	const short = call(piAsk, shortCard.ctx, { tool: "asana_delete_project" });
 	await askedYet(shortCard.asked, 1, "nothing sent");
 	shortCard.asked[0].answer(false);
 	await short;
-	assert(shortCard.asked[0].card.sent === "{}" && shortCard.asked[0].card.cut === 0, `a call that sends nothing shows {} and no cut, got ${JSON.stringify(shortCard.asked[0].card)}`);
+	assert(shortCard.asked[0].card.sent === "{}", `a call that sends nothing shows {}, got ${JSON.stringify(shortCard.asked[0].card)}`);
 	await shutdownSession(piAsk);
 
 	// Through the direct wrapper, each beside its marked neighbour. The saved
@@ -1259,16 +1255,16 @@ try {
 	await new Promise<void>((resolve) => accessToy.server.listen(0, "127.0.0.1", resolve));
 	const { connectorFailureLine, connectorFailureModelWords } = await import("../src/connector-call-failures.js");
 	// Every failure's sentences, letter for letter: the person's line at the computer, over remote access and on a shared
-	// server, then the model's words at the computer and on a shared server. The four about a key end on opening the room
-	// again, since an open room goes on with the key it opened with (the row further down); a shared server's say nothing of it.
+	// server, then the model's words at the computer and on a shared server. None says to open the room again: an open room
+	// uses a saved key from its next answer, and a call of an answer that began before says so (the row further down).
 	const sentences: ReadonlyArray<readonly [Parameters<typeof connectorFailureLine>[0], string | null, string | null, string | null, string | null, string | null]> = [
 		["cant-connect", "Toy web couldn't be reached. See why on its page in Settings, Connectors.", "Toy web couldn't be reached. See why on the computer itself, in Settings, Connectors.", "Toy web couldn't be reached. Your admin can check it.", "Toy web (toy-web) couldn't be reached, so the call didn't run. Tell the person; they can see why on its page in Settings, Connectors.", "Toy web (toy-web) couldn't be reached, so the call didn't run. Tell the person; the admin of this server can check it."],
 		["needs-sign-in", "Toy web needs you to sign in. Sign in on its page in Settings, Connectors.", "Toy web needs you to sign in. Sign in on the computer itself, in Settings, Connectors.", "Toy web needs a sign-in: tell your admin.", "Toy web (toy-web) needs a sign-in before this room can use it. Tell the person; the sign-in happens outside this conversation.", "Toy web (toy-web) needs a sign-in before this room can use it. Tell the person; the sign-in happens outside this conversation."],
-		["needs-sign-in-or-key", "Toy web needs a sign-in or a key. Set it up on its page in Settings, Connectors, then open the room again.", "Toy web needs a sign-in or a key. Set it up on the computer itself, in Settings, Connectors, then open the room again.", "Toy web needs a sign-in or a key: tell your admin.", "Toy web (toy-web) needs a sign-in or a key before this room can use it, so the call didn't run. Tell the person; they can set one up on its page in Settings, Connectors, and the room must be opened again after that.", "Toy web (toy-web) needs a sign-in or a key before this room can use it, so the call didn't run. Tell the person; the admin of this server can check it."],
-		["not-allowed", "Toy web didn't allow this. If it needs a sign-in or a key, set it up on its page in Settings, Connectors, then open the room again.", "Toy web didn't allow this. If it needs a sign-in or a key, set it up on the computer itself, in Settings, Connectors, then open the room again.", "Toy web didn't allow this. Your admin can check it.", "Toy web (toy-web) didn't allow this call, so it didn't run. Tell the person; if it needs a sign-in or a key, they can set it up on its page in Settings, Connectors, and the room must be opened again after that. Don't try the same call again unless the person changes its sign-in or key.", "Toy web (toy-web) didn't allow this call, so it didn't run. Tell the person; the admin of this server can check it. Don't try the same call again unless the person changes its sign-in or key."],
+		["needs-sign-in-or-key", "Toy web needs a sign-in or a key. Set it up on its page in Settings, Connectors.", "Toy web needs a sign-in or a key. Set it up on the computer itself, in Settings, Connectors.", "Toy web needs a sign-in or a key: tell your admin.", "Toy web (toy-web) needs a sign-in or a key before this room can use it, so the call didn't run. Tell the person; they can set one up on its page in Settings, Connectors.", "Toy web (toy-web) needs a sign-in or a key before this room can use it, so the call didn't run. Tell the person; the admin of this server can check it."],
+		["not-allowed", "Toy web didn't allow this. If it needs a sign-in or a key, set it up on its page in Settings, Connectors.", "Toy web didn't allow this. If it needs a sign-in or a key, set it up on the computer itself, in Settings, Connectors.", "Toy web didn't allow this. Your admin can check it.", "Toy web (toy-web) didn't allow this call, so it didn't run. Tell the person; if it needs a sign-in or a key, they can set it up on its page in Settings, Connectors. Don't try the same call again unless the person changes its sign-in or key.", "Toy web (toy-web) didn't allow this call, so it didn't run. Tell the person; the admin of this server can check it. Don't try the same call again unless the person changes its sign-in or key."],
 		["sign-in-expired", "Toy web's sign-in no longer works. Reconnect on its page in Settings, Connectors.", "Toy web's sign-in no longer works. Reconnect on the computer itself, in Settings, Connectors.", "Toy web's sign-in no longer works. Your admin can check it.", "Toy web (toy-web)'s sign-in has expired or was withdrawn, so the call didn't run. Tell the person; they can reconnect it on its page in Settings, Connectors.", "Toy web (toy-web)'s sign-in has expired or was withdrawn, so the call didn't run. Tell the person; the admin of this server can check it."],
-		["key-refused", "Toy web turned down its key. Change the key on its page in Settings, Connectors, then open the room again.", "Toy web turned down its key. Change the key on the computer itself, in Settings, Connectors, then open the room again.", "Toy web turned down its key. Your admin can check it.", "Toy web (toy-web) turned down its key, so the call didn't run. Tell the person; the key can be changed on its page in Settings, Connectors, and the room must be opened again after that.", "Toy web (toy-web) turned down its key, so the call didn't run. Tell the person; the admin of this server can check it."],
-		["key-not-allowed", "Toy web didn't allow this with its key. If you have a key that's allowed to, change it on its page in Settings, Connectors, then open the room again.", "Toy web didn't allow this with its key. If you have a key that's allowed to, change it on the computer itself, in Settings, Connectors, then open the room again.", "Toy web didn't allow this with its key. Your admin can check it.", "Toy web (toy-web) didn't allow this call with its key, so it didn't run. Tell the person; a key that is allowed to do this can be set on its page in Settings, Connectors, and the room must be opened again after that. Don't try the same call again unless the person changes its sign-in or key.", "Toy web (toy-web) didn't allow this call with its key, so it didn't run. Tell the person; the admin of this server can check it. Don't try the same call again unless the person changes its sign-in or key."],
+		["key-refused", "Toy web turned down its key. Change the key on its page in Settings, Connectors.", "Toy web turned down its key. Change the key on the computer itself, in Settings, Connectors.", "Toy web turned down its key. Your admin can check it.", "Toy web (toy-web) turned down its key, so the call didn't run. Tell the person; the key can be changed on its page in Settings, Connectors.", "Toy web (toy-web) turned down its key, so the call didn't run. Tell the person; the admin of this server can check it."],
+		["key-not-allowed", "Toy web didn't allow this with its key. If you have a key that's allowed to, change it on its page in Settings, Connectors.", "Toy web didn't allow this with its key. If you have a key that's allowed to, change it on the computer itself, in Settings, Connectors.", "Toy web didn't allow this with its key. Your admin can check it.", "Toy web (toy-web) didn't allow this call with its key, so it didn't run. Tell the person; a key that is allowed to do this can be set on its page in Settings, Connectors. Don't try the same call again unless the person changes its sign-in or key.", "Toy web (toy-web) didn't allow this call with its key, so it didn't run. Tell the person; the admin of this server can check it. Don't try the same call again unless the person changes its sign-in or key."],
 		["no-permission", "Toy web says your account can't do this. Ask for access there, or sign in with another account on its page in Settings, Connectors.", "Toy web says your account can't do this. Ask for access there, or sign in with another account on the computer itself, in Settings, Connectors.", "Toy web says your account can't do this. Your admin can check it.", "Toy web (toy-web) says the signed-in account isn't allowed to do this, so the call didn't run. Tell the person; they can ask for access there, or sign in with another account. Don't try the same call again unless the person changes its sign-in or key.", "Toy web (toy-web) says the signed-in account isn't allowed to do this, so the call didn't run. Tell the person; the admin of this server can check it. Don't try the same call again unless the person changes its sign-in or key."],
 		["refused", "Toy web turned the connection down.", "Toy web turned the connection down.", "Toy web turned the connection down.", "Toy web (toy-web) turned the connection down, so the call didn't run. Tell the person; nothing in this app can change that.", "Toy web (toy-web) turned the connection down, so the call didn't run. Tell the person; nothing in this app can change that."],
 		["no-such-tool", "Toy web has no tool by that name.", "Toy web has no tool by that name.", "Toy web has no tool by that name.", null, null],
@@ -1276,6 +1272,7 @@ try {
 		["bad-input", "Toy web couldn't take what the assistant sent.", "Toy web couldn't take what the assistant sent.", "Toy web couldn't take what the assistant sent.", null, null],
 		["connector-error", null, null, null, null, null],
 		["model-declined", "You said no, so Toy web didn't get to use this room's model.", "You said no, so Toy web didn't get to use this room's model.", "You said no, so Toy web didn't get to use this room's model.", "The person said no to Toy web (toy-web) using this room's model, so the call didn't finish. Don't try it again unless the person asks.", "The person said no to Toy web (toy-web) using this room's model, so the call didn't finish. Don't try it again unless the person asks."],
+		["changed-since", "This answer started before Toy web was changed. Ask again to use the change.", "This answer started before Toy web was changed. Ask again to use the change.", "This answer started before Toy web was changed. Ask again to use the change.", "Toy web (toy-web) was changed after this answer began, so this call went out with its old settings. Don't try it again in this answer; tell the person to ask again, and the next answer uses the saved settings.", "Toy web (toy-web) was changed after this answer began, so this call went out with its old settings. Don't try it again in this answer; tell the person to ask again, and the next answer uses the saved settings."],
 	];
 	const changed = sentences.flatMap(([failure, ...expected]) => {
 		const line = (seenFrom: "computer" | "remote" | "shared") => connectorFailureLine(failure, "Toy web", seenFrom)?.line ?? null;
@@ -1284,7 +1281,7 @@ try {
 	});
 	assert(changed.length === 0, `every failure's sentences, letter for letter:\n${changed.join("\n")}`);
 	// On a shared server only its admin sets connectors up: what the model is told sends the person nowhere else, for every failure; here, the account's own ways stay.
-	for (const failure of ["cant-connect", "needs-sign-in", "needs-sign-in-or-key", "not-allowed", "sign-in-expired", "key-refused", "key-not-allowed", "no-permission", "refused", "removed", "model-declined"] as const) {
+	for (const failure of ["cant-connect", "needs-sign-in", "needs-sign-in-or-key", "not-allowed", "sign-in-expired", "key-refused", "key-not-allowed", "no-permission", "refused", "removed", "model-declined", "changed-since"] as const) {
 		const shared = connectorFailureModelWords(failure, "Toy web (toy-web)", true) ?? "";
 		assert(shared && !/Settings|another account|ask for access|its page/.test(shared), `${failure}: on a shared server the model sends the person nowhere they can't go, got ${shared}`);
 	}
@@ -1394,8 +1391,10 @@ try {
 		assert(failed.text === connectorFailureModelWords(failure, `${shown} (${server})`, false), `${label}: the model gets the module's words, got ${failed.text}`);
 		assert(namedFirst(failed, server, shown, `Write File in ${shown}`), `${label}: the step is named while the call runs, got ${JSON.stringify(failed.first)}`);
 	}
-	// An open room goes on with the key it opened with after another is saved; a room opened after that sends the new one.
-	// The four sentences that say to open the room again (above) go when this row turns.
+	// A running session goes on with the key it started with after another is saved, and its refused call says so, to the
+	// person and the model; a session started after that sends the new one. The room builds that session before its next
+	// answer (connector-refusal-ways-smoke.ts); a scheduled or background run binds a session of its own for its one answer,
+	// as `openRoom` does here, so one started after the save sends the new key and one already running keeps the old.
 	{
 		const callKey = (pi: FakePi) => placedCall(pi.tools.get("mcp"), { tool: "toy_key_write_file", server: "toy-key", args: JSON.stringify({ path: "a.txt" }) });
 		const openRoom = async () => {
@@ -1409,7 +1408,31 @@ try {
 		await changeMcpServerAddress("toy-key", { url: String(failServers["toy-key"].url), key: "right-key" });
 		const stillOld = await callKey(piOpen);
 		const opened = await callKey(await openRoom());
-		assert(stillOld.details.failure === "key-refused" && opened.text === "ran write_file", `the open room keeps its key and the one opened after sends the new one, got ${JSON.stringify([stillOld.text, stillOld.details.failure])} and ${JSON.stringify([opened.text, opened.details.failure])}`);
+		assert(stillOld.details.failure === "changed-since" && stillOld.text === connectorFailureModelWords("changed-since", "Toy key (toy-key)", false), `the running session keeps its key and says it was changed since, got ${JSON.stringify([stillOld.text, stillOld.details.failure])}`);
+		assert(opened.text === "ran write_file", `a session started after the save sends the new key, got ${JSON.stringify([opened.text, opened.details.failure])}`);
+		failConfig();
+	}
+	// The room compares what is saved now with both of a session's reads of its connectors: its description's and its start's,
+	// which its connector library connects from. A key saved between the two and then taken back leaves the description's read
+	// as the file is now and the start's not, so the room is built again before its next answer all the same.
+	{
+		const { connectorsChangedSince, roomConnectorPrintsReader } = await import("../../../pi-package/extensions/mcp/room-scope.js");
+		const reads: { described?: string | null; started?: string | null } = {};
+		const pi = makeFakePi();
+		await createRoomScopedMcpExtension(failRoomId, { onBoundConnectors: (print) => { reads.described = print; }, onStartedConnectors: (print) => { reads.started = print; } })(pi);
+		const saved = fs.readFileSync(path.join(agentDir, "mcp.json"), "utf8");
+		await changeMcpServerAddress("toy-key", { url: String(failServers["toy-key"].url), key: "between-key" });
+		await startSession(pi);
+		fs.writeFileSync(path.join(agentDir, "mcp.json"), saved);
+		const now = (await roomConnectorPrintsReader())(failRoomId)?.room;
+		assert(typeof now === "string" && reads.described === now && typeof reads.started === "string" && reads.started !== now, `the description's read is as saved now and the start's is not, got ${JSON.stringify({ described: reads.described === now, started: reads.started === now, now: typeof now })}`);
+		assert(connectorsChangedSince(now ?? null, reads) && !connectorsChangedSince(now ?? null, { described: reads.described }), "the room's check, as room-socket.ts makes it before an answer, counts the start's read and is built again");
+		// Beside it, a session whose two reads saw the same settings as now reads all three alike.
+		const calm: { described?: string | null; started?: string | null } = {};
+		const piCalm = makeFakePi();
+		await createRoomScopedMcpExtension(failRoomId, { onBoundConnectors: (print) => { calm.described = print; }, onStartedConnectors: (print) => { calm.started = print; } })(piCalm);
+		await startSession(piCalm);
+		assert(calm.described === now && calm.started === now && !connectorsChangedSince(now ?? null, calm), "a session read with nothing changed matches what is saved, and the room isn't built again");
 		failConfig();
 	}
 	// A connector that connects and lists its tools, then refuses the call itself: the service's 403 and 401 read as the

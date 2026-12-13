@@ -1,8 +1,8 @@
 # Quickstart
 
-Get Exxperts running, connect your AI, and save your first memory, all in about five minutes.
+Get Exxperts running, connect your AI, and see a room learn its first note.
 
-Exxperts is a local-first platform for persistent AI colleagues. Each room houses an exxpert - an agent with durable, governed memory: everything it remembers lives in plain files on your machine, every memory write goes through an approval workflow you control, and the memory belongs to the room, not to any model vendor.
+Exxperts is a local-first platform for persistent AI colleagues. Each room houses an exxpert - an agent with durable memory you can see and edit: everything it remembers lives in plain files on your machine, every change to it shows in the chat with Undo, and the memory belongs to the room, not to any model vendor.
 
 ## Ways to use exxperts
 
@@ -93,25 +93,25 @@ Developing from a clone without a global install? Use the shell-independent form
 
 ## 2. Connect your AI
 
-Open **AI setup** in the web app.
+Open **AI models** in the web app.
 
 - **Claude or ChatGPT Plus/Pro:** click **Sign in** on the provider's row. The provider's login opens in a new browser tab; complete it there and the page updates by itself. Credentials stay on your machine, in the local credential store.
 - **OpenAI-compatible gateway (or any other provider):** on the same page, choose **Add provider**. For a gateway, choose **Add gateway**, give it a name, enter its base URL and API key, load its models and approve the ones your rooms may use. Details: [Provider setup](provider-setup.md).
 
-Signing in is enough: the provider's models join the model pickers, and the **Default models** on the same page start on the first provider you sign in to. Each room can pick its own Conversation and Memory models later in **Room settings, Model**. A room never switches models on its own: if its model's provider is signed out later, the room waits until you sign in again or choose another model.
+Signing in is enough: the provider's models join the model pickers, and the **Default models** on the same page start on the first provider you sign in to. Each room can pick its own model later in **Room settings, General**. A room never switches models on its own: if its model's provider is signed out later, the room waits until you sign in again or choose another model.
 
 ## 3. Create your first room
 
-In Rooms, create a room. A room is a persistent colleague: it keeps its own memory, workspace, and conversation threads, and it picks a working style at creation.
+In Rooms, create a room. A room is a persistent colleague: it keeps its own memory, workspace, and conversation threads.
 
 Try this:
 
 1. Chat normally: ask it to help with something real.
-2. Tell it something worth keeping: *"Remember that I prefer concise summaries."*
-3. Paste a screenshot straight into the message box with Cmd+V (Ctrl+V on Windows): it stages as an attachment, exactly as if you had added it through Attachments.
-4. When you finish the session, press **Remember** next to the message box. The room keeps a short summary of the conversation, and anything you explicitly asked it to remember becomes a pinned note when the conversation is memorized.
+2. Tell it something worth keeping: *"I prefer concise summaries."*
+3. Paste a screenshot straight into the message box with Cmd+V (Ctrl+V on Windows): it stages as an attachment, exactly as if you had added it through Files.
+4. Pause for a few minutes. The room learns from the chat by itself, and a line under its answer says what it saved, such as "Saved to memory: Prefers concise summaries." Press the line to see the note on the Memory tab, with **Undo** to take it back.
 
-Nothing enters memory silently. Remember shows you the proposal before it saves, and a room can be set to save it without that preview. Later, as remembered conversations accumulate, the room offers **Memorize** (turning them into lasting notes, grouped by topic) and **Review** (tidying the notes it has), both approval-gated the same way, and both undoable. Each room also has a memory budget for its notes: Room settings and the Memory page show how full the memory is, and notes that would not fit move to an archive the room can still read, only when you save. Remember warns when one more save would fill the room's waiting list; Memorize then clears it. The full story: [Memory](memory.md).
+Each change the room makes shows as a line in the chat, with **Undo**. To correct a fact, say the new one; to make the room forget something, ask it in the chat. **Files and Memory**, at the top of the room, then **Memory**, shows every note, where it came from, and its History. The **Learning** switch under the message box turns learning off. The full story: [Memory](memory.md).
 
 The app's Settings open with Cmd+, (Ctrl+, on Windows), and a room's settings with Cmd+Shift+, or the gear in the room.
 
@@ -144,9 +144,9 @@ Each room is a self-contained folder under `~/.exxperts/app/personalized-agents/
 
 Because a room is just a folder, backing it up or moving it to another machine is a copy:
 
-1. Finish the session in the room (use Remember if you want the latest conversation kept) and close it.
+1. Quit the app, so the room is not learning or saving while you copy.
 2. Copy the room's folder, `~/.exxperts/app/personalized-agents/<room-id>/`, to the same path on the other machine (or archive it: `tar -czf my-room.tgz -C ~/.exxperts/app/personalized-agents <room-id>`).
-3. On the other machine, install Exxperts and sign in to the **same provider**: the room's models and its open conversation's model come from it. Without it, pick other models in **Room settings, Model** and switch the open conversation too.
+3. On the other machine, install Exxperts and sign in to the **same provider**: the room's models and its open conversation's model come from it. Without it, pick another model in **Room settings, General** and switch the open conversation too.
 4. If the room had a workspace, set it again in room settings; workspace grants reference absolute paths on the original machine and don't carry over. The workspace section warns when the saved folder isn't found on this machine.
 
 The room appears in Rooms automatically; no import step. Copying all of `~/.exxperts/` backs up everything, credentials included, so treat that copy as sensitive.
@@ -157,8 +157,8 @@ Desktop app: quit it from the tray, then delete the app (macOS: drag it out of A
 
 ## Going further
 
-- [How Exxperts works](how-exxperts-works.md): the architecture of rooms, prompt layers, and the approval-gated memory lifecycle.
-- [Memory](memory.md): the full memory model and who approves what.
+- [How Exxperts works](how-exxperts-works.md): the architecture of rooms, prompt layers, and how memory changes.
+- [Memory](memory.md): how a room learns, how to correct and forget, and where memory is stored and sent.
 - [Provider setup](provider-setup.md): all provider paths in detail, and which model a room uses.
 - [MCP client support](mcp.md): connect MCP tool servers.
 - [Web search](web-search.md): built in via DuckDuckGo, no setup; SearXNG is the reliable path for heavy use or networks where DuckDuckGo blocks automated queries.

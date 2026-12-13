@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { containTab } from "./contain-tab";
 import { useEscapeKey } from "./use-escape-key";
 
 /**
@@ -27,6 +28,10 @@ export interface ConfirmDialogOptions {
 	cancelLabel?: string;
 	/** Destructive primary action (Forget, discard): the primary button is red. */
 	danger?: boolean;
+	/** One of these is picked, the first unless the person chooses another. */
+	choices?: { labels: readonly string[]; onPick: (index: number) => void };
+	/** A box to tick, ticked to begin with: unticked, the primary button answers "alternate". */
+	check?: string;
 	/** A third answer, a plain button between the secondary and the primary. */
 	alternateLabel?: string;
 }
@@ -77,6 +82,9 @@ export function ConfirmDialogHost() {
 }
 
 export function ConfirmDialogView({ options, onSettle }: { options: ConfirmDialogOptions; onSettle: (choice: ConfirmChoice) => void }) {
+	const [checked, setChecked] = useState(true);
+	const [picked, setPicked] = useState(0);
+	const yes = () => onSettle(options.check && !checked ? "alternate" : "confirm");
 	const cardRef = useRef<HTMLElement | null>(null);
 	const primaryRef = useRef<HTMLButtonElement | null>(null);
 	const secondaryRef = useRef<HTMLButtonElement | null>(null);
@@ -96,28 +104,15 @@ export function ConfirmDialogView({ options, onSettle }: { options: ConfirmDialo
 	}, []);
 	function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
 		if (e.key === "Enter") {
-			// A focused Cancel or alternate keeps its native meaning; everywhere
-			// else Enter is the primary answer.
-			if (document.activeElement === secondaryRef.current || document.activeElement === alternateRef.current) return;
+			// A focused button other than the primary keeps its native meaning;
+			// everywhere else Enter is the primary answer.
+			if (document.activeElement instanceof HTMLButtonElement && document.activeElement !== primaryRef.current) return;
 			e.preventDefault();
 			e.stopPropagation();
-			onSettle("confirm");
+			yes();
 			return;
 		}
-		if (e.key !== "Tab") return;
-		const first = secondaryRef.current;
-		const last = primaryRef.current;
-		if (!first || !last) return;
-		if (!cardRef.current?.contains(document.activeElement)) {
-			e.preventDefault();
-			last.focus();
-		} else if (e.shiftKey && document.activeElement === first) {
-			e.preventDefault();
-			last.focus();
-		} else if (!e.shiftKey && document.activeElement === last) {
-			e.preventDefault();
-			first.focus();
-		}
+		containTab(e, cardRef.current);
 	}
 	return (
 		<div
@@ -131,10 +126,16 @@ export function ConfirmDialogView({ options, onSettle }: { options: ConfirmDialo
 			<section className={`checkpoint-input-card maintain-confirm-card${options.alternateLabel ? " confirm-dialog-three" : ""}`} ref={cardRef} tabIndex={-1}>
 				<h2>{options.title}</h2>
 				{options.body && <p>{options.body}</p>}
+				{options.choices && (
+					<div className="confirm-choices" role="group" aria-label={options.title}>
+						{options.choices.labels.map((label, index) => <button key={label} type="button" aria-pressed={index === picked} onClick={() => { setPicked(index); options.choices!.onPick(index); }}>{label}</button>)}
+					</div>
+				)}
+				{options.check && <label className="confirm-check"><input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} /><span>{options.check}</span></label>}
 				<div className="checkpoint-preview-actions">
 					<button ref={secondaryRef} type="button" className="rs-btn" onClick={() => onSettle("cancel")}>{options.cancelLabel ?? "Cancel"}</button>
 					{options.alternateLabel && <button ref={alternateRef} type="button" className="rs-btn" onClick={() => onSettle("alternate")}>{options.alternateLabel}</button>}
-					<button ref={primaryRef} type="button" className={`rs-btn rs-btn-primary${options.danger ? " rs-btn-danger" : ""}`} onClick={() => onSettle("confirm")}>{options.confirmLabel}</button>
+					<button ref={primaryRef} type="button" className={`rs-btn rs-btn-primary${options.danger ? " rs-btn-danger" : ""}`} onClick={yes}>{options.confirmLabel}</button>
 				</div>
 			</section>
 		</div>

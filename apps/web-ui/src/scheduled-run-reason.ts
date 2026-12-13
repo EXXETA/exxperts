@@ -1,4 +1,5 @@
 import { modelNotOnAccountSentence } from "../../web-server/src/model-not-on-account";
+import { OLDER_CHAT_REASON } from "../../web-server/src/scheduled-run-older-chat";
 import { withoutRestartSentence } from "../../web-server/src/scheduled-run-pause-words";
 import { modelDisplayName } from "./model-names";
 import { knownRemoteClientContext } from "./remote-client-context";
@@ -29,7 +30,9 @@ export function formatFriendlyRunReason(run: Pick<PersistentRoomBackgroundRunVie
 		case "completed": return "Completed.";
 		case "already_completed": return "Already completed; no duplicate execution was performed.";
 		case "server_stopped": return "Stopped when exxperts stopped.";
-		// A shared server's run rules write the person's own sentence as the message (the time limit's names the limit).
+		// The server writes the person's own sentence as the message: a shared server's run rules (the time limit's names
+		// the limit), and a task kept out of learning, or quiet, in a room whose open conversation is an older one.
+		case OLDER_CHAT_REASON:
 		case "time_limit":
 		case "interrupted_by_restart": if (run.message) return run.message; break;
 		// Opening the room lets a repeating task run again; a one-time task's paused run never does, so its line stops before that.

@@ -2,15 +2,15 @@
 //
 // Run: node scripts/run-smokes.mjs whats-new
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { deepStrictEqual } from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, freePort, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
+import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, freePort, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // The record lives in the app state folder: isolate it before the module
 // (and the state-path helper it uses) is loaded.
@@ -364,15 +364,11 @@ try {
 		ranParts = "the module, the page markup and the real page";
 		let started: Promise<string> | undefined;
 		const serverUrl = (): Promise<string> => started ??= (async () => {
-			const webServerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 			const port = await freePort();
 			const baseUrl = `http://127.0.0.1:${port}`;
 			const serverHome = path.join(tempRoot, "server-home");
 			fs.mkdirSync(serverHome, { recursive: true });
-			server = spawn("npx", ["tsx", "src/index.ts"], {
-				shell: process.platform === "win32",
-				...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-				cwd: webServerDir,
+			server = startSmokeServer({
 				env: smokeHomeEnv(serverHome, { PORT: String(port), LOG_LEVEL: "warn", ...SMOKE_SERVER_AUTH_ENV }) as NodeJS.ProcessEnv,
 			});
 			server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -404,8 +400,8 @@ try {
 				}
 				const page = await context.newPage();
 				await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-				// A shared server opens no window: the first-run guide, due on this empty server, is the state to wait for.
-				await page.locator(shared ? ".help-overlay" : ".whats-new-dialog").waitFor({ timeout: 20_000 });
+				// A shared server opens no window: its checks wait for Home to settle.
+				if (!shared) await page.locator(".whats-new-dialog").waitFor({ timeout: 20_000 });
 				await run(page, () => seenPosts);
 				await context.close();
 			} finally {
@@ -413,9 +409,9 @@ try {
 			}
 		};
 
-		/** Home has drawn and every request it sends on arrival has answered. */
+		/** The page has drawn (Home, or with no room yet the first steps) and every request it sends on arrival has answered. */
 		const homeSettled = async (page: Page): Promise<void> => {
-			await page.getByRole("heading", { name: "Your rooms." }).waitFor({ timeout: 20_000 });
+			await page.locator(".home-view, .home-page").first().waitFor({ timeout: 20_000 });
 			await page.waitForLoadState("networkidle");
 			await page.evaluate(() => new Promise(requestAnimationFrame));
 		};
@@ -470,17 +466,13 @@ try {
 
 		for (const seenMark of [null, "0.13.1"]) {
 			const who = seenMark === null ? "a browser that has never seen a version" : "a browser that saw an older version";
-			await check(`on a shared server ${who} gets no What's new window, and the first-run guide opens at once`, () => openPage(TWO_MAJORS, async (page, seenPosts) => {
-				const guide = page.getByRole("dialog", { name: "How exxperts works" });
+			await check(`on a shared server ${who} gets no window of any kind`, () => openPage(TWO_MAJORS, async (page, seenPosts) => {
 				await homeSettled(page);
-				assert(await guide.count() === 1, "the first-run guide is open");
-				assert(await page.locator(".whats-new-dialog").count() === 0, "no What's new window opens");
+				assert(await page.locator(".whats-new-dialog, .help-overlay").count() === 0, "no What's new window opens, and no guide");
 				same(await page.evaluate(() => localStorage.getItem("exxperts.whats-new-seen")), seenMark, "the seen mark is left as it was");
-				await page.keyboard.press("Escape");
-				await guide.waitFor({ state: "detached", timeout: 5000 });
 				await page.reload();
 				await homeSettled(page);
-				assert(await page.locator(".whats-new-dialog, .help-overlay").count() === 0, "a reload brings neither back");
+				assert(await page.locator(".whats-new-dialog, .help-overlay").count() === 0, "a reload brings none either");
 				assert(seenPosts() === 0, `a shared server is never sent seen, sent ${seenPosts()}`);
 			}, { seenMark }));
 		}

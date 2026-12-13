@@ -1,21 +1,23 @@
 // Buttons, one family (01-base.css): Sen Medium ships with its licence text
 // and loads in the page; no rule outside 01-base.css sets how a family button
-// looks, only where it sits; and on first-run Home, Home with Sort and
-// Create room, What's new, Help, Settings and Room settings with every pane
-// and a confirm, Memory, a room's top bar, a work card's ask, its files and
+// looks, only where it sits; and on first-run All rooms, All rooms with its
+// order and New room, What's new, Help, Settings and Room settings with every
+// pane and a confirm, Home, a room's top bar, a work card's ask, its files and
 // viewer, a toast and a notice, in light and dark, at 1280 px with a mouse and
 // at 390 px with touch, every visible button is a family button, kept out
-// on purpose (a switch, a tab, a row, a link in a sentence, the message box),
+// on purpose (a switch, a tab, a row, a link in a sentence, the message box,
+// a task window's pickers, drawn as its fields, and its close),
 // or drawn to the quiet look outside the family (QUIET_LOOK: the model picker);
 // NOT_YET is empty. Not swept, so proved by their own smokes: consult
 // (consult-mention), the run view, the Mermaid viewer (mermaid-diagrams-ui)
 // and Usage's CSV link. A family button is Sen 500 (the quiet look 400) at 13 px
 // with 8 px corners and no visible edge, 32 or 28 px tall with a mouse and
-// 44 px with touch, its words fit and read at 4.5:1 (a mark alone 3:1), and the main action
+// 44 px with touch (the first steps' one action 46 px, 15 px, 12 px corners), its
+// words fit and read at 4.5:1 (a mark alone 3:1), and the main action
 // fills ink, the final danger red. A label too long for a phone ends in "…"
 // and the page never scrolls sideways. A quiet or red-words button that
 // starts a line under text, or ends a row, keeps its words on the text edge.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -24,11 +26,14 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
-import { HISTORY_UNDO_LABEL, WHAT_CHANGED_LABEL } from "../../web-ui/src/memory-surface-copy.js";
+import { OPEN_EVERY_TOPIC, openNote, toMemory, toView } from "./memory-panel-smoke-parts.js";
 import { routePageSocket, type PageSocket } from "./page-socket.js";
 import { readPageStyles } from "./page-styles.js";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { clickInSidebar, clickSidebarGear, openAllRooms, openRoomSettings } from "./smoke-open-app.js";
+import { DELETE_CONVERSATION } from "../../web-ui/src/forget-clears-words.js";
 
 const waitUntil = waitEvery(100);
 
@@ -53,17 +58,26 @@ const FAMILY_FILE = "01-base.css";
 // message, and a file's card (its preview is the button). The update's
 // Not now sits in the gear's menu but is a button beside its row, not a row.
 // The New room tile has a look of its own, a card-sized wash (design 1.1).
+// The sidebar's + New room and its ⇅ are the Rooms heading's own glyphs,
+// sized to that heading, as the sidebar's button is.
+// The Memory tab's notes carry the design's quiet marks: a note's words and
+// actions, a topic's name, an item's tick, a gone note's Undo and a topic's
+// choices (memory-tab-ui-smoke checks their size and contrast). An open
+// file's zoom is one floating group over the file, drawn as the design has it.
+// Home's Start and the ask's suggestions keep the lab's own look on purpose.
 const EXCLUDED = [
 	".add-room-card",
-	"[role=switch]", "[role=tab]", "[role=radio]", "[role=menuitem]:not(.menu-update-later)", "[role=option]", "[aria-pressed]", "[aria-selected]",
-	".settings-segment", ".room-schedules-day-chip", ".remote-capability-seg button",
-	".settings-dialog-nav-item", ".product-nav-item", ".list-btn", ".skill-row", ".connector-item-hit", ".maintain-action", ".bar-row", ".mem-hit", ".mem-card",
+	"[role=switch]", "[role=tab]", "[role=radio]", "[role=menuitem]:not(.menu-update-later)", "[role=option]", "[role=checkbox]", "[aria-pressed]", "[aria-selected]",
+	".settings-segment", ".sched-days button", ".remote-capability-seg button",
+	".room-task-open", ".sched-pick", ".sched-close",
+	".settings-dialog-nav-item", ".product-nav-item", ".list-btn", ".ff-row", ".skill-row", ".connector-item-hit", ".maintain-action", ".bar-row", ".home-group-room", ".home-group-more", ".home-coming-run", ".archived-rooms-summary",
 	".ai-profile-menu-item", ".menu-item",
-	".connector-text-btn", ".rs-text-btn", ".ai-profile-foot-link", ".signed-in-as-out", ".mem-prov-link",
-	".consult-item-toggle", ".ai-profile-models-toggle", ".memory-topic-head", ".whats-new-row-toggle", ".wk-head", "summary",
-	".sidebar-toggle", ".history-arrow", ".topbar-home-btn", ".jump-to-latest", ".skill-detail-back", ".settings-dialog-back", ".rs-info", ".card-model-label",
-	".send-btn", ".stop-btn", ".absorb-discussion-send", ".model-pick-trigger", ".checkpoint-split-main", ".checkpoint-split-toggle", ".composer-context-pill", ".composer-attach-btn",
+	".connector-text-btn", ".rs-text-btn", ".ai-profile-foot-link", ".signed-in-as-out", ".memory-ask-ideas button",
+	".consult-item-toggle", ".ai-profile-models-toggle", ".whats-new-row-toggle", ".wk-head", "summary",
+	".sidebar-toggle", ".rooms-sidebar-sort-btn", ".rooms-sidebar-head-fold", ".history-arrow", ".topbar-home-btn", ".jump-to-latest", ".skill-detail-back", ".settings-dialog-back", ".rs-info",
+	".send-btn", ".stop-btn", ".ask-menu-btn", ".absorb-discussion-send", ".model-pick-trigger", ".checkpoint-split-main", ".checkpoint-split-toggle", ".composer-context-pill", ".composer-attach-btn",
 	".message-copy", ".message-edit-user", ".att-open",
+	".note-words", ".note-act", ".note-topic-name", ".memory-note-tick", ".note.is-gone button", "[role=menuitemradio]", ".file-zoom button",
 ];
 
 // Drawn by their own style file to the quiet button's look, so swept with the
@@ -72,11 +86,6 @@ const EXCLUDED = [
 // and opens a list (checkModelPick holds the rest of its look).
 const QUIET_LOOK = [".room-model-pick"];
 
-// Buttons whose words are the person's own, such as a room's name: a long one
-// ends in "…" (checkMemory proves it), so their words may be wider than the
-// button.
-const OWN_WORDS = [".mem-absorb-rooms .mem-review-btn"];
-
 // Buttons a later step converts, by the class that draws them today. Each
 // must still be in the page's code: a step that converts one takes it off.
 const NOT_YET: string[] = [];
@@ -84,7 +93,6 @@ const NOT_YET: string[] = [];
 // Rules outside 01-base.css that may still set a look property on a family
 // button, or under one, each with why.
 const STYLE_EXCEPTIONS: { file: string; selector: string; why: string }[] = [
-	{ file: "40-room-arrange.css", selector: ".persistent-agent-card.arranging .card-gear-btn", why: "while rooms are arranged the gear dims with the card's other controls; it is inert there, not disabled" },
 	{ file: "33-assets.css", selector: ".att-more-holder", why: "a surface under a button that sits over a picture: a file card's ⋯ over its preview, shown with it" },
 ];
 
@@ -210,7 +218,7 @@ function checkStyleRules(): void {
 	same(probe(".rs-quiet:hover { color: red; }"), ["99-probe.css: .rs-quiet:hover sets color"], "a colour through the old quiet class");
 	same(probe(".pane .rs-btn { margin-left: auto; flex: 1 1 auto; width: 100%; } .row:has(> .rs-btn) { gap: 4px; } .x:not(.rs-btn) { color: red; }"), [], "places, a parent that holds one, and a rule for everything else");
 	// The not-yet list names only classes the page still draws.
-	const code = fs.readdirSync(path.join(pageSrc, "components")).map((name) => fs.readFileSync(path.join(pageSrc, "components", name), "utf8")).join("\n") + fs.readFileSync(path.join(pageSrc, "App.tsx"), "utf8");
+	const code = fs.readdirSync(path.join(pageSrc, "components"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), "utf8")).join("\n") + fs.readFileSync(path.join(pageSrc, "App.tsx"), "utf8");
 	same(NOT_YET.filter((name) => !new RegExp(`["\`\\s]${name}["\`\\s$]`).test(code)), [], "not-yet classes no longer in the page");
 	console.log("  ok  style: no look outside 01-base.css for a family button, and the check finds one");
 }
@@ -250,8 +258,8 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 
 const ROOM = "Look Room";
 const SECOND_ROOM = "Second Room";
-const SETTINGS_PANES = ["AI setup", "Instructions", "Skills", "Connectors", "Web search", "Appearance", "Remote access", "Profiles"];
-const ROOM_PANES = ["Model", "Memory", "Instructions", "Folder", "Skills", "Connectors", "Scheduled tasks", "Conversation", "Archive or delete"];
+const SETTINGS_PANES = ["General", "AI models", "Instructions", "Skills", "Connectors", "Phone access", "Profiles"];
+const ROOM_PANES = ["General", "Files and folders", "Skills", "Connectors", "Memory", "Scheduled", "Archive or delete"];
 const LONG_LABEL = "Delete this room and every one of its scheduled tasks, conversations and notes";
 // A room's name is the person's own words, with no bound on its length.
 const LONG_ROOM = "The quarterly planning room for the northern region's suppliers and every one of their contracts";
@@ -273,14 +281,11 @@ const provider = http.createServer((req, res) => {
 
 let server: ChildProcessWithoutNullStreams | null = null;
 
-async function startServer(): Promise<void> {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+async function startServer({ shared = false } = {}): Promise<void> {
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
-	}) as unknown as ChildProcessWithoutNullStreams;
+	}, { shared }) as unknown as ChildProcessWithoutNullStreams;
 	await waitForServer(server, baseUrl, { tries: 100 });
 }
 
@@ -293,14 +298,16 @@ function seenOnlyTheLastLine(): void {
 }
 async function signIn(page: Page, where: string, ready = ".persistent-agent-card"): Promise<void> {
 	seenOnlyTheLastLine();
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.locator(ready).first().waitFor({ timeout: 15000 });
 	await installTools(page);
 	const dismiss = page.locator(".whats-new-close");
 	await dismiss.waitFor({ timeout: 15000 });
 	// Read once the page has settled: a button whose colour is still easing
-	// (the family's 120 ms transition) reads between its two looks.
+	// (the family's 120 ms transition) reads between its two looks, and an
+	// icon beside words still in the fallback font sits about 1 px low.
 	await waitUntil(() => page.evaluate(() => document.getAnimations().every((run) => run.playState !== "running")), `${where}: the page settles under What's new`, 5000);
+	await page.evaluate(async () => { await document.fonts.ready; });
 	take(await sweep(page, `${where} What's new`));
 	sweptWhatsNew++;
 	await dismiss.click();
@@ -398,7 +405,10 @@ type Sweep = { checked: number; bad: string[]; unknown: string[] };
 // quiet-look button checked against its kind.
 async function sweep(page: Page, where: string): Promise<Sweep> {
 	await page.mouse.move(0, 0);
-	const result = await page.evaluate(({ excluded, quietLooks, ownWords, notYet, touch }) => {
+	// Read once the page's fonts are in: until Sen arrives a button's words
+	// are in the system's font, and its icon sits on that font's line.
+	await page.evaluate(async () => { await document.fonts.ready; });
+	const result = await page.evaluate(({ excluded, quietLooks, notYet, touch }) => {
 		const contrast = (window as any).__contrast as (element: Element) => number;
 		const hint = (window as any).__hint as (element: Element) => number;
 		const fill = (window as any).__fill as (element: Element) => string;
@@ -423,25 +433,36 @@ async function sweep(page: Page, where: string): Promise<Sweep> {
 			const style = getComputedStyle(element);
 			const box = element.getBoundingClientRect();
 			const small = element.classList.contains("rs-btn-sm");
-			const height = touch ? 44 : small ? 28 : 32;
+			// The first steps' one action is the large kind (04-home-shell.css): 46 px, 15 px words, 12 px corners, by touch too.
+			const large = !!element.closest(".landing.is-first");
+			// Two places size their buttons as their design does: a provider window's foot, 36 tall at 14 px with 9 px corners
+			// (55-provider-windows.css), and the settings windows' page actions, 32 tall even when small (44-settings-look.css).
+			// A finger still gets 44 px.
+			const foot = element.closest(".provider-window-foot") !== null;
+			const pageAction = element.closest(".settings-dialog.settings-look-next :is(.pane-head-actions, .settings-nothing)") !== null;
+			// A room's top bar takes the family's 32 px, small buttons too, as All rooms' and Settings' top right.
+			// The panel's and an open file's heads keep their icons 30 px tall. A folder row's ⋯ sits inside the row's 30 px.
+			const height = large ? 46 : touch ? 44 : foot ? 36 : pageAction || element.closest(".topbar-actions") ? 32 : element.classList.contains("rs-btn-icon") && element.closest(".att-head, .artifact-viewer-head") ? 30 : element.matches(".ff-file > .ff-more-holder > .rs-btn") ? 26 : small ? 28 : 32;
+			const corners = large ? "12px" : foot ? "9px" : "8px";
 			const wrong: string[] = [];
 			if (style.fontFamily.split(",")[0].replace(/["']/g, "").trim() !== "Sen") wrong.push(`font ${style.fontFamily}`);
-			if (style.fontWeight !== (quietLook ? "400" : "500") || style.fontSize !== "13px") wrong.push(`${style.fontWeight} ${style.fontSize}`);
+			if (style.fontWeight !== (quietLook ? "400" : "500") || style.fontSize !== (large ? "15px" : foot ? "14px" : "13px")) wrong.push(`${style.fontWeight} ${style.fontSize}`);
 			if (!["Top", "Right", "Bottom", "Left"].every((side) => clear(style.getPropertyValue(`border-${side.toLowerCase()}-color`)))) wrong.push(`an edge ${style.borderTopColor}`);
-			if (style.borderTopLeftRadius !== "8px" || style.borderBottomRightRadius !== "8px") wrong.push(`corners ${style.borderTopLeftRadius}`);
+			if (style.borderTopLeftRadius !== corners || style.borderBottomRightRadius !== corners) wrong.push(`corners ${style.borderTopLeftRadius}`);
 			if (Math.abs(box.height - height) > 0.5) wrong.push(`${box.height} px tall, not ${height}`);
 			if (element.classList.contains("rs-btn-icon") && Math.abs(box.width - box.height) > 0.5) wrong.push(`an icon ${box.width}x${box.height}`);
 			const primary = element.classList.contains("rs-btn-primary");
 			const danger = element.classList.contains("rs-btn-danger");
 			if (primary && !danger && fill(element) !== ink) wrong.push(`a main fill ${fill(element)}, not ink ${ink}`);
 			if (primary && danger && fill(element) !== red) wrong.push(`a red fill ${fill(element)}, not ${red}`);
-			if (element.scrollWidth > element.clientWidth + 0.5 && !element.matches(ownWords)) wrong.push(`words ${element.scrollWidth} px in ${element.clientWidth} px`);
+			if (element.scrollWidth > element.clientWidth + 0.5) wrong.push(`words ${element.scrollWidth} px in ${element.clientWidth} px`);
 			if (element.scrollHeight > element.clientHeight + 0.5) wrong.push(`contents ${element.scrollHeight} px tall in ${element.clientHeight} px`);
 			// An icon sits on the line of its words, centred like them.
 			for (const icon of element.querySelectorAll(":scope > svg")) {
 				const mark = icon.getBoundingClientRect();
 				if (Math.abs(mark.top + mark.height / 2 - (box.top + box.height / 2)) > 1.5) wrong.push(`an icon ${Math.round(mark.top - box.top)} px from the top`);
-				// Its words follow at the family's 6 px, with no space of their own.
+				// Its words follow at the family's 6 px, with no space of their own; a page action's at 12 on a phone. New profile
+				// still has a space after its icon in its markup (profiles-list.tsx), so its words start nearer 10 px.
 				const words = icon.nextSibling;
 				const first = words?.nodeType === Node.TEXT_NODE ? words.textContent!.search(/\S/) : -1;
 				if (words && first >= 0) {
@@ -449,7 +470,8 @@ async function sweep(page: Page, where: string): Promise<Sweep> {
 					glyph.setStart(words, first);
 					glyph.setEnd(words, first + 1);
 					const gap = glyph.getBoundingClientRect().left - mark.right;
-					if (Math.abs(gap - 6) > 1) wrong.push(`words ${gap.toFixed(1)} px from their icon`);
+					const want = pageAction && touch ? 12 : pageAction && words.textContent!.trim() === "New profile" ? 9.8 : 6;
+					if (Math.abs(gap - want) > 1) wrong.push(`words ${gap.toFixed(1)} px from their icon, not ${want}`);
 				}
 			}
 			// Words need 4.5:1; a mark with no words, 3:1.
@@ -467,7 +489,7 @@ async function sweep(page: Page, where: string): Promise<Sweep> {
 		const pageSideways = document.documentElement.scrollWidth - window.innerWidth;
 		if (paneSideways > 0 || pageSideways > 0) out.bad.push(`the pane scrolls ${paneSideways} px and the page ${pageSideways} px sideways`);
 		return out;
-	}, { excluded: EXCLUDED.join(","), quietLooks: QUIET_LOOK.join(","), ownWords: OWN_WORDS.join(","), notYet: NOT_YET, touch: isPhone(page) });
+	}, { excluded: EXCLUDED.join(","), quietLooks: QUIET_LOOK.join(","), notYet: NOT_YET, touch: isPhone(page) });
 	result.bad.push(...await checkTouchPlaces(page));
 	return { ...result, bad: result.bad.map((line) => `${where}: ${line}`), unknown: result.unknown.map((line) => `${where}: ${line}`) };
 }
@@ -478,14 +500,14 @@ async function sweep(page: Page, where: string): Promise<Sweep> {
 // edge and above and below where they set the row's height. `pulled` is the
 // element that carries the pull, when not the button itself; `across: false`
 // is a button whose side faces a neighbour, never pulled that way; `down:
-// false` one that sets no row's height, never pulled up or down. Two
-// places keep the family's size with no pull, since pulled to their old box
-// a focused ring would run off the screen: a room's top bar (Forget and the
+// false` one that sets no row's height, never pulled up or down. Three
+// places keep the family's size with no pull: a room's top bar (Forget and the
 // gear, 1 px from the top) and the gear ending Home's phone bar (at the
-// screen's top and right edges).
+// screen's top and right edges), since pulled to their old box a focused ring
+// would run off the screen, and the gear in a door's corner on All rooms,
+// which sits in the door and ends no head or bar.
 type TouchPlace = { selector: string; old: [number, number]; pulled?: string; across?: false; down?: false };
 const TOUCH_PLACES: TouchPlace[] = [
-	{ selector: ".persistent-agent-card .card-gear-btn", old: [28, 28], pulled: ".persistent-agent-header-end" },
 	// The settings window's phone bar sizes its close at 44 inside it, its mark matched to back's across the bar (the look's own smoke pins where).
 	{ selector: ".settings-dialog-close", old: [32, 32], across: false },
 	{ selector: ".artifact-viewer-close", old: [28, 28] },
@@ -493,9 +515,9 @@ const TOUCH_PLACES: TouchPlace[] = [
 	{ selector: ".whats-new-close", old: [30, 30], down: false },
 	{ selector: ".help-head > .rs-btn-icon", old: [33, 26] },
 ];
-// The two kept at the family's size, compared with themselves: their taps,
+// The three kept at the family's size, compared with themselves: their taps,
 // their neighbours and their ring are still checked.
-const KEPT_PLACES = [".topbar-actions > .rs-btn-icon", ".product-sidebar .sidebar-config-gear"].map((selector): TouchPlace => ({ selector, old: [44, 44] }));
+const KEPT_PLACES = [".topbar-actions .rs-btn-icon", ".rooms-sidebar .sidebar-config-gear", ".room-door .card-gear-btn"].map((selector): TouchPlace => ({ selector, old: [44, 44] }));
 
 // On a phone, each such button on screen: its mark within 1 px of where the
 // button at its old box puts it, and its row as tall; every tap at its centre
@@ -569,7 +591,10 @@ async function checkTouchPlaces(page: Page): Promise<string[]> {
 					if (Math.min(box.right, them.right) - Math.max(box.left, them.left) > 0.5 && Math.min(box.bottom, them.bottom) - Math.max(box.top, them.top) > 0.5) bad.push(`${name}'s box overlaps a tappable neighbour`);
 				}
 				// Focused by keyboard, its ring stays whole: inside the screen and
-				// every box that clips it.
+				// every box that clips it. A button the pointer just pressed (the
+				// gear whose menu is open) keeps a pointer's focus, so it lets go
+				// first and comes back as the keyboard brings it.
+				own.blur();
 				own.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
 				const focused = getComputedStyle(own);
 				const ring = focused.outlineStyle === "none" ? 0 : parseFloat(focused.outlineWidth) + parseFloat(focused.outlineOffset);
@@ -601,10 +626,10 @@ async function checkTouchPlaces(page: Page): Promise<string[]> {
 			}
 		}
 		// On a phone a room's top bar keeps one line: the sidebar's button and
-		// the way home share the centre of Forget's and the gear's 44 px boxes.
-		const bar = [...document.querySelectorAll(".sidebar-toggle-floating, .topbar-home-btn, .topbar-actions > .rs-btn-icon")].filter((element) => shown(element) && !element.closest("[inert]") && hits(element, mark(element).x, mark(element).y));
+		// the way home share the centre of the ⋯'s and the gear's 44 px boxes.
+		const bar = [...document.querySelectorAll(".sidebar-toggle-floating, .topbar-home-btn, .topbar-actions .rs-btn-icon")].filter((element) => shown(element) && !element.closest("[inert]") && hits(element, mark(element).x, mark(element).y));
 		const line = bar.map((element) => mark(element).y);
-		if (touch && bar.some((element) => element.matches(".topbar-actions > *")) && Math.max(...line) - Math.min(...line) > 1) bad.push(`a room's top bar marks sit ${(Math.max(...line) - Math.min(...line)).toFixed(1)} px apart up and down`);
+		if (touch && bar.some((element) => element.matches(".topbar-actions *")) && Math.max(...line) - Math.min(...line) > 1) bad.push(`a room's top bar marks sit ${(Math.max(...line) - Math.min(...line)).toFixed(1)} px apart up and down`);
 		return bad;
 	}, { places: [...TOUCH_PLACES, ...KEPT_PLACES], touch: isPhone(page) });
 }
@@ -617,6 +642,17 @@ async function checkTouchPlaces(page: Page): Promise<string[]> {
 // this family carries a person's own words yet.
 async function checkLongLabel(page: Page, where: string): Promise<void> {
 	await goToPane(page, "Archive or delete");
+	// Delete conversation is about half a phone's row, more on a narrower phone, and its label shows whole inside the row.
+	const phone = page.viewportSize()!;
+	for (const width of [390, 375, 360]) {
+		await page.setViewportSize({ width, height: phone.height });
+		const whole = await page.locator(".room-session-section .settings-row > .rs-btn").evaluate((element) => {
+			const box = element.getBoundingClientRect();
+			return { words: element.textContent, cut: element.scrollWidth > element.clientWidth, inside: box.right <= element.closest(".settings-row")!.getBoundingClientRect().right + 0.5 };
+		});
+		same([whole.words, whole.cut, whole.inside], [DELETE_CONVERSATION, false, true], `${where} at ${width} px: Delete conversation shows whole inside its row`);
+	}
+	await page.setViewportSize(phone);
 	const button = page.locator(".room-danger-zone .rs-btn-danger");
 	const read = await button.evaluate((element, label) => {
 		element.textContent = label;
@@ -651,7 +687,7 @@ const take = (one: Sweep) => { checked += one.checked; bad.push(...one.bad); one
 // Quiet and red-words buttons off their text edge, and the rows seen pulled, by device.
 const edgesOff: string[] = [];
 const pulled = new Map<string, Set<string>>();
-// The settings windows' new look, where a button sits off that edge, by place and width in both themes.
+// The settings windows' new look and the Memory tab's delete question, where a button sits off that edge, by place and width in both themes.
 const lookPlaced = new Set<string>();
 async function edges(page: Page, where: string): Promise<void> {
 	const one = await checkTextEdges(page, where);
@@ -660,19 +696,19 @@ async function edges(page: Page, where: string): Promise<void> {
 	for (const row of one.rows) pulled.set(row, (pulled.get(row) ?? new Set()).add(where.split(" ")[0]));
 }
 
-// Home before any AI or room: Connect AI is the main action.
+// All rooms before any AI or room: Connect AI is the main action.
 async function sweepFirstRun(browser: Browser): Promise<void> {
 	for (const [device, viewport] of DEVICES) {
 		for (const colorScheme of ["light", "dark"] as const) {
-			const context = await browser.newContext({ viewport, colorScheme, hasTouch: device === "phone", isMobile: device === "phone" });
+			const context = await browser.newContext({ reducedMotion: "reduce", viewport, colorScheme, hasTouch: device === "phone", isMobile: device === "phone" });
 			const page = await context.newPage();
 			await signIn(page, `${device} ${colorScheme} first-run`, ".home-connect-card");
-			take(await sweep(page, `${device} ${colorScheme} first-run Home`));
+			take(await sweep(page, `${device} ${colorScheme} first-run All rooms`));
 			same(await page.locator(".home-connect-card .rs-btn").evaluateAll((buttons) => buttons.map((one) => [one.textContent, one.classList.contains("rs-btn-primary")])), [["Connect AI", true]], `${device} ${colorScheme}: Connect AI is the first run's main action`);
 			await context.close();
 		}
 	}
-	console.log("  ok  first-run Home");
+	console.log("  ok  first-run All rooms");
 }
 
 // An icon-only button centres its mark exactly at each size, whatever the
@@ -707,51 +743,94 @@ async function checkIconCentring(page: Page, where: string): Promise<void> {
 	same(off, [], `${where}: icons off the centre of their buttons`);
 }
 
-// Memory: its search, a room waiting to be memorized, and a room opened. The
-// waiting room's button carries the room's name: a long one ends in "…" inside
-// its place, keeps its words for a screen reader, and never pushes the page
-// sideways.
-async function checkMemory(page: Page, where: string): Promise<void> {
-	await page.locator(".list-btn", { hasText: /^Memory$/ }).click();
-	const memorize = page.locator(".mem-absorb-rooms .rs-btn", { hasText: "memorize" });
-	await memorize.first().waitFor({ timeout: 15000 });
-	take(await sweep(page, `${where} Memory`));
-	const read = await memorize.first().evaluate((element) => {
-		const box = element.getBoundingClientRect();
-		const place = element.closest(".mem-absorb-callout")!.getBoundingClientRect();
+// Home: its open items under their rooms, the coming task, and the ask's box
+// with its menus. A long room's name is whole inside its card, and never
+// pushes the page sideways.
+async function checkHome(page: Page, where: string): Promise<void> {
+	await clickInSidebar(page, page.locator(".product-nav").getByRole("button", { name: "Home", exact: true }));
+	const name = page.locator(".home-group-room", { hasText: LONG_ROOM });
+	await name.waitFor({ timeout: 15000 });
+	await page.locator(".home-coming-run").first().waitFor({ timeout: 15000 });
+	take(await sweep(page, `${where} Home`));
+	await edges(page, `${where} Home`);
+	const read = await name.evaluate((element) => {
+		const range = document.createRange();
+		range.selectNodeContents(element);
+		const words = range.getBoundingClientRect();
+		const box = element.closest(".home-card")!.getBoundingClientRect();
 		return {
-			cut: element.scrollWidth > element.clientWidth,
-			overflow: getComputedStyle(element).textOverflow,
-			inside: box.left >= place.left - 0.5 && box.right <= place.right + 0.5 && box.right <= window.innerWidth,
+			name: range.toString(),
+			inside: words.left >= box.left && words.right <= box.right && words.top >= box.top && words.bottom <= box.bottom && box.right <= window.innerWidth,
 			pageSideways: document.documentElement.scrollWidth - window.innerWidth,
 		};
 	});
-	assert(read.inside && read.pageSideways <= 0 && read.overflow === "ellipsis", `${where}: the long room's Memorize button stays inside its place, got ${JSON.stringify(read)}`);
-	if (isPhone(page)) assert(read.cut, `${where}: on a phone the long room's name is cut with "…"`);
-	same(await page.getByRole("button", { name: `${LONG_ROOM}: memorize →` }).count(), 1, `${where}: the button's name keeps the room's whole name`);
-	await page.getByRole("button", { name: `Expand ${ROOM}` }).click();
-	await page.locator(".mem-detail-actions .mem-close").waitFor({ timeout: 10000 });
-	take(await sweep(page, `${where} Memory, a room opened`));
-	await edges(page, `${where} Memory, a room opened`);
+	assert(read.name === LONG_ROOM && read.inside && read.pageSideways <= 0, `${where}: the long room's name is whole inside its card, got ${JSON.stringify(read)}`);
+}
+
+// A shared server's Home: the same buttons, the ask with no model to pick.
+async function sweepSharedHome(browser: Browser): Promise<void> {
+	for (const [device, viewport] of DEVICES) {
+		for (const colorScheme of ["light", "dark"] as const) {
+			const context = await browser.newContext({ reducedMotion: "reduce", viewport, colorScheme, hasTouch: device === "phone", isMobile: device === "phone" });
+			const page = await context.newPage();
+			const where = `${device} ${colorScheme} shared server`;
+			// No signIn: a shared server shows no What's new.
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/`);
+			await page.locator(".home-view .memory-ask-home").first().waitFor({ timeout: 15000 });
+			await installTools(page);
+			const askMenus = page.locator(".memory-ask-home .ask-menu-btn");
+			// The rooms' picker comes once the rooms are read, and the model's goes once the page knows it is a shared server.
+			await page.waitForFunction(() => [...document.querySelectorAll(".memory-ask-home .ask-menu-btn")].map((one) => (one.getAttribute("aria-label") ?? "").split(":")[0]).join("|") === "Rooms to ask", undefined, { timeout: 15000 }).catch(() => {});
+			same(await askMenus.evaluateAll((all) => all.map((one) => (one.getAttribute("aria-label") ?? "").split(":")[0])), ["Rooms to ask"], `${where}: Home's ask has its rooms to pick and no model to pick`);
+			take(await sweep(page, `${where} Home`));
+			await context.close();
+		}
+	}
+	console.log("  ok  a shared server's Home");
 }
 
 // Files: the room's Attachments, its gallery (with a mouse), and a file an
 // old run made, opened in the viewer with Download, Delete and Details in its
 // foot: Delete in red words, the others quiet.
 async function checkFiles(page: Page, where: string, socket: PageSocket): Promise<void> {
-	await page.goto(`${baseUrl}/`);
-	const enter = page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ });
+	await openAllRooms(page, baseUrl);
+	const enter = page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link");
 	await enter.waitFor({ timeout: 15000 });
 	await installTools(page);
+	// The answers the page sends the room, by the ask's id: heard from before the room's connection opens.
+	const answers = new Map<string, unknown>();
+	page.on("websocket", (ws) => ws.on("framesent", (frame) => {
+		if (!String(frame.payload).includes('"ui_response"')) return;
+		const sent = JSON.parse(String(frame.payload)) as { type?: string; id?: unknown; value?: unknown };
+		if (sent.type === "ui_response") answers.set(String(sent.id), sent.value);
+	}));
 	await enter.click();
-	// The top bar's Forget removes: plain at rest beside the gear, red when reached.
+	// A room that is one continuous chat: the top bar's ⋯ menu offers Clear screen and Delete conversation, readable at
+	// rest and when reached. A message is deleted by its own bin, never from this menu. Delete conversation removes: red
+	// words.
 	const bar = page.locator(".topbar-actions");
 	await bar.getByRole("button", { name: "Room settings" }).waitFor({ timeout: 10000 });
-	await checkIconDanger(page, `${where} the room's Forget`, { plain: bar.getByRole("button", { name: "Room settings" }), danger: bar.getByRole("button", { name: "Forget" }) });
+	await bar.getByRole("button", { name: "More for this room" }).click();
+	const menu = page.getByRole("menu", { name: "More for this room", exact: true });
+	await menu.waitFor({ timeout: 10000 });
+	same((await menu.getByRole("menuitem").allTextContents()).map((text) => text.trim()).filter((text) => ["Forget", "Clear screen", "Delete messages…", "Delete conversation"].includes(text)), ["Clear screen", "Delete conversation"], `${where}: the room's ⋯ menu offers Clear screen and Delete conversation, and neither Delete messages… nor Forget`);
+	const danger = await page.evaluate(() => (window as any).__token("--error-text") as string);
+	for (const name of ["Clear screen", "Delete conversation"]) {
+		const item = menu.getByRole("menuitem", { name, exact: true });
+		for (const reached of [false, true]) {
+			if (reached && !isPhone(page)) await item.hover();
+			else await page.mouse.move(400, 400);
+			const now = await item.evaluate((element) => ({ words: (window as any).__colour(element) as string, contrast: (window as any).__contrast(element) as number }));
+			if (name === "Delete conversation") same(now.words, danger, `${where}: the room's ${name}, ${reached ? "reached" : "at rest"}, has danger red words`);
+			assert(now.contrast >= 4.5, `${where}: the room's ${name}, ${reached ? "reached" : "at rest"}, reads ${now.contrast.toFixed(2)}, under 4.5`);
+		}
+	}
+	await page.keyboard.press("Escape");
 	// A work card's plain ask, as the room asks it: Deny and Allow, with their
 	// keys while the focus is on the page and there is a keyboard.
 	await waitUntil(() => socket.readies() > 0, `${where}: the room's connection is ready`, 10000);
-	socket.send({ type: "ui_request", kind: "confirm", id: `look-ask-${where.replace(" ", "-")}`, title: "Run this command?", message: "echo look" });
+	const askId = `look-ask-${where.replace(" ", "-")}`;
+	socket.send({ type: "ui_request", kind: "confirm", id: askId, title: "Run this command?", message: "echo look" });
 	const ask = page.locator(".wk-ask").last();
 	const [allow, deny] = [ask.locator(".wk-btn.primary"), ask.locator(".wk-btn:not(.primary)")];
 	await allow.waitFor({ timeout: 5000 });
@@ -762,34 +841,25 @@ async function checkFiles(page: Page, where: string, socket: PageSocket): Promis
 	same([allowKeys.length > 0, denyKeys], isPhone(page) ? [false, []] : [true, ["Esc"]], `${where}: the ask's key hints`);
 	take(await sweep(page, `${where} a work card's ask`));
 	await deny.click();
-	await allow.waitFor({ state: "detached", timeout: 5000 });
-	// On a phone the entry is in the drawer, closed in a room.
-	if (isPhone(page)) await page.getByRole("button", { name: "Show sidebar" }).first().click();
+	// Deny has answered when the page sends the room its no; the card then goes. Each half fails with its own words.
+	await waitUntil(() => answers.has(askId), `${where}: Deny's click sends the room an answer to the ask`, 10000);
+	same(answers.get(askId), false, `${where}: Deny answers the ask no`);
+	await allow.waitFor({ state: "detached", timeout: 10000 });
+	// The entry is in the room's top bar, on a phone too.
 	await page.locator(".attachments-entry").click();
 	const panel = page.locator(".attachments-panel");
-	await panel.locator(".att-card").filter({ hasText: "Old run" }).waitFor({ timeout: 10000 });
-	take(await sweep(page, `${where} Attachments`));
-	// A card's ⋯ sits over its preview. With a mouse it shows on the card's
-	// hover and comes to keyboard focus by Tab from the card, shown; on touch
-	// it always shows. Its menu opens from the keyboard and it stays shown.
-	const notes = panel.locator(".att-card").filter({ hasText: "Tide notes" });
-	const holder = notes.locator(".att-more-holder");
-	const shownAs = () => holder.evaluate((one) => getComputedStyle(one).opacity);
-	if (!isPhone(page)) {
-		await waitUntil(async () => (await shownAs()) === "0", `${where}: the ⋯ hides while the card is not pointed at`, 3000);
-		await notes.hover();
-		await waitUntil(async () => (await shownAs()) === "1", `${where}: the ⋯ shows on the card's hover`, 3000);
-		await page.mouse.move(0, 0);
-		await waitUntil(async () => (await shownAs()) === "0", `${where}: the ⋯ hides again`, 3000);
-	}
-	await notes.locator(".att-open").focus();
+	// Beside the room's folder the chat's files are rows.
+	const oldRun = panel.locator(".att-row").filter({ hasText: "old-run.html" });
+	await oldRun.waitFor({ timeout: 10000 });
+	take(await sweep(page, `${where} Files`));
+	// With the keyboard on a row its ⋯ shows; Tab from the row reaches it and its menu opens from the keyboard.
+	const notes = panel.locator(".att-row").filter({ hasText: "tide-notes.md" });
+	await notes.locator(".att-row-open").focus();
 	await page.keyboard.press("Tab");
-	assert(await notes.locator(".att-more").evaluate((one) => one === document.activeElement), `${where}: Tab from the card reaches its ⋯`);
-	await waitUntil(async () => (await shownAs()) === "1", `${where}: the focused ⋯ shows`, 3000);
+	assert(await notes.locator(".att-more").evaluate((one) => one === document.activeElement), `${where}: Tab from the row reaches its ⋯`);
 	await page.keyboard.press("Enter");
 	await page.locator(".att-menu").waitFor({ timeout: 5000 });
-	take(await sweep(page, `${where} Attachments, a card's menu`));
-	same(await shownAs(), "1", `${where}: the ⋯ stays shown while its menu is open`);
+	take(await sweep(page, `${where} Files, a row's menu`));
 	// Delete leaves a toast with Undo, which brings the file back.
 	await page.locator(".att-menu").getByRole("menuitem", { name: "Delete" }).click();
 	const undo = page.locator(".room-toast").getByRole("button", { name: "Undo" });
@@ -798,23 +868,25 @@ async function checkFiles(page: Page, where: string, socket: PageSocket): Promis
 	await edges(page, `${where} a toast`);
 	await undo.click();
 	await notes.waitFor({ timeout: 10000 });
-	if (!isPhone(page)) {
-		await panel.getByRole("button", { name: "Show as a gallery" }).click();
-		const gallery = page.locator(".attachments-gallery");
-		await gallery.getByRole("button", { name: "Back to the conversation" }).waitFor({ timeout: 5000 });
-		take(await sweep(page, `${where} Attachments, the gallery`));
-		await gallery.getByRole("button", { name: "Back to the conversation" }).click();
-		await panel.waitFor({ timeout: 5000 });
-	}
-	await panel.locator(".att-card").filter({ hasText: "Old run" }).locator(".att-open").click();
-	const foot = page.locator("aside.artifact-viewer .asset-viewer-footer-row");
-	await foot.getByRole("button", { name: "Details" }).waitFor({ timeout: 5000 });
+	await sweepMemoryTab(page, where);
+	await oldRun.locator(".att-row-open").click();
+	const shownFile = page.locator("aside.artifact-viewer");
+	await shownFile.getByRole("button", { name: "More for this file" }).waitFor({ timeout: 5000 });
 	// The viewer slides in: its buttons are read where it settles.
 	await waitUntil(() => page.locator("aside.artifact-viewer").evaluate((viewer) => viewer.getAnimations({ subtree: true }).every((run) => run.playState !== "running")), "the viewer settles", 5000);
 	take(await sweep(page, `${where} a file in the viewer`));
 	await edges(page, `${where} a file in the viewer`);
-	const kinds = await foot.locator("button").evaluateAll((buttons) => buttons.map((one) => `${one.textContent!.trim()}: ${["rs-btn-quiet", "rs-btn-danger", "rs-btn-primary"].filter((kind) => one.classList.contains(kind)).join(" ")}`));
-	same(kinds, ["Download: rs-btn-quiet", "Delete: rs-btn-danger", "Details: rs-btn-quiet"], `${where}: the viewer's foot`);
+	await shownFile.getByRole("button", { name: "More for this file" }).click();
+	const kinds = await shownFile.getByRole("menuitem").evaluateAll((items) => items.map((one) => `${one.textContent!.trim()}${one.classList.contains("room-menu-danger") ? ": red" : ""}`));
+	same(kinds, ["Download", "Open in a new tab", "Details", "Delete: red"], `${where}: the open file's ⋯`);
+	await page.keyboard.press("Escape");
+}
+
+// The pickers wait switched off until the pane's models are read, and a
+// switched-off button takes no focus: a pane's pickers are read once usable.
+// The pane's words can hold still before that, so its settled wait is not it.
+async function modelPickersUsable(page: Page, where: string): Promise<void> {
+	await waitUntil(async () => (await page.locator(".settings-dialog-pane .room-model-pick").count()) >= 1 && (await page.locator(".settings-dialog-pane .room-model-pick:disabled").count()) === 0, `${where}: the model pickers can be used`, 10000);
 }
 
 // The model picker (Room settings, Model; Settings, AI setup) has the quiet
@@ -822,8 +894,7 @@ async function checkFiles(page: Page, where: string, socket: PageSocket): Promis
 // quiet button's fill when pointed at with a mouse, focused by keyboard and
 // while its list is open, and its focus ring; a short model's name whole,
 // though pulled out to the text edge; its words at 4.5:1 at rest and
-// on that fill, an inherited row's grey and the provider after the name
-// included (the provider shows only beside a second ready provider, so one
+// on that fill, the provider after the name included (the provider shows only beside a second ready provider, so one
 // is put in the trigger for each reading); switched off, its colours at rest
 // with no fill and no hand when pointed at, since a read-only picker is where
 // a person reads the model (a switched-off copy of each trigger, as a
@@ -831,10 +902,10 @@ async function checkFiles(page: Page, where: string, socket: PageSocket): Promis
 // pickers on the pane follow the default.
 async function checkModelPick(page: Page, where: string): Promise<number> {
 	const picks = page.locator(".settings-dialog-pane .room-model-pick");
-	// The pickers wait switched off until the pane's models are read.
-	await waitUntil(async () => (await picks.count()) >= 2 && (await page.locator(".settings-dialog-pane .room-model-pick:disabled").count()) === 0, `${where}: the model pickers can be used`, 10000);
+	await modelPickersUsable(page, where);
 	const count = await picks.count();
-	assert(count >= 2, `${where}: ${count} model pickers on the pane`);
+	// The desktop has one model, so each pane has one picker: a second would be a Memory model.
+	same(count, 1, `${where}: the model pickers on the pane`);
 	type Reading = { fill: string; ring: string; name: number; provider: number; colours: string[] };
 	const read = (pick: Locator): Promise<Reading> => pick.evaluate((element) => {
 		for (const run of document.getAnimations()) run.finish();
@@ -861,6 +932,7 @@ async function checkModelPick(page: Page, where: string): Promise<number> {
 		const filled = ((window as any).__fill as (element: Element) => string)(probe);
 		probe.removeAttribute("aria-expanded");
 		probe.focus({ focusVisible: true } as FocusOptions);
+		for (const run of document.getAnimations()) run.finish();
 		const style = getComputedStyle(probe);
 		const ring = `${style.outlineStyle} ${style.outlineWidth} ${style.outlineOffset} ${style.outlineColor}`;
 		probe.remove();
@@ -900,6 +972,8 @@ async function checkModelPick(page: Page, where: string): Promise<number> {
 			await page.mouse.move(0, 0);
 		}
 		await pick.evaluate((element) => (element as HTMLElement).focus({ focusVisible: true } as FocusOptions));
+		// The ring's fade ends first.
+		await pick.evaluate(() => { for (const run of document.getAnimations()) run.finish(); });
 		const focused = await read(pick);
 		same([focused.fill, focused.ring], [quiet.fill, quiet.ring], `${where}: a model picker focused by keyboard, its fill and ring`);
 		readable("focused by keyboard", focused);
@@ -939,8 +1013,8 @@ async function checkModelPick(page: Page, where: string): Promise<number> {
 
 // A room with no folder yet: its notice offers Choose folder and a cross.
 async function checkNotice(page: Page, where: string): Promise<void> {
-	await page.goto(`${baseUrl}/`);
-	const enter = page.locator(".persistent-agent-card").filter({ hasText: SECOND_ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ });
+	await openAllRooms(page, baseUrl);
+	const enter = page.locator(".persistent-agent-card").filter({ hasText: SECOND_ROOM }).getByRole("link");
 	await enter.waitFor({ timeout: 15000 });
 	await installTools(page);
 	await enter.click();
@@ -982,30 +1056,24 @@ async function checkOpenLook(page: Page, where: string): Promise<void> {
 // The rows that pull a quiet or red-words button out by its inset, so its
 // words keep the text edge (01-base.css, --exx-btn-inset). The first that
 // holds a button names it.
-const PULLED_ROWS = [".connector-remove-group", ".connector-tech-body", ".memory-entry-tools", ".memory-entry-actions", ".memory-entry-confirm", ".room-schedules-delete-confirm", ".memory-history-row", ".room-danger-zone", ".remote-device-actions", ".create-room-actions", ".asset-viewer-footer-row", ".room-toast", ".room-model-row"];
+const PULLED_ROWS = [".connector-remove-group", ".connector-tech-body", ".memory-entry-actions", ".room-danger-zone", ".remote-device-actions", ".create-room-actions", ".asset-viewer-footer-row", ".room-toast", ".room-model-row"];
 
 // Where the settings windows' new look sets a quiet or red-words button in
 // from the text edge, as its pages were built: a card's own buttons keep its
-// padding, a section's small actions their own inset. Pinned so none moves
-// unseen; the look's page smokes pin the rest of each page.
+// padding, a section's small actions their own inset; the Memory tab's question
+// before a delete keeps its note's tinted row. Pinned so none moves unseen; the
+// look's page smokes pin the rest of each page.
 const LOOK_PLACED = [
-	"desktop Room settings, Archive or delete: \"Delete room\" ends a row 15.0 px from the text edge, not 3.0",
-	"desktop Room settings, Conversation: \"Forget\" ends a row 15.0 px from the text edge, not 3.0",
-	"desktop Room settings, Memory: \"Hide\" starts a line 11.0 px from the text edge, not 0.0",
-	"desktop Room settings, a note's delete confirm: \"Hide\" starts a line 11.0 px from the text edge, not 0.0",
-	"desktop Room settings, a task's delete confirm: \"Cancel\" starts a line 5.0 px from the text edge, not 3.0",
-	"desktop Room settings, an archived note's delete confirm: \"Hide\" starts a line 11.0 px from the text edge, not 0.0",
+	"desktop Room settings, Archive or delete: \"Delete\" ends a row 15.0 px from the text edge, not 0.0",
 	"desktop Settings, a connector's page: \"Copy\" ends a row 11.0 px from the text edge, not 0.0",
-	"desktop Settings, a connector's page: \"Remove\" ends a row 15.0 px from the text edge, not 3.0",
-	"desktop at 760 px Room settings, Memory: \"Hide\" starts a line 12.0 px from the text edge, not 0.0",
-	"phone Room settings, Archive or delete: \"Delete room\" starts a line 17.0 px from the text edge, not 5.0",
-	"phone Room settings, Conversation: \"Forget\" starts a line 17.0 px from the text edge, not 5.0",
-	"phone Room settings, Memory: \"Hide\" starts a line 12.0 px from the text edge, not 0.0",
-	"phone Room settings, a note's delete confirm: \"Hide\" starts a line 12.0 px from the text edge, not 0.0",
-	"phone Room settings, a task's delete confirm: \"Cancel\" starts a line 11.0 px from the text edge, not 9.0",
-	"phone Room settings, an archived note's delete confirm: \"Hide\" starts a line 12.0 px from the text edge, not 0.0",
-	"phone Settings, a connector's page: \"Copy\" ends a row 17.0 px from the text edge, not 5.0",
-	"phone Settings, a connector's page: \"Remove\" ends a row 17.0 px from the text edge, not 5.0",
+	"desktop Settings, a connector's page: \"Remove\" ends a row 15.0 px from the text edge, not 0.0",
+	"phone Room settings, Archive or delete: \"Delete\" ends a row 17.0 px from the text edge, not 1.0",
+	"phone Settings, Phone access: \"Remove\" ends a row 5.0 px from the text edge, not 1.0",
+	"phone Settings, a connector's page: \"Copy\" ends a row 17.0 px from the text edge, not 1.0",
+	"phone Settings, a connector's page: \"Remove\" ends a row 17.0 px from the text edge, not 1.0",
+	"desktop Memory tab, the question before a note is deleted: \"Delete\" ends a row 11.0 px from the text edge, not 0.0",
+	"phone Memory tab, the question before a note is deleted: \"Keep it\" ends a row 17.0 px from the text edge, not 0.0",
+	"phone Memory tab, the question before a note is deleted: \"Delete\" starts a line 17.0 px from the text edge, not 5.0",
 ];
 
 // A quiet or red-words button that starts a line under text, or ends a row at
@@ -1051,8 +1119,6 @@ async function checkTextEdges(page: Page, where: string): Promise<{ bad: string[
 			// Under an open dialog the page is out of reach: it is read with its own screen.
 			const modal = document.querySelector("[aria-modal=true]");
 			if (modal && !modal.contains(button)) continue;
-			// Memory's "Show all" is a bar as wide as its list, its words in the middle: no text edge to keep.
-			if (button.matches(".mem-hist-more")) continue;
 			const box = button.getBoundingClientRect();
 			const text = words(button);
 			if (!text) continue;
@@ -1076,6 +1142,9 @@ async function checkTextEdges(page: Page, where: string): Promise<{ bad: string[
 			if (!starts && !ends) continue;
 			const name = `"${(button.textContent ?? "").trim().slice(0, 30)}"`;
 			out.rows.push(rowNames.find((row) => button.closest(row)) ?? `${name} in ${button.parentElement!.className}`);
+			// A button a form gave the keyboard to (a question's Keep it) already holds a pointer's focus, so it lets go
+			// first and comes back as the keyboard brings it, as the sweep above does.
+			button.blur();
 			button.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
 			const style = getComputedStyle(button);
 			const ring = style.outlineStyle === "none" ? 0 : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
@@ -1086,7 +1155,7 @@ async function checkTextEdges(page: Page, where: string): Promise<{ bad: string[
 			const room = inside(edge);
 			const want = (inset: number, space: number) => inset - Math.max(0, Math.min(inset, space - ring));
 			// The settings windows' new look sets some buttons in from that edge (a card's own buttons, a section's small actions): those are read as where they sit.
-			const off = button.closest(".settings-dialog.settings-look-next") ? out.look : out.bad;
+			const off = button.closest(".settings-dialog.settings-look-next, .memory-panel .note-sure") ? out.look : out.bad;
 			if (starts && Math.abs(text.left - left - want(insetLeft, left - room.left)) > 1) off.push(`${name} starts a line ${(text.left - left).toFixed(1)} px from the text edge, not ${want(insetLeft, left - room.left).toFixed(1)}`);
 			if (ends && Math.abs(right - text.right - want(insetRight, room.right - right)) > 1) off.push(`${name} ends a row ${(right - text.right).toFixed(1)} px from the text edge, not ${want(insetRight, room.right - right).toFixed(1)}`);
 			const reach = { left: box.left - ring, right: box.right + ring };
@@ -1105,10 +1174,10 @@ async function checkTextEdges(page: Page, where: string): Promise<{ bad: string[
 
 // An icon that forgets or removes looks like any icon at rest; hovered (with
 // a mouse) and focused by keyboard, its mark is the danger red and stands
-// out from its own wash by the 3:1 an icon needs. Given a real pair (a plain
-// icon and one that removes, side by side) it reads those; otherwise a made-up pair.
-async function checkIconDanger(page: Page, where: string, pair?: { plain: Locator; danger: Locator }): Promise<void> {
-	if (!pair) await page.evaluate(() => {
+// out from its own wash by the 3:1 an icon needs. It reads a made-up pair (a plain
+// icon and one that removes, side by side); the room's Forget is a red menu item, checked in checkFiles.
+async function checkIconDanger(page: Page, where: string): Promise<void> {
+	await page.evaluate(() => {
 		const card = document.createElement("div");
 		card.id = "icon-danger";
 		card.className = "settings-rows";
@@ -1123,7 +1192,7 @@ async function checkIconDanger(page: Page, where: string, pair?: { plain: Locato
 		}
 		document.body.append(card);
 	});
-	const { plain, danger } = pair ?? { plain: page.locator("#icon-danger > button").first(), danger: page.locator("#icon-danger > button").last() };
+	const { plain, danger } = { plain: page.locator("#icon-danger > button").first(), danger: page.locator("#icon-danger > button").last() };
 	// A real button eases between its looks (the family's 120 ms): read it settled.
 	const settled = (button: Locator) => waitUntil(() => button.evaluate((element) => element.getAnimations().every((run) => run.playState !== "running")), `${where}: the icon settles`, 5000);
 	const read = async (button: Locator) => (await settled(button), button.evaluate((element) => ({ fill: (window as any).__fill(element) as string, mark: (window as any).__colour(element) as string, contrast: (window as any).__contrast(element) as number })));
@@ -1145,39 +1214,64 @@ async function checkIconDanger(page: Page, where: string, pair?: { plain: Locato
 	await page.evaluate(() => document.getElementById("icon-danger")?.remove());
 }
 
-// Show the archived notes and wait until their buttons are there.
-async function showArchive(page: Page): Promise<void> {
-	await page.locator(".memory-archive-head .rs-btn").filter({ hasText: /^Show$/ }).click();
-	await page.locator(".memory-archive-entries .memory-entry-actions").first().waitFor({ timeout: 10000 });
+// The room's Memory tab, beside Files in the panel: the notes, an open note
+// and its topics, the question before one is deleted for good, then the history
+// with each row's Undo. The panel is left on Files, as it was found.
+async function sweepMemoryTab(page: Page, where: string): Promise<void> {
+	await toMemory(page);
+	await page.evaluate(OPEN_EVERY_TOPIC);
+	const memory = page.locator(".memory-panel");
+	const note = memory.locator(".note[data-note]").first();
+	await note.waitFor({ timeout: 10000 });
+	take(await sweep(page, `${where} Memory tab, notes`));
+	await edges(page, `${where} Memory tab, notes`);
+	// An open item has no topic, nor has an archived note: the open note is one that has.
+	const filed = memory.locator(".note-topic:not(.note-archive-fold) .note[data-note]:not(:has(.memory-note-tick))").first();
+	const archivedWords = (await filed.locator(".memory-entry-text").innerText()).trim();
+	const open = await openNote(page, archivedWords);
+	take(await sweep(page, `${where} Memory tab, an open note`));
+	// On touch the sweep moves the keyboard, which closes the note: it opens again for its topics.
+	if (!(await open.locator(".note-foot").count())) await open.locator(".note-words").click();
+	await open.locator(".topic-pick > .note-act").click();
+	await open.getByRole("menu").waitFor({ timeout: 5000 });
+	take(await sweep(page, `${where} Memory tab, a note's topics`));
+	// On touch the sweep may have closed the note, and its menu with it; Escape then would close the panel.
+	if (await open.getByRole("menu").count()) await page.keyboard.press("Escape");
+	await open.getByRole("menu").waitFor({ state: "detached", timeout: 5000 });
+	if (!(await open.locator(".note-foot").count())) await open.locator(".note-words").click();
+	// Archived here, so the archive is there whatever an earlier screen did to it; it comes back after the question.
+	await open.getByRole("button", { name: "Archive", exact: true }).click();
+	const archive = memory.locator(".note-archive-fold");
+	await archive.locator(".note-topic-name").click();
+	await archive.locator(".note").filter({ hasText: archivedWords }).waitFor({ timeout: 10000 });
+	await archive.locator(".note").first().hover();
+	await archive.getByRole("button", { name: "Delete for good", exact: true }).first().click();
+	const confirm = archive.locator(".note-sure");
+	await confirm.waitFor({ timeout: 5000 });
+	take(await sweep(page, `${where} Memory tab, the question before a note is deleted`));
+	await edges(page, `${where} Memory tab, the question before a note is deleted`);
+	await confirm.getByRole("button", { name: "Keep it" }).click();
+	await confirm.waitFor({ state: "detached", timeout: 5000 });
+	await archive.locator(".note").filter({ hasText: archivedWords }).getByRole("button", { name: "Bring back", exact: true }).click();
+	await memory.locator(".note-topic:not(.note-archive-fold) .note").filter({ hasText: archivedWords }).waitFor({ timeout: 10000 });
+	await toView(page, "history");
+	await memory.getByRole("button", { name: /^Undo: / }).first().waitFor({ timeout: 10000 });
+	take(await sweep(page, `${where} Memory tab, the history`));
+	await edges(page, `${where} Memory tab, the history`);
+	if (isPhone(page)) await checkChangeRowFit(page, where);
+	await toView(page, "notes");
+	await memory.locator(".panel-tabs").getByRole("tab", { name: "Files", exact: true }).click();
+	await page.locator(".attachments-panel:not(.memory-panel)").waitFor({ timeout: 5000 });
 }
 
-// On the narrowest phone, a Memorize row with both its buttons keeps its words
-// whole beside them, or lets the buttons wrap: the words never run under one.
-async function checkHistoryRowFit(page: Page, where: string): Promise<void> {
+// On the narrowest phone, a change's words stay whole beside its Undo, or let
+// it wrap: the words never run under the button nor past the row's edge.
+async function checkChangeRowFit(page: Page, where: string): Promise<void> {
 	const viewport = page.viewportSize()!;
 	await page.setViewportSize({ width: 360, height: viewport.height });
-	const clash = await page.evaluate(([undo, whatChanged]) => {
-		const rows = document.querySelector(".settings-dialog-pane .memory-history-rows")!;
-		const row = document.createElement("li");
-		row.className = "memory-history-row";
-		row.id = "history-fit";
-		const when = document.createElement("span");
-		when.className = "memory-history-when";
-		when.textContent = "14 Nov, 00:20";
-		const what = document.createElement("span");
-		what.className = "memory-history-what";
-		what.textContent = "Memorized 3 conversations";
-		const button = (label: string, extra: string) => {
-			const one = document.createElement("button");
-			one.type = "button";
-			one.className = `rs-btn rs-btn-quiet rs-btn-sm rs-quiet${extra}`;
-			one.textContent = label;
-			return one;
-		};
-		row.append(when, what, button(undo, ""), button(whatChanged, " memory-history-toggle"));
-		rows.prepend(row);
+	const clash = await page.locator(".memory-panel .memory-change").evaluateAll((rows) => rows.flatMap((row) => {
 		const range = document.createRange();
-		range.selectNodeContents(what);
+		range.selectNodeContents(row.querySelector(".memory-change-words")!);
 		const words = [...range.getClientRects()].filter((rect) => rect.width > 0);
 		const out: string[] = [];
 		for (const one of row.querySelectorAll("button")) {
@@ -1186,87 +1280,39 @@ async function checkHistoryRowFit(page: Page, where: string): Promise<void> {
 		}
 		const edge = row.getBoundingClientRect();
 		if (words.some((rect) => rect.right > edge.right + 0.5)) out.push("the words run past the row's edge");
-		row.remove();
 		return out;
-	}, [HISTORY_UNDO_LABEL, WHAT_CHANGED_LABEL]);
+	}));
 	await page.setViewportSize(viewport);
-	same(clash, [], `${where}: a Memorize row with Undo and What changed at 360 px`);
-}
-
-// On a phone, Sort and Arrange's line costs little height: the first card
-// starts at most 12 px lower under Home's head than it did when Sort stood
-// beside the subtitle (110 px there), while Sort and Arrange stay a finger's
-// 44 px, every tap inside them lands on them, neither covers another control,
-// and neither reaches up into the subtitle's line, where a pressed wash would
-// touch its words.
-const PHONE_FIRST_CARD_WITH_SORT_BESIDE = 110;
-async function checkSortLineAir(page: Page, where: string): Promise<void> {
-	const read = await page.evaluate(() => {
-		const tappable = "button, a[href], [role=button], input, select, textarea";
-		const hero = document.querySelector(".landing-hero")!.getBoundingClientRect();
-		const subtitle = document.querySelector(".landing-hero-head p")!.getBoundingClientRect();
-		const firstCard = document.querySelector(".landing-grid > *")!.getBoundingClientRect();
-		const words = [...document.querySelectorAll<HTMLElement>(".room-sort-row .room-sort-btn")];
-		const others = [...document.querySelectorAll(tappable)].filter((element) => element.getClientRects().length > 0 && !words.some((word) => word === element || word.contains(element)));
-		return {
-			firstCard: +(firstCard.top - hero.top).toFixed(1),
-			words: words.map((word) => {
-				const box = word.getBoundingClientRect();
-				// The centre, and 1 px inside each corner's curve: a pill's corner is not its own.
-				const inset = Math.min(parseFloat(getComputedStyle(word).borderTopLeftRadius) || 0, box.height / 2) * (1 - Math.SQRT1_2) + 1;
-				const points = [[box.left + box.width / 2, box.top + box.height / 2], [box.left + inset, box.top + inset], [box.right - inset, box.top + inset], [box.left + inset, box.bottom - inset], [box.right - inset, box.bottom - inset]];
-				const missed = points.filter(([x, y]) => { const hit = document.elementFromPoint(x, y); return !hit || !(hit === word || word.contains(hit)); }).length;
-				const covers = others.filter((other) => { const them = other.getBoundingClientRect(); return Math.min(box.right, them.right) - Math.max(box.left, them.left) > 0.5 && Math.min(box.bottom, them.bottom) - Math.max(box.top, them.top) > 0.5; }).map((other) => other.className);
-				return { text: (word.textContent ?? "").trim(), height: box.height, missed, covers, underSubtitle: +(box.top - subtitle.bottom).toFixed(1) };
-			}),
-		};
-	});
-	assert(read.firstCard <= PHONE_FIRST_CARD_WITH_SORT_BESIDE + 12, `${where}: the first card starts ${read.firstCard} px under Home's head, more than 12 px lower than ${PHONE_FIRST_CARD_WITH_SORT_BESIDE}`);
-	assert(read.words.length === 2 && read.words.every((word) => Math.abs(word.height - 44) <= 0.5 && word.missed === 0 && word.covers.length === 0), `${where}: Sort and Arrange are each a 44 px tap area that covers no other control, got ${JSON.stringify(read.words)}`);
-	assert(read.words.every((word) => word.underSubtitle >= 0), `${where}: Sort and Arrange start under the subtitle's line, got ${JSON.stringify(read.words)}`);
+	same(clash, [], `${where}: a change with its Undo at 360 px`);
 }
 
 async function sweepEveryScreen(browser: Browser): Promise<void> {
 	for (const [device, viewport] of DEVICES) {
 		for (const colorScheme of ["light", "dark"] as const) {
-			const context = await browser.newContext({ viewport, colorScheme, hasTouch: device === "phone", isMobile: device === "phone" });
+			const context = await browser.newContext({ reducedMotion: "reduce", viewport, colorScheme, hasTouch: device === "phone", isMobile: device === "phone" });
 			const page = await context.newPage();
 			const socket = await routePageSocket(page);
 			const where = `${device} ${colorScheme}`;
 			await signIn(page, where);
-			// Two rooms in an order of their own, so Home shows Sort and Arrange.
-			await page.locator(".room-sort-arrange").waitFor({ timeout: 10000 });
-			take(await sweep(page, `${where} Home`));
-			// Sort and Arrange read as words: the quiet kind, no fill at rest.
-			const sortRow = page.locator(".room-sort-row .room-sort-btn");
+			// Two rooms or more, so All rooms shows the order's control: the family's icon button, no fill at rest; on a phone a finger's 44 px that covers nothing else.
+			const sort = page.locator(".room-sort-row .room-sort-btn");
+			await sort.waitFor({ timeout: 10000 });
+			take(await sweep(page, `${where} All rooms`));
 			const fillOf = (button: Locator) => button.evaluate((element) => getComputedStyle(element).backgroundColor);
-			same(await sortRow.evaluateAll((all) => all.map((one) => `${(one.textContent ?? "").trim()}: ${one.classList.contains("rs-btn-quiet") ? "quiet" : "not quiet"}`)), ["Sort: Custom ▾: quiet", "Arrange: quiet"], `${where}: Home's Sort and Arrange`);
-			same(await sortRow.evaluateAll((all) => all.map((one) => getComputedStyle(one).backgroundColor)), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"], `${where}: Sort and Arrange have no fill at rest`);
-			// "Arrange" ends on the head's text edge, or as near as Home's side leaves its focus ring whole (4 px of the 16 on a phone).
-			const arrangeEdge = await sortRow.last().evaluate((button) => {
-				const range = document.createRange();
-				range.selectNodeContents(button);
-				const words = range.getBoundingClientRect().right;
-				const head = button.closest(".landing-hero-head")!;
-				const right = head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight);
-				const landing = button.closest(".landing")!;
-				const inner = landing.getBoundingClientRect().left + landing.clientLeft + landing.clientWidth;
-				const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--exx-btn-inset-sm"));
-				return { off: +(right - words).toFixed(1), want: +(inset - Math.max(0, Math.min(inset, inner - right - 4))).toFixed(1), ring: +(inner - button.getBoundingClientRect().right - 4).toFixed(1) };
-			});
-			assert(Math.abs(arrangeEdge.off - arrangeEdge.want) <= 1 && arrangeEdge.ring >= -0.5, `${where}: "Arrange" ends ${arrangeEdge.off} px from the head's text edge, not ${arrangeEdge.want}, with ${arrangeEdge.ring} px to spare past its ring`);
-			// Sort's words stand on the subtitle's last line, on its baseline; on a phone they take a line of their own under it, and the subtitle keeps its two lines at most.
-			const head = await page.evaluate(() => {
-				const baseline = (element: Element) => { const mark = document.createElement("span"); mark.style.cssText = "display:inline-block;width:0;height:0"; element.append(mark); const at = mark.getBoundingClientRect().bottom; mark.remove(); return at; };
-				const subtitle = document.querySelector(".landing-hero-head p")!;
-				const range = document.createRange();
-				range.selectNodeContents(subtitle);
-				return { subtitle: baseline(subtitle), lines: new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size, sort: baseline(document.querySelector(".room-sort-row .room-sort-btn")!), arrange: baseline(document.querySelector(".room-sort-arrange")!) };
-			});
-			assert(Math.abs(head.sort - head.arrange) <= 0.5 && head.lines <= 2 && (isPhone(page) ? head.sort > head.subtitle + 10 : Math.abs(head.sort - head.subtitle) <= 0.5), `${where}: Sort's words on the subtitle's baseline (on a phone, on a line under it) and the subtitle in two lines at most, got ${JSON.stringify(head)}`);
-			if (isPhone(page)) await checkSortLineAir(page, where);
+			same(await page.locator(".room-sort-row .room-sort-btn").evaluateAll((all) => all.map((one) => [one.getAttribute("aria-label"), one.classList.contains("rs-btn-icon"), getComputedStyle(one).backgroundColor])), [["Order of your rooms", true, "rgba(0, 0, 0, 0)"]], `${where}: All rooms' order control`);
+			if (isPhone(page)) {
+				const tap = await sort.evaluate((button) => {
+					const box = button.getBoundingClientRect();
+					const others = [...document.querySelectorAll("button, a, input")].filter((other) => other !== button && !button.contains(other) && other.getClientRects().length);
+					// The centre, and 1 px inside each corner's curve: a finger there lands on the control, nothing over it.
+					const inset = Math.min(parseFloat(getComputedStyle(button).borderTopLeftRadius) || 0, box.height / 2) * (1 - Math.SQRT1_2) + 1;
+					const points = [[box.left + box.width / 2, box.top + box.height / 2], [box.left + inset, box.top + inset], [box.right - inset, box.top + inset], [box.left + inset, box.bottom - inset], [box.right - inset, box.bottom - inset]];
+					const missed = points.filter(([x, y]) => { const hit = document.elementFromPoint(x, y); return !hit || !(hit === button || button.contains(hit)); }).length;
+					return { height: box.height, width: box.width, missed, covers: others.filter((other) => { const them = other.getBoundingClientRect(); return Math.min(box.right, them.right) - Math.max(box.left, them.left) > 0.5 && Math.min(box.bottom, them.bottom) - Math.max(box.top, them.top) > 0.5; }).map((other) => other.className) };
+				});
+				assert(Math.abs(tap.height - 44) <= 0.5 && tap.width >= 43.5 && tap.missed === 0 && tap.covers.length === 0, `${where}: the order control is a 44 px tap area a finger reaches at its centre and corners, covering no other control, got ${JSON.stringify(tap)}`);
+			}
 			// Sort's menu opens under its trigger, whatever the trigger's height, and the trigger shows it is open.
-			const sort = sortRow.first();
 			await sort.click();
 			const sortMenu = page.locator(".room-sort-menu");
 			await sortMenu.waitFor({ timeout: 5000 });
@@ -1275,50 +1321,34 @@ async function sweepEveryScreen(browser: Browser): Promise<void> {
 			assert(await fillOf(sort) !== "rgba(0, 0, 0, 0)", `${where}: Sort shows no wash while its menu is open`);
 			await sort.click();
 			await sortMenu.waitFor({ state: "detached", timeout: 5000 });
-			await page.getByRole("button", { name: "Create a new room" }).click();
+			await page.locator(".home-new-room").click();
 			await page.locator(".create-room-overlay .create-room-actions").waitFor({ timeout: 5000 });
 			take(await sweep(page, `${where} Create room`));
 			await page.locator(".create-room-actions").getByRole("button", { name: "Cancel" }).click();
 			await page.locator(".create-room-overlay").waitFor({ state: "detached", timeout: 5000 });
 
-			await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).locator(".card-gear-btn").click();
+			await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: ROOM }));
 			await page.waitForSelector(".rs-shell", { timeout: 10000 });
 			for (const pane of ROOM_PANES) {
 				await goToPane(page, pane);
-				// Topics start closed: open each, so the notes' own buttons are swept.
-				const closed = page.locator(".settings-dialog-pane .memory-topic-head[aria-expanded=false]:visible");
-				for (let left = 10; left > 0 && await closed.count(); left--) await closed.first().click();
-				if (pane === "Memory") await showArchive(page);
 				take(await sweep(page, `${where} Room settings, ${pane}`));
 				await edges(page, `${where} Room settings, ${pane}`);
-				// The room picks its conversation model; Memory follows the default.
-				if (pane === "Model") same(await checkModelPick(page, `${where} Room settings, Model`), 1, `${where}: Room settings, Model's pickers that follow the default`);
+				// The room has its own pick, so its one row follows no default.
+				if (pane === "General") same(await checkModelPick(page, `${where} Room settings, General`), 0, `${where}: Room settings, General's pickers that follow the default`);
 				// A second connector waits: like every skill, it is a row with its switch, so neither pane has a picker to open.
 				if (pane === "Connectors") {
 					const section = page.locator(".settings-dialog-pane .room-connectors-section");
 					assert(await section.locator(".room-skills-row input[role=switch]").count() >= 2, `${where}: Room settings, Connectors: the waiting connector has its row and switch`);
 					same(await section.getByRole("button", { name: "Enable connectors" }).count(), 0, `${where}: Room settings, Connectors: a picker to open`);
 				}
-				if (pane === "Memory" && device === "phone") await checkHistoryRowFit(page, where);
-				if (pane === "Memory") {
-					await page.locator(".settings-dialog-pane .memory-entry-tools .rs-btn-danger").first().click();
-					const confirm = page.locator(".settings-dialog-pane .memory-entry-confirm").first();
-					await confirm.waitFor({ timeout: 5000 });
-					await edges(page, `${where} Room settings, a note's delete confirm`);
-					await confirm.getByRole("button", { name: "Keep it" }).click();
-					await confirm.waitFor({ state: "detached", timeout: 5000 });
-					await page.locator(".memory-archive-entries .memory-entry-actions .rs-btn-danger").first().click();
-					const archived = page.locator(".memory-archive-entries .memory-entry-confirm").first();
-					await archived.waitFor({ timeout: 5000 });
-					await edges(page, `${where} Room settings, an archived note's delete confirm`);
-					await archived.getByRole("button", { name: "Keep it" }).click();
-					await archived.waitFor({ state: "detached", timeout: 5000 });
-				}
-				if (pane === "Scheduled tasks") {
-					await page.locator(".room-schedules-job-actions .rs-btn-danger").first().click();
-					await page.locator(".room-schedules-delete-confirm").waitFor({ timeout: 5000 });
-					await edges(page, `${where} Room settings, a task's delete confirm`);
-					await page.locator(".room-schedules-delete-confirm .rs-btn-quiet").click();
+				if (pane === "Scheduled") {
+					await page.locator(".room-task-open").first().click();
+					await page.locator(".sched-dialog").getByRole("button", { name: "Delete", exact: true }).click();
+					await page.locator(".sched-ask").waitFor({ timeout: 5000 });
+					take(await sweep(page, `${where} Room settings, a task's delete confirm`));
+					await page.locator(".sched-dialog").getByRole("button", { name: "Keep", exact: true }).click();
+					await page.locator(".sched-dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+					await page.locator(".sched-dialog").waitFor({ state: "detached", timeout: 5000 });
 				}
 			}
 			await checkFontLoads(page, where);
@@ -1337,7 +1367,7 @@ async function sweepEveryScreen(browser: Browser): Promise<void> {
 			if (device === "phone") await checkLongLabel(page, where);
 			await closeDialog(page);
 
-			await page.locator(".product-sidebar-footer button, .home-gear, button[aria-label='Settings']").first().click();
+			await clickSidebarGear(page);
 			await page.locator(".sidebar-config-menu").waitFor({ timeout: 5000 });
 			take(await sweep(page, `${where} the gear's menu`));
 			// Help's guide, from the menu: beside it with a mouse, in place on a phone.
@@ -1349,24 +1379,25 @@ async function sweepEveryScreen(browser: Browser): Promise<void> {
 			take(await sweep(page, `${where} Help`));
 			await page.locator(".help-head").getByRole("button", { name: "Close" }).click();
 			await page.locator(".help-head").waitFor({ state: "detached", timeout: 5000 });
-			await page.locator(".product-sidebar-footer button, .home-gear, button[aria-label='Settings']").first().click();
+			await clickSidebarGear(page);
 			await page.locator(".sidebar-config-menu").waitFor({ timeout: 5000 });
 			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 			await page.waitForSelector(".settings-overlay", { timeout: 10000 });
 			for (const pane of SETTINGS_PANES) {
 				await goToPane(page, pane);
+				if (pane === "AI models") await modelPickersUsable(page, `${where} Settings, AI models`);
 				take(await sweep(page, `${where} Settings, ${pane}`));
 				await edges(page, `${where} Settings, ${pane}`);
-				if (pane === "AI setup") {
-					await checkModelPick(page, `${where} Settings, AI setup`);
+				if (pane === "AI models") {
+					await checkModelPick(page, `${where} Settings, AI models`);
 					// A profile's models opened from its ⋯: Remove profile ends the editor's row.
 					await page.getByRole("button", { name: "Manage Fake Claude" }).click();
-					await page.getByRole("menuitem", { name: "Approve models" }).click();
-					const remove = page.locator(".configure-profile-remove");
+					await page.getByRole("menuitem", { name: "Models", exact: true }).click();
+					const remove = page.locator(".provider-window-remove");
 					await remove.waitFor({ timeout: 5000 });
 					take(await sweep(page, `${where} Settings, a profile's models`));
 					await edges(page, `${where} Settings, a profile's models`);
-					await page.locator(".create-room-actions").getByRole("button", { name: "Cancel" }).click();
+					await page.locator(".provider-window-foot").getByRole("button", { name: "Cancel" }).click();
 					await remove.waitFor({ state: "detached", timeout: 5000 });
 				}
 				if (pane === "Connectors") {
@@ -1383,37 +1414,12 @@ async function sweepEveryScreen(browser: Browser): Promise<void> {
 				}
 			}
 			await closeDialog(page);
-			await checkMemory(page, where);
+			await checkHome(page, where);
 			await checkFiles(page, where, socket);
 			await checkNotice(page, where);
 			await context.close();
-			console.log(`  ok  ${where}: Home, every Room settings and Settings pane, a confirm, Memory, the files, a toast, a room's notice`);
+			console.log(`  ok  ${where}: All rooms, every Room settings and Settings pane, a confirm, Home, the files, a toast, a room's notice`);
 		}
-	}
-	// At 760 px with a mouse, a note's buttons fit beside its kind and date, so
-	// the row's right pull meets the pane's own side.
-	{
-		const context = await browser.newContext({ viewport: { width: 760, height: 800 } });
-		const page = await context.newPage();
-		const where = "desktop at 760 px";
-		await signIn(page, where);
-		await installTools(page);
-		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).locator(".card-gear-btn").click();
-		await page.waitForSelector(".rs-shell", { timeout: 10000 });
-		await goToPane(page, "Memory");
-		const closed = page.locator(".settings-dialog-pane .memory-topic-head[aria-expanded=false]:visible");
-		for (let left = 10; left > 0 && await closed.count(); left--) await closed.first().click();
-		await showArchive(page);
-		const beside = await page.locator(".memory-entry-head").evaluateAll((heads) => heads.filter((head) => {
-			const meta = head.querySelector(".memory-entry-meta")?.getBoundingClientRect();
-			const tools = head.querySelector(".memory-entry-tools")?.getBoundingClientRect();
-			return meta && tools && tools.top < meta.bottom && tools.bottom > meta.top;
-		}).length);
-		assert(beside > 0, `${where}: no note's buttons sit beside its kind and date`);
-		take(await sweep(page, `${where} Room settings, Memory`));
-		await edges(page, `${where} Room settings, Memory`);
-		await context.close();
-		console.log(`  ok  ${where}: a note's buttons beside its kind and date`);
 	}
 	assert(sweptWhatsNew >= 8, `What's new was swept at each sign-in, ${sweptWhatsNew} times`);
 	same([...unknown].sort(), [], "buttons that are neither family, kept out, nor not yet converted");
@@ -1421,20 +1427,13 @@ async function sweepEveryScreen(browser: Browser): Promise<void> {
 	same(edgesOff, [], "quiet and red-words buttons off the text edge, or cut");
 	same([...lookPlaced].sort(), [...LOOK_PLACED].sort(), "the new look's buttons set in from the text edge, where");
 	same(Object.fromEntries([...pulled].map(([row, seen]) => [row, [...seen].sort()]).sort()), {
-		"\"Forget\" in settings-row": ["desktop", "phone"],
-		"\"Hide\" in pane-head-actions": ["desktop", "phone"],
-		".asset-viewer-footer-row": ["desktop", "phone"],
+		"\"Delete\" in note-sure": ["desktop", "phone"],
+		"\"Keep it\" in note-sure": ["phone"],
 		".connector-remove-group": ["desktop", "phone"],
 		".connector-tech-body": ["desktop", "phone"],
-		".create-room-actions": ["desktop", "phone"],
-		".memory-entry-actions": ["desktop", "phone"],
-		".memory-entry-confirm": ["desktop", "phone"],
-		".memory-entry-tools": ["desktop", "phone"],
-		".memory-history-row": ["desktop", "phone"],
 		".remote-device-actions": ["desktop", "phone"],
 		".room-danger-zone": ["desktop", "phone"],
 		".room-model-row": ["desktop", "phone"],
-		".room-schedules-delete-confirm": ["desktop", "phone"],
 		".room-toast": ["desktop", "phone"],
 	}, "the rows whose quiet or red-words buttons meet a text edge, where");
 	assert(checked > 150, `the sweep checked ${checked} family buttons`);
@@ -1468,24 +1467,9 @@ try {
 	roomModels.writeRoomModels(lookRoom, { conversation: { provider: "fake-claude", model: "claude-fake" } });
 	const secondRoom = agents.createPersistentAgentFromScaffoldInput({ displayName: SECOND_ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	roomModels.writeRoomModels(secondRoom, { conversation: { provider: "fake-claude", model: "claude-fake" } });
-	// A room with a long name, as full of remembered conversations as a room
-	// gets (ten), so Memory offers to memorize it.
+	// A room with a long name, so Home's card has to hold it.
 	const longRoom = agents.createPersistentAgentFromScaffoldInput({ displayName: LONG_ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	roomModels.writeRoomModels(longRoom, { conversation: { provider: "fake-claude", model: "claude-fake" } });
-	const l1b = path.join(agentsRoot, longRoom, "L1b", "current.md");
-	const scaffold = fs.readFileSync(l1b, "utf-8");
-	const recent = /^##\s+Recent Context\s*$/m.exec(scaffold);
-	assert(recent, "the scaffold has a Recent Context section");
-	const pages = Array.from({ length: 10 }, (_, i) => `### RC-${String(i + 1).padStart(4, "0")} | CLOSED | 2026-09-09 | Supplier call ${i + 1}\n\n**Session arc:** Supplier call ${i + 1}.\n\n**Body:**\n- Supplier call ${i + 1}.\n\n**Parked:**\nNone\n`);
-	fs.writeFileSync(l1b, `${scaffold.slice(0, recent.index + recent[0].length)}\n\n${pages.join("\n")}`, "utf-8");
-	// Eleven remembered conversations in the room's history, one past what
-	// Memory lists before its "Show all".
-	const saves = (await import("../src/persistent-agent-store.js")).createPersistentAgentInstance(lookRoom).checkpointEventDir();
-	fs.mkdirSync(saves, { recursive: true });
-	for (let i = 1; i <= 11; i += 1) {
-		const checkpointId = `look-save-${i}`;
-		fs.writeFileSync(path.join(saves, `${checkpointId}.json`), JSON.stringify({ schemaVersion: 1, operation: "checkpoint", agentId: lookRoom, checkpointId, approvedAt: new Date(Date.UTC(2026, 8, i)).toISOString(), checkpoint: { approvedEntry: { title: `Supplier call ${i}`, chars: 400 } }, result: { estimatedTokens: 1000 + 100 * i } }));
-	}
 	// A folder that can be read, so Folder shows Change folder, Add a folder and Allow changes.
 	const project = path.join(tempHome, "Documents", "Price Check");
 	const reference = path.join(tempHome, "Documents", "Reference");
@@ -1494,6 +1478,17 @@ try {
 	// A paired device, so Remote access shows its Revoke. Its key is made up and never used.
 	const paired = new Date().toISOString();
 	fs.writeFileSync(path.join(appDir, "remote-devices.json"), JSON.stringify({ devices: [{ id: "look-device", name: "Look Phone", capability: "read-only", keyHash: crypto.createHash("sha256").update("synthetic-device").digest("hex"), createdAt: paired, lastSeenAt: paired, expiresAt: new Date(Date.now() + 30 * 86400000).toISOString() }] }), { mode: 0o600 });
+
+	// A shared server on the same rooms, before the desktop's first start on them.
+	await startServer({ shared: true });
+	const sharedHome = await chromium.launch();
+	try {
+		await sweepSharedHome(sharedHome);
+	} finally {
+		await sharedHome.close();
+	}
+	await stopSmokeServer(server);
+	server = null;
 
 	await startServer();
 	const seed = async (method: "POST" | "PUT", route: string, body: unknown): Promise<any> => {
@@ -1507,13 +1502,11 @@ try {
 	await seed("PUT", `${room}/workspace-default`, { root: project, workspaceAccessMode: "bounded" });
 	fs.writeFileSync(path.join(agentsRoot, lookRoom, "runtime", "also-allowed.json"), JSON.stringify({ folders: [{ path: reference, access: "read" }], sites: [] }), { mode: 0o600 });
 	await seed("POST", `${room}/memory/entries`, { topic: "General", kind: "fact", text: "Reports go out on Fridays.", newTopic: true });
-	// A note in the archive, so its Restore and Delete show.
-	const archived = await seed("POST", `${room}/memory/entries`, { topic: "General", kind: "fact", text: "Reports went out on Mondays." });
-	const dropped = await authedFetch(`${baseUrl}${room}/memory/entries/${encodeURIComponent(archived.entry.id)}`, { method: "DELETE" });
-	assert(dropped.ok, `archiving a note: ${dropped.status}`);
 	// A pinned practice note: the longest line of a note's kind and date beside its four buttons.
 	const practice = await seed("POST", `${room}/memory/entries`, { topic: "General", kind: "practice", text: "Ask before sending a report." });
 	await seed("PUT", `${room}/memory/entries/${encodeURIComponent(practice.entry.id)}`, { pinned: true });
+	// Open items, so Home lists them under their rooms, the long room's name above its own.
+	for (const [id, text] of [[lookRoom, "Send the weekly summary to the team."], [longRoom, "Check the northern contracts."]]) await seed("POST", `/api/persistent-agents/${encodeURIComponent(id)}/memory/entries`, { kind: "item", text });
 	await seed("POST", `${room}/schedules`, { name: "Weekly summary", type: "once", schedule: "+30m", prompt: "Write the weekly summary.", enabled: true });
 	await seed("POST", "/api/skills", { id: "plain-words", displayName: "plain-words", description: "A synthetic skill.", instructions: "Answer plainly." });
 	await seed("PUT", `${room}/skill-settings`, { action: "enable", name: "plain-words" });
@@ -1531,10 +1524,10 @@ try {
 	const browser = await chromium.launch();
 	try {
 		// A conversation, so Conversation shows Forget.
-		const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+		const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 800 } });
 		const page = await context.newPage();
 		await signIn(page, "setup");
-		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: "Enter" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		await page.locator("textarea").first().fill("Open a conversation.");
 		await sendFromBox(page);
 		await page.getByText("Answer from the model.").first().waitFor({ timeout: 45000 });

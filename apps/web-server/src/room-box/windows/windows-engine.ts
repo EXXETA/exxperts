@@ -10,6 +10,7 @@ import { ROOM_FOLDER_REFUSED, roomFence } from "../../room-files.js";
 import { type AlsoAllowedFolder, readAlsoAllowed, saveAlsoAllowedFolders } from "../also-allowed.js";
 import { BoxFault, FolderMoved, type SiteAnswer, type SiteAsk } from "../box-process.js";
 import { boxRefusedLine } from "../card-text.js";
+import { CommandClocks } from "../box-session.js";
 import { appDataPlaces } from "../box-closed.js";
 import { soundFolders, unsoundForEveryone } from "../folder-offer.js";
 import type { AnswerFolders } from "../folder-question.js";
@@ -17,6 +18,8 @@ import { gitIdentity, makeTurnPlaces, removePlace, sweepOldTemps, type TurnPlace
 import { COMMAND_WRAPPER } from "./command-line.js";
 import { folderWait } from "./folder-wait.js";
 import { atOrInside, commandRequest, localPath, type RequestResult, type WindowsBoxRequest, type WindowsRoomRules } from "./box-request.js";
+import { beforeStandIns } from "./installed-python.js";
+import { type PythonForCommand, SETUP_FOLDER } from "../../room-python/room-python.js";
 import { type CommandEnd, machineRules, type StartAnswer, type WindowsBox, windowsStartAnswer, WindowsWorker, type WorkerSites } from "./start-check.js";
 
 /**
@@ -53,9 +56,11 @@ export interface WindowsRoomBoxOptions {
 	 * The room's site decision (site-decision.ts), and every refusal of the proxy's with its reason. Without it every site is refused.
 	 * `startCommand`: called as a command starts, it gives that command's end, with the lines to follow it; `endTurn`: called at the turn's end.
 	 */
-	sites?: WorkerSites & { startCommand?: () => (failed: boolean) => string[]; endTurn?: () => void };
+	sites?: WorkerSites & { startCommand?: () => (failed: boolean) => string[]; endTurn?: () => void; clocks?: CommandClocks };
 	/** Whether the room's folder ask is offered with someone there to answer it, read after each command that may have been refused. Not offered by default. */
 	asks?: () => boolean;
+	/** The app's own Python for this command, read at each one (../../room-python/room-python.ts); none where this computer doesn't get it. */
+	python?: () => PythonForCommand | null;
 }
 
 /** A room's folder no room may use: the command never runs, as for a folder that moved. */
@@ -130,6 +135,8 @@ const NO_SITES: SiteAnswer = { allow: false, reason: "no site can be reached fro
 
 /** The bash tool's own limit when the model gives none. */
 const DEFAULT_TIMEOUT_SECONDS = 600;
+// The kit's limit for a command, whose own limit the server keeps: past any wait a site card could have (24 days, under the timers' ceiling).
+const KIT_LIMIT_OUT_OF_REACH_MS = 24 * 24 * 60 * 60_000;
 const PROOF_LIMIT_MS = 60_000;
 
 // What Windows prints for a refused place, and for many an ordinary failure too: its own words, .NET's, which name the path between theirs,
@@ -138,6 +145,8 @@ const PROOF_LIMIT_MS = 60_000;
 const ACCESS_DENIED = /Access is denied|Access to the path .* is denied|Permission denied|operation not permitted|PermissionDenied|UnauthorizedAccessException/i;
 // How much of a line without its end is kept to read with the next chunk: room for a long path.
 const LINE_KEPT = 4_096;
+
+const win = path.win32;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -156,23 +165,34 @@ function untilStopped<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
 	});
 }
 
-/** Runs one built request to its end. Stop kills it and rejects with `aborted`; the time limit rejects with `timeout:<seconds>`. */
-async function runRequest(run: Run, request: WindowsBoxRequest, onData: (chunk: Buffer) => void, signal?: AbortSignal): Promise<{ exitCode: number }> {
+/**
+ * Runs one built request to its end. Stop kills it and rejects with `aborted`; the time limit rejects with `timeout:<seconds>`.
+ * `limit`: a command's own limit, kept by the server on `clocks` so a site card stops it counting; its request then gives the kit one out of reach.
+ */
+async function runRequest(run: Run, request: WindowsBoxRequest, onData: (chunk: Buffer) => void, signal?: AbortSignal, limit?: { seconds: number; clocks: CommandClocks }): Promise<{ exitCode: number }> {
 	if (signal?.aborted) throw new Error("aborted");
 	const id = randomBytes(16).toString("hex");
 	const stop = () => run.worker.kill(id);
 	signal?.addEventListener("abort", stop, { once: true });
+	let timedOut = false;
+	const endLimit = limit ? limit.clocks.start(limit.seconds * 1000, () => {
+		timedOut = true;
+		run.worker.kill(id);
+	}) : () => {};
 	let end: CommandEnd;
 	try {
 		end = await run.worker.run(id, request, onData);
 	} catch (error) {
 		if (signal?.aborted) throw new Error("aborted");
+		if (timedOut) throw new Error(`timeout:${limit!.seconds}`);
 		// The kit couldn't start it, or the box's process went: the box failed partway.
 		throw new BoxFault(message(error));
 	} finally {
+		endLimit();
 		signal?.removeEventListener("abort", stop);
 	}
 	if (signal?.aborted) throw new Error("aborted");
+	if (timedOut) throw new Error(`timeout:${limit!.seconds}`);
 	if (end.timedOut) throw new Error(`timeout:${Math.round(request.timeoutMs / 1000)}`);
 	return { exitCode: end.exitCode };
 }
@@ -264,6 +284,12 @@ async function prove(run: Run, proxyRefused: () => readonly SiteAsk[]): Promise<
  * would be read through it: there it is shut by name, and a skill of its
  * library goes unopened, since nothing is granted inside a shut place. A PATH
  * folder that holds it leaves PATH, as for any shut place it holds.
+ *
+ * The app's own programs (its Python's build and the stand-ins) are granted
+ * inside its data, read and run: such a grant lies inside the app's data and
+ * never reaches it, so it shuts nothing, and it stays while every other place
+ * of the app's data stays shut as before. Where another grant reaches a place
+ * of the app's data that holds one, it goes unopened like a skill there.
  */
 export function shutAppData(rules: WindowsRoomRules, request: (rules: WindowsRoomRules) => RequestResult, appData: readonly string[]): RequestResult {
 	const first = request(rules);
@@ -271,7 +297,23 @@ export function shutAppData(rules: WindowsRoomRules, request: (rules: WindowsRoo
 	const grants = [...first.request.filesystem.readwritePaths, ...first.request.filesystem.readonlyPaths];
 	const reached = appData.filter((place) => grants.some((grant) => atOrInside(place, grant)));
 	if (reached.length === 0) return first;
-	return request({ ...rules, denied: [...rules.denied, ...reached], skillFolders: rules.skillFolders.filter((folder) => !reached.some((place) => atOrInside(folder, place))) });
+	const outside = (folder: string) => !reached.some((place) => atOrInside(folder, place));
+	return request({ ...rules, denied: [...rules.denied, ...reached], skillFolders: rules.skillFolders.filter(outside), appPrograms: (rules.appPrograms ?? []).filter(outside) });
+}
+
+/**
+ * A command's PATH and environment with the app's Python, by the Mac's rule
+ * (`pythonEnvironment` in ../../room-python/room-python.ts): the room's setup
+ * first once it is made; else the stand-ins, first while Python is set up,
+ * otherwise just before Windows' own stand-ins, so a Python of the person's
+ * answers before them.
+ */
+export function withWindowsPython(request: WindowsBoxRequest, python: PythonForCommand, setup: string): WindowsBoxRequest {
+	const folders = (request.environment.PATH ?? "").split(";").filter(Boolean);
+	const { standIns } = python;
+	const path = python.setUp ? [win.join(setup, "Scripts"), ...folders] : standIns?.first ? [standIns.folder, ...folders] : standIns ? beforeStandIns(folders, standIns.folder) : folders;
+	const environment = { ...request.environment, PATH: path.join(";"), ...(python.namesSetup ? { VIRTUAL_ENV: setup } : {}), ...(python.setUp ? { PIP_DISABLE_PIP_VERSION_CHECK: "1" } : {}) };
+	return { ...request, environment };
 }
 
 /** One room's box for its commands: at most one run at a time, and a room runs one turn at a time. */
@@ -283,6 +325,8 @@ export class WindowsRoomBox {
 	private ending: Promise<void> = Promise.resolve();
 	/** Counts the turns that have ended: a command or a start from an ended turn sees it moved. */
 	private turn = 0;
+	/** The commands' own limits where no site decision keeps them: with no sites, no card ever stops them counting. */
+	private readonly clocks = new CommandClocks();
 	/** Aborted at the turn's end: a command of the turn still waiting for its folders stops waiting. */
 	private turnEnded = new AbortController();
 
@@ -367,9 +411,11 @@ export class WindowsRoomBox {
 				const request = (folders: RoomFolders): WindowsBoxRequest => {
 					const rights = this.options.rights();
 					const skillFolders = rights.skillFolders.flatMap((folder) => windowsSkillFolder(folder, run.box.requestPath) ?? []);
-					const rules = machineRules(run.box, { folder: folders.folder, canChangeFiles: rights.canChangeFiles }, folders.alsoAllowed, run.places, skillFolders);
-					const built = shutAppData(rules, (each) => commandRequest(each, { wrapper: COMMAND_WRAPPER, text: command, timeoutMs: timeoutSeconds * 1000, proxyPort: run.proxyPort }), appDataPlaces().map(run.box.requestPath));
-					if (built.ok) return built.request;
+					const python = this.options.python?.() ?? null;
+					const rules = { ...machineRules(run.box, { folder: folders.folder, canChangeFiles: rights.canChangeFiles }, folders.alsoAllowed, run.places, skillFolders), appPrograms: (python?.readable ?? []).map(run.box.requestPath) };
+					const built = shutAppData(rules, (each) => commandRequest(each, { wrapper: COMMAND_WRAPPER, text: command, timeoutMs: KIT_LIMIT_OUT_OF_REACH_MS, proxyPort: run.proxyPort }), appDataPlaces().map(run.box.requestPath));
+					// The room's setup lives in its caches, which only its boxed commands write.
+					if (built.ok) return python ? withWindowsPython(built.request, { ...python, standIns: python.standIns && { ...python.standIns, folder: run.box.requestPath(python.standIns.folder) } }, run.box.requestPath(path.join(run.places.caches, SETUP_FOLDER))) : built.request;
 					if (built.refused.code === "too-long") throw new Error("This command is longer than Windows lets one command be. Split it into shorter commands.");
 					throw new BoxFault(`the request was refused: ${JSON.stringify(built.refused)}`);
 				};
@@ -394,7 +440,7 @@ export class WindowsRoomBox {
 							const built = request(folders);
 							ran = true;
 							endCommand = this.options.sites?.startCommand?.();
-							return { result: await runRequest(run, built, onData, options.signal) };
+							return { result: await runRequest(run, built, onData, options.signal, { seconds: timeoutSeconds, clocks: this.options.sites?.clocks ?? this.clocks }) };
 						});
 						if ("result" in step) {
 							failed = step.result.exitCode !== 0;

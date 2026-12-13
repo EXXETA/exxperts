@@ -7,14 +7,13 @@
 // messages back to back and starts the cut answer again.
 //
 // Rows, in one run: the first message after the restart is refused by the
-// model and goes back to the box, carrying the note; after a second quit and
-// restart it is sent again from the box and carries the same note; a message
-// sent the moment that answer ends carries none. The bubble and the saved
+// model and shows below, not sent, carrying the note; after a second quit and
+// restart it shows there once and its Try again sends it with the same note; a
+// message sent the moment that answer ends carries none. The bubble and the saved
 // conversation keep only the person's words throughout.
 //
 // Run: npm run smokes -- quit-answer-note   (or tsx this file)
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -24,7 +23,8 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -164,12 +164,7 @@ try {
 	const { createPersistentAgentInstance } = await import("../src/persistent-agent-store.js");
 	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Quit Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	const startServer = async () => {
-		server = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
-			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-			cwd: webServerDir,
-			env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-		});
+		server = startSmokeServer({ env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv });
 		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 		server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 		await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready", 60_000);
@@ -202,12 +197,12 @@ try {
 			ws.onClose(() => upstream.close());
 		});
 		const open = async () => {
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.waitForLoadState("networkidle");
 			const dismiss = page.locator(".whats-new-close");
 			if (await dismiss.count()) await dismiss.click();
 			const before = readies;
-			await page.locator(".persistent-agent-card").filter({ hasText: "Quit Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Quit Room" }).getByRole("link").click();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > before, "the room's connection is ready");
 		};
@@ -256,23 +251,24 @@ try {
 		console.log(`  thread file after the restart:\n    ${saved.slice(-3).map(itemLine).join("\n    ")}`);
 		assert(savedWords.startsWith(FIRST_WORDS), `the conversation saved no cut answer ending with the server's line: ${saved.slice(-3).map(itemLine).join(", ")}`);
 
-		// 1. The first message after the restart: the model refuses this call, the message goes back to the box.
+		// 1. The first message after the restart: the model refuses this call, the message shows below, not sent.
+		const notSent = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: HELLO }) });
 		await composer.fill(HELLO);
 		await sendFromBox(page);
 		await waitUntil(() => received.length >= 1, "the first message after the restart reaches the model");
-		await waitUntil(async () => (await composer.inputValue()) === HELLO, "the refused message is back in the box", 15_000);
+		await waitUntil(async () => (await notSent.count()) === 1 && (await composer.inputValue()) === "", "the refused message shows once, not sent, and the box stays empty", 15_000);
 		await fileSettled("the page's save of the failure's line has settled");
 		// The note now comes from a cut answer with a line after it, which the reader skips.
 		const refusedLine = threadItems().at(-1);
 		assert(refusedLine?.kind === "system" && refusedLine?.text !== STOP_CUT_ANSWER_SENTENCE, `the page saved no line for the refused message after the cut answer: ${itemLine(refusedLine)}`);
-		// 2. A second quit and restart with the message in the box; sent from the box again, it answers.
+		// 2. A second quit and restart with the message not sent; its Try again sends it, and it answers.
 		await stopSmokeServer(server);
 		await startServer();
 		await open();
-		await waitUntil(async () => (await composer.inputValue()) === HELLO, "the reopened room puts the refused message back in the box", 15_000);
+		await waitUntil(async () => (await notSent.count()) === 1 && (await composer.inputValue()) === "", "the reopened room shows the refused message once, not sent", 15_000);
 		// 3. A message sent the moment that answer ends.
 		sendOnAgentEnd = THANKS;
-		await sendFromBox(page);
+		await notSent.getByRole("button", { name: "Try again" }).click();
 		await waitUntil(() => received.length >= 3, "the message sent again and the one sent on its end reach the model");
 		await waitUntil(() => threadItems().some((item) => item?.kind === "assistant" && String(item?.text ?? "").includes(HELLO_ANSWER)), "the hello answer is saved", 15_000);
 		await fileSettled("the last saves have settled");
@@ -281,7 +277,7 @@ try {
 		const note = expectedNote(savedWords);
 		const carries = (message: string | undefined) => String(message ?? "").includes(NOTE_OPEN);
 		expect(String(received[0] ?? "").endsWith(`${note}${HELLO}`), "the first message after the restart does not reach the model with the note in front holding exactly the saved words");
-		expect(String(received[1] ?? "").endsWith(`${note}${HELLO}`), "the message that went back to the box lost its note when it was sent again after a restart");
+		expect(String(received[1] ?? "").endsWith(`${note}${HELLO}`), "the message not sent lost its note when it was sent again after a restart");
 		expect(String(received[2] ?? "").endsWith(THANKS) && !carries(received[2]), "a message sent the moment the noted message's answer ended carries a note again");
 		expect(received.every((message) => message.split(NOTE_OPEN).length <= 2), "a message carries the note more than once");
 
@@ -292,10 +288,11 @@ try {
 		expect(!JSON.stringify(items).includes(NOTE_OPEN), "the saved conversation holds the note");
 		const pageText = await page.locator(".messages").innerText();
 		expect(!pageText.includes(NOTE_OPEN) && !pageText.includes("exxperts stopped while you were writing"), "the page shows the note");
-		const helloBubbles = await page.locator(".messages .bubble-row").filter({ hasText: HELLO }).count();
+		const helloBubbles = await page.locator(".messages .bubble-row:not(.queued)").filter({ hasText: HELLO }).count();
+		expect((await notSent.count()) === 0, "the message sent again still shows below, not sent");
 		expect(helloBubbles === 1, `the page shows the message's bubble ${helloBubbles} times, not once`);
 		assert(failures.length === 0, `the next message after a quit mid-answer:\n  ${failures.join("\n  ")}`);
-		console.log("  ok  after a quit mid-answer and a restart, the first message reaches the model with the note holding exactly the saved words, keeps it when it goes back to the box, and the next message carries none; the bubble and the saved conversation keep the person's words");
+		console.log("  ok  after a quit mid-answer and a restart, the first message reaches the model with the note holding exactly the saved words, keeps it when its Try again sends it after another restart, and the next message carries none; the bubble and the saved conversation keep the person's words");
 	} finally {
 		await browser.close();
 	}

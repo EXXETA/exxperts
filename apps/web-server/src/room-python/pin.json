@@ -1,0 +1,20 @@
+{
+  "uv": {
+    "version": "0.13.8",
+    "release": "https://github.com/astral-sh/uv/releases/download/0.13.8",
+    "targets": {
+      "mac-arm64": { "asset": "uv-aarch64-apple-darwin.tar.gz", "sha256": "6b71028a6b904f2ae3340ef52e595512de807d06c0a20eaef2f692581b246558", "binary": "uv" },
+      "win-x64": { "asset": "uv-x86_64-pc-windows-msvc.zip", "sha256": "529e78a9cec6cd7e3e014f7ecd8bda0c113969d4ed0f2efeedb85c30943325b8", "binary": "uv.exe" }
+    }
+  },
+  "python": {
+    "version": "3.14.10",
+    "request": "cpython-3.14.10",
+    "release": "https://releases.astral.sh/github/python-build-standalone/releases/download",
+    "build": "20261110",
+    "targets": {
+      "mac-arm64": { "archive": "cpython-3.14.10+20261110-aarch64-apple-darwin-install_only_stripped.tar.gz", "sha256": "f15ec3d15460dd66c2eb88639b152cd9040e7d1ece11e38bf89e8f53f0171e02" },
+      "win-x64": { "archive": "cpython-3.14.10+20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "sha256": "32b6cf90a03e2bc15fda8d2ab7ff78c4870f138887d612932650ce764efaab8f" }
+    }
+  }
+}

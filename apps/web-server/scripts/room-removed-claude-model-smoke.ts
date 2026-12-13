@@ -7,8 +7,8 @@
 //   Remember leaves waits with the one notice above the box and Choose
 //   another model, and goes on by itself once another model is picked, with
 //   the draft kept and no "Connected again."; a room with no open
-//   conversation waits on Home, Enter's title carrying the sentence, and
-//   enters once another model is picked;
+//   conversation stays shut when its door is pressed, All rooms saying why
+//   with nothing sent, and enters once another model is picked;
 // - Remember, Memorize and Review with it as the Memory model end in the
 //   shared notice, which names the model and says nothing was lost;
 // - a scheduled run in that room is refused with the room's code;
@@ -17,8 +17,8 @@
 // the catalogue. Fable 5 left the list later; the same three cases are
 // checked for it: a conversation started on it keeps answering, a room set
 // on it refuses a new one with the sentence, and a scheduled task there
-// waits with its line in the Scheduled tasks pane and is checked again.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+// waits with its line in the Scheduled pane and is checked again.
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -26,7 +26,10 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { roomModelUnavailableLine } from "../src/model-not-offered.js";
+import { openAppHome, openAllRooms } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -70,6 +73,7 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 const REMOVED_IDS = ["claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-fable-5"];
 const REMOVED = { provider: "anthropic", model: "claude-opus-4-8" };
 const FABLE_5 = { provider: "anthropic", model: "claude-fable-5" };
+const OPUS_4_8_SENTENCE = roomModelUnavailableLine("Claude Opus 4.8", "not-offered", "conversation");
 const FABLE_5_SENTENCE = "This room's model, Claude Fable 5, is no longer offered. Choose another model in Room settings, Model.";
 const CURRENT = { provider: "anthropic", model: "claude-opus-5-5" };
 const requests: string[] = [];
@@ -170,7 +174,7 @@ try {
 	pass("a scheduled run in a room set on Opus 4.8 is refused");
 
 	// A scheduled task in a room set on Fable 5 never runs on another model:
-	// its run waits, the room's Scheduled tasks pane says why, and the run is
+	// its run waits, the room's Scheduled pane says why, and the run is
 	// checked again.
 	const { addPersistentRoomScheduleJob } = await import("../../../pi-package/extensions/schedule-prompt/index.js");
 	const { createScheduledPromptBackgroundRunPreflight } = await import("../src/scheduled-prompt-runs.js");
@@ -180,7 +184,7 @@ try {
 	const fableJob = addPersistentRoomScheduleJob(fableEmptyRoom, { name: "Weekly summary", type: "once", schedule: "+30m", prompt: "Summarize the week.", now: scheduledAt });
 	const fableRun = createScheduledPromptBackgroundRunPreflight({ roomId: fableEmptyRoom, scheduleJobId: fableJob.id, dueAt: scheduledAt.toISOString(), now: scheduledAt }).run;
 	assert(fableRun.status === "blocked" && fableRun.reason === "model_policy_unavailable" && fableRun.message === FABLE_5_SENTENCE, `a scheduled run in a room set on Fable 5 waits with the sentence, got ${JSON.stringify({ status: fableRun.status, reason: fableRun.reason, message: fableRun.message })}`);
-	assert(formatFriendlyRunReason(fableRun as any) === "This room's model cannot run. See Room settings, Model.", `the Scheduled tasks pane says why, got ${JSON.stringify(formatFriendlyRunReason(fableRun as any))}`);
+	assert(formatFriendlyRunReason(fableRun as any) === "This room's model cannot run. See Room settings, Model.", `the Scheduled pane says why, got ${JSON.stringify(formatFriendlyRunReason(fableRun as any))}`);
 	const revived = reviveTransientlyBlockedBackgroundRuns({ kind: "scheduled-prompt", now: new Date(scheduledAt.getTime() + 5 * 60_000), limit: 100 });
 	assert(revived.some((run) => run.runId === fableRun.runId && run.status === "deferred"), `the waiting run is checked again, got ${JSON.stringify(revived.map((run) => [run.runId, run.status]))}`);
 	pass("a scheduled task in a room set on Fable 5 waits with its line in the pane, and is checked again");
@@ -216,10 +220,7 @@ try {
 	assert(agents.getPersistentAgentThread(rememberRoom, afterRemember)?.model.model === REMOVED.model, "the empty conversation after Remember was prepared on the old lock");
 	assert(agents.getPersistentAgentThread(rememberRoom, "c_remember_on_removed")?.model.model === REMOVED.model, "the remembered conversation keeps its lock");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -263,13 +264,10 @@ try {
 		});
 		const page = await ctx.newPage();
 		const connectedAgain = () => page.evaluate(() => (window as any).__connectedAgain as number);
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 
 		// --- A conversation started on it keeps answering ------------------------------------
-		await page.locator(".persistent-agent-card").filter({ hasText: "Started On Opus 4.8" }).getByRole("button", { name: "Resume" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Started On Opus 4.8" }).getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		await page.waitForTimeout(800);
@@ -281,15 +279,16 @@ try {
 		assert((await page.getByText("Earlier answer.").count()) === 1, "the earlier turn is still there");
 		pass("a conversation started on Opus 4.8 keeps its lock and keeps answering");
 
-		// --- A conversation started on Fable 5 keeps answering, and Home names the room's way out ---
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
+		// --- A conversation started on Fable 5 keeps answering, and All rooms has the room's way out ---
+		await openAllRooms(page, baseUrl);
 		const fableCard = page.locator(".persistent-agent-card").filter({ hasText: "Empty On Fable 5" });
-		const fableEnter = fableCard.getByRole("button", { name: "Enter" });
-		await fableEnter.waitFor({ timeout: 15000 });
-		assert(await fableEnter.isDisabled(), "Enter waits while the room's model, Fable 5, cannot run");
-		assert(await fableEnter.getAttribute("title") === FABLE_5_SENTENCE, `Enter's title carries the sentence, got ${JSON.stringify(await fableEnter.getAttribute("title"))}`);
-		await page.locator(".persistent-agent-card").filter({ hasText: "Started On Fable 5" }).getByRole("button", { name: "Resume" }).click();
+		await fableCard.and(page.locator(".cant-open")).waitFor({ timeout: 15000 });
+		// Pressed while its model cannot run, the door keeps the room shut and All rooms says why; nothing is sent.
+		const sentBeforeFable = requests.length;
+		await fableCard.getByRole("link").click();
+		await page.getByText(FABLE_5_SENTENCE, { exact: true }).waitFor({ timeout: 15000 });
+		assert(new URL(page.url()).hash === "#/rooms" && (await page.locator('button[title="Send"]').count()) === 0 && requests.length === sentBeforeFable, `the door of a room set on Fable 5 keeps it shut and sends nothing, the page is at ${page.url()}`);
+		await page.locator(".persistent-agent-card").filter({ hasText: "Started On Fable 5" }).getByRole("link").click();
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		// The conversation has loaded once its earlier turn shows: a draft typed before that could be replaced.
 		await page.getByText("Earlier answer.").first().waitFor({ timeout: 15000 });
@@ -299,7 +298,7 @@ try {
 		assert(requests[requests.length - 1] === FABLE_5.model, `the turn ran on Fable 5, the conversation's own lock, got ${JSON.stringify(requests)}`);
 		assert((await page.locator(".room-model-notice").count()) === 0, "a conversation started on Fable 5 shows no notice");
 		assert((await api(`/api/persistent-agents/${fableStartedRoom}/threads/c_started_on_fable_5`)).body?.thread?.model?.model === FABLE_5.model, "the conversation keeps its Fable 5 lock");
-		pass("a conversation started on Fable 5 keeps its lock and keeps answering; Home's Enter for a room set on it carries the sentence");
+		pass("a conversation started on Fable 5 keeps its lock and keeps answering; the door of a room set on it has its settings");
 
 		// --- The empty conversation a Remember left, in a room set on it ----------------------
 		const banner = page.locator(".room-model-notice");
@@ -309,10 +308,9 @@ try {
 			await page.getByRole("option", { name: /Opus 5\.5/ }).first().click();
 			// The first match is the default, Opus 5.5: picking it is a way out too.
 		}
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
+		await openAllRooms(page, baseUrl);
 		let requestsBefore = requests.length;
-		await page.locator(".persistent-agent-card").filter({ hasText: "Remembered On Opus 4.8" }).getByRole("button", { name: "Enter" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Remembered On Opus 4.8" }).getByRole("link").click();
 		await banner.waitFor({ timeout: 15000 });
 		assert((await banner.innerText()).startsWith("Claude Opus 4.8 is no longer offered. Choose another model to continue."), `the notice names the model, got ${JSON.stringify(await banner.innerText())}`);
 		assert((await banner.getByRole("button").allInnerTexts()).join("|") === "Choose another model", `the one way out is Choose another model, got ${JSON.stringify(await banner.getByRole("button").allInnerTexts())}`);
@@ -340,21 +338,25 @@ try {
 		pass("after Remember, the empty conversation waits with the notice and Choose another model, then goes on by itself on the new pick, with the draft kept");
 
 		// --- A room set on it with no open conversation -------------------------------------
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
+		await openAllRooms(page, baseUrl);
 		requestsBefore = requests.length;
 		const card = page.locator(".persistent-agent-card").filter({ hasText: "Empty On Opus 4.8" });
-		const enter = card.getByRole("button", { name: "Enter" });
+		const enter = card.getByRole("link");
 		await enter.waitFor({ timeout: 15000 });
-		assert(await enter.isDisabled(), "Enter waits while the room's model cannot run");
-		assert(/^This room's model, Claude Opus 4\.8, is no longer offered\. Choose another model in Room settings, Model\.$/.test(String(await enter.getAttribute("title"))), `Enter's title carries the sentence, got ${JSON.stringify(await enter.getAttribute("title"))}`);
-		assert((await card.locator(".card-model-label-name").innerText()) === "Claude Opus 4.8", `the card still names the room's model, got ${JSON.stringify(await card.locator(".card-model-label-name").innerText())}`);
-		await card.locator(".card-model-label").click();
+		// Pressed while its model cannot run, the door keeps the room shut and All rooms says why; nothing is sent.
+		await enter.click();
+		await page.getByText(OPUS_4_8_SENTENCE, { exact: true }).waitFor({ timeout: 15000 });
+		assert(new URL(page.url()).hash === "#/rooms" && (await page.locator('button[title="Send"]').count()) === 0, `the door of a room whose model cannot run keeps it shut, the page is at ${page.url()}`);
+		assert(requests.length === requestsBefore, "pressing the door of a room whose model cannot run sends nothing");
+		// The door's settings, while its model cannot run.
+		const settings = card.getByRole("button", { name: "Room settings" });
+		await settings.click({ timeout: 15000 });
+		await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).first().click();
 		await pickCurrentModel();
 		await waitUntil(async () => (await api(`/api/persistent-agents/${emptyRoom}/models`)).body?.models?.conversation?.effective?.model === CURRENT.model, "the room runs on the new pick");
 		await page.keyboard.press("Escape");
 		await page.locator(".room-model-section").waitFor({ state: "detached", timeout: 10000 });
-		await waitUntil(async () => !(await enter.isDisabled()), "Enter is back");
+		await waitUntil(async () => (await card.and(page.locator(".cant-open")).count()) === 0, "the door opens again");
 		await enter.click();
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		assert(requests.length === requestsBefore, "nothing ran while the room waited");
@@ -365,7 +367,7 @@ try {
 		assert(requests[requests.length - 1] === CURRENT.model, `the new conversation runs on the new pick, got ${JSON.stringify(requests)}`);
 		const started = await api(`/api/persistent-agents/${startedRoom}/threads/c_started_on_removed`);
 		assert(started.body?.thread?.model?.model === REMOVED.model && started.body.thread.state !== "closed", "the conversation started on Opus 4.8 is untouched");
-		pass("a room set on Opus 4.8 with no open conversation waits on Home with the sentence, and enters on the new pick once it is chosen");
+		pass("a room set on Opus 4.8 with no open conversation stays shut when its door is pressed, All rooms saying why with nothing sent; its door has its settings, and it enters on the new pick once it is chosen");
 		await ctx.close();
 	} finally {
 		await browser.close();
@@ -382,8 +384,8 @@ try {
 	const refused = await api(`/api/persistent-agents/${onDefault}/threads/c_on_default`, { method: "PUT", body: { state: "active", origin: "launcher", items: [] } });
 	assert(refused.status === 409 && refused.body?.code === "room_model_unavailable" && /Claude Opus 4\.8, is no longer offered\./.test(refused.body.error), `a room on that default refuses a new conversation with the sentence, got ${refused.status} ${JSON.stringify(refused.body)}`);
 	const repick = await api("/api/ai/defaults", { method: "PUT", body: { conversation: REMOVED } });
-	assert(repick.status >= 400, `AI setup does not take a removed model as the default, got ${repick.status} ${JSON.stringify(repick.body)}`);
-	pass("a default set to Opus 4.8 says so and points to Settings, AI setup; a room on it refuses a new conversation");
+	assert(repick.status >= 400, `AI models does not take a removed model as the default, got ${repick.status} ${JSON.stringify(repick.body)}`);
+	pass("a default set to Opus 4.8 says so and points to Settings, AI models; a room on it refuses a new conversation");
 
 	console.log("room-removed-claude-model smoke: ok");
 } catch (error) {

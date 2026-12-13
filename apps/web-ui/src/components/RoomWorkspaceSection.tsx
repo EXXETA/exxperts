@@ -3,14 +3,18 @@ import type { PersistentAgentStatus, PersistentRoomCapabilityPolicyView, Persist
 import { addAlsoAllowedFolder, type AlsoAllowedAddResponse, type AlsoAllowedEntryName, type AlsoAllowedFolderView, type AlsoAllowedList, type AlsoAllowedRemoveResponse, chooseSystemFolder, clearPersistentRoomWorkspaceDefault, fetchAlsoAllowed, fetchPersistentRoomWorkspaceDefault, NO_FOLDER_WINDOW_CODES, removeAlsoAllowed, restoreAlsoAllowed, savePersistentRoomWorkspaceDefault, setAlsoAllowedAccess, setPersistentRoomProtection } from "../persistent-room-workspace-api";
 import { fetchPersistentRoomBashSettings } from "../persistent-room-management-api";
 import { showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
-import { ADD_A_FOLDER, ALLOW_CHANGES, ALSO_ALLOWED, ALSO_ALLOWED_LINE, ALSO_ALLOWED_LOAD_FAILED, CAN_CHANGE_FILES, CAN_CHANGE_FILES_OFF_LINE, CAN_CHANGE_FILES_OFF_NO_COMMANDS_LINE, CAN_CHANGE_FILES_OFF_UNPROTECTED_LINE, CAN_CHANGE_FILES_ON_LINE, CAN_READ, CAN_READ_AND_CHANGE, CANCEL, CHANGE_SAVE_FAILED, CHANGE_FOLDER, CHANGEABLE_AT_COMPUTER, CHOOSE_FOLDER, CHOOSING, commandModeOf, type CommandMode, COMMANDS, COMMANDS_FREE_REACH, COMMANDS_NEED_CHANGES_LINE, COMMANDS_NO_PROTECTION_AUTO_REACH, COMMANDS_NO_PROTECTION_REACH, COMMANDS_PROTECTED_REACH, COMMANDS_UNPROTECTED_AUTO_REACH, COMMANDS_UNPROTECTED_REACH, CREATE_ROOM_FIRST, FOLDER_CLEAR_FAILED, FOLDER_LOAD_FAILED, FOLDER_NOT_FOUND, FOLDER_PANE_LINE, FOLDER_PANE_TITLE, FOLDER_REMOVED, FOLDER_REMOVED_NONE, FOLDER_SAVE_FAILED, folderRemovedLine, folderStillReadLine, LOADING, LOCATION, NO_FOLDER, NO_FOLDER_YET, NO_FOLDER_YET_LINE, NO_OTHER_FOLDERS_OR_SITES, NOT_FOUND, ONLY_ALLOW_READING, PROTECTION, PROTECTION_LINE, PROTECTION_OFF_LINE, PROTECTION_ROW_UNAVAILABLE, PROTECTION_ROW_UNAVAILABLE_COMPUTER, PROTECTION_ROW_UNAVAILABLE_FOLDER, PROTECTION_UNAVAILABLE, REMOVE_FROM_LIST, ROOM_ANSWERING_CHANGE_LINE, ROOM_NEEDS_ATTENTION, SAVED, SHARED_SERVER_NO_FOLDER, SITE, siteRemovedLine, STOP_USING, STOP_USING_FOLDER, STOP_USING_FOLDER_BODY, stopUsingFolderTitle, TRY_AGAIN, TURN_OFF, TURN_OFF_PROTECTION_BODY, TURN_OFF_PROTECTION_BODY_COMMANDS_OFF, TURN_OFF_PROTECTION_TITLE, TYPE_THE_PATH, typedPathExample, UNDO, USE_THIS_FOLDER } from "../../../web-server/src/room-box/card-text";
+import { ADD_A_FOLDER, ALLOW_CHANGES, ALSO_ALLOWED, ALSO_ALLOWED_LINE, ALSO_ALLOWED_LOAD_FAILED, CAN_CHANGE_FILES, CAN_CHANGE_FILES_OFF_LINE, CAN_CHANGE_FILES_OFF_NO_COMMANDS_LINE, CAN_CHANGE_FILES_OFF_UNPROTECTED_LINE, CAN_CHANGE_FILES_ON_LINE, CAN_READ, CAN_READ_AND_CHANGE, CANCEL, CHANGE_SAVE_FAILED, CHANGE_FOLDER, CHANGEABLE_AT_COMPUTER, CHOOSE_FOLDER, CHOOSING, commandModeOf, type CommandMode, COMMANDS, COMMANDS_FOR, COMMANDS_FREE_REACH, COMMANDS_NEED_CHANGES_LINE, COMMANDS_NO_PROTECTION_AUTO_REACH, COMMANDS_NO_PROTECTION_REACH, COMMANDS_PROTECTED_REACH, COMMANDS_UNPROTECTED_AUTO_REACH, COMMANDS_UNPROTECTED_REACH, CREATE_ROOM_FIRST, FOLDER_CLEAR_FAILED, FOLDER_LOAD_FAILED, FOLDER_NOT_FOUND, FOLDER_PANE_LINE, FOLDER_PANE_TITLE, FOLDER_REMOVED, FOLDER_REMOVED_NONE, FOLDER_SAVE_FAILED, folderRemovedLine, folderStillReadLine, LOADING, LOCATION, NO_FOLDER, NO_FOLDER_YET, NO_FOLDER_YET_LINE, NO_OTHER_FOLDERS_OR_SITES, NOT_FOUND, ONLY_ALLOW_READING, PROTECTION, PROTECTION_LINE, PROTECTION_OFF_LINE, PROTECTION_ROW_UNAVAILABLE, PROTECTION_ROW_UNAVAILABLE_COMPUTER, PROTECTION_ROW_UNAVAILABLE_FOLDER, PROTECTION_UNAVAILABLE, REMOVE_FROM_LIST, ROOM_ANSWERING_CHANGE_LINE, ROOM_NEEDS_ATTENTION, SAVED, SHARED_SERVER_NO_FOLDER, SITE, siteRemovedLine, STOP_USING, STOP_USING_FOLDER, STOP_USING_FOLDER_BODY, stopUsingFolderTitle, TRY_AGAIN, TURN_OFF, TURN_OFF_PROTECTION_BODY, TURN_OFF_PROTECTION_BODY_COMMANDS_OFF, TURN_OFF_PROTECTION_TITLE, TYPE_THE_PATH, typedPathExample, UNDO, USE_THIS_FOLDER } from "../../../web-server/src/room-box/card-text";
 import { CloseIcon, FolderIcon, GlobeIcon, PlusIcon } from "./icons";
 import { GroupHeader, PaneHeader } from "./pane-header";
 import { confirmDialog } from "./confirm-dialog";
 import { useSettingsLookNext } from "../settings-look";
+import { RoomReadOnly, useRoomReadOnly } from "../room-read-only";
+import { pollWhileShown } from "../visible-poll";
 
 // How long a change's Saved stays in the live line a screen reader hears, so the next change's Saved is heard again.
 const SAVED_LINE_MS = 3000;
+/** How often the room's status is read again while it answers where this page doesn't follow it. */
+const ELSEWHERE_READ_MS = 2000;
 
 // The server's codes for a folder it refuses: its own words say why, under Location.
 const FOLDER_REFUSAL_CODES = new Set(["missing_root", "root_not_absolute", "root_not_found", "root_not_directory", "forbidden_root", "under_forbidden_root", "ancestor_of_forbidden_root", "folder_refused"]);
@@ -108,6 +112,7 @@ export function RoomWorkspaceSection({ status, answering = false, onRefresh }: {
 	const [typedRoot, setTypedRoot] = useState("");
 	const remoteClient = useRemoteClientContext();
 	const sharedServer = remoteClient.sharedServer;
+	const readOnly = useRoomReadOnly();
 	const atComputer = showsComputerOnlyControls(remoteClient);
 	const readRoom = () => readRoomFolder(status.id, atComputer && !sharedServer);
 	const canManageWorkspace = status.exists && status.status !== "error";
@@ -122,10 +127,24 @@ export function RoomWorkspaceSection({ status, answering = false, onRefresh }: {
 		const timer = setTimeout(() => setOutcome((current) => (current === outcome ? null : current)), SAVED_LINE_MS);
 		return () => clearTimeout(timer);
 	}, [outcome]);
+	// A change refused because the room answers where this page doesn't follow it (another device, or Home): the room's
+	// status is read again, and while a read since the refusal says the room answers, the pane waits as for its own
+	// answer. The status held when the refusal came is the one that missed the answer, so it never counts.
+	const [following, setFollowing] = useState<PersistentAgentStatus | null>(null);
+	const waiting = answering || (following !== null && status !== following && status.activeThread?.inFlight === true);
+	useEffect(() => {
+		if (following === null) return;
+		return pollWhileShown(() => onRefresh?.(), ELSEWHERE_READ_MS);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [following !== null]);
+	useEffect(() => {
+		if (status !== following && status.activeThread?.inFlight !== true) setFollowing(null);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [status]);
 	// A wait the server gave belonged to the room's state when it came; the line above the pane says it now.
 	useEffect(() => {
 		setOutcome((current) => (current?.kind === "failed" && current.wait ? null : current));
-	}, [answering]);
+	}, [waiting]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -164,8 +183,8 @@ export function RoomWorkspaceSection({ status, answering = false, onRefresh }: {
 		}
 		const code = codeOf(refusal);
 		if (code === "active_turn_in_flight") {
-			// The room started answering, which this page hadn't seen: a fresh status greys the pane.
-			onRefresh?.();
+			// The room started answering, which this page hadn't seen: the pane follows the room's status.
+			setFollowing(status);
 			setOutcome({ kind: "failed", at, text: ROOM_ANSWERING_CHANGE_LINE, wait: true });
 			return false;
 		}
@@ -283,9 +302,9 @@ export function RoomWorkspaceSection({ status, answering = false, onRefresh }: {
 	const protectionHeld = protection?.state === "off" && protection.cause !== undefined;
 	const commands = commandsLineOf(protection, canChange, room?.mode ?? "ask");
 	// One change at a time, and none while the room answers.
-	const locked = answering || outcome?.kind === "saving" || choosing;
+	const locked = waiting || outcome?.kind === "saving" || choosing;
 	// A greyed control names the line that says why, for a screen reader.
-	const heldReason = answering && atComputer ? waitLineId : undefined;
+	const heldReason = waiting && atComputer ? waitLineId : undefined;
 	// The row shows wherever the room has a folder, and wherever the person turned protection off, folder or not.
 	const showsProtection = protection !== undefined && (hasFolder || (protection.state === "off" && protection.cause === undefined));
 
@@ -320,13 +339,11 @@ export function RoomWorkspaceSection({ status, answering = false, onRefresh }: {
 
 	let body: ReactNode;
 	if (!canManageWorkspace) body = <div className="workspaces-error">{status.exists ? ROOM_NEEDS_ATTENTION : CREATE_ROOM_FIRST}</div>;
-	else if (loading) body = <p className="settings-empty">{LOADING}</p>;
+	else if (loading) body = <p className="settings-empty loads-late">{LOADING}</p>;
 	else if (loadFailed || !room) body = (
-		<div className="settings-rows">
-			<div className="settings-row">
-				<span className="settings-row-sub">{FOLDER_LOAD_FAILED}</span>
-				<button className="rs-btn" type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>{TRY_AGAIN}</button>
-			</div>
+		<div className="workspaces-error" role="alert">
+			<span>{FOLDER_LOAD_FAILED}</span>
+			<button className="rs-btn" type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>{TRY_AGAIN}</button>
 		</div>
 	);
 	// A shared server is no one's own computer: its folders are not offered to rooms.
@@ -343,11 +360,11 @@ export function RoomWorkspaceSection({ status, answering = false, onRefresh }: {
 	else body = (
 		<>
 			{!atComputer ? <p className="folder-pane-elsewhere">{CHANGEABLE_AT_COMPUTER}</p>
-				: answering && <p className="folder-pane-elsewhere" id={waitLineId} role="status">{ROOM_ANSWERING_CHANGE_LINE}</p>}
+				: waiting && <p className="folder-pane-elsewhere" id={waitLineId} role="status">{ROOM_ANSWERING_CHANGE_LINE}</p>}
 			<div className="settings-rows">
 				<div className="settings-row folder-pane-location">
 					<div className="settings-row-main">
-						<span className="settings-row-label">{LOCATION}</span>
+						<span className="settings-row-label">{lookNext ? "Folder" : LOCATION}</span>
 						<span className="settings-row-sub">{locationLine}</span>
 						{/* On a phone the tag says it: "this computer" would read as the phone. */}
 						{folderMissing && atComputer && <span className="settings-row-sub folder-pane-not-found">{FOLDER_NOT_FOUND}</span>}
@@ -369,22 +386,25 @@ export function RoomWorkspaceSection({ status, answering = false, onRefresh }: {
 						</form>
 					)}
 				</div>
-				{hasFolder && switchRow("canChange", CAN_CHANGE_FILES, atComputer ? canChangeLineOf(protection, canChange) : null, canChange, false, (on) => void saveFolder("canChange", { canChange: on }))}
-				{hasFolder && switchRow("commands", COMMANDS, atComputer ? commands.line : null, commandsOn && !commands.held, commands.held, (on) => void saveFolder("commands", { commands: on }))}
+				{hasFolder && switchRow("canChange", CAN_CHANGE_FILES, atComputer && !(lookNext && canChange) ? canChangeLineOf(protection, canChange) : null, canChange, false, (on) => void saveFolder("canChange", { canChange: on }))}
+				{hasFolder && switchRow("commands", COMMANDS, !atComputer ? null : lookNext && protection?.state === "on" && commands.line === COMMANDS_PROTECTED_REACH ? COMMANDS_FOR : commands.line, commandsOn && !commands.held, commands.held, (on) => void saveFolder("commands", { commands: on }))}
 				{/* Like the rows above, its line is the computer's: on a phone, "this computer" would read as the phone. */}
 				{showsProtection && switchRow("protection", PROTECTION, atComputer && protection ? protectionLineOf(protection) : null, protectionOn && !protectionHeld, protectionHeld, (on) => void changeProtection(on ? "on" : "off"))}
 			</div>
 			{/* A shared server has no list. A room with no folder shows only the sites a yes added, so they can be taken back. */}
 			{!sharedServer && (
 				// Stop using or a first folder starts the list afresh: a folder's Undo line has no place in a room with no folder.
-				<AlsoAllowedSection key={hasFolder ? "folder" : "none"} roomId={status.id} roomFolder={hasFolder} atComputer={atComputer} answering={answering} waitLineId={heldReason} readOnlyRoom={!canChangeOf(policy)} folderId={savedRoot?.id ?? null} onRefresh={onRefresh} />
+				<AlsoAllowedSection key={hasFolder ? "folder" : "none"} roomId={status.id} roomFolder={hasFolder} atComputer={atComputer} answering={waiting} waitLineId={heldReason} readOnlyRoom={!canChangeOf(policy)} folderId={savedRoot?.id ?? null} onRefresh={onRefresh} onAnsweringElsewhere={() => setFollowing(status)} />
 			)}
 		</>
 	);
 
 	return (
 		<div className={outcome?.kind === "saving" ? "room-workspace-section folder-pane-saving" : "room-workspace-section"}>
-			<PaneHeader title={FOLDER_PANE_TITLE} line={FOLDER_PANE_LINE} />
+			{/* A shared server offers no folder: with nothing here to change, the read-only line would promise a change no one can make. */}
+			<RoomReadOnly.Provider value={readOnly && !(sharedServer && !hasFolder)}>
+				<PaneHeader title={lookNext ? "Files and folders" : FOLDER_PANE_TITLE} line={lookNext ? undefined : FOLDER_PANE_LINE} />
+			</RoomReadOnly.Provider>
 			<div className="workspaces-room-body">{body}</div>
 			{/* One live line, there before any change, so a screen reader hears each one take: no row shows Saved, and Stop using is said by the row's own line. */}
 			<span className="sr-only" role="status">{outcome?.kind === "saved" ? SAVED : outcome?.kind === "removed" ? outcome.text : ""}</span>
@@ -428,7 +448,7 @@ const entryName = (row: ListRow): AlsoAllowedEntryName | null => (row.kind === "
  * since a row that vanished would read as a site taken back. The pane's own
  * line says why a control waits (`waitLineId`), and that a phone can't change it.
  */
-function AlsoAllowedSection({ roomId, roomFolder, atComputer, answering, waitLineId, readOnlyRoom, folderId, onRefresh }: { roomId: string; roomFolder: boolean; atComputer: boolean; answering: boolean; waitLineId: string | undefined; readOnlyRoom: boolean; folderId: string | null; onRefresh?: () => void }) {
+function AlsoAllowedSection({ roomId, roomFolder, atComputer, answering, waitLineId, readOnlyRoom, folderId, onRefresh, onAnsweringElsewhere }: { roomId: string; roomFolder: boolean; atComputer: boolean; answering: boolean; waitLineId: string | undefined; readOnlyRoom: boolean; folderId: string | null; onRefresh?: () => void; /** A change refused because the room answers where this page doesn't follow it: the pane follows the room's status. */ onAnsweringElsewhere: () => void }) {
 	const sectionRef = useRef<HTMLElement>(null);
 	// Undo in a room with no Add a folder to go on from: the keyboard goes on from the row it put back.
 	const [refocus, setRefocus] = useState<ListSpot | null>(null);
@@ -537,8 +557,8 @@ function AlsoAllowedSection({ roomId, roomFolder, atComputer, answering, waitLin
 			return true;
 		}
 		const wait = (refusal as { code?: unknown } | null)?.code === "active_turn_in_flight";
-		// The room started answering, which this page hadn't seen: a fresh status greys what waits.
-		if (wait) onRefresh?.();
+		// The room started answering, which this page hadn't seen: the pane follows the room's status.
+		if (wait) onAnsweringElsewhere();
 		setOutcome(failed(wait ? ROOM_ANSWERING_CHANGE_LINE : CHANGE_SAVE_FAILED, wait));
 		return false;
 	}

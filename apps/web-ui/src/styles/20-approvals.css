@@ -4,7 +4,6 @@
 	width: min(var(--chat-rail-width), 100%);
 }
 .approval-card {
-	max-width: 760px;
 	background: var(--panel);
 	border: 1px solid var(--fg);
 	border-radius: 10px;
@@ -19,7 +18,6 @@
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
-	max-width: 760px;
 	min-width: 0;
 	padding: 2px 0;
 	font-size: 12.5px;
@@ -38,7 +36,6 @@
 .approval-unanswered .approval-resolved-title { color: var(--muted); }
 .approval-head { display: flex; align-items: baseline; gap: 12px; }
 .approval-tag {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--bg);
@@ -47,7 +44,6 @@
 	border-radius: 999px;
 }
 .approval-title {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 15px;
 	font-weight: 700;
 	color: var(--fg);

@@ -61,7 +61,6 @@
 }
 .absorb-run-change-label,
 .memory-entry-kind {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--muted);
@@ -88,7 +87,6 @@
 	gap: 14px;
 }
 .absorb-run-change-side-label {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--muted);
@@ -170,7 +168,6 @@
 	margin-top: 10px;
 }
 .absorb-run-guidance-block strong {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--muted);
@@ -191,7 +188,6 @@
 }
 .absorb-run-guidance-tag {
 	margin-left: 8px;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--muted);
@@ -308,7 +304,6 @@
 	margin-top: 12px;
 }
 .archive-limit-bar-label {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--muted);
@@ -403,7 +398,6 @@
 .absorb-run-entry-tag,
 .absorb-run-change-tag {
 	margin-left: 8px;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--warning);
@@ -419,7 +413,6 @@
 }
 .absorb-over-limit-block h3 {
 	margin: 0;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 18px;
 	line-height: 1.15;
 }
@@ -713,3 +706,53 @@
 	align-self: flex-start;
 }
 
+/* A held change on a saved screen: her words and the run's, and the two picks, which act at once like the card's other buttons. */
+.held-change .absorb-run-change-side ul { margin: 2px 0; padding-left: 18px; }
+.held-change .absorb-run-change-side p { margin: 2px 0 0; }
+/* The other notes of a merge her pick answers too, under the run's version. */
+.held-change-together { margin-top: 8px; }
+.held-change-together p { margin: 2px 0 0; }
+.held-change-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-top: 8px;
+}
+/* Once she picks, the version memory no longer holds reads quieter than the one it does. */
+.held-change-set-aside > :not(.absorb-run-change-beside-line):not(.absorb-run-change-side-label) { color: var(--muted); }
+
+/* The notes a saved update added: each sentence with where it sits on the line
+   below, and Pin in its own slot on the right. A row is as tall with its Pin as
+   without, and the sentence keeps its width once Pin goes. The kept words never
+   break: beside a long topic name on a narrow screen they take a line of their
+   own, and only then does the row grow. */
+.absorb-saved-added ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.absorb-saved-added-row {
+	display: grid;
+	/* Pin's column keeps its width once Pin goes, so the sentence beside it never rewraps. */
+	grid-template-columns: minmax(0, 1fr) minmax(64px, max-content);
+	column-gap: 16px;
+	align-items: center;
+	min-height: var(--exx-btn-h);
+	padding: 6px 0;
+}
+.absorb-saved-added-words {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	line-height: 1.45;
+}
+.absorb-saved-added-kept {
+	white-space: nowrap;
+}
+.absorb-saved-added-row > .rs-btn {
+	justify-self: end;
+}
+.absorb-saved-added-row .checkpoint-proposal-error {
+	grid-column: 1 / -1;
+}

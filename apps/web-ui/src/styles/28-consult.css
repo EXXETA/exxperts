@@ -92,14 +92,10 @@
 	width: 10px;
 	height: 10px;
 	border-radius: 999px;
-	border: 2px solid var(--exx-plan);
-	border-top-color: transparent;
-	animation: spin 1s linear infinite;
+	border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+	border-top-color: currentColor;
+	animation: spin .7s linear infinite;
 	flex: 0 0 auto;
-}
-@media (prefers-reduced-motion: reduce) {
-	.consult-status .spin,
-	.fold-pill .spin { animation: none; opacity: .6; }
 }
 .consult-fold { display: flex; justify-content: flex-end; }
 /* Folded, the pill aligns to the COMPOSER's right edge, not the narrower
@@ -255,22 +251,27 @@
 .consult-exchange + .consult-exchange { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--exx-border-soft); }
 /* §8.3: the visible composer rejection when a card is docked. */
 .composer-consult-gate {
-	margin: 0 0 8px;
-	font-size: 12.5px;
+	margin: 4px 6px 8px;
+	font-size: 13px;
 	color: var(--exx-text-muted);
-	border-left: 3px solid var(--exx-plan);
-	padding: 4px 10px;
-	background: color-mix(in srgb, var(--exx-plan) 6%, transparent);
-	border-radius: 0 6px 6px 0;
 }
 /* A queued question to another room names that room as the box's label did, smaller and with no ×. */
 .bubble-asking {
-	display: inline-block;
-	margin-bottom: 6px;
-	padding: 1px 8px;
-	border: 1px solid color-mix(in srgb, var(--exx-plan) 55%, transparent);
-	border-radius: 999px;
-	background: color-mix(in srgb, var(--exx-plan) 14%, transparent);
+	display: block;
+	margin-bottom: 2px;
 	font-size: 12.5px;
-	color: var(--fg);
+	color: var(--exx-plan);
 }
+
+/* -- a room asked with @, in the chat (the desktop): the person's question naming the room, then the room's answer under its name -- */
+.asked-name { color: var(--exx-plan); }
+.asked-answer { display: flex; flex-direction: column; gap: 6px; width: min(var(--chat-rail-width), 100%); }
+.asked-answer > .bubble-row { width: 100%; }
+.asked-room { display: flex; align-items: center; gap: 10px; color: var(--exx-text-muted); font-size: 13px; line-height: 18px; }
+.asked-room > span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--exx-plan); }
+.asked-room > .is-asking::before { animation: asked-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes asked-pulse { from { opacity: .3; } }
+.asked-room p { margin: 0; }
+.asked-room button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.asked-room button:hover, .asked-room button:focus-visible { color: var(--exx-text); text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) { .asked-room > .is-asking::before { animation: none; } }

@@ -4,7 +4,7 @@
 //
 // - a spent quota is not retried by the runtime: one call, then the usage-limit line;
 // - an HTML page sent with status 200 (a company proxy's sign-in page) is an
-//   empty answer: its own line, and no Wallet row;
+//   empty answer: its own line, and no usage row;
 // - a turn that ran a tool and then failed is not asked again on its own: its
 //   line says the message is still above, and Try again has the model go on
 //   from the tool's result, the message and the tool's call once each,
@@ -15,7 +15,8 @@
 //   earlier to summarize, no summary is asked for and the overflow line stays,
 //   naming the model, then where the message is, then the way on; in a
 //   room with nothing in memory yet it names the message, not memory;
-//   with earlier turns, one summary is asked for and the room's notice replaces it.
+//   with earlier turns, one summary is asked for, and in a desktop room (one chat, where the room's own
+//   shortening takes the runtime's cut) a message still too long after it ends in the model's own line.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -24,7 +25,10 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
+import { failureLines, linesSince, markLines, storedFailureCauses } from "./smoke-failure-lines.js";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { LEARN_TASK } from "./smoke-learn-model.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -72,6 +76,8 @@ function lastUserWords(body: any): { words: string; afterTool: boolean } {
 }
 
 const calls: string[] = [];
+// The learns' calls (a desktop room starts with Memory on): each one's whole body, to see what it read.
+const learnBodies: string[] = [];
 // Each request's shape: whether it answers a tool, how often it carries each user text, and how many tool calls it holds.
 const requests: { afterTool: boolean; userTexts: string[]; toolCalls: number }[] = [];
 // While a scene says so, the summary call is refused for a rate limit.
@@ -90,6 +96,7 @@ const endpoint = http.createServer((req, res) => {
 		const body = JSON.parse(raw || "{}");
 		const { words, afterTool } = lastUserWords(body);
 		calls.push(words);
+		if (raw.includes(LEARN_TASK)) learnBodies.push(raw);
 		const messages: any[] = Array.isArray(body?.messages) ? body.messages : [];
 		requests.push({
 			afterTool,
@@ -155,19 +162,21 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
-		await page.locator(".persistent-agent-card").filter({ hasText: "Outcome Room" }).getByRole("button", { name: /Enter|Resume/ }).first().click();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Outcome Room" }).getByRole("link").first().click();
 
-		const errorLines = page.locator(".system-line.error .system-line-text");
-		const errorTexts = async () => (await errorLines.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+		const errorTexts = () => failureLines(page);
+		// The server ends a turn before it hands its failed message back to the box, and in a one-chat room the step back
+		// takes longer: a row that expects the message below waits for its newest line to say so.
+		const handedBack = () => waitUntil(async () => ((await errorTexts()).at(-1) ?? "").includes(MESSAGE_NOT_SENT_BELOW), "the failed message is handed back", 10000).catch(() => {});
 		const newest = page.locator(".failure-line:not(.is-folded)");
 		const composer = page.locator("textarea").first();
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		const settled = () => waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/status`)).json())?.activeThread?.inFlight === false, "the turn settled", 30000);
-		// Sent means it reached the endpoint: a failed message comes back to the box afterwards.
+		// Sent means it reached the endpoint: a failed message shows below, not sent, afterwards.
 		const send = async (text: string) => {
 			const seen = calls.filter((words) => words.includes(text)).length;
 			await composer.fill(text);
@@ -175,65 +184,89 @@ try {
 			await waitUntil(() => calls.filter((words) => words.includes(text)).length > seen, `"${text}" was sent`, 15000);
 		};
 		const callsFor = (pattern: RegExp) => calls.filter((words) => pattern.test(words)).length;
+		// The page's newest failure line is the stored chat's newest, and the room opened again shows the same: never a held
+		// message's line again, said already in a part of the chat that closed.
+		const storedAsShown = async (what: string) => {
+			const shownCause = async () => (await page.locator(".failure-line .failure-cause").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()).at(-1);
+			const stored = () => storedFailureCauses(baseUrl, agentId);
+			const shown = await shownCause();
+			await waitUntil(async () => (await stored()).at(-1) === shown, what, 10000).catch(() => {});
+			const before = await stored();
+			assert(before.at(-1) === shown, `${what}: the stored chat's newest line is the one the page shows, got stored ${JSON.stringify(before)} and shown ${JSON.stringify(shown)}`);
+			await page.reload();
+			await page.waitForLoadState("networkidle");
+			const card = page.locator(".persistent-agent-card").filter({ hasText: "Outcome Room" }).getByRole("link").first();
+			if (await card.count()) await card.click();
+			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await waitUntil(async () => (await shownCause()) === shown, what, 10000).catch(() => {});
+			assert((await shownCause()) === shown && JSON.stringify(await stored()) === JSON.stringify(before), `${what}: the room opened again shows the same newest line and stores no more, got ${JSON.stringify(await shownCause())}, stored ${JSON.stringify(await stored())}, before ${JSON.stringify(before)}`);
+		};
+		// A failed message no answer began is held for its sender: once below, not sent, never in the box; its line says so.
+		const notSentOnce = async (text: string) => waitUntil(async () => (await page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: text }) }).count()) === 1 && (await page.locator(".bubble-row.user:not(.queued)", { hasText: text }).count()) === 0 && (await composer.inputValue()) === "", `"${text}" shows once below, not sent, its bubble gone and the box empty, got box ${JSON.stringify(await composer.inputValue())}`, 15000);
 		// Once the server has settled the turn, the page shows its end: Stop gives way to Send.
 		const pageTurnEnded = () => waitUntil(async () => (await page.locator(".stop-btn").count()) === 0 && (await page.locator('button[title="Send"]').count()) > 0, "the page shows the turn ended", 15000);
 
 		// Too long in a fresh conversation: nothing earlier to summarize, so no summary call, and the overflow line is the turn's one line.
-		let before = (await errorTexts()).length;
+		await markLines(page);
 		await send("Too long already, sorry.");
-		await waitUntil(async () => (await errorTexts()).length > before, "the fresh overflow shows a line", 30000);
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the fresh overflow shows a line", 30000);
 		await settled();
 		await pageTurnEnded();
-		const freshLines = (await errorTexts()).slice(before);
-		assert(freshLines.length === 1 && freshLines[0] === `${MODEL_NAME} can't read this conversation at once. Continue on a model that can read more at once.`, `one overflow line for the fresh turn in a room with nothing in memory: the model and the conversation, then the way on, got ${JSON.stringify(freshLines)}`);
+		await handedBack();
+		const freshLines = (await linesSince(page));
+		assert(freshLines.length === 1 && freshLines[0] === `${MODEL_NAME} can't read this conversation at once. ${MESSAGE_NOT_SENT_BELOW} Continue on a model that can read more at once.`, `one overflow line for the fresh turn in a room with nothing in memory: the model and the conversation, then the way on, got ${JSON.stringify(freshLines)}`);
 		assert((await newest.locator(".failure-actions .rs-btn").allInnerTexts()).join("|") === "Choose another model", `with nothing in memory yet, the overflow line offers another model and no Review, got ${JSON.stringify(await newest.locator(".failure-actions .rs-btn").allInnerTexts())}`);
-		assert((await composer.inputValue()) === "Too long already, sorry.", `the fresh overflow hands the message back, got ${JSON.stringify(await composer.inputValue())}`);
+		await notSentOnce("Too long already, sorry.");
 		assert(callsFor(/<conversation>/i) === 0, `no summary is asked for when nothing precedes the message, got ${callsFor(/<conversation>/i)}`);
 		console.log("  ok  a fresh conversation too long for the model asks for no summary and ends in one line");
 
 		// A spent quota: one call, no runtime retries.
-		before = (await errorTexts()).length;
+		await markLines(page);
 		await send("A spent quota, sorry.");
-		await waitUntil(async () => (await errorTexts()).length > before, "the spent quota shows a line");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the spent quota shows a line");
 		await settled();
 		await pageTurnEnded();
+		await handedBack();
 		assert(callsFor(/spent quota/i) === 1, `a spent quota is asked once, got ${callsFor(/spent quota/i)} calls`);
-		assert((await errorTexts()).at(-1) === `${MODEL_NAME} has reached its usage limit or run out of credit. Check the balance at console.anthropic.com, or choose another model.`, `the usage-limit line stays, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		assert((await errorTexts()).at(-1) === `${MODEL_NAME} has reached its usage limit or run out of credit. ${MESSAGE_NOT_SENT_BELOW} Check the balance at console.anthropic.com, or choose another model.`, `the usage-limit line stays, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		assert((await page.getByText(/Trying again…|Retrying…/).count()) === 0, "no retry note is left");
 		console.log("  ok  a spent quota is asked once, then the usage-limit line");
 
 		// A per-minute limit that says "quota" and names no wait: the runtime asks again, and the answer comes.
-		before = (await errorTexts()).length;
+		await markLines(page);
 		await send("A per-minute quota, please.");
 		// The assert below says what happened when the second call never comes.
 		await waitUntil(() => callsFor(/per-minute quota/i) >= 2, "the per-minute quota is asked again", 30000).catch(() => {});
 		await settled();
 		await pageTurnEnded();
 		assert(callsFor(/per-minute quota/i) >= 2, `a per-minute quota is asked again, got ${callsFor(/per-minute quota/i)} calls and the line ${JSON.stringify((await errorTexts()).at(-1))}`);
-		assert((await errorTexts()).length === before, `no failure line after the retry got through, got ${JSON.stringify((await errorTexts()).slice(before))}`);
+		assert((await linesSince(page)).length === 0, `no failure line after the retry got through, got ${JSON.stringify((await linesSince(page)))}`);
 		console.log("  ok  a per-minute limit that says quota is asked again, and answers");
 
-		// An HTML page with status 200: an empty answer, its own line, and no Wallet row.
+		// An HTML page with status 200: an empty answer, its own line, and no usage row.
 		const usageFile = path.join(tempHome, ".exxperts", "app", "usage.jsonl");
 		const usageRows = () => (fs.existsSync(usageFile) ? fs.readFileSync(usageFile, "utf8").split("\n").filter(Boolean).length : 0);
 		const rowsBefore = usageRows();
-		before = (await errorTexts()).length;
+		await markLines(page);
 		await send("An empty page, please.");
-		await waitUntil(async () => (await errorTexts()).length > before, "the empty answer shows a line");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the empty answer shows a line");
 		await settled();
-		assert((await errorTexts()).at(-1) === `${MODEL_NAME} sent back an empty answer. Try again; if it repeats, choose another model.`, `an empty answer says so, got ${JSON.stringify((await errorTexts()).at(-1))}`);
-		await waitUntil(async () => (await composer.inputValue()) === "An empty page, please.", `an empty answer hands the message back, got ${JSON.stringify(await composer.inputValue())}`, 15000);
-		assert(usageRows() === rowsBefore, `an empty answer writes no Wallet row, got ${usageRows() - rowsBefore} new`);
-		console.log("  ok  an HTML page sent as an answer reads as an empty answer, with no Wallet row");
+		await handedBack();
+		assert((await errorTexts()).at(-1) === `${MODEL_NAME} sent back an empty answer. ${MESSAGE_NOT_SENT_BELOW} Try again; if it repeats, choose another model.`, `an empty answer says so, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		await notSentOnce("An empty page, please.");
+		// A message handed back got no answer: no learn starts at its turn's end, and no learn reads it.
+		assert(!learnBodies.some((body) => body.includes("An empty page, please.")), "no learn reads a message handed back to the box");
+		assert(usageRows() === rowsBefore, `an empty answer writes no usage row, got ${usageRows() - rowsBefore} new`);
+		console.log("  ok  an HTML page sent as an answer reads as an empty answer, with no usage row");
 
 		// A tool, then a failure: the room does not ask the failing model again on its own.
-		before = (await errorTexts()).length;
+		await markLines(page);
 		await send("Use a tool, then fail.");
-		await waitUntil(async () => (await errorTexts()).length > before, "the failed tool turn shows a line");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the failed tool turn shows a line");
 		await settled();
 		await pageTurnEnded();
 		assert(callsFor(/INTERNAL_TOOL_SUMMARY_REQUEST/) === 0, `no summary request after a failed tool turn, got ${callsFor(/INTERNAL_TOOL_SUMMARY_REQUEST/)}`);
-		assert((await errorTexts()).length === before + 1, `one line for the failed tool turn, got ${JSON.stringify((await errorTexts()).slice(before))}`);
+		assert((await linesSince(page)).length === 1, `one line for the failed tool turn, got ${JSON.stringify((await linesSince(page)))}`);
 		// The message was not handed back: it stays above, and the line says so, as when something was typed meanwhile.
 		assert((await errorTexts()).at(-1) === `${MODEL_NAME} could not answer this message. Your message is still above. Try again; if it repeats, choose another model.`, `the failed tool turn's line says the message is still above, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		// Try again has the model go on from the tool's result: the message reaches it once, the tool is not asked for again, and the box is left as it is.
@@ -250,48 +283,64 @@ try {
 		console.log("  ok  a turn that ran a tool and then failed is not asked again; its message is still above, and Try again goes on from the tool's result, never asking for it twice");
 
 		// A tool, then a spent daily quota: the turn ends failed, and the spent model is not asked for the missing answer.
-		before = (await errorTexts()).length;
+		await markLines(page);
 		await send("Use a tool, then a daily quota.");
-		await waitUntil(async () => (await errorTexts()).length > before, "the daily quota after a tool shows a line");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the daily quota after a tool shows a line");
 		await settled();
 		await pageTurnEnded();
 		dailyQuotaSpent = false;
-		assert(callsFor(/INTERNAL_TOOL_SUMMARY_REQUEST/) === 0, `the spent model is not asked for the missing answer, got ${callsFor(/INTERNAL_TOOL_SUMMARY_REQUEST/)} requests and the lines ${JSON.stringify((await errorTexts()).slice(before))}`);
-		assert((await errorTexts()).length === before + 1 && (await errorTexts()).at(-1)!.startsWith(`${MODEL_NAME} has reached its usage limit`), `one usage-limit line for the turn, got ${JSON.stringify((await errorTexts()).slice(before))}`);
+		assert(callsFor(/INTERNAL_TOOL_SUMMARY_REQUEST/) === 0, `the spent model is not asked for the missing answer, got ${callsFor(/INTERNAL_TOOL_SUMMARY_REQUEST/)} requests and the lines ${JSON.stringify((await linesSince(page)))}`);
+		assert((await linesSince(page)).length === 1 && (await errorTexts()).at(-1)!.startsWith(`${MODEL_NAME} has reached its usage limit`), `one usage-limit line for the turn, got ${JSON.stringify((await linesSince(page)))}`);
 		console.log("  ok  a daily quota spent after a tool ends the turn failed, and the spent model is not asked again");
 
 		// Too long after earlier turns, and the summary call refused for a rate limit: the line says the model is busy, not that the
 		// conversation could not be shortened, cause first, then where the message is, with Details.
-		before = (await errorTexts()).length;
+		await markLines(page);
 		summaryBusy = true;
 		const summariesBefore = callsFor(/<conversation>/i);
 		await send("Again too long, and the summary is busy.");
-		await waitUntil(async () => callsFor(/<conversation>/i) > summariesBefore && (await errorTexts()).length > before, "the summary call is refused and a line shows", 30000);
+		await waitUntil(async () => callsFor(/<conversation>/i) > summariesBefore && (await linesSince(page)).length > 0, "the summary call is refused and a line shows", 30000);
 		await settled();
 		await pageTurnEnded();
 		summaryBusy = false;
-		const busyLines = (await errorTexts()).slice(before);
-		assert(busyLines.length === 1 && /^Claude Haiku 5\.5 is still busy after several tries\. (?:Your message is still above\. )?Try again later\.$/.test(busyLines[0] ?? ""), `a summary call refused for a rate limit says the model is busy, got ${JSON.stringify(busyLines)}`);
+		await handedBack();
+		const busyLines = (await linesSince(page));
+		assert(busyLines.length === 1 && busyLines[0] === `${MODEL_NAME} is still busy after several tries. ${MESSAGE_NOT_SENT_BELOW} Try again later.`, `a summary call refused for a rate limit says the model is busy, got ${JSON.stringify(busyLines)}`);
 		assert((await newest.locator(".failure-cause").innerText()).trim() === `${MODEL_NAME} is still busy after several tries.` && (await newest.locator(".failure-details-toggle").count()) === 1, `the busy line is a usual failure row: its cause first, with Details, got ${JSON.stringify(await newest.innerText())}`);
+		// The line it replaced is gone from the stored chat too, so the room opened again shows what the page showed.
+		await storedAsShown("after the busy line replaced the overflow line");
 		await composer.fill("");
-		console.log("  ok  a summary call refused for a rate limit ends in the busy line, a usual failure row, never the line about shortening");
+		console.log("  ok  a summary call refused for a rate limit ends in the busy line, a usual failure row, never the line about shortening, stored as shown");
 
-		// Too long after earlier turns: one summary is asked for, and the room's notice is the turn's one line.
-		before = (await errorTexts()).length;
+		// Too long after earlier turns: one summary is asked for, and the message is asked again past the turn's end. When that
+		// try is too long as well, the turn's line, the model's own or the room's could-not-shorten one, gives way to the room's
+		// could-not-shorten one: the turn ends in that one line, stored as shown.
+		await markLines(page);
 		const summariesBeforeTooLong = callsFor(/<conversation>/i);
 		await send("This conversation is too long, sorry.");
 		// A usual failure row: the cause, then where the message is, then the rest; the button takes the place of where its way on is.
-		const shorten = `The room could not shorten this conversation enough for ${MODEL_NAME}. Your message is still above. Your memory is unchanged. Remember, then continue, or choose a model that reads more at once.`;
-		await waitUntil(async () => (await errorTexts()).includes(shorten), `the overflow notice shows, got ${JSON.stringify((await errorTexts()).slice(before))}`, 30000);
+		const overWindow = `${MODEL_NAME} can't read this conversation at once. Your message is still above. Continue on a model that can read more at once.`;
+		const couldNotShorten = `The room couldn't shorten this chat enough for ${MODEL_NAME}, and no model here reads more at once, so this chat can't go on. Your message is still above.`;
+		const honest = (line: string | undefined) => line === overWindow || line === couldNotShorten;
+		await waitUntil(async () => (await linesSince(page)).some(honest), `the overflow line shows, got ${JSON.stringify((await linesSince(page)))}`, 30000);
 		await settled();
 		await pageTurnEnded();
-		const overflowLines = (await errorTexts()).slice(before);
-		assert(overflowLines.length === 1 && overflowLines[0] === shorten, `one line for the turn, the room's own words, got ${JSON.stringify(overflowLines)}`);
-		assert((await newest.locator(".failure-actions .rs-btn").allInnerTexts()).join("|") === "Choose another model", `the line offers another model, got ${JSON.stringify(await newest.locator(".failure-actions .rs-btn").allInnerTexts())}`);
+		const overflowLines = (await linesSince(page));
+		assert(overflowLines.length === 1 && honest(overflowLines[0]), `one line for the turn, its own words, got ${JSON.stringify(overflowLines)}`);
+		const wayOn = overflowLines[0] === overWindow ? "Choose another model" : "";
+		assert((await newest.locator(".failure-actions .rs-btn").allInnerTexts()).join("|") === wayOn, `the line offers ${JSON.stringify(wayOn)}, got ${JSON.stringify(await newest.locator(".failure-actions .rs-btn").allInnerTexts())}`);
 		assert(callsFor(/<conversation>/i) - summariesBeforeTooLong === 1, `one summary is asked for, got ${callsFor(/<conversation>/i) - summariesBeforeTooLong}`);
-		// The runtime asked it again once the conversation was shorter: it stays above, not back in the box.
+		// The runtime asks it again once the conversation is shorter, past the turn's end: it stays above, not back in the box.
+		await waitUntil(() => callsFor(/^This conversation is too long/) >= 2, "the runtime asks the message again after the shortening", 30000);
 		assert((await composer.inputValue()) === "" && callsFor(/^This conversation is too long/) === 2, `the message stays for the runtime's second try, got box ${JSON.stringify(await composer.inputValue())} and ${callsFor(/^This conversation is too long/)} tries`);
-		console.log("  ok  a conversation too long for the model ends in one line, the room's own words");
+		// That try is too long as well: the turn's one line is the room's, with no way on, and the stored chat holds it alone.
+		await waitUntil(async () => JSON.stringify((await linesSince(page))) === JSON.stringify([couldNotShorten]), `the turn ends in the room's one line, got ${JSON.stringify((await linesSince(page)))}`, 30000);
+		await settled();
+		assert((await newest.locator(".failure-actions .rs-btn").count()) === 0, `the room's line offers no way on, got ${JSON.stringify(await newest.locator(".failure-actions .rs-btn").allInnerTexts())}`);
+		await storedAsShown("after the room's line ended the too-long turn");
+		console.log("  ok  a conversation too long for the model ends in one line, the room's own words, stored as shown");
+		// Whatever learned later in the chat, none of it read the message handed back.
+		assert(!learnBodies.some((body) => body.includes("An empty page, please.")), "no learn ever read the message handed back to the box");
 	} finally {
 		await browser.close();
 	}

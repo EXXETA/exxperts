@@ -14,8 +14,11 @@ import {
 	SCHEDULED_ROOM_MODEL_POLICY_KEY,
 } from "./persistent-agent-ai-profiles.js";
 import { resolveScheduledRoomModel, RoomModelUnavailableError } from "./room-models.js";
+import { OLDER_CHAT_REASON, olderChatLine } from "./scheduled-run-older-chat.js";
+import { isSharedServer } from "./server-hooks.js";
 import { classifyPersistentRoomBackgroundRunTarget, getPersistentAgentStatus, getPersistentAgentThread } from "./persistent-agents.js";
 import {
+	persistentRoomScheduleOccurrenceBeforeStart,
 	readPersistentRoomScheduleStore,
 	validatePersistentRoomScheduleRoomId,
 } from "../../../pi-package/extensions/schedule-prompt/index.js";
@@ -153,6 +156,10 @@ function checkRuntimeModelReadiness(modelLock: BackgroundRunModelLock, registry:
 	return { ok: true, model: resolvedModel };
 }
 
+/** A waiting run of a time from before its task was given a new one, or switched off and on again. */
+export const SCHEDULE_CHANGED_REASON = "schedule_changed";
+export const scheduleChangedMessage = (job: { name: string; id: string }) => `Scheduled prompt changed after this run's time: ${job.name} (${job.id}).`;
+
 export function checkScheduledPromptBackgroundRunExecutionReadiness(
 	input: CheckScheduledPromptBackgroundRunExecutionReadinessInput,
 ): ScheduledPromptBackgroundRunExecutionReadinessDecision {
@@ -160,6 +167,8 @@ export function checkScheduledPromptBackgroundRunExecutionReadiness(
 	const checkedAt = now.toISOString();
 	const workerId = optionalWorkerId(input.workerId);
 	const { roomId, schedulerJobId } = persistentRoomRunScope(input.run);
+	// The task's two choices, as a run here honours them (scheduled-prompt-background-execution.ts).
+	let choices = { memoryOff: false, tellOnlyNew: false, once: false };
 
 	try {
 		const job = readPersistentRoomScheduleStore(roomId).jobs.find((candidate) => candidate.id === schedulerJobId) ?? null;
@@ -189,6 +198,20 @@ export function checkScheduledPromptBackgroundRunExecutionReadiness(
 				checks: { schedule: "disabled", room: "blocked", modelPolicy: "not_applicable", runtimeModel: "not_checked" },
 			});
 		}
+		if (persistentRoomScheduleOccurrenceBeforeStart(job, input.run.source.dueAt)) {
+			return decision({
+				status: "cancelled",
+				result: "cancelled",
+				reason: SCHEDULE_CHANGED_REASON,
+				message: scheduleChangedMessage(job),
+				checkedAt,
+				workerId,
+				target: { kind: "none", roomId },
+				// The time it was for is no longer the task's.
+				checks: { schedule: "missing", room: "blocked", modelPolicy: "not_applicable", runtimeModel: "not_checked" },
+			});
+		}
+		choices = { memoryOff: job.memoryOff === true && !isSharedServer(), tellOnlyNew: job.tellOnlyNew === true && !isSharedServer(), once: job.type === "once" };
 	} catch (error) {
 		const message = `Scheduled prompt store cannot be read safely: ${safeErrorMessage(error)}`;
 		return decision({
@@ -232,6 +255,20 @@ export function checkScheduledPromptBackgroundRunExecutionReadiness(
 	let target: BackgroundRunTarget;
 	let modelLock: BackgroundRunModelLock;
 	let modelPolicyCheck: BackgroundRunReadinessChecks["modelPolicy"] = "not_applicable";
+	// Nothing such a task's run adds to an older conversation can be kept out of learning or taken back, and the room's
+	// one open conversation stays where it is: the run doesn't run (scheduled-run-older-chat.ts).
+	if (classification.reason === "resume_thread" && (choices.memoryOff || choices.tellOnlyNew) && getPersistentAgentThread(roomId, classification.target.threadId)?.runtime.kind === "transcript-recap-v1") {
+		return decision({
+			status: "blocked",
+			result: "blocked",
+			reason: OLDER_CHAT_REASON,
+			message: olderChatLine(choices),
+			checkedAt,
+			workerId,
+			target: { kind: "none", roomId },
+			checks: { schedule: "enabled", room: "blocked", modelPolicy: "not_applicable", runtimeModel: "not_checked" },
+		});
+	}
 	if (classification.reason === "resume_thread") {
 		if (!classification.target.model) {
 			const message = "Persistent room resume thread is missing an immutable model lock.";

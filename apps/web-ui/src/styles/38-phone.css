@@ -15,6 +15,7 @@
 	   line so the numbered steps start sooner. */
 	.help-tiles { grid-template-columns: minmax(0, 1fr); }
 	.help-flow {
+		grid-auto-flow: row;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 14px;
 	}
@@ -31,16 +32,6 @@
 		transform: translateX(-50%);
 		font-size: 12px;
 		line-height: 14px;
-	}
-	.home-connect-card {
-		padding: 20px;
-		grid-template-columns: minmax(0, 1fr);
-	}
-	.home-connect-card .landing-action {
-		grid-column: 1;
-		grid-row: auto;
-		margin-top: 10px;
-		justify-self: start;
 	}
 	/* Controls respond to the first tap: no double-tap-zoom wait and no
 	   accidental zoom on fast taps. Content areas keep pinch zoom. */
@@ -71,7 +62,6 @@
 	.settings-dialog-pane,
 	.whats-new-entries,
 	.room-model-menu,
-	.configure-profile-model-list,
 	.composer textarea {
 		overscroll-behavior: contain;
 	}
@@ -99,12 +89,13 @@
 	   indicator. Zero in a regular browser tab, real on a home-screen app
 	   and in landscape. */
 	.topbar {
-		padding-top: calc(8px + env(safe-area-inset-top, 0px));
+		height: auto;
+		min-height: calc(60px + env(safe-area-inset-top, 0px));
+		padding-top: calc(6px + env(safe-area-inset-top, 0px));
+		padding-bottom: 6px;
 	}
-	.product-sidebar {
-		padding-top: env(safe-area-inset-top, 0px);
-	}
-	.app > .sidebar {
+	.topbar-actions .rs-btn.rs-btn-sm { --btn-h: 44px; }
+	:is(.app, .landing-shell) > .sidebar {
 		padding-top: env(safe-area-inset-top, 0px);
 		padding-left: env(safe-area-inset-left, 0px);
 	}
@@ -128,6 +119,7 @@
    room's name in the header, so nothing sits under the box above the
    keyboard. */
 @media (max-width: 760px) {
+	.composer-box { padding: 10px 10px 8px; }
 	.composer-box-bottom .composer-actions {
 		gap: 8px;
 	}
@@ -147,8 +139,7 @@
 		position: fixed;
 		inset: 0;
 		z-index: 59;
-		background: color-mix(in srgb, var(--bg) 72%, transparent);
-		backdrop-filter: blur(10px);
+		background: var(--exx-veil-sheet);
 	}
 }
 @media (min-width: 761px) {
@@ -163,28 +154,6 @@
 @media (max-width: 760px) {
 	.landing h1 {
 		font-size: 24px;
-	}
-}
-
-/* Gateway panel on phones -----------------------------------------
-   The bulk row's desktop one-liner cannot survive 393px; instead of an
-   accidental three-line wrap it becomes a deliberate stack: the approve
-   count with use detected beside it, then the capability toggles in
-   their own rows. Controls get comfortable tap sizes here too. */
-@media (max-width: 760px) {
-	.gateway-model-bulk-row {
-		row-gap: 10px;
-		padding-top: 10px;
-		padding-bottom: 10px;
-	}
-	.gateway-model-bulk-row .gateway-model-approve {
-		flex-basis: 100%;
-	}
-	.gateway-model-bulk-seg button {
-		padding: 8px 12px;
-	}
-	.gateway-model-row {
-		row-gap: 10px;
 	}
 }
 
@@ -231,12 +200,18 @@
 		color: var(--fg);
 		outline: none;
 	}
-	/* In a browser, the room's top bar holds Forget and the gear at a
-	   finger's 44 px from its 8 px top: the sidebar's button and the way
-	   home, 28 px each, sit on their centre line. */
+	/* In a browser, the sidebar's button and the way home sit on the middle line of the room's bar. */
 	html:not(.desktop-app):has(.topbar-actions) .sidebar-toggle-floating,
 	html:not(.desktop-app) .topbar-home-btn {
-		top: calc(8px + env(safe-area-inset-top, 0px) + (var(--exx-btn-h) - 28px) / 2);
+		top: calc(16px + env(safe-area-inset-top, 0px));
+	}
+	/* A room's frame while it opens (RoomFrame, in-room-chat.tsx): the model line under the name (its control's 24 px)
+	   and the buttons' row keep their places, empty, so the name stays put when the room shows. */
+	.room-frame .room-frame-model-place {
+		height: 24px;
+	}
+	.room-frame .topbar-actions {
+		min-height: var(--exx-btn-h);
 	}
 	/* The mac app zoomed in to this width: the toggle and the arrows sit right
 	   of the window buttons (in window points), and the home button keeps
@@ -274,9 +249,6 @@
 		left: calc(min(82vw, 320px) - 10px - 2 * 28px - 2px);
 		z-index: 61;
 	}
-	html.desktop-app:not(.desktop-app-mac):has(.product-sidebar) .history-arrows {
-		left: 40px;
-	}
 }
 
 /* The room's Attachments on a phone: the cards as a sheet from the bottom, two
@@ -304,21 +276,12 @@
 	}
 	/* The Windows app: the head shares the sidebar button's line, as the
 	   mac's shares its row (34-desktop-app.css): one line as tall as the
-	   button's 8px above and below its 28px, centred on it, the bare "File"
-	   kicker read by screen readers only. */
+	   button's 8px above and below its 28px, centred on it. */
 	html.desktop-app:not(.desktop-app-mac) .workbench.with-file-pane .artifact-viewer-head {
 		min-height: 44px;
 		padding-top: 0;
 		padding-bottom: 0;
 		padding-left: 112px;
-	}
-	html.desktop-app:not(.desktop-app-mac) .workbench.with-file-pane .artifact-viewer-kicker-noun {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
 	}
 	.att-grid,
 	.attachments-panel .att-grid {
@@ -331,8 +294,7 @@
 		position: fixed;
 		inset: 0;
 		z-index: 54;
-		background: color-mix(in srgb, var(--bg) 72%, transparent);
-		backdrop-filter: blur(6px);
+		background: var(--exx-veil-sheet);
 	}
 	.attachments-panel {
 		position: fixed;
@@ -346,7 +308,7 @@
 		border-radius: 16px 16px 0 0;
 		box-shadow: var(--exx-shadow-popover);
 	}
-	.attachments-panel .att-head { min-height: 56px; padding: 10px 14px; border-bottom: none; }
+	.att-head { border-bottom: none; }
 	/* On touch ⋯ sits in the foot, off the preview, on the card's own surface. */
 	.att-more-holder {
 		top: auto;
@@ -356,8 +318,6 @@
 		box-shadow: none;
 	}
 	.att-menu { right: 6px; }
-	.att-menu a,
-	.att-menu button { padding: 9px; }
 	/* The Undo notice lives in the composer: lift it above the sheet and the
 	   full-screen file, the rest of the composer unseen and unclickable there. */
 	.workbench.with-file-pane .composer {

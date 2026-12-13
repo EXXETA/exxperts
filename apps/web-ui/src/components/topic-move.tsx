@@ -8,7 +8,7 @@ import { memoryTopicName } from "../memory-surface-copy";
 
 const NEW_TOPIC = "__new-topic__";
 
-export function TopicMove({ topics, current, busy, onMove, onCancel }: { topics: string[]; current: string; busy: boolean; onMove: (topic: string, newTopic: boolean) => void; onCancel: () => void }) {
+export function TopicMove({ topics, current, busy, off, onMove, onCancel }: { topics: string[]; current: string; busy: boolean; /** Move off, with the reason it gives. */ off?: { disabled: true; title: string }; onMove: (topic: string, newTopic: boolean) => void; onCancel: () => void }) {
 	const [choice, setChoice] = useState(current);
 	const [name, setName] = useState("");
 	const id = useId();
@@ -26,7 +26,7 @@ export function TopicMove({ topics, current, busy, onMove, onCancel }: { topics:
 			{typed && <input type="text" value={name} placeholder="Topic name" aria-label="New topic name" autoFocus onChange={(event) => setName(event.target.value)} />}
 			<span className="settings-form-foot">
 				<button className="rs-btn" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
-				<button className="rs-btn rs-btn-primary" type="button" disabled={busy || !ready} onClick={() => onMove((typed ? name : choice).trim(), typed)}>{busy ? "Moving…" : "Move"}</button>
+				<button className="rs-btn rs-btn-primary" type="button" disabled={busy || !ready} {...off} onClick={() => onMove((typed ? name : choice).trim(), typed)}>{busy ? "Moving…" : "Move"}</button>
 			</span>
 		</div>
 	);

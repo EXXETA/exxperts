@@ -7,6 +7,14 @@ import { outcomeAfter, savedLineAfter, switchHint } from "../room-instructions-o
 import { PaneHeader } from "./pane-header";
 import { useSettingsLookNext } from "../settings-look";
 import { useRegisteredSave, type RegisterSave } from "./use-registered-save";
+import { useRoomReadOnly } from "../room-read-only";
+import { SHARED_SERVER_ADMIN_LINE, sharedServerRole, useRemoteClientContext } from "../remote-client-context";
+
+/** The switch for the global instructions: on a shared server they are the organisation's. */
+export const globalInstructionsSwitchLabel = (sharedServer: boolean): string => (sharedServer ? "Use the organisation's instructions in this room" : "Use the global instructions in this room");
+
+/** What a reader who can't change the room's instructions sees when it has none. */
+export const NO_ROOM_INSTRUCTIONS = "This room has no instructions yet.";
 
 async function fetchInstructions(agentId: string): Promise<PersistentRoomInstructionsResponse> {
 	const response = await apiFetch(`/api/persistent-agents/${encodeURIComponent(agentId)}/instructions`);
@@ -46,6 +54,12 @@ async function saveGlobalSwitch(agentId: string, enabled: boolean): Promise<Pers
  * it the global text folded to one line, read-only, edited in Settings.
  */
 export function RoomInstructionsSection({ status, onDirtyChange, registerSave }: { status: PersistentAgentStatus; onDirtyChange?: (dirty: boolean) => void; registerSave?: RegisterSave }) {
+	const readOnly = useRoomReadOnly();
+	const remoteClient = useRemoteClientContext();
+	const { sharedServer } = remoteClient;
+	// On a shared server only the admin changes the instructions for every room.
+	const globalReadOnly = sharedServerRole(remoteClient) === "member";
+	const switchLabel = useSettingsLookNext() ? (sharedServer ? "Also follow the organisation's instructions" : "Also follow your instructions for every room") : globalInstructionsSwitchLabel(sharedServer);
 	const [loaded, setLoaded] = useState<PersistentRoomInstructionsResponse | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [reloadToken, setReloadToken] = useState(0);
@@ -99,17 +113,19 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 	const globalText = global?.instructions.text ?? "";
 	const globalUnreadable = global?.instructions.unreadable ?? null;
 	const globalHint = switchHint(loaded);
+	// On this computer the switch waits until there is something to follow.
+	const nothingToFollow = !sharedServer && !!global && globalEnabled && !globalText && !globalUnreadable;
 	const showGlobal = !!global && globalEnabled && !!globalText && !globalUnreadable;
 	// Clear hangs in the box's corner: from the global link's row, or from a
 	// row of its own while the global text is shown between that row and the box.
 	const clearOwnRow = showGlobal && globalOpen;
-	const clearButton = clearLink && (
+	const clearButton = !readOnly && clearLink && (
 		<button className={quietInLook} type="button" disabled={clearLink.disabled} onClick={() => { setBox((state) => reduceInstructionsBox(state, { type: "link" })); setMessage(null); setError(null); }}>{clearLink.label}</button>
 	);
 
 	const stateLine = foot.line && <span className="room-instructions-state">{foot.line}</span>;
-	const discardButton = foot.discard && <button className={quietInLook} type="button" disabled={saving || switching} onClick={() => { setBox((state) => reduceInstructionsBox(state, { type: "reload", value: stored })); setMessage(null); setError(null); }}>Discard</button>;
-	const saveButton = foot.save && <button className="rs-btn rs-btn-primary" type="button" disabled={!canSave} onClick={() => void submit(measured)}>{saving ? "Saving…" : "Save"}</button>;
+	const discardButton = !readOnly && foot.discard && <button className={quietInLook} type="button" disabled={saving || switching} onClick={() => { setBox((state) => reduceInstructionsBox(state, { type: "reload", value: stored })); setMessage(null); setError(null); }}>Discard</button>;
+	const saveButton = !readOnly && foot.save && <button className="rs-btn rs-btn-primary" type="button" disabled={!canSave} onClick={() => void submit(measured)}>{saving ? "Saving…" : "Save"}</button>;
 
 	useEffect(() => {
 		onDirtyChange?.(dirty);
@@ -158,42 +174,31 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 		}
 	}
 
-	return (
-		<div className="room-instructions-section">
-			<PaneHeader
-				title="Instructions"
-				line="Standing guidance this room follows in every conversation: how to answer, what to prefer, what to avoid. Changes apply from the next message."
-			/>
-			{loadError && (
-				<div className="workspaces-error">
-					{loadError}{" "}
-					<button className="rs-btn" type="button" onClick={() => setReloadToken((token) => token + 1)}>Try again</button>
-				</div>
-			)}
-			<div className="settings-rows">
+	const globalRow = (
+		<div className="settings-rows">
 				<label className="settings-row">
 					<span className="settings-row-main">
-						<span className="settings-row-label">Use the global instructions in this room</span>
-						{globalHint && <span className="settings-row-sub">{globalHint}</span>}
+						<span className="settings-row-label">{switchLabel}</span>
+						{globalHint && !readOnly && <span className="settings-row-sub">{globalHint}</span>}
 					</span>
 					<input
 						className="workspaces-tool-switch"
 						type="checkbox"
 						checked={globalEnabled}
-						disabled={loaded === null || !global || switching || saving}
+						disabled={readOnly || loaded === null || !global || switching || saving}
 						onChange={() => void flipGlobal(!globalEnabled)}
-						aria-label="Use the global instructions in this room"
+						aria-label={switchLabel}
 					/>
 				</label>
 			</div>
-			{unreadable && (
-				<div className="workspaces-error">This room's instructions cannot be read right now ({unreadable}). New conversations start without them; a conversation that is already open keeps the text it started with.</div>
-			)}
+	);
+	const globalTextPart = (
+		<>
 			<div className="room-instructions-global">
 				<div className="room-instructions-box-head">
 					{showGlobal && (
 						<button type="button" className="approval-details-toggle room-instructions-global-toggle" aria-expanded={globalOpen} aria-controls="room-instructions-global-text" onClick={() => setGlobalOpen((open) => !open)}>
-							{globalOpen ? "Hide" : "Show"} the global instructions, {globalText.length.toLocaleString()} characters
+							{globalOpen ? "Hide" : "Show"} {lookNext ? "them" : `the global instructions, ${globalText.length.toLocaleString()} characters`}
 						</button>
 					)}
 					{!lookNext && !clearOwnRow && clearButton}
@@ -201,11 +206,37 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 				{clearOwnRow && (
 					<>
 						<pre id="room-instructions-global-text" className="room-instructions-global-text">{globalText}</pre>
-						<p className="settings-help">Read-only here. Edit it in Settings, Instructions (the gear at the bottom of the sidebar).</p>
+						<p className="settings-help">{globalReadOnly ? SHARED_SERVER_ADMIN_LINE : lookNext ? "You can change them in Settings" : "Read-only here. Edit it in Settings, Instructions (the gear at the bottom of the sidebar)."}</p>
 					</>
 				)}
 			</div>
 			{!lookNext && clearOwnRow && <div className="room-instructions-box-head">{clearButton}</div>}
+		</>
+	);
+
+	return (
+		<div className="room-instructions-section">
+			<PaneHeader
+				title="Instructions"
+				line={lookNext ? undefined : "Standing guidance this room follows in every conversation: how to answer, what to prefer, what to avoid. Changes apply from the next message."}
+			/>
+			{loadError && (
+				<div className="workspaces-error">
+					{loadError}{" "}
+					<button className="rs-btn" type="button" onClick={() => setReloadToken((token) => token + 1)}>Try again</button>
+				</div>
+			)}
+			{!lookNext && globalRow}
+			{unreadable && (
+				<div className="workspaces-error">This room's instructions cannot be read right now ({unreadable}). New conversations start without them; a conversation that is already open keeps the text it started with.</div>
+			)}
+			{!lookNext && globalTextPart}
+			{readOnly ? (
+				// Someone who can't change them reads the room's own text, or that there is none: no example, counter or handle.
+				// Nothing until the text is read, and nothing when the file can't be read (the line above says so): neither says there is none.
+				loaded === null || unreadable ? null : draft ? <pre className="room-instructions-global-text room-instructions-read">{draft}</pre> : <p className="settings-help room-instructions-read">{NO_ROOM_INSTRUCTIONS}</p>
+			) : (
+			<div className="instructions-box">
 			<textarea
 				className="launcher-path-input room-instructions-textarea"
 				value={draft}
@@ -217,12 +248,17 @@ export function RoomInstructionsSection({ status, onDirtyChange, registerSave }:
 				onChange={(event) => { const value = event.target.value; setBox((state) => reduceInstructionsBox(state, { type: "type", value })); setMessage(null); setError(null); }}
 			/>
 			<div className="room-instructions-foot">
-				<span id="room-instructions-count" className={over > 0 ? "room-instructions-count over" : "room-instructions-count"} aria-live="polite"><span aria-hidden="true">{counter}</span><span className="sr-only">{counterSpoken}</span></span>
+				<span id="room-instructions-count" className={`room-instructions-count${over > 0 ? " over" : measured.length < maxChars * 0.8 ? " is-far" : ""}`} aria-live="polite"><span aria-hidden="true">{counter}</span><span className="sr-only">{counterSpoken}</span></span>
 				<div className="rs-pane-actions">
-					{lookNext ? <>{saveButton}{discardButton}{clearButton}{stateLine}</> : <>{stateLine}{discardButton}{saveButton}</>}
+					{lookNext ? <>{stateLine}{clearButton}{discardButton}{saveButton}</> : <>{stateLine}{discardButton}{saveButton}</>}
 				</div>
 			</div>
 			{controlsLine && <p id="room-instructions-controls" className="room-instructions-controls">{controlsLine}</p>}
+			</div>
+			)}
+			{/* With none written there is nothing to follow, so the switch waits until there is. */}
+			{lookNext && !nothingToFollow && globalRow}
+			{lookNext && globalTextPart}
 			{message && <div className="workspaces-success">{message}</div>}
 			{error && <div className="workspaces-error">{error}</div>}
 		</div>

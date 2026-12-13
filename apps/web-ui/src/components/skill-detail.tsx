@@ -293,7 +293,7 @@ export function SkillDetailPage({ skill, onBack, onDeleted, view, onUpdate, upda
 
 			{!skill.unreadable && (
 				<div className="settings-group">
-					<GroupHeader kicker="Instructions" line="What the room reads when it uses this skill." />
+					<GroupHeader kicker="Instructions" line="What the room reads when it uses this skill" />
 					<SkillInstructions body={skill.body} foldable />
 				</div>
 			)}

@@ -3,15 +3,19 @@ import { credentialGoneWhy, credentialGoneWords, modelCredentialWords, providerC
 import { providerAccountName } from "../../../web-server/src/model-not-on-account";
 import { modelDisplayName, modelOnProvider } from "../model-names";
 import { sharedServerRole, useRemoteClientContext } from "../remote-client-context";
+import { CHAT_MODEL_ANSWERS_LINE, CHAT_MODEL_STARTS_LINE, MEMORY_MODEL_RUNS_LINE, ONE_MODEL_LINE, rememberGone } from "../memory-surface-copy";
 import { fetchRoomModelProviders, keyRefusalGone, keyRefusalMarks, putRoomModels, type KeyRefusal } from "../room-models-api";
 import type { PersistentAgentStatus, RoomModelLock, RoomModelLockView, RoomModelProviderView, RoomModelRowView, RoomModelsView, RoomModelTask } from "../types";
 import { offersCredentialButton } from "./model-notice";
 import { PaneHeader } from "./pane-header";
+import { useSettingsLookNext } from "../settings-look";
 import { RoomModelPicker, useKeyRefusals } from "./room-model-picker";
+import { roomModelsDamagedSentence, useRoomReadOnly } from "../room-read-only";
+import { roomModelsDamagedLine } from "../../../web-server/src/model-not-offered";
 
-// Room settings, Model: what this room talks with, and what does its memory
-// work. Two rows. A row the room has not set inherits the default for new
-// rooms and says so; a row is set by picking, and the picker marks each
+// Room settings, Model: what this room talks with, and on a shared server what
+// does its memory work (the desktop has one model, and one row). A row the room
+// has not set inherits the default for new rooms and says so; a row is set by picking, and the picker marks each
 // provider's recommended model. "Default (<model>)" first in the list clears
 // the room's own pick, so the row follows the default again. A model that cannot run (its provider signed
 // out, or no longer offered), the room's own or the default, stays on the
@@ -20,11 +24,14 @@ import { RoomModelPicker, useKeyRefusals } from "./room-model-picker";
 // refused the saved key at the last call (or found its sign-in gone) gets an
 // amber line under its row, with the way to AI setup when the caller can open
 // it, and is muted in the picker. A conversation pick is the default for new
-// conversations; an open one changes its own model in the message box.
+// conversations; an open one changes its own model in the message box. A room
+// whose model choices can't be read has no model on either row and one notice
+// above them: on a shared server a pick is held here until both rows are chosen,
+// then both are saved at once, since one row alone would send the other to the
+// default. The desktop's one pick is saved at once.
 
 const MODEL_PANE_LINE = "What this room talks with, and what does its memory work.";
 const CONVERSATION_SUB = "Default for new conversations.";
-const MEMORY_SUB = "Runs Remember, Memorize and Review.";
 /** A Memory model too small for this room's memory, greyed out in the picker (drafts). */
 const TOO_SMALL_REASON = "Too small for this room's memory";
 const TOO_SMALL_LINE = "A Memory model must read all of this room's memory at once. To use a smaller one, lower the memory budget in Memory.";
@@ -52,6 +59,19 @@ export function unavailableSentence(row: RoomModelRowView, task: RoomModelTask, 
 }
 
 /**
+ * Room settings' line while the room's choices can't be read: what is left to
+ * choose; who can, for someone whose role can't (`roomReadOnly`); the plain
+ * line for a device that may only read settings.
+ */
+function damagedPaneLine(roomReadOnly: boolean, readOnly: boolean, oneModel: boolean, held: Partial<Record<RoomModelTask, RoomModelLock | null>>): string {
+	if (roomReadOnly) return roomModelsDamagedSentence(false);
+	if (readOnly) return roomModelsDamagedLine("room", false);
+	if (oneModel) return `${roomModelsDamagedLine("room", false)} Choose the model again to save it.`;
+	const left = "conversation" in held ? "Memory" : "memory" in held ? "Conversation" : null;
+	return `${roomModelsDamagedLine("room", false)} ${left ? `Choose the ${left} model too to save both.` : "Choose both models again to save them."}`;
+}
+
+/**
  * The amber line under a row whose provider's last call was refused for the
  * saved credential, as the room's own notice words it: a refused key is the
  * service's ("Anthropic did not accept the saved key"). `button` is the way to
@@ -71,8 +91,10 @@ function refusedLine(lock: RoomModelLockView, refusal: KeyRefusal, role: "member
  */
 export function RoomModelSection({ status, onRefresh, onOpenAiSetup }: { status: PersistentAgentStatus; onRefresh: () => void; onOpenAiSetup?: (providerId: string) => void }) {
 	const remoteClient = useRemoteClientContext();
-	const readOnly = remoteClient.remote && remoteClient.capability !== "full";
+	const roomReadOnly = useRoomReadOnly();
+	const readOnly = roomReadOnly || (remoteClient.remote && remoteClient.capability !== "full");
 	const role = sharedServerRole(remoteClient);
+	const oneModel = rememberGone(remoteClient);
 	const [providers, setProviders] = useState<RoomModelProviderView[]>([]);
 	// A failed read of the models to offer says why, with a way to ask again;
 	// the pickers wait meanwhile, since an empty list would say no provider is signed in.
@@ -96,6 +118,10 @@ export function RoomModelSection({ status, onRefresh, onOpenAiSetup }: { status:
 	const [models, setModels] = useState<RoomModelsView | null>(status.models ?? null);
 	const [saving, setSaving] = useState<RoomModelTask | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const damaged = models?.conversation.reason === "damaged" || models?.memory.reason === "damaged";
+	// The rows picked while the room's choices can't be read, until the other is picked too.
+	const [held, setHeld] = useState<Partial<Record<RoomModelTask, RoomModelLock | null>>>({});
+	useEffect(() => { if (!damaged) setHeld({}); }, [damaged, status.id]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -111,10 +137,16 @@ export function RoomModelSection({ status, onRefresh, onOpenAiSetup }: { status:
 	}, [status.models]);
 
 	async function save(task: RoomModelTask, lock: RoomModelLock | null) {
+		const patch = damaged ? { ...held, [task]: lock } : { [task]: lock };
+		if (damaged && !oneModel && !("conversation" in patch && "memory" in patch)) {
+			setHeld(patch);
+			return;
+		}
 		setSaving(task);
 		setError(null);
 		try {
-			const next = await putRoomModels(status.id, { [task]: lock });
+			const next = await putRoomModels(status.id, patch);
+			setHeld({});
 			setModels(next);
 			onRefresh();
 		} catch (e) {
@@ -125,16 +157,19 @@ export function RoomModelSection({ status, onRefresh, onOpenAiSetup }: { status:
 	}
 
 	const marks = keyRefusalMarks(refusals);
+	const lookNext = useSettingsLookNext();
 
-	function row(task: RoomModelTask, label: string, sub: string) {
+	function row(task: RoomModelTask, label: string, sub: string, spoken = `${label} model`) {
 		const view = models?.[task];
 		const stored = lockOf(view?.stored);
-		const inherited = !stored;
+		const fallback = view?.default ?? null;
+		// A room whose choices can't be read shows the row's held pick, or none: never the default it would fall to.
+		const heldHere = damaged && task in held;
+		const inherited = damaged ? heldHere && held[task] === null : !stored;
 		const unavailable = view ? unavailableSentence(view, task, role !== null) : null;
 		// The model the row is set to, even while it waits: never another.
 		const shownView = (unavailable ? view?.chosen : view?.stored ?? view?.effective) ?? null;
-		const shown = lockOf(shownView);
-		const fallback = view?.default ?? null;
+		const shown = damaged ? (heldHere ? held[task] ?? lockOf(fallback) : null) : lockOf(shownView);
 		const tooSmall = new Map((view?.tooSmall ?? []).map((lock) => [`${lock.provider}/${lock.model}`, TOO_SMALL_REASON]));
 		const refusal = shownView && !unavailable ? refusals.get(shownView.provider) : undefined;
 		const refused = shownView && refusal ? refusedLine(shownView, refusal, role) : null;
@@ -151,7 +186,7 @@ export function RoomModelSection({ status, onRefresh, onOpenAiSetup }: { status:
 						value={shown}
 						inherited={inherited}
 						disabled={readOnly || saving !== null || !models || providersError !== null}
-						ariaLabel={`${label} model`}
+						ariaLabel={spoken}
 						unpickable={tooSmall}
 						unpickableLine={TOO_SMALL_LINE}
 						providerMarks={marks}
@@ -179,14 +214,15 @@ export function RoomModelSection({ status, onRefresh, onOpenAiSetup }: { status:
 
 	return (
 		<div className="room-model-section">
-			<PaneHeader title="Model" line={MODEL_PANE_LINE} />
+			{!lookNext && <PaneHeader title="Model" line={oneModel ? ONE_MODEL_LINE : MODEL_PANE_LINE} />}
+			{damaged && <p className="room-model-damaged" role="status">{damagedPaneLine(roomReadOnly, readOnly, oneModel, held)}</p>}
 			<div className="settings-rows">
-				{row("conversation", "Conversation", CONVERSATION_SUB)}
-				{row("memory", "Memory", MEMORY_SUB)}
+				{lookNext ? row("conversation", "Model", CHAT_MODEL_ANSWERS_LINE, "Conversation model") : row("conversation", "Conversation", oneModel ? CHAT_MODEL_STARTS_LINE : CONVERSATION_SUB)}
+				{!oneModel && row("memory", lookNext ? "Memory model" : "Memory", MEMORY_MODEL_RUNS_LINE, "Memory model")}
 			</div>
 			{providersError && (
 				<div className="room-model-error" role="alert">
-					{providersError}{" "}
+					<span>{providersError}</span>{" "}
 					<button className="rs-btn" type="button" onClick={() => setProvidersAsk((ask) => ask + 1)}>Try again</button>
 				</div>
 			)}

@@ -1,52 +1,12 @@
-/* Home hero "+ New room" --------------------------------------- */
-.landing-hero-head {
-	display: flex;
-	justify-content: space-between;
-	gap: 16px;
-}
-/* Home screen order -------------------------------------------- */
-/* The sort control sits at the right end of the hero head.
-   The control is one line of text, not a button-shaped thing: it must be
-   findable and never louder than the rooms. */
-.landing-hero-actions {
-	display: flex;
-	align-items: flex-start;
-	gap: 12px;
-	flex: 0 0 auto;
-}
-/* The arrange line is long: where it does not fit beside the title (a phone,
-   a narrow window) it takes its own row and its hint wraps, so Done stays
-   on screen. */
+/* ALL ROOMS: the sort symbol and New room stand at the title's end, on one middle line. */
+.landing-hero-head { display: flex; align-items: last baseline; justify-content: space-between; gap: 8px 16px; }
+.landing-hero-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.landing-hero-actions .home-new-room { --btn-pad: 12px; }
+/* An order that couldn't be saved is said under the sort symbol. */
+.landing-hero-actions:has(.room-sort-problem) { align-items: flex-start; }
+/* The arrange line is long: where it doesn't fit beside the title it takes its own row and its hint wraps, so Done stays on screen. */
 .landing-hero-head.is-arranging { flex-wrap: wrap; }
-.landing-hero-head.is-arranging .landing-hero-actions {
-	flex: 1 1 auto;
-	min-width: 0;
-	justify-content: flex-end;
-}
-/* Sort and Arrange's words sit on the subtitle's last line, and so do the
-   arrange line's hint and Done: the head lines up the two sides' last
-   baselines, not their boxes' bottoms, so Done takes Arrange's place and
-   the cards below stay where they are. */
-.landing-hero-head { align-items: last baseline; }
-/* On a phone, Sort and Arrange at a finger's size would squeeze the subtitle
-   to three lines: they take a line of their own under it, at its right, as
-   the arrange line does. */
-@media (max-width: 760px) {
-	.landing-hero-head { flex-wrap: wrap; }
-	.landing-hero-head .landing-hero-actions {
-		flex: 1 1 auto;
-		justify-content: flex-end;
-	}
-	/* The line takes the 28 px a mouse's buttons do, so the cards start not
-	   much lower: the finger's 44 px reach 4 px into the gap above, never
-	   into the subtitle, where a pressed wash would touch its words, and the
-	   rest into the air below. A read-only Sort is a word, not a button, and
-	   needs no pull. */
-	.landing-hero-head:not(.is-arranging) { row-gap: 6px; }
-	.landing-hero-head:not(.is-arranging) .room-sort:has(.room-sort-btn) {
-		margin-block: -4px calc(28px - var(--exx-btn-h) + 4px);
-	}
-}
+.landing-hero-head.is-arranging .landing-hero-actions { flex: 1 1 auto; justify-content: flex-end; }
 .room-sort {
 	position: relative;
 	display: flex;
@@ -54,16 +14,10 @@
 	align-items: flex-end;
 	min-width: 0;
 }
-/* Sort and Arrange are quiet words: the row reaches past the head's end by
-   the small inset, so "Arrange" keeps the text edge and the hover fill hangs
-   outside, but no further than Home's 16 px side on a phone leaves the 4 px
-   focus ring. */
-.room-sort-row {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 12px));
-}
+.room-sort-row { display: flex; align-items: center; min-height: 32px; }
+.rs-btn.room-sort-btn { --btn-radius: 8px; }
+/* Done stands where the sort button stood, as quiet, with its word. */
+.rs-btn.room-sort-btn.room-arrange-done { --btn-pad: 12px; /* 40-room-arrange.css pulls its row out by this */ }
 .room-sort-current {
 	display: inline-flex;
 	align-items: center;
@@ -79,8 +33,6 @@
 	line-height: 1.2;
 	white-space: nowrap;
 }
-/* Its own line height, so the small caret never makes the button's line taller. */
-.room-sort-caret { font-size: 10px; line-height: 1; }
 /* 4 px under the trigger's row, whatever its height (32 px, 44 px on a phone). */
 .room-sort-menu {
 	position: absolute;
@@ -88,31 +40,10 @@
 	right: 0;
 	min-width: 176px;
 	max-width: min(280px, calc(100vw - 32px));
-	background: var(--bg);
-	border: 1px solid var(--border);
-	border-radius: 12px;
-	padding: 6px;
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	box-shadow: var(--exx-shadow-popover);
 	z-index: 30;
 }
 .room-sort-option {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-	border: none;
-	border-radius: 8px;
-	padding: 7px 10px;
-	background: transparent;
 	color: var(--fg-soft);
-	font: inherit;
-	font-size: 12.5px;
-	line-height: 1.3;
-	text-align: left;
-	cursor: pointer;
 }
 .room-sort-option:hover:not(:disabled),
 .room-sort-option:focus-visible {
@@ -156,16 +87,6 @@
 }
 /* After .room-sort-problem on purpose: same weight, this colour wins. */
 .landing .room-sort-save-error { color: var(--error); }
-/* Room card settings gear -------------------------------------- */
-.persistent-agent-header-end {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	flex: 0 0 auto;
-	/* The head's line, gear or not, so every card's name and rows line up. */
-	min-height: var(--card-head-line);
-}
-
 /* Help modal --------------------------------------------------- */
 .help-overlay {
 	position: fixed;
@@ -194,11 +115,9 @@
 	display: flex;
 	justify-content: space-between;
 	align-items: center;
-	padding: 18px 26px;
-	border-bottom: 1px solid var(--border);
+	padding: 18px 26px 4px;
 }
 .help-head h2 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	margin: 0;
 	font-size: 24px;
 	font-weight: 700;
@@ -213,12 +132,8 @@
 	line-height: 1.55;
 	color: var(--fg-soft);
 	outline: none; /* it takes the focus when the guide opens, for the arrow keys; it is not a control */
-	/* The quiet scroll bar of Settings and What's new, not the page's dark one. */
-	scrollbar-width: thin;
-	scrollbar-color: var(--border) transparent;
 }
 .help-lede {
-	font-family: "Bandeins Strange", "Bandeins Strange Variable", "Sen", sans-serif;
 	font-size: 19px;
 	line-height: 1.35;
 	color: var(--fg);
@@ -228,13 +143,15 @@
 .help-body strong,
 .help-body h3 { color: var(--fg); font-weight: 700; }
 .help-body h3 { font-size: inherit; margin: 18px 0 8px; }
-/* Talk, Remember, Memorize, Review: one line of tiles joined by arrows. */
+/* The stages (four on a shared server, three on the desktop): one line of tiles
+   joined by arrows, sharing the full width whatever their number. */
 .help-flow {
 	list-style: none;
 	margin: 0 0 8px;
 	padding: 0;
 	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(0, 1fr);
 	gap: 22px;
 }
 .help-flow li {
@@ -305,6 +222,13 @@
 }
 /* A shared server has three: the last takes the row, so no hole is left. */
 .help-tiles li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+/* The desktop's guide: one line for each thing a person can do. */
+.help-modal:has(.help-guide) { width: min(520px, calc(100vw - 32px)); }
+.help-guide { list-style: none; margin: 0; padding: 4px 0 8px; display: grid; gap: 20px; }
+.help-guide li { display: grid; grid-template-columns: 18px 1fr; gap: 16px; align-items: start; }
+.help-guide svg { margin-top: 2px; }
+.help-guide p { margin: 0; line-height: 1.5; }
+.help-guide strong { display: block; font-weight: 600; }
 /* A quiet aside, used by the Maintain screens. */
 .help-note {
 	font-size: 12px;
@@ -332,7 +256,6 @@
 	flex: 0 0 260px;
 }
 .fixture-gallery-title h1 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 24px;
 	line-height: 1;
 	margin: 0 0 8px;
@@ -376,20 +299,13 @@
 }
 /* The sidebar toggle is fixed to the window in the app; in a preview it keeps
    to the preview's corner instead of floating over the gallery. */
-.fixture-gallery-stage .sidebar-header .sidebar-toggle,
-.fixture-gallery-stage .product-sidebar-header .sidebar-toggle {
+.fixture-gallery-stage .sidebar-header .sidebar-toggle {
 	position: absolute;
 }
 .fixture-gallery-stage > .landing-shell,
 .fixture-gallery-stage > .app {
 	height: 720px;
 }
-
-/* Scrollbar (subtle) ----------------------------------------------- */
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: var(--fg); border-radius: 999px; }
-::-webkit-scrollbar-thumb:hover { background: var(--fg-soft); }
-::-webkit-scrollbar-track { background: transparent; }
 
 
 /* The guide's closer keeps its place in the head (a 33 x 26 px box) at a

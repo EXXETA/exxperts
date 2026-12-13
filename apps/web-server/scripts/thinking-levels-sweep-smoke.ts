@@ -23,8 +23,8 @@ import { runSweep, type SweepRow } from "./thinking-levels-sweep.js";
 //      status read is cut and the next one stalls. The sweep reads again,
 //      stops that turn at its timeout, flags the rung and goes on.
 //   6. tooler-model: its first message calls a memory tool, thinking in that
-//      step only, then answers in three characters, so the room asks it once
-//      more for a real answer. The rung counts all three calls and their
+//      step only, then ends its answer with no words, so the room asks it
+//      once more for a real answer. The rung counts all three calls and their
 //      cost, and its off rung is flagged for the thinking in the tool step.
 //   7. broken-model: every call fails, so the room keeps retrying. The sweep
 //      stops the turn at its timeout, wherever the retries are, and goes on.
@@ -57,9 +57,18 @@ const received: Array<{ model: string; reasoningEffort: string | null }> = [];
 const FLAKY_FAILURES = 3;
 const TOOL_STEP_REASONING = 5;
 let flakyFailures = 0;
+// tooler-model has ended its first answer after the tool step with no words.
+let toolerSaidNothing = false;
 let slowHeld = false;
 let slowClosed = false;
-const SOCKET_DELAY_MS = 600;
+// Longer than a fake turn takes from its first frame to its last, so the
+// status read that says a turn is over still comes before its last frames.
+const SOCKET_DELAY_MS = 250;
+// The limit on the slow and broken models' turns: above the hold on the
+// turn's first frame, so each turn starts before it is stopped, and inside
+// the room's first 2 s wait between tries, so broken-model's Stop lands in
+// that wait, after the client's own retries of the first try.
+const TURN_LIMIT_MS = 2_500;
 // What the proxy does to the next status reads (GET /api/persistent-agents),
 // armed once slow-model's answer hangs.
 let statusTraps: Array<"cut" | "stall"> = [];
@@ -95,6 +104,16 @@ const fakeProvider = http.createServer((req, res) => {
 			const head = { id: `cmpl_${received.length}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model };
 			res.write(sse({ ...head, choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_memory", type: "function", function: { name: "memory_search", arguments: JSON.stringify({ query: "17 times 23" }) } }] }, finish_reason: null }] }));
 			res.write(sse({ ...head, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 30, completion_tokens: 7, total_tokens: 37, completion_tokens_details: { reasoning_tokens: TOOL_STEP_REASONING } } }));
+			res.write("data: [DONE]\n\n");
+			res.end();
+			return;
+		}
+		if (model === "tooler-model" && !toolerSaidNothing) {
+			toolerSaidNothing = true;
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const head = { id: `cmpl_${received.length}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model };
+			res.write(sse({ ...head, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] }));
+			res.write(sse({ ...head, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 30, completion_tokens: 2, total_tokens: 32, completion_tokens_details: { reasoning_tokens: 0 } } }));
 			res.write("data: [DONE]\n\n");
 			res.end();
 			return;
@@ -308,7 +327,7 @@ console.log(JSON.stringify({ outcome, got }));`;
 
 	// --- 6. A tool turn, and the answer the room asks for after it ----------
 	const tooler = rowsOf(result.rows, "tooler-model");
-	assert(tooler[0]?.calls === 3, `tooler-model's first rung should count its tool step, its answer and the room's follow-up: ${JSON.stringify(tooler[0])}`);
+	assert(tooler[0]?.calls === 3, `tooler-model's first rung should count its tool step, its answer with no words and the room's follow-up: ${JSON.stringify(tooler[0])}`);
 	assert(tooler[0].costUsd > 0.09, `tooler-model's first rung should cost all three calls (about $0.10), got ${tooler[0].costUsd}`);
 	assert(tooler[0].reasoningTokens === TOOL_STEP_REASONING && tooler[0].flags.some((flag) => flag.startsWith("off still thought")), `tooler-model's off rung should be flagged for the tool step's thinking: ${JSON.stringify(tooler[0])}`);
 	assert(tooler.slice(1).every((row) => row.flags.length === 0 && row.calls === 1), `tooler-model's later rungs should be clean single calls: ${JSON.stringify(tooler.slice(1))}`);
@@ -321,7 +340,7 @@ console.log(JSON.stringify({ outcome, got }));`;
 	pass("the TSV holds one row per model and rung, with its verdict");
 
 	// --- 5. A turn that never finishes ---------------------------------------
-	const slow = await runSweep({ ...sweepOptions, out: path.join(tempHome, "sweep-slow.tsv"), models: ["slow-model"], turnTimeoutMs: 5_000 });
+	const slow = await runSweep({ ...sweepOptions, out: path.join(tempHome, "sweep-slow.tsv"), models: ["slow-model"], turnTimeoutMs: TURN_LIMIT_MS });
 	assert(slow.rows.length === 3 && slow.rows[0].flags.some((flag) => flag.startsWith("timed out")), `slow-model's first rung should be flagged as timed out: ${JSON.stringify(slow.rows[0])}`);
 	assert(statusTrapsSprung === 2, `the proxy should have cut one status read and stalled the next, sprang ${statusTrapsSprung}`);
 	assert(slowClosed, "the stalled answer should have been stopped, not left running on the server");
@@ -329,7 +348,7 @@ console.log(JSON.stringify({ outcome, got }));`;
 	pass("a turn past its timeout is stopped and flagged, through a cut and a stalled status read, and the sweep goes on");
 
 	// --- 7. A turn that keeps failing and retrying ---------------------------
-	const broken = await runSweep({ ...sweepOptions, out: path.join(tempHome, "sweep-broken.tsv"), models: ["broken-model"], turnTimeoutMs: 5_000 });
+	const broken = await runSweep({ ...sweepOptions, out: path.join(tempHome, "sweep-broken.tsv"), models: ["broken-model"], turnTimeoutMs: TURN_LIMIT_MS });
 	assert(broken.rows.length === 3 && broken.rows.every((row) => row.flags.some((flag) => flag.startsWith("timed out"))), `every broken-model rung should be stopped at its timeout: ${JSON.stringify(broken.rows.map((row) => row.flags))}`);
 	pass("a turn stopped while the room retries settles, is flagged, and the sweep goes on");
 

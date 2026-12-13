@@ -83,5 +83,5 @@ export { checkpointProposalStillFresh, REMEMBER_MEMORY_MODEL_CHANGED_MESSAGE, pa
 export type { CheckpointApprovalWriteOptions, PersistentAgentMementoBoundaryWriteOptions } from "./persistent-agent-remember-save.js";
 export { writePersistentAgentMementoBoundary } from "./persistent-agent-forget.js";
 export { buildAbsorbRunEventRecord, buildReviewRunEventRecord, assertAbsorbSourceFingerprintCurrent, getAbsorbAvailability, buildAbsorbAssessmentMaterial, buildAbsorbAssessment, buildAbsorbDiscussionTurn, buildAbsorbDiscussionSignoff } from "./persistent-agent-fold.js";
-export { normalizeConsultPriorExchanges, buildConsultAnswer } from "./persistent-agent-consult.js";
+export { normalizeConsultPriorExchanges, buildConsultAnswer, consultChatOf } from "./persistent-agent-consult.js";
 export type { ConsultGenerateResult, ConsultModelLock, ConsultAnswerOptions, ConsultAnswerResponse } from "./persistent-agent-consult.js";

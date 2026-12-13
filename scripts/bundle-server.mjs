@@ -59,6 +59,7 @@ export const EXTERNAL_PACKAGES = [
 export const FILE_PACKAGES = [
 	{ name: "qrcode-terminal", reason: "remote-qr.ts loads it through createRequire, which esbuild cannot follow" },
 	{ name: "jszip", reason: "the shelf worker, a separate forked file, opens docx and xlsx with it" },
+	{ name: "xlsx", reason: "the shelf worker, a separate forked file, reads workbooks with it" },
 	{ name: "@anthropic-ai/sandbox-runtime", reason: "the box worker, a separate forked file, holds the library's proxy and log monitor; the win-x64 desktop payload leaves it out (DESKTOP_TARGET_DROP in apps/desktop/scripts/prune-payload.mjs)" },
 	{ name: "@microsoft/mxc-sdk", reason: "the Windows box worker, a bundle of its own, imports it, and it finds its native library from its own folder; only the win-x64 archive and its desktop payload carry it (ARCHIVE_TARGET_DROP in scripts/bundle-release-prune.mjs)" },
 ];

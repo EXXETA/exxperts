@@ -11,6 +11,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page, type WebSocketRoute } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
@@ -18,6 +19,10 @@ import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAW
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-app-unmount-reconnect-"));
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
+const repoRoot = path.resolve(webServerDir, "..", "..");
+const { serverLaunchArgs } = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "server-entry.cjs")) as {
+	serverLaunchArgs: (root: string, options?: { tsxLoader?: boolean; env?: NodeJS.ProcessEnv }) => string[];
+};
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -30,7 +35,8 @@ function pass(label: string): void {
 }
 
 const BOUNDARY_LINE = "Something went wrong on this page. Reloading usually fixes it.";
-const ROOM = "Unmount Room";
+// A room per room case: the pairs run side by side, and a second page in one room would take it over.
+const ROOMS = ["Unmount Room", "Asking Room", "Waiting Room"] as const;
 // Longer than any ladder's first wait (a room's at most one and a half seconds, Home's second try two):
 // the paired case without the crash shows the try comes inside it.
 const TRY_WINDOW_MS = 6000;
@@ -152,7 +158,7 @@ async function openWatched(browser: Browser, sharedServer: boolean): Promise<Wat
 		if (isThreadRead(request.url(), request.method())) failedThreadReads += 1;
 		if (isContextRead(request.url())) failedContextReads += 1;
 	});
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.waitForLoadState("networkidle");
 	const dismiss = page.locator(".whats-new-close");
 	if (await dismiss.count()) await dismiss.click();
@@ -177,10 +183,10 @@ async function openWatched(browser: Browser, sharedServer: boolean): Promise<Wat
 	};
 }
 
-/** Into the room from Home, once its live connection has said ready. */
-async function enterRoom(watched: Watched): Promise<void> {
+/** Into the room from All rooms, once its live connection has said ready. */
+async function enterRoom(watched: Watched, room: string): Promise<void> {
 	const before = watched.roomReady();
-	await watched.page.locator(".persistent-agent-card").filter({ hasText: ROOM }).locator(".persistent-agent-primary-actions .landing-action").first().click();
+	await watched.page.locator(".persistent-agent-card").filter({ hasText: room }).locator(".door-link").first().click();
 	await watched.page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).waitFor({ timeout: 15000 });
 	await until(() => watched.roomReady() > before, "the room's live connection said ready");
 }
@@ -232,53 +238,60 @@ async function pairOf(browser: Browser, label: string, sharedServer: boolean, st
 }
 
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
+	const env = { ...smokeHomeEnv(tempHome), PORT: String(port), ...SMOKE_SERVER_AUTH_ENV } as NodeJS.ProcessEnv;
+	delete env.EXXPERTS_SERVER_BUNDLE;
+	// The spawned process is the server itself, not npx and tsx's CLI relaying to it.
+	server = spawn(process.execPath, serverLaunchArgs(repoRoot, { tsxLoader: true, env }), {
 		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
 		cwd: webServerDir,
-		env: { ...smokeHomeEnv(tempHome), PORT: String(port), ...SMOKE_SERVER_AUTH_ENV },
+		env,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;
 	await waitForServer(server, baseUrl, { tries: 200 });
-	const created = await authedFetch(`${baseUrl}/api/persistent-agents`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ displayName: ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }),
-	});
-	assert(created.ok, `room create: ${created.status} ${await created.text()}`);
+	for (const room of ROOMS) {
+		const created = await authedFetch(`${baseUrl}/api/persistent-agents`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ displayName: room, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }),
+		});
+		assert(created.ok, `room create: ${created.status} ${await created.text()}`);
+	}
 
 	const browser = await chromium.launch();
 	try {
-		// The app's own teardown closes the live connection; its close arrives once the app is gone.
-		await pairOf(browser, "a room connected when the app ends: no try follows", false, (watched) => enterRoom(watched), { dropWithout: true });
-		await pairOf(browser, "Home connected on a shared server when the app ends: no try follows", true, async () => {}, { dropWithout: true });
+		// The six pairs run side by side, so their windows of nothing happening overlap instead of adding up; each window keeps its whole length.
+		await Promise.all([
+			// The app's own teardown closes the live connection; its close arrives once the app is gone.
+			pairOf(browser, "a room connected when the app ends: no try follows", false, (watched) => enterRoom(watched, "Unmount Room"), { dropWithout: true }),
+			pairOf(browser, "Home connected on a shared server when the app ends: no try follows", true, async () => {}, { dropWithout: true }),
 
-		// A try whose question is out when the app ends: it never goes on.
-		await pairOf(browser, "a room's try with its question out on a shared server: it does not go on to read the thread", true, async (watched) => {
-			await enterRoom(watched);
-			watched.holdNextContext();
-			watched.drop();
-			await until(() => watched.holding(), "the room's try asked client-context");
-		}, { then: (watched) => watched.release(false) });
-		await pairOf(browser, "Home's try with its question out on a shared server: a failed answer schedules no next try", true, async (watched) => {
-			watched.holdNextContext();
-			watched.drop();
-			await until(() => watched.holding(), "Home's try asked client-context");
-		}, { then: (watched) => watched.release(true) });
+			// A try whose question is out when the app ends: it never goes on.
+			pairOf(browser, "a room's try with its question out on a shared server: it does not go on to read the thread", true, async (watched) => {
+				await enterRoom(watched, "Asking Room");
+				watched.holdNextContext();
+				watched.drop();
+				await until(() => watched.holding(), "the room's try asked client-context");
+			}, { then: (watched) => watched.release(false) }),
+			pairOf(browser, "Home's try with its question out on a shared server: a failed answer schedules no next try", true, async (watched) => {
+				watched.holdNextContext();
+				watched.drop();
+				await until(() => watched.holding(), "Home's try asked client-context");
+			}, { then: (watched) => watched.release(true) }),
 
-		// A try already waiting on its timer when the app ends: the timer never fires. The socket effect's
-		// cleanup already clears such a timer; these two guard that it stays so.
-		await pairOf(browser, "a room's next try waiting on its timer: it never fires", false, async (watched) => {
-			await enterRoom(watched);
-			watched.failThreadReads();
-			watched.drop();
-			await until(() => watched.failedThreadReads() > 0, "the room's first try failed");
-		});
-		await pairOf(browser, "Home's next try waiting on its timer on a shared server: it never fires", true, async (watched) => {
-			watched.failContextReads();
-			watched.drop();
-			await until(() => watched.failedContextReads() > 0, "Home's first try failed");
-		});
+			// A try already waiting on its timer when the app ends: the timer never fires. The socket effect's
+			// cleanup already clears such a timer; these two guard that it stays so.
+			pairOf(browser, "a room's next try waiting on its timer: it never fires", false, async (watched) => {
+				await enterRoom(watched, "Waiting Room");
+				watched.failThreadReads();
+				watched.drop();
+				await until(() => watched.failedThreadReads() > 0, "the room's first try failed");
+			}),
+			pairOf(browser, "Home's next try waiting on its timer on a shared server: it never fires", true, async (watched) => {
+				watched.failContextReads();
+				watched.drop();
+				await until(() => watched.failedContextReads() > 0, "Home's first try failed");
+			}),
+		]);
 	} finally {
 		await browser.close();
 	}

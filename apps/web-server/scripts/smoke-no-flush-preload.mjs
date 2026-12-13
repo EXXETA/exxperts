@@ -14,10 +14,17 @@
 // may start a process with another TMPDIR (tripwire/run.ts, skills-upload-smoke.ts).
 // Imported with no temp folder, as the runner and smoke-no-flush-smoke.ts do, it
 // changes nothing and only gives the list and the option below.
+//
+// Only the main thread checks and swaps the flush. A worker thread loads this file
+// too, with the env its process has then, and a refusal there kills the worker
+// unseen: esbuild's first transform starts one and waits on it with no limit, so a
+// smoke that had removed its home hung. The main thread already checked for the
+// whole process, and a worker keeps the real flush.
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 /** Smokes that run with the real flush, so a battery still makes it. */
 export const KEEP_REAL_FLUSH = [
@@ -48,7 +55,7 @@ function realPath(folder) {
 }
 
 const tempFolder = new URL(import.meta.url).searchParams.get("temp");
-if (tempFolder !== null) {
+if (tempFolder !== null && isMainThread) {
 	const home = realPath(os.homedir());
 	const temp = realPath(tempFolder);
 	const fromTemp = home && temp ? path.relative(temp, home) : "..";

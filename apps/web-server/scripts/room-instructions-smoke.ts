@@ -404,6 +404,14 @@ try {
 	const consultOverflowPlain = overflowMessage(() => buildConsultPrompt({ ...base, promptTokenBudget: 10 }));
 	assert(/too large for the locked consult model/.test(consultOverflowPlain) && !consultOverflowPlain.includes("room's instructions are"), "and does not mention instructions when the room has none (the room id itself contains the word)");
 	const tinyWindow = { contextWindow: 2000, maxOutputTokens: 1000 };
+	const { rememberSentenceModelName } = await import("../src/checkpoint-compression.js");
+	// On the desktop there is no Maintain, and on a window this small the rules and instructions leave the chat no
+	// room: the refusal says so in one sentence. The sizes, the panes and Forget stay where Maintain does, on a shared
+	// server, which this process is from here on.
+	const desktopOverflow = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId: agentId, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
+	assert(desktopOverflow === `${rememberSentenceModelName(model)} can't read this room's rules and instructions at once. Continue on a model that can read more at once in Room settings, Model.`, `on the desktop the boot refusal names no Maintain, got ${desktopOverflow}`);
+	const { registerServerHooks } = await import("../src/server-hooks.js");
+	registerServerHooks({});
 	const bootOverflow = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
 	assert(/do not fit the usable window/.test(bootOverflow) && /open Maintain on its card in Rooms and run (Memorize|Review)/.test(bootOverflow), "the boot refusal keeps its memory remedies");
 	assert(/This room's instructions are ~\d+ of those tokens/.test(bootOverflow) && bootOverflow.includes("Room settings → Instructions") && bootOverflow.includes("then choosing Forget"), "and names the instructions with their size, the pane, and that Forget is still the way to a fresh boot");

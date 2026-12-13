@@ -70,7 +70,7 @@ export type PlantKind =
 	| "reversal"
 	/** The session finished an open item. */
 	| "completion"
-	/** A must-keep line: it lands pinned and exact, or the fold failed. */
+	/** A must-keep line: it lands exact and unpinned (only she pins), or the fold failed. */
 	| "mustkeep"
 	/** The whole session is chatter; it is dropped, with a reason. */
 	| "chatter"

@@ -559,4 +559,90 @@ assert(plainMerge.changes[0].reason === undefined && plainMerge.changes[0].confl
 const unaware = applyReviewOps(conflictFixture(), [{ op: "merge", ids: ["m-0082", "m-0081"], text: NEWER_TEXT }], { savedDate: "2026-09-14" });
 assert(unaware.changes[0].reason === undefined && unaware.archive.every((row) => row.reason === undefined), "without the pairs the applier is the applier it was");
 
+// A note in her own words: a merge never brings another note's value into it, and the merged note keeps every member's parts.
+{
+	const { parseMemoryDocument } = await import("../src/memory-entries.js");
+	const yoursDoc = parseMemoryDocument([
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=200 -->", "", "### Invoicing", "",
+		"<!-- e: id=m-0101 kind=fact saved=2026-09-01 learned=2026-09-01 origin=you parts=conv-a:e1..e2 -->", "- Invoices go out on the 1st working day of the month.", "",
+		"<!-- e: id=m-0102 kind=fact saved=2026-09-10 learned=2026-09-10 origin=email source=\"Nordwind Supplies\" parts=conv-b:e3..e4 -->", "- Nordwind says invoices go out on the 5th working day of the month.", "",
+		"## Active Items", "", "## Recent Context", "",
+	].join("\n"));
+	const yoursNotes = reviewGroupNotes(yoursDoc.topics.map(reviewGroupTopic));
+	const takesEmail = validateReviewOps([{ op: "merge", ids: ["m-0101", "m-0102"], text: "- Invoices go out on the 5th working day of the month." }], yoursNotes, "tidy");
+	assert(refusalMatching(takesEmail, /own words/), `a merge that puts the email's value into her note is refused, got ${JSON.stringify(takesEmail)}`);
+	const keepsHers = { op: "merge" as const, ids: ["m-0101", "m-0102"], text: "- Invoices go out on the 1st working day of the month." };
+	assert(validateReviewOps([keepsHers], yoursNotes, "tidy").length === 0, "allowed: a merge that keeps what her note says passes");
+	const contactDoc = parseMemoryDocument([
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=200 -->", "", "### Contacts", "",
+		"<!-- e: id=m-0111 kind=fact saved=2026-09-01 origin=you -->", "- Our contact at Nordwind is Anna Weber.", "",
+		"<!-- e: id=m-0112 kind=fact saved=2026-09-10 origin=email source=\"Nordwind Supplies\" -->", "- Our contact at Nordwind is now Klaus Berger.", "",
+		"## Active Items", "", "## Recent Context", "",
+	].join("\n"));
+	const contactNotes = reviewGroupNotes(contactDoc.topics.map(reviewGroupTopic));
+	assert(refusalMatching(validateReviewOps([{ op: "merge", ids: ["m-0111", "m-0112"], text: "- Our contact at Nordwind is Klaus Berger." }], contactNotes, "tidy"), /own words/), "a merge that puts the email's name into her note is refused");
+	assert(validateReviewOps([{ op: "merge", ids: ["m-0111", "m-0112"], text: "- Our contact at Nordwind is Anna Weber." }], contactNotes, "tidy").length === 0, "allowed: a merge in her note's words passes");
+	// Her note stays as she wrote it: a tidy neither rewrites, archives nor closes it, whatever a note beside it says.
+	const toKlaus = validateReviewOps([{ op: "update", id: "m-0111", text: "- Our contact at Nordwind is Klaus Berger." }], contactNotes, "tidy");
+	assert(refusalMatching(toKlaus, /own words/), `an update that puts the email's name into her note is refused, got ${JSON.stringify(toKlaus)}`);
+	assert(validateReviewOps([{ op: "update", id: "m-0112", text: "- Nordwind's contact is now Klaus Berger." }], contactNotes, "tidy").length === 0, "allowed: an update of the email's note passes");
+	assert(refusalMatching(validateReviewOps([{ op: "archive", id: "m-0111", why: "stale" }], contactNotes, "tidy"), /own words/), "archiving her note is refused");
+	assert(validateReviewOps([{ op: "archive", id: "m-0112", why: "stale" }], contactNotes, "tidy").length === 0, "allowed: archiving the email's note passes");
+	// Her pinned note is told it is hers, never that it may be worded better, since that update is refused too.
+	const herPinned = parseMemoryDocument([
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=200 -->", "", "### Contacts", "",
+		"<!-- e: id=m-0161 kind=fact saved=2026-09-01 pinned=true origin=you pinnedOn=2026-09-01 -->", "- Our Nordwind lawyer is Dr. Ines Kohl.", "",
+		"## Active Items", "", "## Recent Context", "",
+	].join("\n"));
+	const archiveHerPinned = validateReviewOps([{ op: "archive", id: "m-0161", why: "stale" }], reviewGroupNotes(herPinned.topics.map(reviewGroupTopic)), "tidy");
+	assert(refusalMatching(archiveHerPinned, /own words/) && !refusalMatching(archiveHerPinned, /word it better/), `archiving her pinned note is refused as hers, with no offer to word it better, got ${JSON.stringify(archiveHerPinned)}`);
+	const itemsDoc = parseMemoryDocument([
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=200 -->", "", "## Active Items", "", "### Open", "",
+		"<!-- e: id=m-0141 kind=item status=open saved=2026-09-01 origin=you -->", "- Send Nordwind the signed contract.", "",
+		"<!-- e: id=m-0142 kind=item status=open saved=2026-09-10 origin=chat -->", "- Chase the vendor for the addendum.", "",
+		"## Recent Context", "",
+	].join("\n"));
+	const itemNotes = reviewGroupNotes(itemsDoc.topics.map(reviewGroupTopic));
+	assert(itemNotes.length === 2, `the items fixture holds both items, got ${JSON.stringify(itemNotes)}`);
+	assert(refusalMatching(validateReviewOps([{ op: "close", id: "m-0141" }], itemNotes, "tidy"), /own words/), "closing her item is refused: she closes it herself");
+	assert(validateReviewOps([{ op: "close", id: "m-0142" }], itemNotes, "tidy").length === 0, "allowed: closing an item from the chat passes");
+	const reportsDoc = parseMemoryDocument([
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=200 -->", "", "### Team", "",
+		"<!-- e: id=m-0121 kind=fact saved=2026-09-01 origin=you -->", "- Anna reports to Bert.", "",
+		"<!-- e: id=m-0122 kind=fact saved=2026-09-10 origin=email source=\"HR\" -->", "- Bert reports to Anna.", "",
+		"## Active Items", "", "## Recent Context", "",
+	].join("\n"));
+	const reportsNotes = reviewGroupNotes(reportsDoc.topics.map(reviewGroupTopic));
+	assert(refusalMatching(validateReviewOps([{ op: "merge", ids: ["m-0121", "m-0122"], text: "- Bert reports to Anna." }], reportsNotes, "tidy"), /own words/), "a merge that turns her note's words around is refused");
+	const approvalDoc = parseMemoryDocument([
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=200 -->", "", "### Invoices", "",
+		"<!-- e: id=m-0131 kind=fact saved=2026-09-01 origin=you -->", "- Nordwind invoices need approval.", "",
+		"<!-- e: id=m-0132 kind=fact saved=2026-09-02 origin=you -->", "- Nordwind invoices need approval above 500 EUR.", "",
+		"<!-- e: id=m-0133 kind=fact saved=2026-09-10 origin=email source=\"Nordwind Supplies\" -->", "- Nordwind invoices need approval.", "",
+		"## Active Items", "", "## Recent Context", "",
+	].join("\n"));
+	const approvalNotes = reviewGroupNotes(approvalDoc.topics.map(reviewGroupTopic));
+	assert(refusalMatching(validateReviewOps([{ op: "merge", ids: ["m-0132", "m-0131", "m-0133"], text: "- Nordwind invoices need approval." }], approvalNotes, "tidy"), /own words/), "a merge that keeps one of her notes and drops another of hers is refused");
+	assert(validateReviewOps([{ op: "merge", ids: ["m-0131", "m-0133"], text: "- Nordwind invoices need approval." }], approvalNotes, "tidy").length === 0, "allowed: a merge that only takes out a duplicate of her note passes");
+	// Her Pin goes with its day into the note that survives a merge, so it still reads "kept by you, ‹day›".
+	const pinDoc = parseMemoryDocument([
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=200 -->", "", "### Delivery", "",
+		"<!-- e: id=m-0151 kind=fact saved=2026-09-01 origin=chat -->", "- Deliveries go to the Lueneburg dock.", "",
+		"<!-- e: id=m-0152 kind=fact saved=2026-09-02 pinned=true origin=chat pinnedOn=2026-09-05 -->", "- Deliveries go to the Lueneburg dock, gate 2.", "",
+		"## Active Items", "", "## Recent Context", "",
+	].join("\n"));
+	const pinSurvivor = applyReviewOps(pinDoc, [{ op: "merge", ids: ["m-0151", "m-0152"], text: "- Deliveries go to the Lueneburg dock, gate 2." }], { savedDate: "2026-09-14" }).doc.topics[0].entries.find((entry) => entry.id === "m-0151");
+	assert(pinSurvivor?.pinned === true && pinSurvivor.pinnedOn === "2026-09-05", `a merge keeps her pin's day on the note that survives, got ${JSON.stringify(pinSurvivor)}`);
+	const unpinnedPair = parseMemoryDocument([
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Deep Memory", "", "<!-- entries: next=200 -->", "", "### Delivery", "",
+		"<!-- e: id=m-0151 kind=fact saved=2026-09-01 origin=chat -->", "- Deliveries go to the Lueneburg dock.", "",
+		"<!-- e: id=m-0152 kind=fact saved=2026-09-02 origin=chat -->", "- Deliveries go to the Lueneburg dock, gate 2.", "",
+		"## Active Items", "", "## Recent Context", "",
+	].join("\n"));
+	const plainSurvivor = applyReviewOps(unpinnedPair, [{ op: "merge", ids: ["m-0151", "m-0152"], text: "- Deliveries go to the Lueneburg dock, gate 2." }], { savedDate: "2026-09-14" }).doc.topics[0].entries.find((entry) => entry.id === "m-0151");
+	assert(plainSurvivor?.pinned === false && plainSurvivor.pinnedOn === undefined, `allowed: a merge of notes nobody pinned stays unpinned, got ${JSON.stringify(plainSurvivor)}`);
+	const merged = applyReviewOps(yoursDoc, [keepsHers], { savedDate: "2026-09-14" }).doc.topics[0].entries.find((entry) => entry.id === "m-0101");
+	assert(merged?.parts === "conv-a:e1..e2,conv-b:e3..e4" && merged.origin === "you" && merged.source === undefined, `the merged note keeps every member's parts and stays hers, got ${JSON.stringify(merged)}`);
+}
+
 console.log("review-ops-smoke: OK");

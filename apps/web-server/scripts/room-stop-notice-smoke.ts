@@ -24,7 +24,7 @@
 // The cards of the server's stop are sent by the smoke on the page's end of
 // the room's socket; the notice is the server's own, except in the row that
 // sends it before ready. The command card is the room's own.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -33,7 +33,9 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, putRunWithoutAsking } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, putRunWithoutAsking } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "../src/room-approval-titles.js";
 
@@ -159,10 +161,7 @@ try {
 	const agents = await import("../src/persistent-agents.js");
 	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Stop Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	const startServer = async () => {
-		server = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
-			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-			cwd: webServerDir,
+		server = startSmokeServer({
 			env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 		});
 		server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -216,12 +215,9 @@ try {
 			ws.onClose(() => upstream.close());
 		});
 		const open = async () => {
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(page, baseUrl);
 			const readies = socket.readies;
-			await page.locator(".persistent-agent-card").filter({ hasText: "Stop Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Stop Room" }).getByRole("link").click();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => socket.readies > readies, "the room's connection is ready");
 		};

@@ -1,5 +1,6 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -78,10 +79,7 @@ let server: ChildProcessWithoutNullStreams | null = null;
 const serverOutput: string[] = [];
 
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,
@@ -167,8 +165,8 @@ try {
 
 	// A one-off that ran shows its own run after 60 newer runs of another task push it out of the newest 50.
 	const { createBackgroundRun } = await import("../src/background-runs.js");
-	// A page component (.tsx): loaded at run time, as the server build compiles scripts without JSX.
-	const { findRelevantRunForJob, latestRunsBySchedule, shownNextDueAt }: any = await import(new URL("../../web-ui/src/components/RoomScheduledTasksSection.tsx", import.meta.url).href);
+	const { isOver, nextAt, runOf, runsUntil } = await import("../../web-ui/src/components/scheduled-tasks.js");
+	const taskOf = (job: any, latestRuns: any[] = []) => ({ room: { status: { id: "room" }, jobs: [], runs: [] }, job, run: runOf(job, latestRuns) }) as any;
 	const historyRoomId = await createRoom("Schedule History Room");
 	const minutes = (from: string | Date, count: number) => new Date(new Date(from).getTime() + count * 60_000);
 	const ranRun = (jobId: string, dueAt: string | Date) => createBackgroundRun({
@@ -186,23 +184,24 @@ try {
 	const history = await requestJson(`/api/persistent-agents/${encodeURIComponent(historyRoomId)}/background-runs?limit=50`);
 	assert(history.status === 200 && !history.body.runs.some((run: any) => run.runId === oneOffRun.runId), "the one-off's run is past the newest 50");
 	const historyJobs = (await requestJson(`/api/persistent-agents/${encodeURIComponent(historyRoomId)}/schedules`)).body.jobs;
-	const oneOffRow = findRelevantRunForJob(historyJobs.find((job: any) => job.id === oneOff.id), latestRunsBySchedule(history.body));
-	assert(oneOffRow?.runId === oneOffRun.runId && oneOffRow.status === "succeeded", `the one-off's row shows its own run, got ${JSON.stringify(oneOffRow)}`);
-	assert(shownNextDueAt(historyJobs.find((job: any) => job.id === oneOff.id), oneOffRow) === null, "a one-off that ran shows no Next due");
+	const oneOffTask = taskOf(historyJobs.find((job: any) => job.id === oneOff.id), history.body.latestRuns);
+	assert(oneOffTask.run?.runId === oneOffRun.runId && oneOffTask.run.status === "succeeded", `the one-off's row shows its own run, got ${JSON.stringify(oneOffTask.run)}`);
+	const aYear = Date.now() + 366 * 24 * 60 * 60_000;
+	assert(isOver(oneOffTask) && runsUntil(oneOffTask, aYear).length === 0, "a one-off that ran is done, with no next time");
 
-	// An interval task's Next due after seven runs is its next real time, not its first.
+	// An interval task's next time after seven runs is its next real time, not its first.
 	const hourlyCreatedAt = new Date(Date.now() - 7.5 * 60 * 60_000);
 	const hourly = addPersistentRoomScheduleJob(historyRoomId, { name: "hourly", type: "interval", schedule: "1h", prompt: "Run hourly.", now: hourlyCreatedAt });
 	for (let hour = 0; hour < 7; hour += 1) ranRun(hourly.id, minutes(String(hourly.nextRunAt), hour * 60));
 	const hourlyListed = (await requestJson(`/api/persistent-agents/${encodeURIComponent(historyRoomId)}/schedules`)).body.jobs.find((job: any) => job.id === hourly.id);
 	const nextReal = minutes(String(hourly.nextRunAt), 7 * 60);
-	assert(nextReal.getTime() > Date.now() && hourlyListed?.nextRunAt === nextReal.toISOString(), `after seven runs, Next due is ${nextReal.toISOString()}, got ${hourlyListed?.nextRunAt}`);
-	assert(shownNextDueAt(hourlyListed, null) === nextReal.toISOString(), `an enabled interval task shows its Next due, got ${shownNextDueAt(hourlyListed, null)}`);
-	// Switched off, the same kind of task shows no Next due.
+	assert(nextReal.getTime() > Date.now() && hourlyListed?.nextRunAt === nextReal.toISOString(), `after seven runs, the next time is ${nextReal.toISOString()}, got ${hourlyListed?.nextRunAt}`);
+	assert(nextAt(taskOf(hourlyListed)) === nextReal.getTime() && runsUntil(taskOf(hourlyListed), nextReal.getTime() + 60 * 60_000).length === 2, `the page shows an interval task's next times, got ${nextAt(taskOf(hourlyListed))}`);
+	// Switched off, the same kind of task says so, and the page leaves it out of the week (scheduled-task-page-ui-smoke.ts).
 	const switchedOff = await requestJson(`/api/persistent-agents/${encodeURIComponent(historyRoomId)}/schedules/${encodeURIComponent(busy.id)}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) });
 	assert(switchedOff.status === 200, `switching a task off should succeed, got ${switchedOff.status}: ${JSON.stringify(switchedOff.body)}`);
 	const busyListed = (await requestJson(`/api/persistent-agents/${encodeURIComponent(historyRoomId)}/schedules`)).body.jobs.find((job: any) => job.id === busy.id);
-	assert(busyListed?.enabled === false && shownNextDueAt(busyListed, null) === null, `a switched-off task shows no Next due, got ${shownNextDueAt(busyListed, null)}`);
+	assert(busyListed?.enabled === false, `a switched-off task is listed as off, got ${JSON.stringify(busyListed)}`);
 
 	const missing = await requestJson("/api/persistent-agents/not-a-real-room/schedules");
 	assert(missing.status === 404, `missing room schedules should return 404, got ${missing.status}: ${JSON.stringify(missing.body)}`);
@@ -229,6 +228,21 @@ try {
 	const corruptSchedules = await requestJson(`/api/persistent-agents/${encodedCorruptRoomId}/schedules`);
 	assert(corruptSchedules.status === 500, `detailed schedules endpoint should surface corrupt store as 500, got ${corruptSchedules.status}: ${JSON.stringify(corruptSchedules.body)}`);
 	assert(String(corruptSchedules.body?.error ?? "").includes("unsupported persistent room schedule store version"), "corrupt schedules error should explain validation failure");
+
+	// A store that isn't JSON at all: the Scheduled page lists the room as unread, and the log names the failure, never the file's words.
+	const brokenRoomId = await createRoom("Schedule Broken Store Room");
+	fs.mkdirSync(path.dirname(persistentRoomScheduleStorePath(brokenRoomId)), { recursive: true });
+	fs.writeFileSync(persistentRoomScheduleStorePath(brokenRoomId), '{"jobs": HERS7731 private words }', { mode: 0o600 });
+	const loggedBefore = serverOutput.join("").length;
+	const scheduledPage = await requestJson("/api/scheduled-tasks");
+	assert(scheduledPage.status === 200, `the Scheduled page's list answers, got ${scheduledPage.status}`);
+	const broken = scheduledPage.body.rooms.find((one: any) => one.room.id === brokenRoomId);
+	assert(broken?.unread === true && broken.jobs.length === 0, `the broken store's room is listed as unread, got ${JSON.stringify(broken)}`);
+	assert(scheduledPage.body.rooms.some((one: any) => one.room.id === agentId && one.jobs.length > 0), "another room's tasks are still listed");
+	for (let tries = 0; tries < 50 && !serverOutput.join("").slice(loggedBefore).includes("could not be read"); tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+	const logged = serverOutput.join("").slice(loggedBefore);
+	assert(logged.includes("could not be read"), "the log says a room's tasks could not be read");
+	assert(!logged.includes("HERS7731"), `the log holds none of the store's words, got ${logged.slice(0, 600)}`);
 
 	const archivedRoomId = await createRoom("Schedule Archived Status Room");
 	const encodedArchivedRoomId = encodeURIComponent(archivedRoomId);

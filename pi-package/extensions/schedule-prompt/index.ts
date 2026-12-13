@@ -20,12 +20,43 @@ export interface PersistentRoomScheduleJob {
 	lastStatus: PersistentRoomScheduleStatus | null;
 	lastError: string | null;
 	nextRunAt: string | null;
+	/**
+	 * On a shared server, the person who last added or changed the job, whose
+	 * connectors its runs may use; "unknown" for a stored value that cannot be
+	 * read, which may use none. Absent on the desktop and on a job from before.
+	 */
+	setUpBy?: ScheduleSetter | "unknown";
+	/** A run whose answer has nothing new leaves nothing in the chat. Absent: every run's answer lands there. */
+	tellOnlyNew?: true;
+	/** The room learns nothing from this job's runs. Absent: it learns as the room does. */
+	memoryOff?: true;
+	/** The id of the window's Create that made it, so a Create sent again finds it instead of making a second. */
+	requestId?: string;
+}
+
+/** Who set a job up, by the shared server's ids. */
+export type ScheduleSetter = { readonly person: string; readonly space: string };
+
+/** Who sent a Create: the shared server's person, "local" for the one person on the desktop, "unknown" for a person a shared server can't name. */
+export type ScheduleSender = ScheduleSetter | "local" | "unknown";
+
+/**
+ * A Create this room carried out: its request id, who sent it, when, and the job it made. Kept beside the jobs, never
+ * changed by a move or a delete, so a Create sent again after its job went elsewhere makes no second one.
+ */
+export interface PersistentRoomScheduleCreateRecord {
+	requestId: string;
+	by: ScheduleSetter | "local";
+	at: string;
+	jobId: string;
 }
 
 export interface PersistentRoomScheduleStore {
 	version: 1;
 	roomId: string;
 	jobs: PersistentRoomScheduleJob[];
+	/** Absent in a store from before. */
+	creates?: PersistentRoomScheduleCreateRecord[];
 }
 
 export interface PersistentRoomScheduleSummary {
@@ -68,6 +99,13 @@ export interface AddPersistentRoomScheduleJobInput {
 	now?: Date;
 	/** Refuse a cron pattern the due calculation cannot run, instead of saving one that never runs. */
 	refuseUnrunnable?: boolean;
+	setUpBy?: ScheduleSetter;
+	tellOnlyNew?: boolean;
+	memoryOff?: boolean;
+	/** A Create sent again with the same id, by the same sender, gets the job it made back, so a lost answer never makes two. */
+	requestId?: string;
+	/** Who sends it; required with `requestId`. */
+	sender?: ScheduleSender;
 }
 
 export interface PersistentRoomScheduleJobSelector {
@@ -84,21 +122,37 @@ export interface UpdatePersistentRoomScheduleJobInput {
 	now?: Date;
 	/** Refuse a cron pattern the due calculation cannot run, instead of saving one that never runs. */
 	refuseUnrunnable?: boolean;
+	setUpBy?: ScheduleSetter;
+	tellOnlyNew?: boolean;
+	memoryOff?: boolean;
+	/** Switches on a one-time job only if, at this write, it is still switched off as missed, so an Off made since stays. */
+	switchOnIfMissed?: boolean;
+	/** The `updatedAt` the caller saw; a task changed since is left as it is, as a move must not undo a later switch. */
+	unchangedSince?: string;
 }
 
 /** The refusal of a cron pattern the due calculation cannot run; its message is the sentence the person reads. */
 export const SCHEDULE_PATTERN_CANNOT_RUN_CODE = "schedule_pattern_cannot_run";
+/** A write that names the version it saw, refused because the task was changed since. */
+export const SCHEDULE_CHANGED_SINCE_CODE = "schedule_changed_since";
+/** A Create sent again whose job has since been moved or deleted: it makes nothing, and says where to no one. */
+export const SCHEDULE_CREATED_THEN_GONE_CODE = "schedule_created_then_gone";
 export const SCHEDULE_PATTERN_CANNOT_RUN_SENTENCE = "This pattern can't run yet. Use Daily or Weekly, or the Interval type to repeat every few minutes or hours.";
 
 const STORE_VERSION = 1 as const;
 const SCHEDULE_ROOT_DIRNAME = "persistent-room-schedules";
 const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,119}$/;
 const JOB_ID_PATTERN = /^sched_[a-f0-9]{32}$/;
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_NAME_LENGTH = 160;
 const MAX_SCHEDULE_LENGTH = 240;
 const MIN_INTERVAL_MS = 1_000;
 const MAX_INTERVAL_MS = 366 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long a window may send a Create again: room-task-window.tsx keeps the same day. */
+const CREATE_RECORD_RETRY_MS = DAY_MS;
+const CREATE_RECORD_KEEP_MS = 30 * DAY_MS;
+const CREATE_RECORD_CAP = 500;
 
 function defaultStore(roomId: string): PersistentRoomScheduleStore {
 	return { version: STORE_VERSION, roomId, jobs: [] };
@@ -177,7 +231,28 @@ function normalizeStoredJob(value: unknown): PersistentRoomScheduleJob {
 		lastStatus,
 		lastError: raw.lastError === null || raw.lastError === undefined ? null : String(raw.lastError),
 		nextRunAt: raw.nextRunAt === null || raw.nextRunAt === undefined ? null : requireIsoDateString(raw.nextRunAt, "nextRunAt"),
+		...(raw.setUpBy === undefined ? {} : { setUpBy: storedSetter(raw.setUpBy) }),
+		...(raw.tellOnlyNew === true ? { tellOnlyNew: true } : {}),
+		...(raw.memoryOff === true ? { memoryOff: true } : {}),
+		...(typeof raw.requestId === "string" && REQUEST_ID_PATTERN.test(raw.requestId) ? { requestId: raw.requestId } : {}),
 	};
+}
+
+function storedCreates(value: unknown): PersistentRoomScheduleCreateRecord[] {
+	if (!Array.isArray(value)) return [];
+	return value.flatMap((raw): PersistentRoomScheduleCreateRecord[] => {
+		if (!raw || typeof raw !== "object") return [];
+		const { requestId, by, at, jobId } = raw as Record<string, unknown>;
+		const sender = by === "local" ? "local" : storedSetter(by);
+		if (typeof requestId !== "string" || !REQUEST_ID_PATTERN.test(requestId) || sender === "unknown" || typeof at !== "string" || Number.isNaN(Date.parse(at)) || typeof jobId !== "string" || !JOB_ID_PATTERN.test(jobId)) return [];
+		return [{ requestId, by: sender, at, jobId }];
+	});
+}
+
+function storedSetter(value: unknown): ScheduleSetter | "unknown" {
+	if (!value || typeof value !== "object") return "unknown";
+	const { person, space } = value as Record<string, unknown>;
+	return typeof person === "string" && person !== "" && typeof space === "string" && space !== "" ? { person, space } : "unknown";
 }
 
 function requireIsoDateString(value: unknown, label: string): string {
@@ -192,10 +267,12 @@ function normalizeStore(roomId: string, value: unknown): PersistentRoomScheduleS
 	const raw = value as Partial<PersistentRoomScheduleStore>;
 	if (raw.version !== STORE_VERSION) throw new Error("unsupported persistent room schedule store version");
 	if (raw.roomId !== undefined && raw.roomId !== roomId) throw new Error("persistent room schedule store room id mismatch");
+	const creates = storedCreates(raw.creates);
 	return {
 		version: STORE_VERSION,
 		roomId,
 		jobs: Array.isArray(raw.jobs) ? raw.jobs.map(normalizeStoredJob) : [],
+		...(creates.length ? { creates } : {}),
 	};
 }
 
@@ -206,10 +283,12 @@ export function readPersistentRoomScheduleStore(roomIdRaw: unknown): PersistentR
 
 export function writePersistentRoomScheduleStore(store: PersistentRoomScheduleStore): PersistentRoomScheduleStore {
 	const roomId = validatePersistentRoomScheduleRoomId(store.roomId);
+	const creates = storedCreates(store.creates);
 	const normalized: PersistentRoomScheduleStore = {
 		version: STORE_VERSION,
 		roomId,
 		jobs: Array.isArray(store.jobs) ? store.jobs.map(normalizeStoredJob) : [],
+		...(creates.length ? { creates } : {}),
 	};
 	atomicWriteJson(persistentRoomScheduleStorePath(roomId), normalized);
 	return normalized;
@@ -299,9 +378,33 @@ function parseCronDaysOfWeek(field: string): Set<number> | undefined {
 	return days;
 }
 
+function sameWeeklyTiming(a: ReturnType<typeof parseSimpleWeeklyCron>, b: ReturnType<typeof parseSimpleWeeklyCron>): boolean {
+	if (!a || !b || a.hour !== b.hour || a.minute !== b.minute) return false;
+	if (!a.days || !b.days) return a.days === b.days;
+	return a.days.size === b.days.size && [...a.days].every((day) => b.days!.has(day));
+}
+
 /** True when the due calculation can run this schedule; only cron patterns outside the daily and weekly shapes cannot. */
 export function persistentRoomScheduleCanRun(type: PersistentRoomScheduleType, schedule: string): boolean {
 	return type !== "cron" || parseSimpleWeeklyCron(schedule) !== null;
+}
+
+/** When a job runs next, as ISO, or null: turned off, over, or a pattern the due calculation cannot run. Cron times are the server's own time zone's. */
+export function nextPersistentRoomScheduleRunAt(job: PersistentRoomScheduleJob, now = new Date()): string | null {
+	if (!job.enabled) return null;
+	if (job.type !== "cron") {
+		const at = job.type === "interval" ? upcomingIntervalRunAt(job, now) : job.nextRunAt;
+		return at && new Date(at).getTime() > now.getTime() ? at : null;
+	}
+	const weekly = parseSimpleWeeklyCron(job.schedule);
+	if (!weekly) return null;
+	for (let ahead = 0; ahead <= 7; ahead += 1) {
+		const at = new Date(now);
+		at.setDate(at.getDate() + ahead);
+		at.setHours(weekly.hour, weekly.minute, 0, 0);
+		if (at.getTime() > now.getTime() && (!weekly.days || weekly.days.has(at.getDay()))) return at.toISOString();
+	}
+	return null;
 }
 
 function computeSimpleWeeklyCronDueAt(job: PersistentRoomScheduleJob, now: Date): PersistentRoomScheduleDueOccurrenceResult {
@@ -328,6 +431,16 @@ function computeSimpleWeeklyCronDueAt(job: PersistentRoomScheduleJob, now: Date)
 	// a day late: a server that was off runs only the latest day, and only within a day.
 	if (weekly.days && now.getTime() - candidate.getTime() >= DAY_MS) return { due: false, reason: "not_due" };
 	return { due: true, dueAt: candidate.toISOString(), strategy: weekly.days ? "simple_weekly_cron" : "simple_daily_cron" };
+}
+
+/**
+ * True for a daily or weekly occurrence from before the task's start: one that waited while the task was given a new
+ * time or switched off and on again. The due calculation never makes such an occurrence, so a run of it never runs.
+ */
+export function persistentRoomScheduleOccurrenceBeforeStart(job: PersistentRoomScheduleJob, dueAt: string | undefined): boolean {
+	if (job.type !== "cron" || dueAt === undefined) return false;
+	const due = parseIsoDate(dueAt), start = parseIsoDate(job.createdAt);
+	return due !== null && start !== null && due.getTime() < start.getTime();
 }
 
 export function computePersistentRoomScheduleDueOccurrence(
@@ -508,7 +621,18 @@ function findJobIndex(store: PersistentRoomScheduleStore, selector: PersistentRo
 export function addPersistentRoomScheduleJob(roomIdRaw: unknown, input: AddPersistentRoomScheduleJobInput): PersistentRoomScheduleJob {
 	const roomId = validatePersistentRoomScheduleRoomId(roomIdRaw);
 	const store = readPersistentRoomScheduleStore(roomId);
+	const requestId = input.requestId === undefined ? undefined : requireRequestId(input.requestId);
+	const sender = requestId === undefined ? undefined : input.sender ?? "unknown";
 	const now = normalizeNow(input.now);
+	// The same Create again from the same sender, after its answer was lost: the job it made, as it is now, so one Create
+	// never makes two that run, and a change saved to it meanwhile stays. Its job moved or deleted since, it makes none.
+	// Another sender's id, or one a shared server can't name, is a new Create's.
+	if (requestId !== undefined && sender !== undefined && sender !== "unknown") {
+		const record = (store.creates ?? []).find((one) => one.requestId === requestId && sameSender(one.by, sender));
+		const made = store.jobs.find((job) => (record ? job.id === record.jobId : job.requestId === requestId && sameSender(job.setUpBy ?? "local", sender)));
+		if (made) return made;
+		if (record) throw Object.assign(new Error("Scheduled prompt already created, then moved or deleted."), { code: SCHEDULE_CREATED_THEN_GONE_CODE });
+	}
 	const parsed = parsePersistentRoomSchedule(input.schedule, input.type, { now });
 	if (input.refuseUnrunnable) refuseUnrunnableSchedule(parsed);
 	const createdAt = now.toISOString();
@@ -525,10 +649,36 @@ export function addPersistentRoomScheduleJob(roomIdRaw: unknown, input: AddPersi
 		lastStatus: null,
 		lastError: null,
 		nextRunAt: parsed.nextRunAt,
+		...(input.setUpBy === undefined ? {} : { setUpBy: { person: input.setUpBy.person, space: input.setUpBy.space } }),
+		...(input.tellOnlyNew ? { tellOnlyNew: true } : {}),
+		...(input.memoryOff ? { memoryOff: true } : {}),
+		...(requestId === undefined ? {} : { requestId }),
 	};
 	store.jobs.push(job);
+	if (requestId !== undefined && sender !== undefined && sender !== "unknown") store.creates = keptCreates([...(store.creates ?? []), { requestId, by: sender, at: createdAt, jobId: job.id }], now);
 	writePersistentRoomScheduleStore(store);
 	return job;
+}
+
+function sameSender(by: ScheduleSetter | "local" | "unknown", sender: ScheduleSender): boolean {
+	if (by === "unknown" || sender === "unknown") return false;
+	if (by === "local" || sender === "local") return by === sender;
+	return by.person === sender.person && by.space === sender.space;
+}
+
+/**
+ * The records a room keeps: none older than CREATE_RECORD_KEEP_MS, and past CREATE_RECORD_CAP the oldest go first, but
+ * never one younger than CREATE_RECORD_RETRY_MS, inside which a window may still send its Create again.
+ */
+function keptCreates(creates: PersistentRoomScheduleCreateRecord[], now: Date): PersistentRoomScheduleCreateRecord[] {
+	const age = (record: PersistentRoomScheduleCreateRecord) => now.getTime() - Date.parse(record.at);
+	const kept = creates.filter((record) => age(record) <= CREATE_RECORD_KEEP_MS).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+	let over = kept.length - CREATE_RECORD_CAP;
+	return kept.filter((record) => {
+		if (over <= 0 || age(record) <= CREATE_RECORD_RETRY_MS) return true;
+		over -= 1;
+		return false;
+	});
 }
 
 export function updatePersistentRoomScheduleJob(roomIdRaw: unknown, selector: PersistentRoomScheduleJobSelector, input: UpdatePersistentRoomScheduleJobInput): PersistentRoomScheduleJob {
@@ -536,28 +686,37 @@ export function updatePersistentRoomScheduleJob(roomIdRaw: unknown, selector: Pe
 	const store = readPersistentRoomScheduleStore(roomId);
 	const index = findJobIndex(store, selector);
 	const current = store.jobs[index];
+	refuseIfChangedSince(current, input.unchangedSince);
 	const now = normalizeNow(input.now);
 	const patch: Partial<PersistentRoomScheduleJob> = {};
 	if (input.name !== undefined) patch.name = requireNonEmptyString(input.name, "job name", MAX_NAME_LENGTH);
 	if (input.prompt !== undefined) patch.prompt = requireNonEmptyString(input.prompt, "prompt");
 	if (input.enabled !== undefined) patch.enabled = input.enabled === true;
+	if (input.switchOnIfMissed && current.type === "once" && !current.enabled && current.lastStatus === "missed") patch.enabled = true;
+	// Switched on again, it starts from now, as a new one does.
+	if (patch.enabled && !current.enabled) patch.createdAt = now.toISOString();
+	if (input.tellOnlyNew !== undefined) patch.tellOnlyNew = input.tellOnlyNew ? true : undefined;
+	if (input.memoryOff !== undefined) patch.memoryOff = input.memoryOff ? true : undefined;
 	if (input.schedule !== undefined || input.type !== undefined) {
 		const parsed = parsePersistentRoomSchedule(input.schedule ?? current.schedule, input.type ?? current.type, { now });
 		const timingChanged = parsed.type !== current.type || parsed.schedule !== current.schedule;
 		// A pattern saved before the refusal stays editable as long as it is sent back unchanged.
 		if (input.refuseUnrunnable && timingChanged) refuseUnrunnableSchedule(parsed);
-		// createdAt fences cron occurrences, as restoring an archived room moves it: a task changed to new
-		// days never runs late on a day that had passed before the change. The same days written another
-		// way (the Weekly form sends 1-5 back as 1,2,3,4,5) are no change.
-		const next = timingChanged && parsed.type === "cron" ? parseSimpleWeeklyCron(parsed.schedule) : null;
-		const previous = current.type === "cron" ? parseSimpleWeeklyCron(current.schedule) : null;
-		const sameTiming = previous !== null && next !== null && previous.hour === next.hour && previous.minute === next.minute
-			&& previous.days !== null && next.days !== null && previous.days.size === next.days.size && [...next.days].every((day) => previous.days!.has(day));
-		if (next?.days && !sameTiming) patch.createdAt = now.toISOString();
+		// createdAt fences cron occurrences, as restoring an archived room moves it: a task given a new time
+		// never runs late for one that had passed before the change. The same days written another way (the
+		// Weekly form sends 1-5 back as 1,2,3,4,5) are no change.
+		if (timingChanged && parsed.type === "cron" && !sameWeeklyTiming(current.type === "cron" ? parseSimpleWeeklyCron(current.schedule) : null, parseSimpleWeeklyCron(parsed.schedule))) patch.createdAt = now.toISOString();
 		patch.type = parsed.type;
 		patch.schedule = parsed.schedule;
 		patch.nextRunAt = parsed.nextRunAt;
 	}
+	// A new time, or a switch on or off, ends what the old time missed: only an archived one-time task's first new time
+	// switches it on by this mark, so one switched off since stays off.
+	if (current.lastStatus === "missed" && (input.enabled !== undefined || input.schedule !== undefined || input.type !== undefined)) {
+		patch.lastStatus = null;
+		patch.lastError = null;
+	}
+	if (input.setUpBy !== undefined) patch.setUpBy = { person: input.setUpBy.person, space: input.setUpBy.space };
 	patch.updatedAt = now.toISOString();
 	store.jobs[index] = { ...current, ...patch };
 	writePersistentRoomScheduleStore(store);
@@ -568,10 +727,21 @@ export function setPersistentRoomScheduleJobEnabled(roomId: unknown, selector: P
 	return updatePersistentRoomScheduleJob(roomId, selector, { enabled, now: input.now });
 }
 
-export function removePersistentRoomScheduleJob(roomIdRaw: unknown, selector: PersistentRoomScheduleJobSelector): PersistentRoomScheduleJob {
+function requireRequestId(value: string): string {
+	if (!REQUEST_ID_PATTERN.test(value)) throw new Error("invalid schedule request id");
+	return value;
+}
+
+function refuseIfChangedSince(job: PersistentRoomScheduleJob, unchangedSince: string | undefined): void {
+	if (unchangedSince !== undefined && job.updatedAt !== unchangedSince) throw Object.assign(new Error("Scheduled prompt changed since it was read."), { code: SCHEDULE_CHANGED_SINCE_CODE });
+}
+
+/** `unchangedSince`: the `updatedAt` the caller saw; a task changed since is kept, as a move must not delete what it didn't copy. */
+export function removePersistentRoomScheduleJob(roomIdRaw: unknown, selector: PersistentRoomScheduleJobSelector, input: { unchangedSince?: string } = {}): PersistentRoomScheduleJob {
 	const roomId = validatePersistentRoomScheduleRoomId(roomIdRaw);
 	const store = readPersistentRoomScheduleStore(roomId);
 	const index = findJobIndex(store, selector);
+	refuseIfChangedSince(store.jobs[index], input.unchangedSince);
 	const [removed] = store.jobs.splice(index, 1);
 	writePersistentRoomScheduleStore(store);
 	return removed;

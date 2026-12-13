@@ -17,7 +17,6 @@
 	background: var(--panel);
 }
 .absorb-workspace-header h1 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: clamp(28px, 3.4vw, 44px);
 	line-height: 0.96;
 	letter-spacing: -0.02em;
@@ -93,7 +92,6 @@
 	}
 }
 .maintain-confirm-card h2 {
-	font-family: var(--exx-font-display);
 	font-size: 21px;
 	margin: 0;
 }
@@ -102,6 +100,13 @@
 	margin: 0;
 	line-height: 1.55;
 }
+/* A question's choices, one of them picked, and its box to tick. */
+.confirm-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.confirm-choices button { padding: 7px 13px; border: 1px solid color-mix(in srgb, var(--exx-text) 14%, transparent); border-radius: 10px; background: none; color: var(--exx-text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.confirm-choices button:hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); }
+.confirm-choices button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--exx-plan-shape) 70%, var(--exx-text)); background: color-mix(in srgb, var(--exx-plan-shape) 18%, transparent); }
+.confirm-check { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
+.confirm-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--exx-text); }
 /* The header's text and button line up with the 900px column the cards use,
  * instead of hugging the window edge while the cards sit in the middle. */
 /* The chooser is laid out like Home: one left-aligned column, the page title
@@ -112,22 +117,20 @@
 	padding-inline: max(32px, calc((100% - 960px) / 2));
 }
 .maintain-workspace .absorb-workspace-header {
-	padding-block: 34px 26px;
+	padding-block: 40px 26px;
 	align-items: center;
 }
 .maintain-workspace .absorb-workspace-header h1 {
-	font-family: "Bandeins Strange Variable", "Bandeins Strange", "Sen", sans-serif;
-	font-variation-settings: "wght" 820;
 	font-size: clamp(32px, 4.2vw, 48px);
 	letter-spacing: -0.025em;
 	line-height: 1;
 	margin: 0 0 10px;
 }
-/* Inside the app shell the chooser reads as a page like Memory and Wallet:
+/* Inside the app shell the chooser reads as a page like Memory and Usage:
  * no band of its own, and the same page title. Memorize and Review keep their
  * full-page header, so these rules name the chooser in the shell only. */
 .with-product-sidebar > .maintain-workspace .absorb-workspace-header {
-	padding-block: 34px 18px;
+	padding-block: 40px 18px;
 	background: transparent;
 	border-bottom: 0;
 }
@@ -160,8 +163,6 @@
 .absorb-workspace.maintain-workspace .checkpoint-proposal-heading h2,
 .absorb-workspace.maintain-workspace .checkpoint-generating-state h2 {
 	margin-top: 0;
-	font-family: "Bandeins Strange Variable", "Bandeins Strange", "Sen", sans-serif;
-	font-variation-settings: "wght" 820;
 	font-size: 28px;
 	line-height: 1.1;
 	letter-spacing: -0.02em;
@@ -229,7 +230,6 @@
 .absorb-run-archive > summary::-webkit-details-marker { display: none; }
 .absorb-run-archive > summary h3 { margin: 0; }
 .absorb-run-archive-toggle {
-	font-family: var(--exx-font-display);
 	font-size: 12px;
 	font-weight: 700;
 	color: var(--fg-soft);
@@ -489,8 +489,7 @@
 	flex-wrap: wrap;
 }
 .maintain-action-title {
-	font-family: "Bandeins Strange Variable", "Bandeins Strange", "Sen", sans-serif;
-	font-variation-settings: "wght" 820;
+	font-weight: 700;
 	font-size: 22px;
 	line-height: 1;
 	letter-spacing: -0.02em;
@@ -502,7 +501,6 @@
 	overflow-wrap: anywhere; /* the room's name sits in this sentence and may be one long word */
 }
 .maintain-action-tag {
-	font-family: var(--exx-font-display);
 	font-size: 11px;
 	font-weight: 700;
 	color: var(--fg);
@@ -620,7 +618,6 @@
 	gap: 16px;
 }
 .absorb-assessment-section h3 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 18px;
 	line-height: 1.1;
 	margin: 0;
@@ -667,7 +664,6 @@
 	background: var(--panel);
 }
 .absorb-review-status span {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--muted);
@@ -693,7 +689,6 @@
 	gap: 5px;
 }
 .absorb-result-card span {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	font-weight: 700;
 	color: var(--muted);
@@ -721,7 +716,6 @@
 	background: transparent;
 }
 .absorb-proposal-section h3 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 20px;
 	line-height: 1.1;
 	margin: 0 0 10px;
@@ -743,7 +737,6 @@
 }
 .absorb-candidate-disclosure summary {
 	cursor: pointer;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 13px;
 	font-weight: 700;
 	list-style-position: outside;
@@ -828,7 +821,6 @@
 	vertical-align: top;
 }
 .absorb-change-table th {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 10px;
 	color: var(--muted);
 	background: color-mix(in srgb, var(--panel) 84%, var(--fg) 4%);

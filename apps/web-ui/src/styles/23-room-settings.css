@@ -58,7 +58,6 @@
 	min-width: 0;
 }
 .room-settings-title-row h2 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	margin: 0;
 	font-size: 24px;
 	font-weight: 700;
@@ -75,7 +74,6 @@
 	max-width: 100%;
 	height: 38px;
 	padding: 0 10px;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 24px;
 	font-weight: 700;
 	letter-spacing: -0.01em;
@@ -336,16 +334,13 @@ label.settings-row {
 	line-height: 1.45;
 }
 /* One type scale in both dialogs: what the older pages bring in (a profile
-   name, a topic, a note, their sublines, hints and empty states) takes the
+   name, a topic, their sublines, hints and empty states) takes the
    row label and the subline sizes. */
-.settings-dialog :is(.ai-profile-name, .memory-topic-title) {
+.settings-dialog .ai-profile-name {
 	font-size: 14px;
 	font-weight: 400;
 }
-.settings-dialog .memory-entry-text {
-	font-size: 14px;
-}
-.settings-dialog :is(.ai-profile-sub, .ai-setup-copy, .cli-note, .remote-fold summary, .remote-master-footnote, .room-instructions-count, .room-instructions-controls, .memory-entry-meta, .memory-topic-count, .memory-history-row, .workspaces-success, .workspaces-error, .room-schedules-summary, .room-schedules-job-meta) {
+.settings-dialog :is(.ai-profile-sub, .ai-setup-copy, .cli-note, .remote-fold summary, .remote-master-footnote, .room-instructions-count, .room-instructions-controls, .workspaces-success, .workspaces-error) {
 	font-size: 13px;
 	line-height: 1.45;
 }
@@ -371,7 +366,6 @@ label.settings-row {
 	justify-content: flex-end;
 }
 .room-workspace-section,
-.room-schedules-section,
 .room-skills-section,
 .room-danger-zone {
 	display: flex;
@@ -380,275 +374,6 @@ label.settings-row {
 }
 .room-danger-zone .workspaces-room-header {
 	margin-bottom: 0;
-}
-.room-schedules-summary,
-.room-schedules-job-meta {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px 12px;
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.4;
-}
-.room-schedules-form {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-}
-.room-schedules-day-row {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-}
-.room-schedules-day-chip {
-	background: color-mix(in srgb, var(--panel-2) 78%, transparent);
-	border: 1px solid var(--border-soft);
-	border-radius: 999px;
-	color: var(--fg);
-	cursor: pointer;
-	font: inherit;
-	font-size: 12px;
-	font-weight: 700;
-	padding: 7px 12px;
-}
-.room-schedules-day-chip:hover:not(:disabled),
-.room-schedules-day-chip:focus-visible {
-	border-color: var(--fg);
-	outline: none;
-}
-.room-schedules-day-chip.active {
-	background: var(--fg);
-	border-color: var(--fg);
-	color: var(--bg);
-}
-.room-schedules-day-chip:disabled {
-	cursor: default;
-	opacity: 0.6;
-}
-.room-schedules-day-chip {
-	min-width: 48px;
-	text-align: center;
-}
-/* The schedule form's own inputs, sized to what they hold. The time field's
-   clock icon is drawn by the browser, which reads the theme from color-scheme. */
-.room-schedules-time-input {
-	width: 120px;
-	color-scheme: dark;
-}
-:root[data-theme="light"] .room-schedules-time-input {
-	color-scheme: light;
-}
-.room-schedules-number-input {
-	width: 80px;
-}
-.room-schedules-select {
-	width: auto;
-}
-.room-schedules-expression-input {
-	width: 220px;
-	font-family: var(--exx-font-mono);
-}
-.room-schedules-list {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-}
-.room-schedules-job {
-	border: 1px solid var(--border-soft);
-	border-radius: 10px;
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	padding: 10px 12px;
-}
-.room-schedules-job-head {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: 10px;
-}
-.room-schedules-job-head strong {
-	font-size: 13px;
-	line-height: 1.35;
-	overflow-wrap: anywhere;
-}
-/* One status chip for the whole app: green on, grey off, plain text for a
-   state that is neither (a wait), amber and red only for what needs a look. */
-.room-schedules-record-state {
-	border: 1px solid var(--border-soft);
-	border-radius: 999px;
-	color: var(--fg);
-	flex: 0 0 auto;
-	font-size: 10px;
-	font-weight: 700;
-	padding: 2px 7px;
-}
-.room-schedules-record-state.success {
-	border-color: color-mix(in srgb, var(--success) 24%, transparent);
-	color: var(--success);
-}
-.room-schedules-record-state.danger {
-	border-color: color-mix(in srgb, var(--error) 24%, transparent);
-	color: var(--error);
-}
-.room-schedules-record-state.warning {
-	border-color: color-mix(in srgb, var(--warning) 24%, transparent);
-	color: var(--warning);
-}
-.room-schedules-record-state.disabled {
-	border-color: var(--border-soft);
-	color: var(--muted);
-}
-.room-schedules-when-summary {
-	color: var(--fg);
-	font-size: 12px;
-	line-height: 1.45;
-	margin: 0;
-	overflow-wrap: anywhere;
-}
-.room-schedules-when-summary span {
-	color: var(--muted);
-	font-weight: 700;
-}
-.room-schedules-job-meta code {
-	font-size: 11px;
-	overflow-wrap: anywhere;
-}
-/* Edit starts on the task's text edge (--exx-btn-inset-sm), or as near as the
-   list's box leaves its focus ring whole: its 16 px side less the 4 px ring. */
-.room-schedules-job-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	margin-left: calc(-1 * min(var(--exx-btn-inset-sm), 12px));
-}
-/* The confirm's own box: 10 px of side less the ring. */
-.room-schedules-delete-confirm .room-schedules-job-actions {
-	margin-left: calc(-1 * min(var(--exx-btn-inset-sm), 6px));
-}
-.room-schedules-delete-confirm {
-	border: 1px solid color-mix(in srgb, var(--error) 24%, var(--border-soft));
-	border-radius: 10px;
-	display: grid;
-	gap: 8px;
-	padding: 10px;
-}
-.room-schedules-delete-confirm p {
-	color: var(--fg);
-	font-size: 12px;
-	line-height: 1.4;
-	margin: 0;
-}
-.room-schedules-prompt,
-.room-schedules-row-reason {
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.45;
-	margin: 0;
-	overflow-wrap: anywhere;
-}
-.room-schedules-prompt span {
-	color: var(--fg);
-	font-weight: 600;
-}
-.room-schedules-completed {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	padding-top: 10px;
-}
-.room-schedules-completed-toggle {
-	align-items: center;
-	background: transparent;
-	border: none;
-	color: var(--muted);
-	display: inline-flex;
-	font: inherit;
-	font-size: 12px;
-	font-weight: 700;
-	gap: 6px;
-	line-height: 1.35;
-	padding: 0;
-	width: fit-content;
-}
-.room-schedules-completed-toggle:hover,
-.room-schedules-completed-toggle:focus-visible {
-	color: var(--fg);
-	outline: none;
-	text-decoration: underline;
-}
-.room-schedules-history {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	margin-top: 2px;
-	padding-top: 12px;
-}
-.room-schedules-history-head {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 10px;
-}
-.room-schedules-history-head strong {
-	font-size: 12px;
-	line-height: 1.35;
-}
-.room-schedules-history-head span {
-	color: var(--muted);
-	font-size: 11px;
-}
-.room-schedules-run-list {
-	display: flex;
-	flex-direction: column;
-}
-.room-schedules-run {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	padding: 14px 0;
-}
-.room-schedules-run-primary {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 6px 10px;
-}
-.room-schedules-run-primary strong {
-	font-size: 12px;
-	line-height: 1.35;
-}
-.room-schedules-run-primary span:not(.room-schedules-run-status),
-.room-schedules-run-reason {
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.4;
-}
-.room-schedules-run-reason {
-	margin: 0;
-}
-.room-schedules-run-status {
-	border: 1px solid var(--border-soft);
-	border-radius: 999px;
-	color: var(--muted);
-	flex: 0 0 auto;
-	font-size: 10px;
-	font-weight: 700;
-	padding: 2px 7px;
-}
-.room-schedules-run-status.status-succeeded {
-	border-color: color-mix(in srgb, var(--success) 24%, transparent);
-	color: var(--success);
-}
-.room-schedules-run-status.status-failed,
-.room-schedules-run-status.status-blocked {
-	border-color: color-mix(in srgb, var(--error) 24%, transparent);
-	color: var(--error);
-}
-.room-schedules-run-status.status-queued,
-.room-schedules-run-status.status-running {
-	border-color: color-mix(in srgb, var(--warning) 24%, transparent);
-	color: var(--warning);
 }
 /* The connector picker's last line: the way to add one that isn't listed.
    The button drops under the sentence where the two don't fit side by side. */
@@ -673,10 +398,6 @@ label.settings-row {
 		padding-left: 16px;
 		padding-right: 16px;
 	}
-	.room-schedules-job-head {
-		align-items: flex-start;
-		flex-direction: column;
-	}
 }
 
 /* Both settings dialogs: each group's rows sit in one soft box under its
@@ -694,7 +415,7 @@ label.settings-row {
 :root:not([data-theme="light"]) .settings-dialog {
 	--exx-danger: var(--error-text);
 }
-.settings-dialog :is(.settings-rows, .ai-profile-card, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .connector-list, .skill-table) {
+.settings-dialog :is(.settings-rows, .ai-profile-card, .room-skills-rows, .connector-list, .skill-table) {
 	background: var(--settings-box-fill);
 	border-radius: 12px;
 	padding: 0 16px;
@@ -786,12 +507,8 @@ label.settings-row {
 	.settings-dialog .settings-chat-width-row {
 		display: none;
 	}
-	.settings-dialog :is(.settings-rows, .ai-profile-card, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .connector-list, .skill-table) {
+	.settings-dialog :is(.settings-rows, .ai-profile-card, .room-skills-rows, .connector-list, .skill-table) {
 		padding: 0 12px;
-	}
-	/* A task's actions inside that 12 px side, less the 4 px ring. */
-	.room-schedules-job-actions {
-		margin-left: calc(-1 * min(var(--exx-btn-inset-sm), 8px));
 	}
 	/* This table has no head on a phone, so its first row needs the room. */
 	.settings-dialog .skill-table {
@@ -961,11 +678,6 @@ label.settings-row {
 /* Shown, not changeable here: no wait cursor, as nothing is coming. */
 .room-workspace-section .workspaces-tool-switch:disabled {
 	cursor: default;
-}
-/* An off switch is the only sign a row is off, Protection's included: its
-   edge in the muted text colour stands out from the card in both themes. */
-.room-workspace-section .workspaces-tool-switch:not(:checked) {
-	border-color: var(--muted);
 }
 /* Location: the line under the label, the actions at the right edge centred
    on the row's words, as the switches below are. */

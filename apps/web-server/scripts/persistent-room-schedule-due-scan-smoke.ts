@@ -297,6 +297,32 @@ try {
 		const occurrence = computePersistentRoomScheduleDueOccurrence(readPersistentRoomScheduleStore(room).jobs[0], { now: localDate(2026, 0, 7, 8, 31) });
 		assert(occurrence.due && occurrence.dueAt === localDate(2026, 0, 7, 8, 30).toISOString(), `weekly, renamed just after its time: still due, got ${JSON.stringify(occurrence)}`);
 	}
+	// Switched on after today's time, or moved to a time that has passed: never run at once. Switched on before it, left on, or
+	// given the same time again: run as always. (`2026-01-07` is a Wednesday; every row is read at noon.)
+	{
+		const noon = localDate(2026, 0, 7, 12);
+		const at = (hour: number) => localDate(2026, 0, 7, hour);
+		const rows: Array<{ label: string; schedule: string; enabled: boolean; change: Parameters<typeof updatePersistentRoomScheduleJob>[2]; dueAt: Date | null }> = [
+			{ label: "daily, switched on after its time", schedule: "0 0 9 * * *", enabled: false, change: { enabled: true, now: at(11) }, dueAt: null },
+			{ label: "daily, switched on before its time", schedule: "0 0 9 * * *", enabled: false, change: { enabled: true, now: at(8) }, dueAt: at(9) },
+			{ label: "daily, on already", schedule: "0 0 9 * * *", enabled: true, change: { enabled: true, now: at(11) }, dueAt: at(9) },
+			{ label: "weekly, switched on after its time", schedule: "0 0 9 * * 3", enabled: false, change: { enabled: true, now: at(11) }, dueAt: null },
+			{ label: "weekly, switched on before its time", schedule: "0 0 9 * * 3", enabled: false, change: { enabled: true, now: at(8) }, dueAt: at(9) },
+			{ label: "daily, moved earlier, to a time that has passed", schedule: "0 0 18 * * *", enabled: true, change: { schedule: "0 0 9 * * *", now: at(11) }, dueAt: null },
+			{ label: "daily, moved later than now", schedule: "0 0 9 * * *", enabled: true, change: { schedule: "0 0 18 * * *", now: at(11) }, dueAt: null },
+			{ label: "weekly, moved earlier, to a time that has passed", schedule: "0 0 18 * * 3", enabled: true, change: { schedule: "0 0 9 * * 3", now: at(11) }, dueAt: null },
+			{ label: "weekly, made daily after its time", schedule: "0 0 9 * * 5", enabled: true, change: { schedule: "0 0 9 * * *", now: at(11) }, dueAt: null },
+			{ label: "daily, saved again with its own time", schedule: "0 0 9 * * *", enabled: true, change: { type: "cron", schedule: "0 0 9 * * *", now: at(11) }, dueAt: at(9) },
+		];
+		for (const row of rows) {
+			const room = createRoom(`Due Scan ${row.label} Room`.replace(/,/g, ""));
+			const job = addSchedule(room, row.label, { type: "cron", schedule: row.schedule, enabled: row.enabled, now: weeklyCreatedAt });
+			updatePersistentRoomScheduleJob(room, { jobId: job.id }, row.change);
+			const occurrence = computePersistentRoomScheduleDueOccurrence(readPersistentRoomScheduleStore(room).jobs[0], { now: noon });
+			const dueAt = occurrence.due ? occurrence.dueAt : null;
+			assert(dueAt === (row.dueAt?.toISOString() ?? null), `${row.label}: due ${row.dueAt?.toISOString() ?? "not yet"}, got ${JSON.stringify(occurrence)}`);
+		}
+	}
 	// Hour by hour over two weeks, Monday, Wednesday and Friday at 08:30 are the only occurrences.
 	const weeklyJob = { ...addSchedule(createRoom("Due Scan Weekly Hours Room"), "weekly hours", { type: "cron", schedule: "0 30 8 * * 1,3,5", now: weeklyCreatedAt }) };
 	const weeklyOccurrences = new Set<string>();
@@ -324,17 +350,19 @@ try {
 
 	// The page's "can't run" line and its Daily and Weekly reading agree with the due calculation, pattern by pattern.
 	const presets = await import("../../web-ui/src/persistent-room-schedule-presets.js");
+	const { timingOf, whenOf } = await import("../../web-ui/src/components/scheduled-tasks.js");
 	const patterns = ["0 30 8 * * *", "0 30 8 * * 1,3,5", "0 30 8 * * 1-5", "0 30 8 * * 1-3,5", "0 30 8 * * 0", "0 30 8 * * 7", "0 30 8 * * 0-6", "0 30 8 * * 1-7",
 		"0 */15 * * * *", "0 0 7 1 * *", "0 0 7 * 1 *", "0 0 7 * * 1/2", "0 0 7 * * 5-1", "30 0 7 * * *", "0 0-30 7 * * *", "0 0 7,19 * * *", "0 0 7 * * MON"];
 	for (const pattern of patterns) {
 		const server = persistentRoomScheduleCanRun("cron", pattern);
 		assert(presets.scheduleCanRun({ type: "cron", schedule: pattern }) === server, `the page and the server agree whether ${pattern} runs (server: ${server})`);
-		if (server) assert(["daily", "weekly"].includes(presets.inferScheduleRecurrenceDraftFromJob({ type: "cron", schedule: pattern } as any).mode), `${pattern} opens in Daily or Weekly`);
+		if (server) assert(["day", "weekday", "week"].includes(String(whenOf({ type: "cron", schedule: pattern }).repeat)), `${pattern} opens as days and a time`);
 	}
 	assert(persistentRoomScheduleCanRun("cron", "0 30 8 * * 1-5") && !persistentRoomScheduleCanRun("cron", "0 */15 * * * *"), "the list holds patterns of both kinds");
-	assert(JSON.stringify(presets.inferScheduleRecurrenceDraftFromJob({ type: "cron", schedule: "0 30 8 * * 1-5" } as any).weekly.days) === "[1,2,3,4,5]", "a weekly range opens in Weekly with its days");
-	// A range renamed just after its time, sent as the same days written another way, and sent through the Weekly
-	// form's own helpers: the day still runs. A real change of days in the same edit moves the fence.
+	const range = whenOf({ type: "cron", schedule: "0 30 8 * * 1-5" });
+	assert(range.repeat === "weekday" && range.time === "08:30" && JSON.stringify(range.days) === "[1,2,3,4,5]", `a weekly range opens with its days and time, got ${JSON.stringify(range)}`);
+	// A range renamed just after its time, sent as the same days written another way, and sent through the task
+	// window's own helpers: the day still runs. A real change of days in the same edit moves the fence.
 	{
 		const justAfter = new Date(localDate(2026, 0, 7, 8, 30).getTime() + 1_000);
 		const scanAt = localDate(2026, 0, 7, 8, 31);
@@ -348,11 +376,11 @@ try {
 		const asList = renamed("as a list", () => ({ name: "weekdays, renamed", type: "cron", schedule: "0 30 8 * * 1,2,3,4,5" }));
 		assert(asList.due && asList.dueAt === wednesday, `weekly, a range sent back as a list: still due, got ${JSON.stringify(asList)}`);
 		const throughForm = renamed("through the form", (job) => {
-			const sent = presets.applyRecurrenceToUpdateRequest({ name: "weekdays, renamed", prompt: job.prompt, enabled: true }, presets.inferScheduleRecurrenceDraftFromJob(job));
-			assert(!("error" in sent), `the Weekly form sends the range back, got ${JSON.stringify(sent)}`);
-			return sent as Record<string, unknown>;
+			const sent = timingOf(whenOf(job));
+			assert(!("problem" in sent), `the task's window sends the range back, got ${JSON.stringify(sent)}`);
+			return { name: "weekdays, renamed", prompt: job.prompt, enabled: true, ...sent };
 		});
-		assert(throughForm.due && throughForm.dueAt === wednesday, `weekly, a range renamed through the Weekly form: still due, got ${JSON.stringify(throughForm)}`);
+		assert(throughForm.due && throughForm.dueAt === wednesday, `weekly, a range renamed through the task's window: still due, got ${JSON.stringify(throughForm)}`);
 		const otherDays = renamed("other days", () => ({ type: "cron", schedule: "0 30 8 * * 1-3" }));
 		assert(!otherDays.due, `weekly, a range changed to other days just after its time: not run late, got ${JSON.stringify(otherDays)}`);
 	}
@@ -460,6 +488,61 @@ try {
 
 	assert(getPersistentAgentRuntimeState(onceRoom).state === "idle", "queued fresh due scan must not mutate runtime state");
 	assertNoUnexpectedRuntimeSideEffects("persistent-room schedule due scan smoke");
+
+	// A start that failed or was killed leaves a run's folder without its record, or with one that cannot be read as a run.
+	const runFolder = (runId: string) => path.join(smokeAppDir, "background-runs", "runs", runId);
+	const damaged = ["0", "1", "2"].map((digit) => `bg_${digit.repeat(32)}`);
+	const wholeRecord = fs.readFileSync(path.join(runFolder(onceRunId), "run.json"), "utf-8");
+	for (const runId of damaged) fs.mkdirSync(runFolder(runId), { recursive: true, mode: 0o700 });
+	fs.writeFileSync(path.join(runFolder(damaged[1]), "run.json"), wholeRecord.slice(0, Math.floor(wholeRecord.length / 2)));
+	fs.writeFileSync(path.join(runFolder(damaged[2]), "run.json"), JSON.stringify({ nonsense: true }));
+	const warned: string[] = [];
+	const realWarn = console.warn;
+	console.warn = (...parts: unknown[]) => { warned.push(parts.map(String).join(" ")); };
+	try {
+		for (const name of ["First", "Second"]) {
+			const room = createRoom(`Due Scan Past Damage ${name} Room`);
+			addSchedule(room, "past damage");
+			const ran = scanPersistentRoomScheduleDueRuns({ roomId: room, now: scanNow });
+			assert(ran.summary.created === 1, `${name} room: a due task should run past damaged runs, got ${JSON.stringify(ran.summary)}`);
+			const again = scanPersistentRoomScheduleDueRuns({ roomId: room, now: scanNow });
+			assert(again.summary.created === 0 && again.summary.duplicates === 1, `${name} room: the same due time should still run once, got ${JSON.stringify(again.summary)}`);
+		}
+		assert(listBackgroundRuns({ limit: 1000 }).some((run) => run.runId === onceRunId), "the runs should still be listed past damaged ones");
+	} finally {
+		console.warn = realWarn;
+	}
+	for (const runId of damaged) assert(warned.filter((line) => line.includes(runId)).length === 1, `the log should name ${runId} once, got ${JSON.stringify(warned)}`);
+
+	// A run whose record was lost after its prompt was sent has spent already: its one-shot task does not run again.
+	const spentRoom = createRoom("Due Scan Spent Room");
+	addSchedule(spentRoom, "spent once");
+	const spentRunId = String(scanPersistentRoomScheduleDueRuns({ roomId: spentRoom, now: scanNow }).items[0]?.runId);
+	const { writeScheduledPromptBackgroundRunInputArtifact } = await import("../src/scheduled-prompt-background-artifacts.js");
+	writeScheduledPromptBackgroundRunInputArtifact({ run: readBackgroundRun(spentRunId), prompt: promptText });
+	for (const left of ["", null]) {
+		if (left === null) fs.rmSync(path.join(runFolder(spentRunId), "run.json"));
+		else fs.writeFileSync(path.join(runFolder(spentRunId), "run.json"), left);
+		const spentAgain = scanPersistentRoomScheduleDueRuns({ roomId: spentRoom, now: scanNow });
+		assert(spentAgain.summary.created === 0 && spentAgain.items[0]?.duplicateRunId === spentRunId, `a one-shot task that already ran must not run again, got ${JSON.stringify(spentAgain.summary)}`);
+	}
+
+	// A run the disk refuses to read may be the one for this very due time: the task waits for the next look and never runs twice.
+	if (process.platform !== "win32" && process.getuid?.() !== 0) {
+		const record = path.join(runFolder(onceRunId), "run.json");
+		fs.chmodSync(record, 0o000);
+		try {
+			let refused = false;
+			try {
+				refused = scanPersistentRoomScheduleDueRuns({ roomId: onceRoom, now: scanNow }).summary.created === 0;
+			} catch {
+				refused = true;
+			}
+			assert(refused, "a due time whose run cannot be read right now must not run again");
+		} finally {
+			fs.chmodSync(record, 0o600);
+		}
+	}
 
 	console.log("persistent-room schedule due-scan smoke passed");
 } finally {

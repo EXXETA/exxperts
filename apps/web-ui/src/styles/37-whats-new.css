@@ -38,8 +38,6 @@
 }
 /* Same typographic pattern as the Settings overlay's nav head. */
 .whats-new-title {
-	font-family: "Bandeins Strange Variable", "Bandeins Strange", "Sen", sans-serif;
-	font-variation-settings: "wght" 820;
 	font-size: 22px;
 	line-height: 1;
 	letter-spacing: -0.025em;
@@ -53,19 +51,6 @@
 	display: flex;
 	flex-direction: column;
 	gap: 28px;
-	/* Same quiet scrollbar treatment as the Settings overlay panes. */
-	scrollbar-width: thin;
-	scrollbar-color: var(--border) transparent;
-}
-.whats-new-entries::-webkit-scrollbar {
-	width: 8px;
-}
-.whats-new-entries::-webkit-scrollbar-thumb {
-	background: var(--border);
-	border-radius: 4px;
-}
-.whats-new-entries::-webkit-scrollbar-track {
-	background: transparent;
 }
 .whats-new-entry {
 	margin: 0;
@@ -82,13 +67,8 @@
 	flex-direction: column;
 	gap: 20px;
 }
-.whats-new-section-head {
-	margin: 0;
-	color: var(--muted);
-	font-family: var(--exx-font-display);
-	font-size: var(--exx-font-size-xs);
-	font-weight: 700;
-}
+/* Each release says its number and its date: the headings over them are for a screen reader. */
+.whats-new-section-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .whats-new-release {
 	display: flex;
 	flex-direction: column;
@@ -108,7 +88,6 @@
 	font-size: 17px;
 }
 .whats-new-release-version {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-weight: 700;
 	letter-spacing: -0.01em;
 }

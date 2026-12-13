@@ -4,6 +4,7 @@ import type { BashOperations, ToolDefinition } from "@exxeta/exxperts-runtime";
 import { createBashToolDefinition } from "@exxeta/exxperts-runtime";
 import { Type } from "typebox";
 
+import { namingMadeFiles } from "../command-made-files.js";
 import { COMMAND_DECLINED, NOBODY_TO_APPROVE_COMMAND } from "../persistent-room-bash-approval.js";
 import { PERSISTENT_ROOM_SHELL_MISSING_SENTENCE, persistentRoomBashFound } from "../persistent-room-shell-missing.js";
 import { OUTSIDE_COMMAND_MAX_CHARS, RUN_OUTSIDE_BOX_TOOL_NAME } from "./card-text.js";
@@ -12,7 +13,8 @@ import { WINDOWS_OUTSIDE_COMMAND_INPUT, WINDOWS_OUTSIDE_DESCRIPTION, WINDOWS_OUT
 
 /** The slice of the room's question bridge this tool uses. */
 export interface OutsideQuestions {
-	watcher(): "computer" | "phone" | "none";
+	/** Whether a question gets a card: while someone watches, and while the person is away, when it waits for them. */
+	canAsk(): boolean;
 	askOutside(card: { command: string; reason: string }): Promise<boolean>;
 }
 
@@ -51,7 +53,7 @@ const outsideSchema = (command: string) => Type.Object({
  * Every call shows the card and runs the one `command` value the card showed.
  */
 export function createOutsideTool(cwd: string, plain: BashOperations, options: OutsideToolOptions): { tool: ToolDefinition<any, any>; personSpoke: () => void } {
-	const inner: ToolDefinition<any, any> = createBashToolDefinition(cwd, { operations: plain });
+	const inner = namingMadeFiles(createBashToolDefinition(cwd, { operations: plain }), cwd, { off: options.commandsOff, notStarted: options.notStarted });
 	const { notNow } = options;
 	const texts = TEXTS[options.besideWindowsBox ?? "mac"];
 	const refuse = (toolCallId: string, sentence: string): never => {
@@ -74,7 +76,8 @@ export function createOutsideTool(cwd: string, plain: BashOperations, options: O
 			// On a Mac a shell is always there; on Windows a card would ask for a yes that can run nothing. Only no shell at all counts: a settings path that is wrong reaches the runtime's own words.
 			if (options.besideWindowsBox === "bash" && !persistentRoomBashFound()) return refuse(toolCallId, PERSISTENT_ROOM_SHELL_MISSING_SENTENCE);
 			if (notNow.reached()) return refuse(toolCallId, `${COMMAND_DECLINED} They have declined several times, so do not ask again until they write.`);
-			if (options.questions.watcher() !== "computer") return refuse(toolCallId, NOBODY_TO_APPROVE_COMMAND);
+			// Only the computer answers it; on another device, or with the person away, it waits for them there.
+			if (!options.questions.canAsk()) return refuse(toolCallId, NOBODY_TO_APPROVE_COMMAND);
 			if (command.length > OUTSIDE_COMMAND_MAX_CHARS) return refuse(toolCallId, `This command is longer than ${OUTSIDE_COMMAND_MAX_CHARS} characters, too long to show on the card, so nothing ran.`);
 			const approved = await options.questions.askOutside({ command, reason: String(params.reason ?? "") }).catch((error: Error) => refuse(toolCallId, error.message));
 			if (!approved) {

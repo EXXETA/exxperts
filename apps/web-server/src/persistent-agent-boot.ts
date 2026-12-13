@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { estimateTokens, PROMPT_OUTPUT_RESERVE_TOKENS, PROMPT_MIN_TOKEN_BUDGET, promptRealTokenBudget, promptTokenBudget } from "./token-estimate.js";
-import { parseMemoryDocument, renderMemoryDocument, MEMORY_ARCHIVE_ENTRIES_FILE, stripRecentContextMetadata, renderMemoryContext } from "./memory-entries.js";
+import { parseMemoryDocument, renderMemoryDocument, withoutDoneItems, MEMORY_ARCHIVE_ENTRIES_FILE, renderBootMemory, stripRecentContextMetadata } from "./memory-entries.js";
 import path from "node:path";
 import { extractRecentContextForAbsorb } from "./absorb-consolidation.js";
 import { rememberSentenceModelName } from "./checkpoint-compression.js";
-import type { PersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
+import { resolvePersistentRoomEffectiveWorkspacePolicy, type PersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
+import { roomToolListTokens } from "./persistent-room-tool-policy.js";
 import { composePersistentRoomInstructions, buildPersistentRoomInstructionsLayer, type ComposedPersistentRoomInstructions } from "./persistent-room-instructions.js";
 import { fingerprintL1bSource, type PersistentAgentBootContract, type PersistentAgentId, type PersistentAgentModelLock, type PersistentAgentPiSessionJsonlThreadRuntime, type PersistentAgentPromptBudget, type PersistentAgentPromptLayer, type PersistentAgentThreadRecord, type PersistentAgentWorkspaceCapabilitySummary } from "./persistent-agent-types.js";
 import type { CheckpointModelWindow, L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
@@ -13,8 +14,13 @@ import { type AgentJson, createPersistentAgentInstance, ensureDir, getPersistent
 import { getPersistentAgentThread, normalizeL1bSourceFingerprint, normalizePersistentAgentRuntimeString, normalizeSha256Hex, piSessionHasNoMessages, threadHasUserVisibleTurns } from "./persistent-agent-threads.js";
 import { budgetState } from "./persistent-agent-memory-files.js";
 import { reachWithoutAsking, type CommandsAskState } from "./room-box/folder-question.js";
-import { commandsLine, localFilesWorkspaceWriteLine, persistentAgentPlatformKernel, persistentAgentRuntimeEnvelope, roomFilesWorkspaceLines, safeWorkspaceCapabilityLabel } from "./persistent-agent-constitution.js";
-import { serverHooks } from "./server-hooks.js";
+import { commandsLine, localFilesWorkspaceWriteLine, memoryRulesFor, persistentAgentPlatformKernel, persistentAgentRuntimeEnvelope, roomFilesWorkspaceLines, safeWorkspaceCapabilityLabel, withMemoryRules } from "./persistent-agent-constitution.js";
+import { isSharedServer, serverHooks } from "./server-hooks.js";
+import { notesInView } from "./notes-in-view.js";
+import { rulesDontFitLine } from "../../web-ui/src/memory-surface-copy.js";
+import { overflowLine } from "../../web-ui/src/turn-failure-line.js";
+import { startTextFit } from "./room-shortening-numbers.js";
+import { readMemoryUse } from "./memory-use.js";
 
 function buildPromptBudget(l0: string, l1a: string, l1b: string, l2: string): PersistentAgentPromptBudget {
 	const l0EstimatedTokens = estimateTokens(l0);
@@ -64,7 +70,6 @@ export function assertPersistentAgentBootPromptFitsWindow(input: {
 	if (window == null || !Number.isFinite(window.contextWindow) || !Number.isFinite(window.maxOutputTokens)) return;
 	const budget = checkpointPromptTokenBudget(window, input.model);
 	const bootEstimatedTokens = estimateTokens(input.systemPrompt);
-	if (bootEstimatedTokens <= budget) return;
 	const modelName = rememberSentenceModelName(input.model);
 	// The way out must be reachable from where the person stands, and true for
 	// this conversation. An empty one (the one Remember or Forget prepared)
@@ -75,6 +80,23 @@ export function assertPersistentAgentBootPromptFitsWindow(input: {
 	// intake-heavy room needs Memorize. A conversation with messages keeps the
 	// boot it started with, so only a switch to a larger window reaches it.
 	const withMessages = input.conversationId !== undefined && persistentAgentThreadBootStaysFrozen(input.agentId, input.conversationId);
+	// On the desktop the room learns from the chat, so there is no Memorize or Review to send her to: a conversation
+	// nobody has spoken in already starts on its notes cut to fit (buildPersistentAgentBootContext), and only what
+	// cutting can't help is refused: a room whose whole start text the budget holds is never refused, and one it
+	// doesn't is refused only where, with every note cut, the chat would have less room than a shortening needs.
+	// A conversation with messages keeps the start text it began with, as below.
+	if (!withMessages && !isSharedServer()) {
+		const conversationId = input.conversationId ?? "fit-check";
+		const whole = buildPersistentAgentBootContext({ agentId: input.agentId, conversationId, sessionId: null, model: input.model }, { floor: true });
+		// A memory file from before notes can't be cut: there the start text less its memory is what can't shrink.
+		const fixedTokens = whole.notesFloorTokens ?? estimateTokens(whole.systemPrompt) - (whole.layers.find((layer) => layer.id === "l1b")?.estimatedTokens ?? 0);
+		const rulesAlone = estimateTokens(whole.systemPrompt) > budget && fixedTokens > startTextFitOn(input.agentId, conversationId, input.model, window).chatMinLimit;
+		if (rulesAlone) throw new PersistentAgentMemoryOverflowError(rulesDontFitLine(modelName), bootEstimatedTokens, budget);
+		if (bootEstimatedTokens <= budget) return;
+		const overflow = overflowLine(modelName, false);
+		throw new PersistentAgentMemoryOverflowError(`${overflow.cause} ${overflow.wayOn}`, bootEstimatedTokens, budget);
+	}
+	if (bootEstimatedTokens <= budget) return;
 	const heavyLayer = persistentAgentHeavyMemoryLayer(input.agentId);
 	const maintainRun = heavyLayer === "recent"
 		? "Memorize (most of this room's memory is recent conversations)"
@@ -112,7 +134,7 @@ function persistentAgentThreadBootStaysFrozen(agentIdRaw: string, threadIdRaw: s
 /** The room's notes and waiting conversations as a conversation reads them, less the Chronos dates every save stamps. */
 function persistentAgentReadMemoryFingerprint(agentId: string): string {
 	const doc = parseMemoryDocument(createPersistentAgentInstance(agentId).readL1b());
-	return crypto.createHash("sha256").update(renderMemoryDocument({ ...doc, chronos: "" }, "context"), "utf-8").digest("hex");
+	return crypto.createHash("sha256").update(renderMemoryDocument({ ...withoutDoneItems(doc), chronos: "" }, "context"), "utf-8").digest("hex");
 }
 
 /**
@@ -168,8 +190,10 @@ function persistentAgentInstructionsSetupParts(agentIdRaw: string): PersistentAg
  */
 function instructionsBootRefusalSentence(parts: PersistentAgentBootInstructionsParts | null, withMessages: boolean): string {
 	if (!parts || parts.layerEstimatedTokens == null) return "";
-	// With messages, Forget deletes a conversation that has content: the sentence says so.
-	const forget = withMessages ? "choosing Forget (which deletes this conversation)" : "choosing Forget";
+	// With messages, the way on deletes a conversation that has content: the sentence says so. The desktop names Delete conversation.
+	const forget = isSharedServer()
+		? (withMessages ? "choosing Forget (which deletes this conversation)" : "choosing Forget")
+		: (withMessages ? "choosing Delete conversation in the room's menu (which deletes every message in this room)" : "choosing Delete conversation in the room's menu");
 	const room = parts.roomEstimatedTokens;
 	const global = parts.globalEstimatedTokens;
 	if (global == null) {
@@ -234,12 +258,42 @@ function persistentAgentBootInstructionsParts(composed: ComposedPersistentRoomIn
 	};
 }
 
-export function buildPersistentAgentBootContext(contract: PersistentAgentBootContract): {
+/** The room's recall counts, a ranking input; an unreadable file ranks by the notes alone. */
+export function useForRanking(agentId: string): { use?: ReturnType<typeof readMemoryUse> } {
+	try {
+		return { use: readMemoryUse(agentId) };
+	} catch {
+		return {};
+	}
+}
+
+/** This room's start text fit on a model's window (room-shortening-numbers.ts startTextFit), its tools by the room's tool list. */
+function startTextFitOn(agentId: string, conversationId: string, model: { provider: string; model: string }, window: CheckpointModelWindow) {
+	const tools = roomToolListTokens(agentId, resolvePersistentRoomEffectiveWorkspacePolicy(agentId, conversationId));
+	return startTextFit({ provider: model.provider, model: model.model, contextWindow: window.contextWindow }, tools, checkpointPromptTokenBudget(window, model));
+}
+
+export interface PersistentAgentBootFit {
+	window?: CheckpointModelWindow;
+	/** With no window: no cut, only notesFloorTokens, for a fit that compares several models against one start text. */
+	floor?: boolean;
+}
+
+/**
+ * The start text for a model whose window is known, on the desktop: when the whole of it would leave the chat less
+ * than the floor it needs, or more than the start check's budget (startTextFit: MARK_FLOOR under the runtime's own limit, tools
+ * counted, within checkpointPromptTokenBudget), the notes in view are cut to fit (notes-in-view.ts). Without a window, or on a shared server, the start text holds every note, as it always has.
+ */
+export function buildPersistentAgentBootContext(contract: PersistentAgentBootContract, fit: PersistentAgentBootFit = {}): {
 	contract: PersistentAgentBootContract;
 	layers: PersistentAgentPromptLayer[];
 	systemPrompt: string;
 	promptBudget: PersistentAgentPromptBudget;
 	instructionsParts: PersistentAgentBootInstructionsParts;
+	/** How many notes the start text leaves out to fit the window it was given; 0 when none. */
+	notesCut: number;
+	/** The start text's tokens with every note in view cut, where it was fitted; null where it wasn't, or the memory has no notes to cut. */
+	notesFloorTokens: number | null;
 } {
 	const instance = createPersistentAgentInstance(contract.agentId);
 	const normalizedContract: PersistentAgentBootContract = { ...contract, agentId: instance.agentId };
@@ -251,8 +305,9 @@ export function buildPersistentAgentBootContext(contract: PersistentAgentBootCon
 	if (!fs.existsSync(l1aPath)) throw new Error("L1a.md is missing");
 	if (!fs.existsSync(l1bPath)) throw new Error("L1b/current.md is missing");
 
-	const l0 = persistentAgentPlatformKernel();
-	const l1a = fs.readFileSync(l1aPath, "utf-8");
+	// Where the room learns by itself, its memory lines say so (persistent-agent-constitution.ts).
+	const memoryRules = memoryRulesFor(instance.agentId);
+	const l1aText = fs.readFileSync(l1aPath, "utf-8");
 	// THE room's memory as the model reads it: the CONTEXT render, not the
 	// storage file. Entry metadata comments (~15 tokens each) never reach the
 	// model, and every topic with archived entries carries its pointer line, so
@@ -262,7 +317,12 @@ export function buildPersistentAgentBootContext(contract: PersistentAgentBootCon
 	// comments of the remembered conversations are stripped here, at the boot
 	// alone, for the same reason the entry comments are.
 	// A note kept beside one it may disagree with carries the day it was learned, so the room can weigh the two.
-	const l1b = stripRecentContextMetadata(renderMemoryContext(fs.readFileSync(l1bPath, "utf-8"), readMemoryArchiveTextForBoot(instance, meta), { pairDays: true }));
+	const l1bText = fs.readFileSync(l1bPath, "utf-8");
+	const archiveText = readMemoryArchiveTextForBoot(instance, meta);
+	let l1b = renderBootMemory(l1bText, archiveText);
+	// The role names the summaries the memory layer shows, and none where fitting left every one out.
+	const l0 = withMemoryRules(persistentAgentPlatformKernel(), memoryRules, l1b);
+	let l1a = withMemoryRules(l1aText, memoryRules, l1b);
 	const l2 = persistentAgentRuntimeEnvelope(new Date(), normalizedContract.workspaceCapability, normalizedContract.enabledSkillsIndex);
 	const displayName = String(meta.displayName ?? "").trim() || instance.agentId;
 	// The user's standing instructions ride between the constitution and the
@@ -271,15 +331,36 @@ export function buildPersistentAgentBootContext(contract: PersistentAgentBootCon
 	// constitution's share: an extension of L1a from the meter's point of view.
 	const composedInstructions = composePersistentRoomInstructions(instance.agentId, { persistentAgentsRoot: PERSISTENT_AGENTS_ROOT });
 	const instructions = buildPersistentRoomInstructionsLayer({ displayName, composed: composedInstructions });
-	const layers: PersistentAgentPromptLayer[] = [
+	const layersWith = (memory: string): PersistentAgentPromptLayer[] => [
 		{ id: "l0", title: "Persistent Agent Platform Kernel", content: l0, estimatedTokens: estimateTokens(l0) },
 		{ id: "l1a", title: `${displayName} Constitution`, content: l1a, estimatedTokens: estimateTokens(l1a) },
 		...(instructions ? [{ id: "instructions" as const, title: `${displayName} Instructions`, content: instructions, estimatedTokens: estimateTokens(instructions) }] : []),
-		{ id: "l1b", title: `${displayName} Memory`, content: l1b, estimatedTokens: estimateTokens(l1b) },
+		{ id: "l1b", title: `${displayName} Memory`, content: memory, estimatedTokens: estimateTokens(memory) },
 		{ id: "l2", title: "Persistent Agent Session Runtime Envelope", content: l2, estimatedTokens: estimateTokens(l2) },
 	];
-	const systemPrompt = layers.map((layer) => layer.content.trim()).join("\n\n---\n\n") + "\n";
+	const promptOf = (layers: PersistentAgentPromptLayer[]) => layers.map((layer) => layer.content.trim()).join("\n\n---\n\n") + "\n";
+	let layers = layersWith(l1b);
+	let systemPrompt = promptOf(layers);
+	let notesCut = 0;
+	let notesFloorTokens: number | null = null;
+	const window = fit.window && Number.isFinite(fit.window.contextWindow) && Number.isFinite(fit.window.maxOutputTokens) ? fit.window : undefined;
+	if ((window || fit.floor) && !isSharedServer()) {
+		const limit = window ? startTextFitOn(instance.agentId, normalizedContract.conversationId, normalizedContract.model, window).notesLimit : Number.POSITIVE_INFINITY;
+		// Everything but the memory layer stays as it is; the memory layer gets what is left of the limit.
+		const others = estimateTokens(systemPrompt) - estimateTokens(l1b);
+		const fitted = notesInView(l1bText, archiveText, limit - others, useForRanking(instance.agentId));
+		notesFloorTokens = fitted.floorTokens === null ? null : others + fitted.floorTokens;
+		if (fitted.cut > 0) {
+			l1b = stripRecentContextMetadata(fitted.context);
+			l1a = withMemoryRules(l1aText, memoryRules, l1b);
+			layers = layersWith(l1b);
+			systemPrompt = promptOf(layers);
+			notesCut = fitted.cut;
+		}
+	}
 	return {
+		notesCut,
+		notesFloorTokens,
 		contract: normalizedContract,
 		layers,
 		systemPrompt,
@@ -344,7 +425,7 @@ This is live runtime state and wins over any "Active workspace capability" secti
 		// workspace policy reads), so there is no setting to point the person to.
 		const noFolder = serverHooks().ignoresStoredWorkspaceSettings?.()
 			? "This server offers no folder and no commands yet; results stay in the chat."
-			: "No folder is set for this room: you cannot open the user's files beyond Attachments, save a file, or run commands. When the user asks for one of these, say what you couldn't do; they can choose a folder for this room at their computer.";
+			: "No folder is set for this room: you cannot open the user's files beyond the ones added in the chat, save a file, or run commands. When the user asks for one of these, say what you couldn't do; they can choose a folder for this room at their computer.";
 		return `${heading}
 
 ${noFolder} If earlier context claims a folder, the user has removed or changed it since.`;
@@ -372,7 +453,7 @@ ${noSilentReplace}${roomFilesWorkspaceLines(capability.availableToolNames)}`;
 ${writeLine}
 ${commandsLine(run.asks ? run.asks.commands : capability.bashEnabled)}
 
-${run.asksNothing ? `${asksNothingLine(capability.writeEnabled)}\n\n` : run.asks ? `${ASKS_LIVE_LINE}\n\n` : ""}${noSilentReplace}A file you make in the room's folder stays there on the user's computer and is not in this room's Attachments panel, which shows only the room's own files. When you tell the user where a file is, name the folder's path. Mention the Attachments panel only when the user asks about it.
+${run.asksNothing ? `${asksNothingLine(capability.writeEnabled)}\n\n` : run.asks ? `${ASKS_LIVE_LINE}\n\n` : ""}${noSilentReplace}A file you make in the room's folder stays there on the user's computer, where the room's Files panel, on that computer, shows the folder by its name. When you tell the user where a file is, name the folder's path. Mention the Files panel only when the user asks about it.
 
 If these facts differ from a folder described earlier in this conversation, the user changed it mid-conversation; follow these facts and the usage rules from the boot context.`;
 }

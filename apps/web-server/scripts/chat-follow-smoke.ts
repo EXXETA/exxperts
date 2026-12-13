@@ -9,14 +9,14 @@
 //   having to hit the last pixel, and so does dragging the scroll bar there;
 // - a wheel up that reaches the top stops following, and the tail of a
 //   gesture up (a move down within 300 ms of it) does not follow again;
-// - a wheel up on a chat that cannot scroll up yet keeps following, so the
-//   answer never grows out of sight;
-// - the moment the model is done, Send and Remember work while the answer's
+// - back in a room that is still answering, its question stands at the top and
+//   the view stays there, as after Send;
+// - the moment the model is done, Send and the Memory switch work while the answer's
 //   last words are still appearing; Send first puts the rest on screen, then
 //   glides the new message to the top;
 // - each new block fades in while the answer is written; a finished answer,
 //   a reconnect's replay and reduced motion show no fade;
-// - the row under the box lines up: the meter, Remember's two halves, the
+// - the row under the box lines up: the meter, the Memory switch, the
 //   model and the command mode share one height, top and text baseline;
 // - a reconnect's replay paints in one go: the answer is never shorter on
 //   screen than it was before the drop.
@@ -29,6 +29,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page, type WebSocketRoute } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
@@ -50,6 +51,9 @@ function assert(condition: unknown, message: string): asserts condition {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
+const { serverLaunchArgs } = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "server-entry.cjs")) as {
+	serverLaunchArgs: (root: string, options?: { tsxLoader?: boolean; env?: NodeJS.ProcessEnv }) => string[];
+};
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -67,13 +71,17 @@ const KEY_PROVIDER = "anthropic-api-key";
 const ON_KEY = { provider: KEY_PROVIDER, model: "claude-haiku-5-5" };
 const GATED = "[gated]";
 const line = (n: number) => `Line ${n}: the answer keeps growing, so the view has to follow it down the page.\n\n`;
+// A question with this mark gets short lines: a row that needs only the answer's height still gets one
+// paragraph per line, and the page reveals each in a fraction of the time.
+const SHORT = "[short lines]";
+const shortLine = (n: number) => `Line ${n}: it grows.\n\n`;
 
 function sse(res: http.ServerResponse, event: string, payload: unknown): void {
 	res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
 }
 
 // The open gated answer: the smoke sends its parts with pump() and ends it with finish().
-let open: { res: http.ServerResponse; sent: number } | null = null;
+let open: { res: http.ServerResponse; sent: number; short: boolean } | null = null;
 const endpoint = http.createServer((req, res) => {
 	let raw = "";
 	req.on("data", (chunk) => { raw += chunk; });
@@ -84,7 +92,7 @@ const endpoint = http.createServer((req, res) => {
 		sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
 		const lastUser = JSON.stringify((body.messages ?? []).filter((m: { role?: string }) => m.role === "user").at(-1) ?? "");
 		if (lastUser.includes(GATED)) {
-			open = { res, sent: 0 };
+			open = { res, sent: 0, short: lastUser.includes(SHORT) };
 			return;
 		}
 		sse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK." } });
@@ -136,11 +144,13 @@ try {
 	const agents = await import("../src/persistent-agents.js");
 	const ROOMS = ["Stay Room", "Catch Room", "Reopen Room", "Done Room", "Fade Room", "Calm Room", "Drop Room", "Long Room"] as const;
 	const rooms = Object.fromEntries(ROOMS.map((displayName) => [displayName, agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId]));
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
+	const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv;
+	delete env.EXXPERTS_SERVER_BUNDLE;
+	// The spawned process is the server itself, not npx and tsx's CLI relaying to it.
+	server = spawn(process.execPath, serverLaunchArgs(repoRoot, { tsxLoader: true, env }), {
 		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
 		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
+		env,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -151,6 +161,9 @@ try {
 		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: ON_KEY }) });
 		assert(picked.ok, `the room picks the key's model, got ${picked.status}`);
 	}
+	// Seen once here, What's new never covers a room page, so no page load waits to find out whether it comes.
+	const whatsNewSeen = await authedFetch(`${baseUrl}/api/whats-new/seen`, { method: "POST" });
+	assert(whatsNewSeen.ok, `What's new is marked seen, got ${whatsNewSeen.status}`);
 
 	const browser = await chromium.launch();
 	try {
@@ -192,14 +205,10 @@ try {
 				upstream.onClose((code, reason) => ws.close({ code, reason }));
 				ws.onClose(() => upstream.close());
 			});
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await waitUntil(() => readies > 0, "the room's connection is ready");
-			await page.waitForTimeout(500);
 			return {
 				page,
 				readies: () => readies,
@@ -226,7 +235,7 @@ try {
 			const answer = open!;
 			for (let i = 0; i < parts; i++) {
 				answer.sent += 1;
-				sse(answer.res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: line(answer.sent) } });
+				sse(answer.res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: (answer.short ? shortLine : line)(answer.sent) } });
 			}
 			return answer.sent;
 		};
@@ -286,13 +295,13 @@ try {
 
 		// A room with history first, so the view has somewhere to stay.
 		const stay = await enter("Stay Room");
-		await send(stay.page, `Warm-up question ${GATED}`);
+		await send(stay.page, `Warm-up question ${GATED} ${SHORT}`);
 		await pump(stay.page, 12);
 		await finish(stay.page);
 
 		await row("after Send the view stays still while the answer grows below; the ↓ pill shows; scrolling down to the end attaches", async () => {
 			const { page } = stay;
-			await send(page, `Stay question ${GATED}`);
+			await send(page, `Stay question ${GATED} ${SHORT}`);
 			await pump(page, 1);
 			await page.waitForTimeout(700);
 			const still = await scrollTop(page);
@@ -343,7 +352,7 @@ try {
 		const caught = await enter("Catch Room");
 		await row("scrolling back down to within 24 px of the end follows again", async () => {
 			const { page } = caught;
-			await send(page, `Catch question ${GATED}`);
+			await send(page, `Catch question ${GATED} ${SHORT}`);
 			await pump(page, 30);
 			await page.waitForTimeout(700);
 			await toNearEnd(page);
@@ -399,28 +408,26 @@ try {
 			return top <= 2 ? null : `a wheel up to the top was pulled back to the end, scrollTop ${top}`;
 		});
 
-		// Opening a room mid-answer follows it: here a wheel up on a chat that cannot scroll yet must not stop that.
 		const reopen = await enter("Reopen Room");
-		await row("a wheel up on a chat that cannot scroll keeps following", async () => {
+		await row("back in a room that is still answering, its question stands at the top while the answer grows below it", async () => {
 			const { page } = reopen;
-			await send(page, `Reopen question ${GATED}`);
+			await send(page, `Reopen question ${GATED} ${SHORT}`);
 			await pump(page, 1);
 			const before = reopen.readies();
 			await page.reload();
 			await waitUntil(() => reopen.readies() > before, "the reopened room's connection is ready");
 			await waitUntil(() => lineShown(page, 1), "the open answer is back on screen");
 			await page.waitForTimeout(500);
-			if ((await scrollTop(page)) !== 0) return `the short chat has something above to scroll to, scrollTop ${await scrollTop(page)}`;
 			await wheel(page, -120);
-			await page.waitForTimeout(400);
 			await pump(page, 30);
-			const away = await distance(page);
+			const offset = await newestSentOffset(page);
+			const below = await distance(page);
 			await finish(page);
-			return away <= 2 ? null : `a wheel up on a chat that could not scroll stopped following, ${away} px from the end`;
+			return offset !== null && offset >= -2 && offset < 120 && below > 2 ? null : `the question's top is ${offset} px below the view's, with ${below} px of the answer below`;
 		});
 
 		const done = await enter("Done Room");
-		await row("the moment the model is done, Send and Remember work while the last words appear; Send shows the rest at once and glides the new message to the top", async () => {
+		await row("the moment the model is done, Send and the Memory switch work while the last words appear; Send shows the rest at once and glides the new message to the top", async () => {
 			const { page } = done;
 			await send(page, `Long question ${GATED}`);
 			await pump(page, 1);
@@ -431,10 +438,11 @@ try {
 			const composer = page.locator("textarea").first();
 			await composer.fill(`Next question ${GATED}`);
 			const sendButton = page.locator('button[title="Send"]').first();
-			const rememberButton = page.locator(".checkpoint-split-main").first();
+			// On the desktop the Memory switch stands where Remember stood.
+			const memorySwitch = page.locator(".composer-under-row .memory-switch-toggle").first();
 			const sendOn = (await sendButton.count()) > 0 && await sendButton.isEnabled();
-			const rememberOn = (await rememberButton.count()) > 0 && await rememberButton.isEnabled();
-			if (!sendOn || !rememberOn) return `with the model done and the tail still appearing, Send ${sendOn ? "works" : "is off"} and Remember ${rememberOn ? "works" : "is off"}`;
+			const switchOn = (await memorySwitch.count()) > 0 && await memorySwitch.isEnabled();
+			if (!sendOn || !switchOn) return `with the model done and the tail still appearing, Send ${sendOn ? "works" : "is off"} and the Memory switch ${switchOn ? "works" : "is off"}`;
 			await composer.press("Enter");
 			await page.waitForTimeout(150);
 			if (!(await lineShown(page, last))) return "Send did not put the rest of the answer on screen first";
@@ -468,7 +476,7 @@ try {
 			if (blocks.length === 0) return "no block of the finished answer was seen";
 			return blocks.some((b) => b.fades) ? `${blocks.filter((b) => b.fades).length} blocks of a finished answer faded in` : null;
 		});
-		await row("the row under the box lines up: the meter, both halves of Remember and the model share one height, top and text baseline", async () => {
+		await row("the row under the box lines up: the Memory switch and the model share one height, top and text baseline", async () => {
 			// A string, so the bundler adds no helper names the page does not have.
 			const boxes = await fade.page.evaluate(`(() => {
 				// The baseline is where a zero-size inline probe beside the label's first words sits.
@@ -490,8 +498,7 @@ try {
 				};
 				const controls = [
 					["the meter", ".composer-context-pill", ".composer-context-pill-label"],
-					["Remember", ".checkpoint-split-main", ".checkpoint-split-main"],
-					["Remember's arrow", ".checkpoint-split-toggle", null],
+					["the Memory switch", ".memory-switch-row", ".memory-switch-label"],
 					["the model", ".model-pick-trigger", ".model-pick-trigger-name"],
 					["the command mode", ".bash-mode-chip", ".bash-mode-chip-label"],
 				];
@@ -502,8 +509,8 @@ try {
 					return { name, top: r.top, height: r.height, baseline: text ? baselineOf(document.querySelector(".composer-under-row " + text)) : null };
 				});
 			})()`) as Array<{ name: string; missing?: true; top: number; height: number; baseline: number | null }>;
-			// The command mode shows only in a room with commands on, which this one is not.
-			const missing = boxes.filter((b) => b.missing && b.name !== "the command mode").map((b) => b.name);
+			// The meter shows only on a shared server; the command mode only in a room with commands on, which this one is not.
+			const missing = boxes.filter((b) => b.missing && b.name !== "the meter" && b.name !== "the command mode").map((b) => b.name);
 			if (missing.length) return `the row under the box has no ${missing.join(", ")}`;
 			const shown = boxes.filter((b) => !b.missing);
 			const spread = (values: number[]) => Math.max(...values) - Math.min(...values);

@@ -89,7 +89,8 @@ export const KEEP_WINDOW_TURNS = 6;
 // boundary that advanced every turn would invalidate the cache every turn,
 // which costs more than the aging saves. Quantized like this, and measured in
 // user turns so that a long tool-heavy answer cannot move it at all, the cache
-// is invalidated at most once per this many turns and is warm in between.
+// is invalidated at most once per this many turns and is warm in between. A
+// live chat moves it only when its cache has gone cold (`asOf` below).
 export const AGING_BOUNDARY_STEP_TURNS = 4;
 
 const AGING_TOOL_SET = new Set<string>(AGING_TOOL_ALLOWLIST);
@@ -200,18 +201,42 @@ export function readAgedToolResultMarker(message: unknown): AgedToolResultMarker
 	};
 }
 
+/** A tool result as its note, or undefined for a message that is never aged: another tool's, a failed or a small one. */
+function agedForm(message: unknown): { aged: ToolResultLike; charsSaved: number } | undefined {
+	if (!isToolResult(message) || message.isError === true || !AGING_TOOL_SET.has(message.toolName)) return undefined;
+	const { chars, imageChars, imageCount } = measureContent(message.content);
+	const replayCost = chars + imageChars;
+	if (replayCost <= MIN_AGING_CHARS) return undefined;
+	const note: TextBlockLike = {
+		type: "text",
+		text: agedToolResultNote({ toolName: message.toolName, chars, imageCount, timestamp: message.timestamp }),
+	};
+	const charsSaved = Math.max(0, replayCost - note.text.length);
+	return {
+		aged: { ...message, content: [note], details: { agedToolResult: { originalChars: chars, imageCount, charsSaved } satisfies AgedToolResultMarker } },
+		charsSaved,
+	};
+}
+
+/** How many characters a message loses once it is old enough to age; 0 for one that never does. */
+export function charsSavedByAging(message: unknown): number {
+	return agedForm(message)?.charsSaved ?? 0;
+}
+
 /**
  * The whole policy, as a pure function over a message list. Same input, same
- * output: nothing here reads a clock or any state outside the list.
+ * output: nothing here reads a clock or any state outside the list. With `asOf`
+ * (a time, as the messages' timestamps) the results are aged as they were then:
+ * the user turns sent after it don't move the boundary.
  *
  * The caller owns the array. This returns a new array; only the tool results it
  * ages are new objects, every other message is passed through untouched so the
  * cached prefix stays byte-identical.
  */
-export function ageToolResults<T>(messages: readonly T[]): { messages: T[]; stats: ToolResultAgingStats } {
+export function ageToolResults<T>(messages: readonly T[], asOf = Number.POSITIVE_INFINITY): { messages: T[]; stats: ToolResultAgingStats } {
 	const stats: ToolResultAgingStats = { agedCount: 0, charsSaved: 0 };
 	let totalUserTurns = 0;
-	for (const message of messages) if (isUser(message)) totalUserTurns += 1;
+	for (const message of messages) if (isUser(message) && !(Number((message as { timestamp?: unknown }).timestamp) > asOf)) totalUserTurns += 1;
 
 	const boundary = agingBoundaryTurn(totalUserTurns);
 	if (boundary <= 0) return { messages: [...messages], stats };
@@ -225,34 +250,14 @@ export function ageToolResults<T>(messages: readonly T[]): { messages: T[]; stat
 		if (isUser(message)) turn += 1;
 		// turn 0 means a result with no user message before it, which is not a
 		// shape this should be editing: leave anything like that exactly as found.
-		if (turn === 0 || turn > boundary || !isToolResult(message)) {
+		const form = turn === 0 || turn > boundary ? undefined : agedForm(message);
+		if (!form) {
 			result.push(message);
 			continue;
 		}
-		const toolResult = message as ToolResultLike;
-		if (toolResult.isError === true || !AGING_TOOL_SET.has(toolResult.toolName)) {
-			result.push(message);
-			continue;
-		}
-		const { chars, imageChars, imageCount } = measureContent(toolResult.content);
-		const replayCost = chars + imageChars;
-		if (replayCost <= MIN_AGING_CHARS) {
-			result.push(message);
-			continue;
-		}
-		const note: TextBlockLike = {
-			type: "text",
-			text: agedToolResultNote({ toolName: toolResult.toolName, chars, imageCount, timestamp: toolResult.timestamp }),
-		};
-		const charsSaved = Math.max(0, replayCost - note.text.length);
-		const aged = {
-			...toolResult,
-			content: [note],
-			details: { agedToolResult: { originalChars: chars, imageCount, charsSaved } satisfies AgedToolResultMarker },
-		};
 		stats.agedCount += 1;
-		stats.charsSaved += charsSaved;
-		result.push(aged as unknown as T);
+		stats.charsSaved += form.charsSaved;
+		result.push(form.aged as unknown as T);
 	}
 	return { messages: result, stats };
 }

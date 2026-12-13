@@ -16,7 +16,7 @@
 //
 // Run: node scripts/run-smokes.mjs skills-auto-update
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -25,7 +25,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyRemoteRoute } from "../src/remote-route-policy.js";
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { SKILL_LIMITS, SKILL_UPLOAD_CONTENT_TYPE, SKILL_UPLOAD_NAME_HEADER } from "../../web-ui/src/skill-source-copy.js";
+import { authedFetch, freePort, smokeHomeEnv, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { gitServesHttp, startStandInGitServer, writeSkill } from "./stand-in-git-server.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -184,10 +186,7 @@ async function row(name: string, run: () => Promise<void>): Promise<void> {
 let server: ChildProcessWithoutNullStreams | null = null;
 const serverOutput: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(home, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXETA_SKILLS_ALLOW_LOCAL_REPO: "1", EXXPERTS_REMOTE_TEST_ADDRESS: "::1" }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;
@@ -409,7 +408,8 @@ try {
 		copy.push();
 		assert((await api("DELETE", "/api/skills/readd")).status === 200, "readd deleted");
 		await addFrom(copy.url, ["skills/readd"]);
-		const upload = await api("POST", "/api/skills/upload", { filename: "SKILL.md", contentBase64: Buffer.from("---\nname: upload\ndescription: The upload skill.\n---\n\nUploaded here.\n").toString("base64") });
+		const uploadResponse = await authedFetch(`${baseUrl}/api/skills/upload`, { method: "POST", headers: { "content-type": SKILL_UPLOAD_CONTENT_TYPE, [SKILL_UPLOAD_NAME_HEADER]: encodeURIComponent("SKILL.md") }, body: Buffer.from("---\nname: upload\ndescription: The upload skill.\n---\n\nUploaded here.\n") });
+		const upload = { status: uploadResponse.status, body: await uploadResponse.json() };
 		assert(upload.status === 200 && upload.body?.replaces === true, `the upload offers Replace, got ${upload.status} ${JSON.stringify(upload.body)}`);
 		assert((await api("POST", "/api/skills/accept", { ...upload.body, id: "upload", displayName: "upload", instructions: upload.body.body, replace: true })).status === 200, "upload replaced by an upload");
 		assert((await api("PUT", "/api/skills/edit", { displayName: "edit", description: "The edit skill.", instructions: "Edited in the app." })).status === 200, "edit edited");
@@ -430,7 +430,8 @@ try {
 		for (const name of ["offline", "locked", "gone", "moved", "big"]) assert((await setSwitch(name, true)).status === 200, `${name} on`);
 		for (const name of ["offline", "locked", "gone", "moved"]) writeSkill(fails.work, `skills/${name}`, name, `The ${name} instructions, second.`);
 		fs.mkdirSync(path.join(fails.work, "skills", "big", "many"), { recursive: true });
-		for (let i = 0; i < 2100; i += 1) fs.writeFileSync(path.join(fails.work, "skills", "big", "many", `f${i}.md`), `${i}\n`);
+		// With its SKILL.md, one file past the limit.
+		for (let i = 0; i < SKILL_LIMITS.files; i += 1) fs.writeFileSync(path.join(fails.work, "skills", "big", "many", `f${i}.md`), `${i}\n`);
 		fails.commit("second");
 		fails.push();
 		const seen = Date.now();

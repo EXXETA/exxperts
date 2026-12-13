@@ -1,6 +1,6 @@
 /**
  * Local usage ledger — one JSONL row per LLM turn, shared by every spend path
- * (room chat, memory upkeep workers, HiveMind, scheduled runs) so the Wallet
+ * (room chat, memory upkeep workers, HiveMind, scheduled runs) so the Usage page
  * can account for all of them. Rows are append-only and never rewritten;
  * enrichment fields are optional because historical rows predate them.
  */
@@ -184,6 +184,11 @@ class UsageLineSplitter {
 		this.pieces.push(Buffer.from(bytes.subarray(start)));
 	}
 
+	/** The bytes of the line that has not ended yet. */
+	get unfinishedBytes(): number {
+		return this.pieceBytes;
+	}
+
 	/** The last line, with no line end: a row being appended or a torn one, which fails to parse. */
 	end(): void {
 		if (!this.cut && this.pieces.length > 0) this.visit(Buffer.concat(this.pieces).toString("utf8"));
@@ -284,11 +289,45 @@ export function resolveUsageAuthType(provider: string | undefined, providerConfi
  * requests run between chunks. Throws as forEachUsageLine does; a missing log has no rows.
  */
 export async function forEachUsageRowYielding(visit: (row: UsageRow) => void): Promise<void> {
+	await readRows(visit, async () => 0, true);
+}
+
+/** How far a reader has read the log: the byte after its last whole line, and the log's bytes just before it, which tell a replaced log. */
+export interface UsageLogMark {
+	at: number;
+	before: string;
+}
+
+const MARK_BYTES = 64;
+
+/**
+ * Each row written since `mark`, as forEachUsageRowYielding, and the new mark. Only whole lines: one
+ * being written is the next read's. A log that is not the one `mark` was made on, or a first read,
+ * calls `fresh` and is read from its start.
+ */
+export async function forEachNewUsageRow(mark: UsageLogMark | null, fresh: () => void, visit: (row: UsageRow) => void): Promise<UsageLogMark> {
+	const before = async (file: fs.promises.FileHandle, at: number) => {
+		const length = Math.min(MARK_BYTES, at);
+		const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, at - length);
+		return buffer.toString("base64", 0, bytesRead);
+	};
+	let next: UsageLogMark = { at: 0, before: "" };
+	const found = await readRows(visit, async (file, size) => {
+		const same = mark !== null && mark.at <= size && (await before(file, mark.at)) === mark.before;
+		if (!same) fresh();
+		return same ? mark.at : 0;
+	}, false, async (file, at) => { next = { at, before: await before(file, at) }; });
+	if (!found) fresh();
+	return next;
+}
+
+/** Reads the rows from the byte `from` gives. `lastLine`: one with no line end too, whole or torn. False for a missing log. */
+async function readRows(visit: (row: UsageRow) => void, from: (file: fs.promises.FileHandle, size: number) => Promise<number>, lastLine: boolean, ended?: (file: fs.promises.FileHandle, at: number) => Promise<void>): Promise<boolean> {
 	let file: fs.promises.FileHandle;
 	try {
 		file = await fs.promises.open(USAGE_FILE, "r");
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
 		throw e;
 	}
 	try {
@@ -300,14 +339,16 @@ export async function forEachUsageRowYielding(visit: (row: UsageRow) => void): P
 			if (row) visit(row);
 		});
 		const chunk = Buffer.alloc(CHUNK_BYTES);
-		let position = 0;
+		let position = await from(file, size);
 		while (position < size) {
 			const { bytesRead } = await file.read(chunk, 0, Math.min(CHUNK_BYTES, size - position), position);
 			if (bytesRead === 0) break;
 			position += bytesRead;
 			splitter.push(chunk.subarray(0, bytesRead));
 		}
-		splitter.end();
+		if (lastLine) splitter.end();
+		await ended?.(file, position - splitter.unfinishedBytes);
+		return true;
 	} finally {
 		await file.close();
 	}

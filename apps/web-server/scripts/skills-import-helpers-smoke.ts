@@ -2,6 +2,7 @@ import { neutralizeBlockContent } from "../src/consult-handoff.js";
 import { defangSkillBody, filterRepoScanSkillFiles, isSkillManifestPath, isSkillScript, keepsRunMark, keptFileMode, outsidePath, scanInvisibleUnicode, skillFileList } from "../src/skills-import.js";
 import { fitSkillName, skillIdFor } from "../src/skills-repo-fetch.js";
 import { isSkillId } from "../src/skills-store.js";
+import { SKILL_LIMITS, SKILL_NAME_MAX_LENGTH } from "../../web-ui/src/skill-source-copy.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -131,10 +132,10 @@ const fits: Array<[string, string]> = [
 ];
 for (const [written, fitted] of fits) assert(fitSkillName(written) === fitted, `"${written}" fits as ${fitted}, got ${fitSkillName(written)}`);
 // Cut at the length limit, a name never ends on a hyphen; one of which nothing fits falls back as an unnamed skill does.
-const cut = fitSkillName(`${"a".repeat(47)} tail`);
-assert(cut === "a".repeat(47) && isSkillId(cut), `a name cut at a hyphen loses the hyphen, got ${cut}`);
+const cut = fitSkillName(`${"a".repeat(SKILL_NAME_MAX_LENGTH - 1)} tail`);
+assert(cut === "a".repeat(SKILL_NAME_MAX_LENGTH - 1) && isSkillId(cut), `a name cut at a hyphen loses the hyphen, got ${cut}`);
 assert(fitSkillName("日本語のスキル") === "" && skillIdFor("日本語のスキル", "Quarterly Reports") === "quarterly-reports" && skillIdFor("日本語", "技能") === "skill", "a name of which nothing fits falls back on the next, then on \"skill\"");
-for (const name of ["Quarterly_Report Helper", `${"b".repeat(60)}`, "-x-", "日本語"]) assert(isSkillId(skillIdFor(name)), `skillIdFor always gives a valid id, not for ${name}`);
+for (const name of ["Quarterly_Report Helper", `${"b".repeat(SKILL_NAME_MAX_LENGTH + 12)}`, "-x-", "日本語"]) assert(isSkillId(skillIdFor(name)), `skillIdFor always gives a valid id, not for ${name}`);
 
 // --- A file its source marks runnable is a script, and keeps the mark ---------
 
@@ -255,19 +256,29 @@ const stillFound: Array<[string, Array<{ path: string; text: string }>, string]>
 const notFoundAsWritten = stillFound.filter(([, files, path]) => outsidePath(files) !== path).map(([name, files]) => `${name} gave ${outsidePath(files)}`);
 assert(notFoundAsWritten.length === 0, `each true path is found as written, got: ${notFoundAsWritten.join("; ")}`);
 // A crafted file: a long run of punctuation, one long word, 100,000 fence lines, or a code span holding a run of ? or # and then
-// a line break that "." does not match, alone or with quotes inside it, is read in a moment, each up to the 8 MB a skill may hold.
+// a line break that "." does not match, alone or with quotes inside it, is read in a moment, each up to the size a skill may be.
 // An odd count leaves the last fence open, so the path after it is inside a fence.
 const fenceLines = `${"```\n".repeat(100_001)}../x/y.md`;
 const lineBreakSpans = ["\r", "\u2028", "\u2029"].flatMap((lineBreak) =>
-	[`\`a/../${"?".repeat(390)}${lineBreak}b\` `, `\`"'<a/../${"#".repeat(380)}${lineBreak}b>'"\` `].map((span) => span.repeat(Math.ceil((8 * 1024 * 1024) / span.length))),
+	[`\`a/../${"?".repeat(390)}${lineBreak}b\` `, `\`"'<a/../${"#".repeat(380)}${lineBreak}b>'"\` `].map((span) => span.repeat(Math.ceil(SKILL_LIMITS.bytes / span.length))),
 );
+// Each is timed beside a plain file of the same length read the same way just before it, so the machine's load slows both alike:
+// a read that grows faster than the file falls many times behind the plain one at this size. A small file: under a second.
+const PLAIN_LINE = "Fill in the form, then check each total against the ledger before you send it.\n";
+const plainOfLength = (characters: number): string => PLAIN_LINE.repeat(Math.ceil(characters / PLAIN_LINE.length)).slice(0, characters);
+const timedRead = (text: string): { took: number; found: string | null } => {
+	const started = performance.now();
+	const found = outsidePath([md("SKILL.md", text)]);
+	return { took: Math.round(performance.now() - started), found };
+};
+// Measured: each crafted file reads in at most 0.8 times its plain one; four times leaves room for a busy machine, and a quadratic read is far past it.
+const PLAIN_TIMES = 4;
 const craftedRuns = [`${":".repeat(200_000)}a ../${"!".repeat(200_000)}x ${"a/".repeat(100_000)}../../b`, fenceLines, ...lineBreakSpans].map((crafted) => {
-	const started = Date.now();
-	const found = outsidePath([md("SKILL.md", crafted)]);
-	return { crafted, took: Date.now() - started, found };
+	const plain = timedRead(plainOfLength(crafted.length)).took;
+	return { crafted, plain, ...timedRead(crafted) };
 });
-const slowOrFound = craftedRuns.filter(({ took, found }) => took >= 1000 || found !== null);
-assert(slowOrFound.length === 0, `each crafted file is read in under a second and its words are no path, got: ${slowOrFound.map(({ crafted, took, found }) => `${JSON.stringify(crafted.slice(0, 12))} (${crafted.length} characters) took ${took} ms, found ${found?.slice(0, 40) ?? "nothing"}`).join("; ")}`);
+const slowOrFound = craftedRuns.filter(({ took, plain, found }) => took >= Math.max(1000, PLAIN_TIMES * plain) || found !== null);
+assert(slowOrFound.length === 0, `each crafted file is read in under a second or within ${PLAIN_TIMES} times a plain file of its length, and its words are no path, got: ${slowOrFound.map(({ crafted, took, plain, found }) => `${JSON.stringify(crafted.slice(0, 12))} (${crafted.length} characters) took ${took} ms against ${plain} ms plain, found ${found?.slice(0, 40) ?? "nothing"}`).join("; ")}`);
 assert(outsidePath([md("SKILL.md", "Use `refs/../Brand Guidelines/brand.pdf` and \"templates/Board Pack.pptx\". Don't go up; it's all here.")]) === null, "paths with a space that stay inside, and apostrophes, say nothing");
 
 console.log("skills-import-helpers-smoke: OK");

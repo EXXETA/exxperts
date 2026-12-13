@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { Choices } from "./choices";
 import { PaneHeader } from "./pane-header";
 import { type AppearancePreference, THEME_CHOICES } from "./product-shell";
+import { useSettingsLookNext } from "../settings-look";
 
 /** The room's reading column: Standard is 768 px, Wide is 960 px (01-base.css). */
 type ChatWidth = "standard" | "wide";
@@ -36,31 +38,44 @@ export function AppearancePane({ appearance, onSetAppearance }: { appearance: Ap
 			// Without storage the choice holds until the page reloads.
 		}
 	}
+	const lookNext = useSettingsLookNext();
 	return (
 		<div className="landing ai-setup-page">
-			<PaneHeader title="Appearance" line="How exxperts looks on this device." />
+			<PaneHeader title="Appearance" line={lookNext ? undefined : "How exxperts looks on this device."} />
 			<div className="settings-rows">
-				<div className="settings-row">
+				{lookNext && (
+					<div className="theme-tiles" role="group" aria-label="Theme">
+						{THEME_CHOICES.map((theme) => (
+							<button key={theme.id} type="button" className="theme-tile" aria-pressed={appearance === theme.id} onClick={() => onSetAppearance(theme.id)}>
+								<span className="theme-tile-picture" aria-hidden="true">
+									{(theme.id === "system" ? ["light", "dark"] as const : [theme.id]).map((side) => <span key={side} className={`theme-tile-app is-${side}`}><i /><i /><i /><b /></span>)}
+								</span>
+								{theme.id === "system" ? "Like this device" : theme.label}
+							</button>
+						))}
+					</div>
+				)}
+				{!lookNext && <div className="settings-row">
 					<div className="settings-row-main">
 						<span className="settings-row-label">Theme</span>
-						<span className="settings-row-sub">System follows this device's light or dark setting.</span>
+						<span className="settings-row-sub">System follows this device's light or dark setting</span>
 					</div>
-					<div className="settings-segments" role="group" aria-label="Theme">
+					<Choices className="settings-segments" role="group" aria-label="Theme">
 						{THEME_CHOICES.map((theme) => (
 							<button key={theme.id} type="button" className={`settings-segment${appearance === theme.id ? " active" : ""}`} aria-pressed={appearance === theme.id} onClick={() => onSetAppearance(theme.id)}>{theme.label}</button>
 						))}
-					</div>
-				</div>
+					</Choices>
+				</div>}
 				<div className="settings-row settings-chat-width-row">
 					<div className="settings-row-main">
 						<span className="settings-row-label">Chat width</span>
-						<span className="settings-row-sub">Wide gives answers more room for tables and code.</span>
+						<span className="settings-row-sub">Wide gives answers more room for tables and code</span>
 					</div>
-					<div className="settings-segments" role="group" aria-label="Chat width">
+					<Choices className="settings-segments" role="group" aria-label="Chat width">
 						{CHAT_WIDTHS.map((choice) => (
 							<button key={choice.id} type="button" className={`settings-segment${chatWidth === choice.id ? " active" : ""}`} aria-pressed={chatWidth === choice.id} title={choice.title} onClick={() => chooseChatWidth(choice.id)}>{choice.label}</button>
 						))}
-					</div>
+					</Choices>
 				</div>
 			</div>
 		</div>

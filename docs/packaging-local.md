@@ -8,7 +8,7 @@ Use this document for detailed tarball checks. For day-to-day feature work, use 
 
 - **Installed product loop:** `npm run build` → `npm pack` → `npm exec --package <tarball> -- exxperts` or `npm install -g <tarball>` → `exxperts`, which starts the app and opens it in the browser.
 - **Repo development loop:** clone → `npm install` → `npm run build` → `./scripts/exxperts-web`.
-- Provider and gateway setup happens in the app, under **Settings, AI setup**, on both loops.
+- Provider and gateway setup happens in the app, under **Settings, AI models**, on both loops.
 - Package commands validate user launch, bin resolution, packaged assets, and package-root paths.
 - Older `./scripts/exxeta-web` and `./scripts/exxeta` repo scripts remain compatibility aliases, but current docs should prefer the explicit Exxperts commands.
 

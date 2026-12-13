@@ -205,6 +205,64 @@ try {
 	writePersistentAgentThread(agentId, cpFreshId, { state: "active", origin: "checkpoint", model, items: [], pendingHandoffs: [q1, q2] });
 	assert(JSON.stringify(getPersistentAgentThread(agentId, cpFreshId)?.pendingHandoffs) === JSON.stringify([q1, q2]), "checkpoint carry: fresh thread re-queues the pending blocks");
 
+	// ---- the settle reads the session file only while an answer waits ------
+	// A message's start, its save, a turn's end and a page joining each settle; with nothing waiting none of them reads
+	// the conversation's whole session file.
+	const { settleCarriedTransfers } = await import("../src/persistent-agent-threads.js");
+	const settleThreadId = "pi_settle_0001";
+	const settleWrite = writePersistentAgentThread(agentId, settleThreadId, { state: "active", origin: "home", model, items: [{ kind: "user", id: "s1", text: "hello" }] }, {
+		createRuntime: ({ model }) => createPersistentAgentPiSessionJsonlThreadRuntime({ agentId, threadId: settleThreadId, model, cwd: tempCwd }),
+	});
+	const settleRuntime = settleWrite.thread.runtime as PersistentAgentPiSessionJsonlThreadRuntime;
+	const settleFile = instance.resolveRootRelativePath(settleRuntime.sessionFileRelPath, "persistent-agent Pi session path");
+	openPersistentAgentPiSessionManager(agentId, settleRuntime, tempCwd).appendMessage({ role: "user", content: `${q1}\n\nThe message that carried it.`, timestamp: Date.now() });
+	assert(fs.readFileSync(settleFile, "utf-8").includes("The message that carried it."), "the message that carried the answer is saved (the row's setup)");
+	const readsOfSessionFile = (work: () => unknown): number => {
+		let reads = 0;
+		const read = fs.readFileSync;
+		(fs as { readFileSync: unknown }).readFileSync = (file: unknown, ...rest: unknown[]) => {
+			if (String(file) === settleFile) reads += 1;
+			return (read as (...args: unknown[]) => unknown)(file, ...rest);
+		};
+		try { work(); } finally { (fs as { readFileSync: unknown }).readFileSync = read; }
+		return reads;
+	};
+	assert(readsOfSessionFile(() => settleCarriedTransfers(agentId, settleThreadId)) === 0, "with no answer waiting, the settle reads no session file");
+	assert(appendPersistentAgentThreadPendingHandoff(agentId, settleThreadId, q1), "the answer waits (the row's setup)");
+	assert(readsOfSessionFile(() => settleCarriedTransfers(agentId, settleThreadId)) > 0, "with an answer waiting, the settle reads the session file");
+	assert(getPersistentAgentThread(agentId, settleThreadId)?.pendingHandoffs === undefined, "the answer the saved message carried no longer waits");
+	// A task result leaves the queue the same way once a saved message carries it; one no message carried waits on.
+	const savedTask = buildSpecialistHandoffBlock({ templateId: "deck", templateVersion: 1, taskTitle: "Q4 deck", ranAtIso: "2026-07-12T09:11:00.000Z", artifactCount: 1, summary: "Made q4.html." });
+	const waitingTask = buildSpecialistHandoffBlock({ templateId: "deck", templateVersion: 1, taskTitle: "Q5 deck", ranAtIso: "2026-07-13T09:11:00.000Z", artifactCount: 1, summary: "Made q5.html." });
+	assert(appendPersistentAgentThreadPendingHandoff(agentId, settleThreadId, savedTask) && appendPersistentAgentThreadPendingHandoff(agentId, settleThreadId, waitingTask), "two task results wait (the row's setup)");
+	openPersistentAgentPiSessionManager(agentId, settleRuntime, tempCwd).appendMessage({ role: "user", content: `${savedTask}\n\nThe message that carried the task result.`, timestamp: Date.now() });
+	settleCarriedTransfers(agentId, settleThreadId);
+	assert(JSON.stringify(getPersistentAgentThread(agentId, settleThreadId)?.pendingHandoffs) === JSON.stringify([waitingTask]), "the task result the saved message carried no longer waits; the one no message carried does");
+
+	// ---- a take-out refuses while the session file can't be read -----------
+	// Whether a message took the answer to the model is unknown then: nothing is taken out, and once the file reads again
+	// the answer no message carried is.
+	const { joinConsultAnswer, removeJoinedConsult } = await import("../src/persistent-agent-threads.js");
+	const { consultJoinOf } = await import("../src/consult-handoff.js");
+	const joinedAt = new Date("2026-06-14T14:00:00.000Z");
+	const unread = consultJoinOf({ consultId: "consult-unread", targetRoomId: "room-b", displayName: "Room B", exchanges: [{ question: "Still waiting?", answer: "Yes, it waits.", l1bFingerprint: null, generatedAt: joinedAt.toISOString(), asOfCheckpointAt: null, requestedAt: null }], now: joinedAt });
+	assert(joinConsultAnswer(agentId, settleThreadId, unread).joined, "the answer joined (the row's setup)");
+	// A file mode refuses a read only off Windows and when not root.
+	const canForceFsRefusal = process.platform !== "win32" && process.getuid?.() !== 0;
+	if (canForceFsRefusal) {
+		fs.chmodSync(settleFile, 0o000);
+		try {
+			expectThrows(() => removeJoinedConsult(agentId, settleThreadId, "consult-unread"), /could not be read/, "a take-out while the session file can't be read");
+		} finally {
+			fs.chmodSync(settleFile, 0o600);
+		}
+		const unreadKept = getPersistentAgentThread(agentId, settleThreadId);
+		// The task result the row above left waiting waits beside it.
+		assert(unreadKept?.items.some((item: any) => item?.consultId === "consult-unread") && unreadKept.pendingHandoffs?.length === 2 && unreadKept.pendingHandoffs[0] === waitingTask, "a refused take-out leaves the answer in the chat and waiting");
+	} else console.log("the unreadable session file case skipped: a file mode can't refuse a read on Windows or as root");
+	const unreadRemoved = removeJoinedConsult(agentId, settleThreadId, "consult-unread");
+	assert(JSON.stringify(unreadRemoved?.pendingHandoffs) === JSON.stringify([waitingTask]) && !getPersistentAgentThread(agentId, settleThreadId)?.items.some((item: any) => item?.consultId === "consult-unread"), "with the session file read again, the answer no message carried is taken out");
+
 	// ---- Memento boundary does NOT carry -----------------------------------
 	const memOldThreadId = "pi_mem_old_0001";
 	const memWrite = writePersistentAgentThread(agentId, memOldThreadId, {

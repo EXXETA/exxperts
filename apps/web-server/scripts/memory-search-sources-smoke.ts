@@ -55,21 +55,15 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = root;
 const { approveAbsorbRun, getAbsorbRun, resetAbsorbRunsForTests, setAbsorbFoldRetryPauseForTests, startAbsorbRun } = await import("../src/absorb-run.js");
 setAbsorbFoldRetryPauseForTests(0);
 const {
-	buildPersistentAgentCheckpointTranscriptSource,
 	createPersistentAgentFromScaffoldInput,
-	createPersistentAgentPiSessionJsonlThreadRuntime,
 	getPersistentAgentThread,
-	openPersistentAgentPiSessionManager,
-	parseCheckpointApprovalRequest,
-	writeApprovedCheckpoint,
-	writePersistentAgentThread,
 } = await import("../src/persistent-agents.js");
 const { appendArchive, readArchive } = await import("../src/memory-entries-store.js");
 const { writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
-const { CONVERSATION_CHUNK_CHARS, collectRoomDocuments, invalidateRoomCorpus, loadRoomCorpus } = await import("../src/memory-search-sources.js");
+const { CONVERSATION_CHUNK_CHARS, collectRoomDocuments, invalidateRoomCorpus, loadRoomCorpus, warmRoomCorpus } = await import("../src/memory-search-sources.js");
 const { buildIndex, search } = await import("../src/memory-search-index.js");
 const { answerNoteText, withAnswerNote, withMessageFrom } = await import("../src/cut-answer-note.js");
-const { editNoteText, markMessageAuthor, withEditNote } = await import("../src/edit-last-message.js");
+const { editNoteText, withEditNote } = await import("../src/edit-last-message.js");
 const { withSkillNote } = await import("../src/skill-pick.js");
 const { buildPersistentRoomRestoredLiveThreadContext } = await import("../src/persistent-room-resume-context.js");
 
@@ -225,87 +219,8 @@ function stripNamesFromAbsorbRecords(agentId: string): void {
 const threadCwd = path.join(tempHome, "thread-cwd");
 fs.mkdirSync(threadCwd, { recursive: true });
 
-interface Turn {
-	speaker: "user" | "assistant";
-	text: string;
-	/** Who sent a user message, marked as a shared server marks it; a desktop message names nobody. */
-	from?: { person: string; space: string };
-}
-
-/**
- * One conversation held in the room the way the product holds one: a Pi-backed
- * thread with real turns in its session file, and nothing else. This is what a
- * conversation is before anyone presses Remember, and a conversation left in
- * this state is the one the corpus must never index.
- */
-function converse(agentId: string, conversationId: string, turns: readonly Turn[]): void {
-	const write = writePersistentAgentThread(agentId, conversationId, {
-		state: "active",
-		origin: "home",
-		model: MODEL,
-		items: [{ kind: "user", id: "display-user", text: "The display cache, which is not the transcript." }],
-	}, {
-		createRuntime: ({ model }) => createPersistentAgentPiSessionJsonlThreadRuntime({ agentId, threadId: conversationId, model, cwd: threadCwd }),
-	});
-	assert(write.thread.runtime.kind === "pi-session-jsonl", `${conversationId} should be backed by a session file`);
-	const session = openPersistentAgentPiSessionManager(agentId, write.thread.runtime, threadCwd);
-	for (const turn of turns) {
-		if (turn.speaker === "user") {
-			const message = { role: "user", content: turn.text, timestamp: Date.now() };
-			session.appendMessage(message as any);
-			if (turn.from) assert(markMessageAuthor({ sessionManager: session } as any, message, turn.from), "the message is marked with who sent it");
-			continue;
-		}
-		session.appendMessage({
-			role: "assistant",
-			content: [{ type: "text", text: turn.text }],
-			api: "responses" as any,
-			provider: MODEL.provider as any,
-			model: MODEL.model,
-			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-			stopReason: "stop",
-			timestamp: Date.now(),
-		} as any);
-	}
-}
-
-/**
- * One conversation, remembered the way the product remembers one: the thread
- * above, a checkpoint proposal built from its session file, and the approved
- * Recent Context entry written by the real write. The entry says what a
- * summary says; the transcript keeps the words. Returns the Recent Context id
- * the write minted, read back off the event record it left, which is the same
- * record the corpus reads, and the checkpoint id of that record.
- */
-function remember(agentId: string, conversationId: string, title: string, summary: string, turns: readonly Turn[], now: Date): { rcId: string; checkpointId: string; items: ReadonlyArray<{ kind: string; text?: string }> } {
-	converse(agentId, conversationId, turns);
-	const l1bPath = path.join(root, agentId, "L1b", "current.md");
-	const { items, source } = buildPersistentAgentCheckpointTranscriptSource({ agentId, conversationId, l1b: fs.readFileSync(l1bPath, "utf-8"), runtimeCwd: threadCwd });
-	const approvedRecentContext = [
-		`### RC-DRAFT | CLOSED | ${now.toISOString().slice(0, 10)} | ${title}`,
-		"",
-		`**Session arc:** ${summary}`,
-		"",
-		"**Body:**",
-		`- ${summary}`,
-		"",
-		"**Parked:**",
-		"None",
-		"",
-	].join("\n");
-	const parsed = parseCheckpointApprovalRequest({
-		conversationId,
-		model: MODEL,
-		density: "compact",
-		proposal: { agentId, conversationId, sessionId: null, writesMemory: false, source },
-		approvedRecentContext,
-	}, agentId);
-	const written = writeApprovedCheckpoint(parsed.request, parsed.warnings, now, { runtimeCwd: threadCwd });
-	const record = JSON.parse(fs.readFileSync(path.join(root, agentId, "events", "checkpoint", `${written.checkpointId}.json`), "utf-8"));
-	assert(typeof record.recentContextId === "string" && record.recentContextId.length > 0, `the checkpoint event for ${conversationId} should name the Recent Context entry it wrote`);
-	assert(typeof record.runtimeBoundary?.oldSessionFileRelPath === "string", `the checkpoint event for ${conversationId} should name the session file of the conversation it closed`);
-	return { rcId: record.recentContextId, checkpointId: written.checkpointId, items };
-}
+const { converse, remember } = (await import("./smoke-remember.js")).rememberKit({ root, threadCwd, model: MODEL });
+type Turn = import("./smoke-remember.js").Turn;
 
 // --- Memorize: a scripted fold, the real run ------------------------------------
 
@@ -458,7 +373,9 @@ try {
 	// =====================================================================
 	const first = collectRoomDocuments(agentId, { runtimeCwd: threadCwd });
 	assert(first.skipped.length === 0, `no folded conversation should be skipped, got ${JSON.stringify(first.skipped)}`);
-	const notes = ofSource(first.docs, "note");
+	const notes = ofSource(first.docs, "note").filter((doc) => doc.meta?.kind !== "summary");
+	const summaries = ofSource(first.docs, "note").filter((doc) => doc.meta?.kind === "summary");
+	assert(summaries.length === 1 && summaries[0].text.startsWith("- Remembered after the save"), `the summary that waits is a document, in plain words, got ${JSON.stringify(summaries.map((doc) => doc.text.slice(0, 60)))}`);
 	assert(notes.length === 3, `the room should hold three live notes, got ${notes.length}: ${JSON.stringify(notes.map((note) => note.text.slice(0, 40)))}`);
 	assert(new Set(notes.map((note) => note.topic)).size === 2, `the three notes should sit under two topics, got ${JSON.stringify(notes.map((note) => note.topic))}`);
 
@@ -476,8 +393,8 @@ try {
 	assert(added.meta?.from === longConversation.rcId, `a note a fold wrote names the conversation it came from, got ${JSON.stringify(added.meta)}`);
 
 	assert(!first.docs.some((doc) => doc.source === "note" && doc.text.includes(DEMOTED_NOTE)), "the note the budget took is no longer a live note");
-	assert(!JSON.stringify(first.docs).includes("**Session arc:**"), "Recent Context is still in the room's context, so none of it is a document");
-	pass("every live note is a document with its topic, its dates and the day it was saved, and Recent Context is not");
+	assert(!JSON.stringify(first.docs).includes("**Session arc:**"), "a waiting summary is read in plain words, without its labels");
+	pass("every live note is a document with its topic, its dates and the day it was saved, and so is a summary that still waits");
 
 	// =====================================================================
 	// 2. The archive.
@@ -541,7 +458,7 @@ try {
 	// A conversation remembered after the save is searchable from its Remember:
 	// its page is in view, and its transcript holds what the page left out.
 	const rememberedDocs = ofSource(first.docs, "conversation").filter((doc) => doc.text.includes(PLANT_AFTER_THE_SAVE));
-	assert(rememberedDocs.length === 1 && rememberedDocs[0]!.meta?.outcome === "remembered" && rememberedDocs[0]!.meta?.conversationId === "c_after_0004" && rememberedDocs[0]!.origin === `from a conversation on ${RUN_DAY} (remembered, not yet memorized)`, `a conversation remembered after the save is searchable at once and says it is not memorized yet, got ${JSON.stringify(rememberedDocs.map((doc) => ({ origin: doc.origin, meta: doc.meta })))}`);
+	assert(rememberedDocs.length === 1 && rememberedDocs[0]!.meta?.outcome === "remembered" && rememberedDocs[0]!.meta?.conversationId === "c_after_0004" && rememberedDocs[0]!.origin === `from a conversation on ${RUN_DAY}`, `a conversation remembered after the save is searchable at once and, on the desktop, is told apart by its day alone, as every conversation there is, got ${JSON.stringify(rememberedDocs.map((doc) => ({ origin: doc.origin, meta: doc.meta })))}`);
 	assert(!ofSource(first.docs, "conversation").some((doc) => doc.meta?.conversationId !== "c_after_0004" && doc.text.includes(PLANT_AFTER_THE_SAVE)), `the reused Recent Context id does not hand ${PLANT_AFTER_THE_SAVE} to another conversation`);
 	pass("every memorized conversation is chunked documents carrying words only its transcript held, the dropped one says no notes were taken, a remembered one is searchable at once, and the reused Recent Context id does not fetch the wrong transcript");
 
@@ -577,7 +494,7 @@ try {
 	const built = loadRoomCorpus(agentId, { runtimeCwd: threadCwd });
 	assert(loadRoomCorpus(agentId, { runtimeCwd: threadCwd }) === built, "a second read of an unchanged room is the same corpus, not a second build");
 	assert(built.index.size === built.docs.length, `the index holds every document, got ${built.index.size} of ${built.docs.length}`);
-	assert(built.counts.note === 3 && built.counts.archive === 2 && built.counts.conversation === conversationDocCount, `the corpus counts its sources, got ${JSON.stringify(built.counts)}`);
+	assert(built.counts.note === 4 && built.counts.archive === 2 && built.counts.conversation === conversationDocCount, `the corpus counts its sources, got ${JSON.stringify(built.counts)}`);
 	assert(built.builtFrom.some((file) => file.path === l1bPath), "the memory file is one of the files the corpus was built from");
 	assert(built.builtFrom.some((file) => file.path.includes(path.join("events", "checkpoint"))) && built.builtFrom.some((file) => file.path.includes(path.join("events", "absorb"))), `both event folders are watched, got ${JSON.stringify(built.builtFrom.map((file) => file.path))}`);
 
@@ -612,6 +529,41 @@ try {
 	invalidateRoomCorpus(agentId);
 	assert(loadRoomCorpus(agentId, { runtimeCwd: threadCwd }) !== afterTouch, "invalidating a room drops its corpus");
 	pass("the corpus is built once and handed back until a watched file moves, and dropping it is one call");
+
+	// =====================================================================
+	// 5b. The same answers as one index over every document.
+	// =====================================================================
+	// The room's index is built a transcript at a time and joined at search
+	// time; before, it was one index over all the room's documents. Every
+	// question, with and without filters, gets the same rows in the same order
+	// with the same scores, on the warmed corpus and on one rebuilt after a
+	// file moved.
+	{
+		invalidateRoomCorpus(agentId);
+		await warmRoomCorpus(agentId, { runtimeCwd: threadCwd });
+		const warmed = loadRoomCorpus(agentId, { runtimeCwd: threadCwd });
+		const later = new Date(Date.now() + 10_000);
+		fs.utimesSync(l1bPath, later, later);
+		const rebuilt = loadRoomCorpus(agentId, { runtimeCwd: threadCwd });
+		assert(rebuilt !== warmed, "the corpus is rebuilt after its memory file moved");
+		const whole = buildIndex(collectRoomDocuments(agentId, { runtimeCwd: threadCwd }).docs);
+		const words = [...new Set(warmed.docs.flatMap((doc) => doc.text.split(/[^\p{L}\p{N}]+/u)).filter((word) => word.length >= 5))].slice(0, 40);
+		const queries = [...words, words.slice(0, 3).join(" "), words.slice(-2).join(" "), ""];
+		const filterSets = [undefined, { sources: ["conversation" as const] }, { sources: ["note" as const, "archive" as const] }, { since: REMEMBER_DAY }, { topic: "Commercial terms" }];
+		const answer = (hits: ReturnType<typeof search>) => JSON.stringify(hits.map((hit) => [hit.doc.id, hit.score, hit.matched]));
+		let found = 0;
+		for (const query of queries) {
+			for (const filters of filterSets) {
+				const expected = answer(search(whole, query, { ...(filters ? { filters } : {}), limit: 50 }));
+				if (expected !== "[]") found += 1;
+				for (const [label, corpus] of [["warmed", warmed], ["rebuilt", rebuilt]] as const) {
+					assert(answer(search(corpus.index, query, { ...(filters ? { filters } : {}), limit: 50 })) === expected, `the ${label} corpus answers "${query}" ${JSON.stringify(filters ?? {})} otherwise than one index over its documents`);
+				}
+			}
+		}
+		assert(warmed.docs.length >= 10 && found > 50, `the comparison reads real answers: ${warmed.docs.length} documents, ${found} questions answered`);
+		pass(`the room's search, built a transcript at a time and joined, answers ${queries.length * filterSets.length} questions as one index over all its documents does`);
+	}
 
 	// =====================================================================
 	// 6. A clock that stepped back, with and without the names.
@@ -1049,6 +1001,14 @@ try {
 	if (!byName.includes("c_sender_0002")) senderFailures.push(`search: "${SENDER}" no longer finds a message whose own words name ${SENDER}, got ${JSON.stringify(byName)}`);
 	assert(senderFailures.length === 0, `the sender's line is read as the person's words, or a person's own line is lost:\n  ${senderFailures.join("\n  ")}`);
 	pass("Memory's transcript and the search read a message the server sent with the line naming who sent it without that line, behind every note the server puts in front of it; a search for the sender's name finds only messages whose own words name them; a person's own marker-like text is kept, and so is a line typed word for word on the desktop, in a room one person wrote in, or before a second person wrote");
+
+	// Last, as the switch stays on: a shared server, which still has Remember and Memorize, says so as before.
+	const { registerServerHooks } = await import("../src/server-hooks.js");
+	registerServerHooks({});
+	invalidateRoomCorpus(agentId);
+	const sharedRemembered = ofSource(collectRoomDocuments(agentId, { runtimeCwd: threadCwd }).docs, "conversation").filter((doc) => doc.text.includes(PLANT_AFTER_THE_SAVE));
+	assert(sharedRemembered.length === 1 && sharedRemembered[0]!.meta?.outcome === "remembered" && sharedRemembered[0]!.origin === `from a conversation on ${RUN_DAY} (remembered, not yet memorized)`, `on a shared server a remembered conversation still says it is not memorized yet, got ${JSON.stringify(sharedRemembered.map((doc) => ({ origin: doc.origin, meta: doc.meta })))}`);
+	pass("on a shared server a conversation remembered and not yet memorized says so, as before");
 
 	console.log("memory-search-sources-smoke: OK");
 } catch (error) {

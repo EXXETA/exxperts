@@ -284,7 +284,7 @@ export function normalizeGatewayBaseUrl(baseUrl: string): string {
  * about reasoning, which is not the same as saying no.
  *
  * The price is the OpenRouter row's other answer, in its pricing block. It is
- * what the wallet bills a turn at, so it is read with the same discipline as
+ * what the Usage page bills a turn at, so it is read with the same discipline as
  * everything else here: published or unknown, never guessed.
  */
 function detectionFromModelsRow(row: Record<string, unknown>): { vision?: boolean; reasoning?: boolean; contextWindow?: number; maxTokens?: number; cost?: GatewayModelCost } {
@@ -316,7 +316,7 @@ function detectionFromModelsRow(row: Record<string, unknown>): { vision?: boolea
 	if (maxTokens) detection.maxTokens = maxTokens;
 	// OpenRouter's pricing block, per-token decimals as strings. The LiteLLM
 	// row shape carries no price at all, so a key that cannot reach /model/info
-	// leaves the price unknown, which the wallet then says out loud.
+	// leaves the price unknown, which the Usage page then says out loud.
 	const pricing = isObject(row.pricing) ? row.pricing : undefined;
 	if (pricing) {
 		const cost = costFromPerTokenPrices({ input: pricing.prompt, output: pricing.completion, cacheRead: pricing.input_cache_read, cacheWrite: pricing.input_cache_write });

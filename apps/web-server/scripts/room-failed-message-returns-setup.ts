@@ -8,11 +8,16 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { failureLines, storedFailureCauses } from "./smoke-failure-lines.js";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, killSmokeServer, freePort } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser } from "./smoke-close-context.js";
+import { MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
+import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
+import { openAllRooms } from "./smoke-open-app.js";
 
 export function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -31,6 +36,9 @@ export function assert(condition: unknown, message: string): asserts condition {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
+const { serverLaunchArgs } = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "server-entry.cjs")) as {
+	serverLaunchArgs: (root: string, options?: { tsxLoader?: boolean; env?: NodeJS.ProcessEnv }) => string[];
+};
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -55,6 +63,8 @@ const CREDIT_WORDS = "Your credit balance is too low to access the Anthropic API
 const attempts = new Map<string, number>();
 // Messages a scene has since let the endpoint answer.
 export const answerNow = new Set<string>();
+// Messages the endpoint refuses as a bad request, once, in the next request that holds them.
+export const badRequestOnce = new Set<string>();
 function scripted(lastUserText: string): { status: number; body: unknown } | "drop" | "text" | "cut" | "tool-cut" | "slow" {
 	const seen = (attempts.get(lastUserText) ?? 0) + 1;
 	attempts.set(lastUserText, seen);
@@ -88,6 +98,21 @@ function allUserTexts(body: any): string[] {
 	return messages.filter((message: any) => message?.role === "user").map((message: any) => (typeof message.content === "string" ? message.content : Array.isArray(message.content) ? message.content.map((part: any) => (typeof part?.text === "string" ? part.text : "")).join("") : ""));
 }
 
+// Every request as it was sent.
+export const requestBodies: any[] = [];
+// A message saying "declined after a step" or "declined at once": the key's first model runs a step, then its safety check
+// declines (or declines at once), naming its category beside an explanation that quotes the person. As Anthropic says of the
+// real one, it also declines whatever is asked next while the conversation still holds that message. Any other model answers.
+function declines(body: any): "step" | "decline" | undefined {
+	const texts = allUserTexts(body);
+	const asked = [...texts].reverse().find((text) => text.trim() && !text.startsWith(ROOM_STATE_HEADING)) ?? "";
+	if (body.model !== ON_KEY.model || [...answerNow].some((text) => asked.includes(text))) return undefined;
+	if (/declined at once/i.test(asked)) return "decline";
+	if (!/declined after a step/i.test(asked)) return texts.some((text) => /declined (?:after a step|at once)/i.test(text) && ![...answerNow].some((known) => text.includes(known))) ? "decline" : undefined;
+	const newest = [...(body.messages ?? [])].reverse().find((message: any) => Array.isArray(message?.content) && message.content.some((part: any) => part?.type === "tool_result" || (typeof part?.text === "string" && part.text.includes(asked))));
+	return newest?.content.some((part: any) => part?.type === "tool_result") ? "decline" : "step";
+}
+
 function sse(res: http.ServerResponse, event: string, payload: unknown): void {
 	res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
 }
@@ -105,6 +130,30 @@ const endpoint = http.createServer((req, res) => {
 	req.on("end", async () => {
 		const body = JSON.parse(raw || "{}");
 		requestUserTexts.push(allUserTexts(body));
+		requestBodies.push(body);
+		const once = [...badRequestOnce].find((text) => allUserTexts(body).some((asked) => asked.includes(text)));
+		if (once) {
+			badRequestOnce.delete(once);
+			res.writeHead(400, { "content-type": "application/json" });
+			res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "messages.0.content: text content blocks must be non-empty" }, request_id: "req_smoke_bad_once" }));
+			return;
+		}
+		const declined = declines(body);
+		if (declined) {
+			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+			sse(res, "message_start", { type: "message_start", message: { id: `msg_smoke_${requestBodies.length}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } });
+			if (declined === "step") {
+				sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `toolu_smoke_${requestBodies.length}`, name: "read", input: {} } });
+				sse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ path: "STEP-NOTES.md" }) } });
+				sse(res, "content_block_stop", { type: "content_block_stop", index: 0 });
+				sse(res, "message_delta", { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 20 } });
+			} else {
+				sse(res, "message_delta", { type: "message_delta", delta: { stop_reason: "refusal", stop_sequence: null, stop_details: { type: "refusal", category: "cyber", explanation: "EXPLANATION quoting the person." } }, usage: { output_tokens: 0 } });
+			}
+			sse(res, "message_stop", { type: "message_stop" });
+			res.end();
+			return;
+		}
 		const answer = scripted(lastUserText(body));
 		if (heldAnswers && /while I step out/i.test(lastUserText(body))) {
 			await heldAnswers;
@@ -173,11 +222,13 @@ export async function openFailureRoom() {
 		const agents = await import("../src/persistent-agents.js");
 		const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Failure Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 		const startServer = async () => {
-			server = spawn("npx", ["tsx", "src/index.ts"], {
-				shell: process.platform === "win32",
+			const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv;
+			delete env.EXXPERTS_SERVER_BUNDLE;
+			// The spawned process is the server itself, so a stop's signal reaches it alone, not through npx and tsx's CLI.
+			server = spawn(process.execPath, serverLaunchArgs(repoRoot, { tsxLoader: true, env }), {
 				...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
 				cwd: webServerDir,
-				env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
+				env,
 			});
 			server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 			server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -189,6 +240,9 @@ export async function openFailureRoom() {
 		assert(approved.ok, `the key's models are approved, got ${approved.status} ${await approved.text()}`);
 		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: ON_KEY }) });
 		assert(picked.ok, `the room picks the key's model, got ${picked.status} ${await picked.text()}`);
+		// Seen once here, What's new never covers the page, so no page load waits to find out whether it comes.
+		const whatsNewSeen = await authedFetch(`${baseUrl}/api/whats-new/seen`, { method: "POST" });
+		assert(whatsNewSeen.ok, `What's new is marked seen, got ${whatsNewSeen.status}`);
 
 		browser = await chromium.launch();
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -207,12 +261,16 @@ export async function openFailureRoom() {
 			pageSocket = ws;
 			const upstream = ws.connectToServer();
 			ws.onMessage((message) => {
-				// Keyed by the message's words: each send carries an id of its own.
+				// Keyed by the message's words: each send carries an id of its own. Only a new message is refused: the page's
+				// `hold` of the refused one, which names the same words, goes to the server.
 				let words = String(message);
-				try { words = String(JSON.parse(words)?.text ?? words); } catch {}
-				if (words.includes("Refused while running") && !refusedWhileRunning.has(words)) {
+				let id: unknown;
+				let type: unknown;
+				try { const frame = JSON.parse(words); id = frame?.id; type = frame?.type; words = String(frame?.text ?? words); } catch {}
+				if (type === "prompt" && words.includes("Refused while running") && !refusedWhileRunning.has(words)) {
 					refusedWhileRunning.add(words);
-					ws.send(JSON.stringify({ type: "error", code: "turn_running", message: "persistent-agent activeThread is still running" }));
+					// As the server refuses a message: by its id.
+					ws.send(JSON.stringify({ type: "error", code: "turn_running", message: "persistent-agent activeThread is still running", ...(typeof id === "string" ? { id } : {}) }));
 					return;
 				}
 				if (continueAnswer.next && String(message).includes('"type":"continue"')) {
@@ -237,33 +295,33 @@ export async function openFailureRoom() {
 				}
 			});
 		});
+		// Opens the room in a fresh load of the page: resolves once its connection is ready and the page has drawn what the ready said.
 		const open = async () => {
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			const readies = continueAnswer.readies;
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("link").click();
 			await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15000 });
-			await page.waitForTimeout(800);
+			await waitUntil(() => continueAnswer.readies > readies, "the room's connection is ready");
+			await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 		};
 		await open();
 
 		const composer = page.locator("textarea").first();
-		// What each failure line shows: the newest its cause and the rest, an older one its cause.
-		const errorTexts = async () => (await page.locator(".system-line.error .system-line-text").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
-		const causes = async () => (await page.locator(".system-line.error .failure-cause").allInnerTexts()).map((text) => text.trim());
+		const errorTexts = () => failureLines(page);
+		const causes = () => storedFailureCauses(baseUrl, agentId);
 		// The newest answer comes after the newest failure line.
 		const answerBelowNewestLine = () => page.evaluate(() => {
-			const line = [...document.querySelectorAll(".system-line.error")].at(-1);
+			const line = [...document.querySelectorAll(".failure-line")].at(-1);
 			const answer = [...document.querySelectorAll(".bubble-row:not(.user)")].filter((row) => row.textContent?.includes("Answer from claude-haiku-5-5.")).at(-1);
 			return !!line && !!answer && (line.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 		});
-		const bubbles = (text: string) => page.locator(".bubble-row.user", { hasText: text }).count();
+		// The conversation's own bubbles with these words: a message below the answer, held or not sent, is not one.
+		const bubbles = (text: string) => page.locator(".bubble-row.user:not(.queued)", { hasText: text }).count();
 		const status = async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/status`)).json());
 		const settled = () => waitUntil(async () => (await status())?.activeThread?.inFlight === false, "the turn settled", 30000);
 		// Leaves the room for Home, and lets the held answer go once the server answers with nobody in the room.
 		const stepOut = async () => {
-			await page.goto(`${baseUrl}/`);
+			await openAllRooms(page, baseUrl);
 			await waitUntil(async () => ((await (await authedFetch(`${baseUrl}/api/persistent-agents`)).json()) as any[]).find((room) => room.id === agentId)?.answeringDetached === true, "the room answers with nobody in it");
 			letGo();
 		};
@@ -275,8 +333,8 @@ export async function openFailureRoom() {
 			if (reaches) await waitUntil(() => requestUserTexts.slice(before).some((texts) => texts.some((typed) => typed.includes(text))), `"${text}" reached the model`);
 		};
 		// The newest line shows its button in place of where it is; the conversation keeps every word.
-		const returnedSaved = `${MODEL_NAME} could not answer this message. Try again; if it repeats, choose another model in Room settings, Model.`;
-		const stillBusyReturned = `${MODEL_NAME} is still busy after several tries. Try again later.`;
+		const returnedSaved = `${MODEL_NAME} could not answer this message. ${MESSAGE_NOT_SENT_BELOW} Try again; if it repeats, choose another model in Room settings, Model.`;
+		const stillBusyReturned = `${MODEL_NAME} is still busy after several tries. ${MESSAGE_NOT_SENT_BELOW} Try again later.`;
 		const retryNotes = () => page.getByText(/Trying again…|Retrying…/).count();
 		// Sends a message the model answers, and waits for that answer and the turn's end.
 		const ask = async (text: string) => {
@@ -285,19 +343,28 @@ export async function openFailureRoom() {
 			await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answers, `"${text}" is answered`);
 			await settled();
 		};
-		const inBox = async (text: string, label: string) => {
-			await waitUntil(async () => (await composer.inputValue()) === text, `${label}: the message is back in the box, got ${JSON.stringify(await composer.inputValue())}`, 15000);
-		};
-		const isReturned = async (text: string, label: string) => {
-			await inBox(text, label);
+		// The messages above the box with these words that show as not sent (each marked `data-not-sent`).
+		const notSent = (text: string) => page.locator("[data-queued-id][data-not-sent]").evaluateAll((rows, words) => rows.filter((row) => (row.querySelector(".bubble.user.queued")?.textContent ?? "").trim() === words).length, text);
+		// A message the room did not take: once, not sent, above the box with Try again; its bubble gone; never put back in the box.
+		const notSentOnce = async (text: string, label: string) => {
+			await waitUntil(async () => (await notSent(text)) === 1, `${label}: the message shows once, not sent, got ${await notSent(text)}`, 15000);
 			assert((await bubbles(text)) === 0, `${label}: its bubble is gone`);
+			assert(!(await composer.inputValue()).includes(text), `${label}: its words are never put back in the box, got ${JSON.stringify(await composer.inputValue())}`);
+		};
+		// Try again on the not-sent message with these words.
+		const tryAgainOn = (text: string) => page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: text }) }).getByRole("button", { name: "Try again" }).click();
+		// Remove on it.
+		const removeNotSent = async (text: string) => {
+			const row = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: text }) });
+			await row.hover();
+			await row.getByRole("button", { name: "Remove" }).click();
 		};
 
 		return {
 			page, ctx, composer, agentId, agentDir, agentsRoot, tempRoot, tempHome, repoRoot, port, baseUrl,
 			retryWaits, startServer, killServer: () => killSmokeServer(server), stopServer: () => stopSmokeServer(server),
 			sendToPage: (frame: string) => pageSocket?.send(frame), gap, continueAnswer, holdAnswers, open, stepOut,
-			errorTexts, causes, answerBelowNewestLine, bubbles, status, settled, send, ask, inBox, isReturned, retryNotes,
+			errorTexts, causes, answerBelowNewestLine, bubbles, status, settled, send, ask, notSent, notSentOnce, tryAgainOn, removeNotSent, retryNotes,
 			returnedSaved, stillBusyReturned,
 		};
 	} catch (error) {

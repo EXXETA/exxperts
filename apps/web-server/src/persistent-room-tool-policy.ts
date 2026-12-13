@@ -1,3 +1,6 @@
+import type { PersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
+import { sha256Hex } from "./sha256-text.js";
+
 export interface PersistentRoomToolPolicy {
 	agentId: string;
 	allowedToolNames: string[];
@@ -44,6 +47,46 @@ export const PERSISTENT_ROOM_SHELF_TOOL_NAMES = ["read_file", "search_file"] as 
 // line a demoted topic carries in context. Every OTHER memory_* name stays
 // blocked; this bundle is the single, named exception.
 export const PERSISTENT_ROOM_MEMORY_TOOL_NAMES = ["memory_recall"] as const;
+// The chat model's ask for a learn (persistent-room-learn-now-tool.ts): the second named memory_* exception, offered
+// only where the room learns (memory-switch.ts), so the caller says when.
+export const PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME = "memory_learn_now";
+// The person's "forget" in the chat (persistent-room-forget-tool.ts): the third named memory_* exception, offered
+// only where the caller says so (forgetOffered).
+export const PERSISTENT_ROOM_FORGET_TOOL_NAME = "memory_forget";
+// A call id as the first keys held it. Keys made from such ids are on disk (the saves' request ids, the undone lines, the
+// archive's askedIn, History's links to a line), so these keep their form.
+const KEPT_CALL_ID = /^[A-Za-z0-9_.:|-]{1,160}$/;
+// Any other id (GPT through GitHub Copilot sends about 500 characters with "+", "/" and "=") is named by a digest of it:
+// "~" is outside the kept form, so the two never meet; 128 bits make two calls of one conversation share one by chance
+// with odds near n^2/2^129.
+const DIGEST_CALL_ID = /^~[0-9a-f]{32}$/;
+
+/**
+ * The key of an answer's line under a forget, the same on the server and the page: the conversation and the step's call.
+ * It names the delete's save (its request id), the Undo's save, and the archive rows a move took (ArchivedEntry.askedIn).
+ */
+export function forgottenRowKey(conversationId: string, callId: string): string {
+	return `${conversationId}/${KEPT_CALL_ID.test(callId) ? callId : `~${sha256Hex(callId).slice(0, 32)}`}`;
+}
+
+/** Whether `key` is one forgottenRowKey makes, for a conversation id of ours. */
+export function isForgottenRowKey(key: string): boolean {
+	const at = key.indexOf("/");
+	const callPart = key.slice(at + 1);
+	return at > 0 && /^[A-Za-z0-9_.:-]{1,160}$/.test(key.slice(0, at)) && (KEPT_CALL_ID.test(callPart) || DIGEST_CALL_ID.test(callPart));
+}
+
+/**
+ * The line's key a stored name of a step holds: a save's request id or an archive row's askedIn. One from before long
+ * call ids were digested is "<conversation>/<the whole id>", and its line now names itself by the digest's key; one of
+ * today's form is that key already.
+ */
+export function forgottenRowKeyOfSave(stored: unknown): string | undefined {
+	if (typeof stored !== "string") return undefined;
+	if (isForgottenRowKey(stored)) return stored;
+	const at = stored.indexOf("/");
+	return at > 0 ? forgottenRowKey(stored.slice(0, at), stored.slice(at + 1)) : undefined;
+}
 // Single proxy tool from pi-mcp-adapter; which servers it can reach is
 // governed by the user's mcp.json config, not by tool names.
 export const PERSISTENT_ROOM_MCP_TOOL_NAMES = ["mcp"] as const;
@@ -240,7 +283,7 @@ export function persistentRoomWorkspaceToolSelectionViewForPolicy(policy: Persis
  * routing, memory, KB, artifact, and MCP tools remain omitted unless a later
  * policy explicitly reintroduces them.
  */
-export function getPersistentRoomToolPolicy(agentId: string, input: { workspaceToolsEnabled?: boolean; readOnlyWorkspaceToolsEnabled?: boolean; workspaceToolNames?: readonly string[]; workspaceAccessMode?: PersistentRoomWorkspaceAccessModeLike; bashEnabled?: boolean; bashRuntimeAllowed?: boolean; outsideToolOffered?: boolean; asks?: { folder: boolean; commands: boolean } } = {}): PersistentRoomToolPolicy {
+export function getPersistentRoomToolPolicy(agentId: string, input: { workspaceToolsEnabled?: boolean; readOnlyWorkspaceToolsEnabled?: boolean; workspaceToolNames?: readonly string[]; workspaceAccessMode?: PersistentRoomWorkspaceAccessModeLike; bashEnabled?: boolean; bashRuntimeAllowed?: boolean; outsideToolOffered?: boolean; asks?: { folder: boolean; commands: boolean }; learnNow?: boolean; forget?: boolean } = {}): PersistentRoomToolPolicy {
 	const workspaceToolsEnabled = input.workspaceToolsEnabled === true || input.readOnlyWorkspaceToolsEnabled === true;
 	const workspaceAccessMode = input.workspaceAccessMode ?? "bounded";
 	const workspaceToolNames = workspaceToolsEnabled
@@ -259,6 +302,8 @@ export function getPersistentRoomToolPolicy(agentId: string, input: { workspaceT
 		// A live turn at the computer: the room asks for a folder in any room, and for commands where they could come on.
 		...(input.asks?.folder ? [PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME] : []),
 		...(input.asks?.commands ? [PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME] : []),
+		...(input.learnNow ? [PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME] : []),
+		...(input.forget ? [PERSISTENT_ROOM_FORGET_TOOL_NAME] : []),
 	];
 	const allowedSet = new Set<string>(allowedToolNames);
 	return {
@@ -285,4 +330,19 @@ export function persistentRoomBlockedToolLeaks(policy: PersistentRoomToolPolicy,
 	const matchesBlockedToolName = (blocked: string, toolName: string): boolean =>
 		blocked.endsWith("*") ? toolName.startsWith(blocked.slice(0, -1)) : toolName === blocked;
 	return sessionToolNames.filter((toolName) => !allowedSet.has(toolName) && policy.blockedToolNames.some((blocked) => matchesBlockedToolName(blocked, toolName)));
+}
+
+/** What one tool definition counts for in a fit when no session is bound to measure the real ones. */
+const TOOL_TOKENS_EACH = 350;
+
+/** The room's tool list under these workspace settings, by the allowance per tool, for a conversation with no bound session to measure. */
+export function roomToolListTokens(agentId: string, policy: PersistentRoomEffectiveWorkspacePolicy): number {
+	const toolPolicy = getPersistentRoomToolPolicy(agentId, {
+		workspaceToolsEnabled: policy?.workspaceToolsEnabled === true,
+		workspaceToolNames: policy?.allowedToolNames ?? [],
+		workspaceAccessMode: policy?.workspaceAccessMode,
+		bashEnabled: policy?.bashEnabled === true,
+		bashRuntimeAllowed: true,
+	});
+	return (toolPolicy?.allowedToolNames.length ?? 0) * TOOL_TOKENS_EACH;
 }

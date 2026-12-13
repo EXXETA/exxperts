@@ -99,7 +99,7 @@ function maintenanceDiagnosticsRecorder<TModel extends { provider: string; model
 	agentId: string,
 	process: MaintenanceDiagnosticsProcess,
 	generate: (prompt: string, model: TModel) => Promise<TResult>,
-	options?: { markers?: readonly string[]; roomText?: string },
+	options?: { markers?: readonly string[]; roomText?: string; errorSentence?: boolean },
 ) {
 	return recordMaintenanceWorkerCalls<TModel, TResult>({
 		roomRootDir: createPersistentAgentInstance(agentId).rootDir,
@@ -107,6 +107,7 @@ function maintenanceDiagnosticsRecorder<TModel extends { provider: string; model
 		process,
 		...(options?.markers ? { markers: options.markers } : {}),
 		...(options?.roomText ? { roomText: options.roomText } : {}),
+		...(options?.errorSentence === false ? { errorSentence: false } : {}),
 	}, generate);
 }
 
@@ -312,7 +313,7 @@ async function generateAssessmentWithRetry<TResult extends AssessmentWorkerResul
 	if (draft.text.length > ASSESSMENT_MAX_CHARS) {
 		throw new WorkerOutputRefusedError(
 			`The ${input.processLabel} came back at ${draft.text.length} characters after ${draft.attempts} attempt(s), over the ${ASSESSMENT_MAX_CHARS}-character limit the next step accepts. ` +
-				`Try Reassess or start Maintain again; if this keeps happening, the maintenance model set in AI setup is writing assessments that are too long and a different one will be needed. No memory has been written.`,
+				`Try Reassess or start Maintain again; if this keeps happening, the maintenance model set in AI models is writing assessments that are too long and a different one will be needed. No memory has been written.`,
 			"too-long",
 		);
 	}

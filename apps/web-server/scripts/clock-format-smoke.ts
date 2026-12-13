@@ -4,13 +4,15 @@
 // reset in a saved chat line, and the Memory model's wait while Memorize's
 // first read waits on a model nothing listens for. Offline: the provider's
 // address is a closed port.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome, openAllRooms } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -73,12 +75,10 @@ try {
 	};
 	const rooms = Object.fromEntries(LOCALES.map(({ locale }) => [locale, { name: `Clock Room ${locale}`, id: createRoom(`Clock Room ${locale}`) }]));
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	// A shared server, the one place Memorize stays (the desktop learns from the chat).
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	const ready = Date.now() + 25_000;
@@ -109,14 +109,11 @@ try {
 		for (const { locale, clock } of LOCALES) {
 			const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale });
 			const page = await context.newPage();
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(page, baseUrl);
 			const room = rooms[locale]!;
 
 			// The plan's reset, in the saved chat line.
-			await page.locator(".persistent-agent-card").filter({ hasText: room.name }).getByRole("button", { name: "Resume" }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: room.name }).getByRole("link").click();
 			await page.getByText("Earlier question.").first().waitFor({ timeout: 15_000 });
 			const line = page.locator(".failure-line", { hasText: "It resets" });
 			await line.waitFor({ timeout: 10_000 });
@@ -126,9 +123,7 @@ try {
 			console.log(`  ok  ${locale}: a plan's reset reads "${reset}"`);
 
 			// The Memory model's wait, on Memorize's first read.
-			await page.goto(`${baseUrl}/`);
-			await page.waitForLoadState("networkidle");
-			if (await dismiss.count()) await dismiss.click();
+			await openAllRooms(page, baseUrl);
 			await page.locator(".persistent-agent-card").filter({ hasText: room.name }).getByRole("button", { name: "Maintain", exact: true }).click();
 			await page.locator(".maintain-action").filter({ hasText: "Memorize" }).first().click();
 			const wait = page.getByText(/^Can't reach the Memory model right now\. Trying again at .+\.$/);

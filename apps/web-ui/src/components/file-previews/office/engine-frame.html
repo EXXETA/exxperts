@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Office engine</title>
+<script>
+"use strict";
+// The sealed frame an Office engine runs in: an opaque origin with no network and no sign-in.
+// It takes one message from the page that framed it: the engine's script, the files the engine
+// reads (its WebAssembly and fonts) and the port the page talks to the engine on. It starts the
+// script as a worker, hands it the files and the port, and says only whether the worker stopped.
+// The server's header for this file carries the hash of this script: a change here changes it.
+addEventListener("message", function start(event) {
+	if (event.source !== parent) return;
+	removeEventListener("message", start);
+	var data = event.data;
+	var port = event.ports[0];
+	if (!port || !data || !(data.script instanceof ArrayBuffer)) return;
+	var url = URL.createObjectURL(new Blob([data.script], { type: "text/javascript" }));
+	var worker = new Worker(url, { name: "office-engine" });
+	URL.revokeObjectURL(url);
+	worker.addEventListener("error", function () {
+		parent.postMessage({ engine: "stopped" }, "*");
+	});
+	worker.postMessage({ files: data.files, port: port }, [port].concat(data.transfer));
+});
+parent.postMessage({ engine: "ready" }, "*");
+</script>
+</head>
+<body></body>
+</html>

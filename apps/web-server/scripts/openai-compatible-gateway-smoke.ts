@@ -1,5 +1,6 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,7 +51,7 @@ function assertNoLeak(value: unknown, label: string, blockedValues: string[]): v
 // start that makes no call loads neither the OpenAI provider nor its client
 // library. A module log records every module a process loads: a preload,
 // passed by NODE_OPTIONS, registers a load hook in the one process whose entry
-// is MODULE_LOG_ENTRY (npx and tsx's own processes see the option too).
+// is MODULE_LOG_ENTRY (a process the server starts sees the option too).
 const serverEntry = path.join(webServerDir, "src", "index.ts");
 const moduleLogHooks = path.join(tempHome, "module-log-hooks.mjs");
 const moduleLogPreload = path.join(tempHome, "module-log.mjs");
@@ -207,10 +208,7 @@ try {
 
 	// M2: the shared start, with no edition hooks, as the desktop app starts it.
 	const serverLog = path.join(tempHome, "server-modules.log");
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: { ...smokeEnv(), ...moduleLogEnv(serverLog, serverEntry) },
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

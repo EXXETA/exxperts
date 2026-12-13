@@ -26,18 +26,18 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const version = String(JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).version);
 
 // A room with no folder of its own: nobody can give it another, so it says what it couldn't do.
-const NO_FOLDER = "No folder is set for this room: you cannot open the user's files beyond Attachments, save a file, or run commands. When the user asks for one of these, say what you couldn't do; they can choose a folder for this room at their computer.";
+const NO_FOLDER = "No folder is set for this room: you cannot open the user's files beyond the ones added in the chat, save a file, or run commands. When the user asks for one of these, say what you couldn't do; they can choose a folder for this room at their computer.";
 const SHARED_NO_FOLDER = "This server offers no folder and no commands yet; results stay in the chat.";
 const COMMANDS_MAY_ASK = "- Commands: off. If a job truly needs a command, call ask_for_commands; don't send them to a setting.";
 const COMMANDS_SWITCHED_OFF = "- Commands: off, because the person switched them off in Room settings. Don't ask for them: say what you couldn't do.";
 const COMMANDS_CANT_COME_ON = "- Commands: off. If a job needs one, say what you couldn't do; don't send them to a setting.";
 const BASH_ON_BOOT = "Run a command with the bash tool when a task needs it; each command asks the user first unless the room is on Semi or Auto.";
 /** Where a file the room makes lands, and when the panel is worth naming: never a claim that a folder file is in it. */
-const ATTACHMENTS_LINE = "A file you make in the room's folder stays there on the user's computer and is not in this room's Attachments panel, which shows only the room's own files. When you tell the user where a file is, name the folder's path. Mention the Attachments panel only when the user asks about it.";
+const ATTACHMENTS_LINE = "A file you make in the room's folder stays there on the user's computer, where the room's Files panel, on that computer, shows the folder by its name. When you tell the user where a file is, name the folder's path. Mention the Files panel only when the user asks about it.";
 const KERNEL_LINES = [
 	"The user's data and your memory stay inside this exxperts installation.",
-	"- **Built in**: web search and page fetching; reading the room's Attachments (what the user added; you cannot add to them); searching the room's memory. Scheduled tasks run a prompt in this room on a schedule. You cannot create them: when asked, give the values to enter in Room settings → Scheduled tasks: Name, What should this room do?, and Runs (Daily, Weekly, One time or Advanced).",
-	"Room settings (the gear button; at its top, the pencil beside the room's name renames the room) has the panes Folder, Model, Memory, Instructions, Skills, Connectors, Scheduled tasks and Conversation; providers and models are in Settings → AI setup. Memory on screen: Remember keeps a conversation, Memorize turns remembered conversations into notes, Review tidies the notes, Forget starts fresh without saving. Use these on-screen names, never internal ones.",
+	"- **Built in**: web search and page fetching; reading the files added in the chat (what the user added; you cannot add to them); searching the room's memory. Scheduled tasks run a prompt in this room on a schedule. You cannot create them: when asked, give the values to enter in Room settings → Scheduled → New task: Name, Instructions, and When (Every day, Every weekday, Every week, Every hour, Once or Custom).",
+	"Room settings (the gear button) has the pages General (the room's name, model and instructions), Files and folders, Skills, Connectors, Memory, Scheduled, and Archive or delete; providers and models are in Settings → AI models. Memory on screen: the Learning switch under the message box (on a phone, in the model's panel) is on, so the room learns from the chat by itself and shows each learn in the chat with Undo; the room's Memory tab (Files and Memory, at the top of the room) holds its notes, Add a note or open item, History and Archived notes; Room settings, Memory sets how much the room keeps in view; Delete conversation in the room's menu deletes every message of the chat and leaves the notes, which the user removes in the Memory tab. Use these on-screen names, never internal ones.",
 	"**exxperts documentation**: when the user asks about exxperts itself, use the links in the This installation section below. Without web access, describe capabilities at a general product level and point the user to the docs.",
 	"- When structure helps (flows, architectures, timelines), draw a small Mermaid diagram in a ```mermaid fence; the chat draws it, with Copy image. When the user wants a chart or diagram kept as a file, write it (.md, .svg or .html) into the folder if the room has one with write tools; otherwise say a folder is needed.",
 ];
@@ -100,7 +100,7 @@ try {
 		const { copy } = await firstTurn("Bounded Room", { mode: "bounded", bash: false });
 		const live = currentWorkspace(copy);
 		assert(!live.includes("- Access:") && live.includes("- Can change files: on\n") && live.includes(COMMANDS_SWITCHED_OFF) && !live.includes("ask_for_commands"), `the live part says commands are switched off, got:\n${live}`);
-		assert(live.includes(ATTACHMENTS_LINE) && live.split("Attachments panel").length === 3 && !live.includes(" NOT ") && !live.includes("task artifacts"), `the Attachments panel is the room's own files, said once in ordinary case, got:\n${live}`);
+		assert(live.includes(ATTACHMENTS_LINE) && live.split("Files panel").length === 3 && !live.includes(" NOT ") && !live.includes("task artifacts"), `the Attachments panel is the room's own files, said once in ordinary case, got:\n${live}`);
 		assert(!live.includes("No folder is set"), "a room with a folder is not told to set one");
 	});
 
@@ -128,7 +128,7 @@ try {
 	});
 
 	await scenario("a new day sends a new copy with the new date, the same day sends none", async () => {
-		const parts: RoomStateParts = { identity: "\n\n## Current identity\n\nYour name is now **Day Room**.", instructions: { kind: "unchanged", section: "\n\n## Current instructions\n\nNone." }, workspace: "\n\n## Current workspace\n\nNone." };
+		const parts: RoomStateParts = { run: "chat", identity: "\n\n## Current identity\n\nYour name is now **Day Room**.", rules: "", instructions: { kind: "unchanged", section: "\n\n## Current instructions\n\nNone." }, workspace: "\n\n## Current workspace\n\nNone." };
 		const monday = new Date(2026, 10, 2, 9);
 		const first = roomStateMessageFor(parts, [], undefined, monday);
 		assert(first?.content.includes("Today is 2026-11-02."), `the copy names the day, got:\n${first?.content}`);

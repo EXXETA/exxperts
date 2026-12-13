@@ -413,6 +413,8 @@ function remarkAsWritten(this: { data(): object; parser?: Parse }) {
 }
 
 const MARKDOWN_PLUGINS = [GFM, remarkPlainHtml, remarkAsWritten];
+// A file's Markdown keeps its HTML exactly as written: react-markdown shows raw HTML as text.
+const FILE_PLUGINS = [GFM, remarkAsWritten];
 const ANSWER_PLUGINS = [GFM, remarkPlainHtml, remarkKeepLineBreaks, remarkAsWritten];
 
 type HastChild = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HastChild[] };
@@ -502,17 +504,17 @@ function isSafeImageSrc(src: string): boolean {
 // The room files route (roomFileUrl in room-files-api.ts), any room id: a
 // picture a reply shows from a room's shelf is the shelf file itself, so
 // clicking it opens that file in the viewer like an attached thumbnail does.
-// Only the encoded name is taken from the URL; the room id is not trusted —
-// the callback resolves the name against THIS room's shelf and a name not on
-// it is a no-op.
-const ROOM_FILE_ROUTE = /^\/api\/persistent-agents\/[^/?#]+\/files\/([^/?#]+)(?:[?#]|$)/;
-function roomFileNameFromSrc(src: string): string | null {
-	const encoded = ROOM_FILE_ROUTE.exec(src)?.[1];
-	if (!encoded) return null;
+// The name and the room are both taken from the URL, and neither is trusted:
+// the callback opens the file only from the open room's shelf, or from the
+// shelf a linked room reads, and a room or name it doesn't hold is a no-op.
+const ROOM_FILE_ROUTE = /^\/api\/persistent-agents\/([^/?#]+)\/files\/([^/?#]+)(?:[?#]|$)/;
+function roomFileFromSrc(src: string): { room: string; name: string } | null {
+	const found = ROOM_FILE_ROUTE.exec(src);
+	if (!found) return null;
 	try {
-		return decodeURIComponent(encoded);
+		return { room: decodeURIComponent(found[1]), name: decodeURIComponent(found[2]) };
 	} catch {
-		return null; // a malformed escape: not a name the shelf could hold
+		return null; // a malformed escape: not a room or a name a shelf could hold
 	}
 }
 
@@ -638,7 +640,7 @@ class ChartOrCode extends Component<{ code: React.ReactNode; children: React.Rea
 // is a quiet box, and an answer that ended inside its fence keeps it as code.
 // A ```math fence is a display formula, and a formula the parser found
 // (maths-syntax.ts) is an `exx-maths` element.
-function markdownComponents(onOpenRoomFile?: (name: string) => void, codeTokens = false, answer = false): Components {
+function markdownComponents(onOpenRoomFile?: (name: string, fromRoom?: string) => void, codeTokens = false, answer = false, images = true, onLink?: (address: string) => void): Components {
 	const heading = (Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => ({ node, children, ...props }: React.ComponentProps<typeof Tag> & ExtraProps) => <Tag {...props} data-anchor={headingAnchor(node)}>{children}</Tag>;
 	return {
 		h1: heading("h1"),
@@ -656,11 +658,27 @@ function markdownComponents(onOpenRoomFile?: (name: string) => void, codeTokens 
 		a({ href, children, node: _node, ...props }) {
 			const address = typeof href === "string" ? href : "";
 			// A footnote or "#details" stays in this answer: a new tab would open the app again.
-			if (address.startsWith("#")) return <a href={address} {...props} onClick={(event) => { event.preventDefault(); scrollToAnchor(event.currentTarget, address.slice(1)); }}>{children}</a>;
+			if (address.startsWith("#")) {
+				// In a file it holds no address either: a middle click or a context menu would open the app's own pages.
+				// It keeps the parser's id and labels, so a footnote and its return arrow still find each other.
+				if (onLink) {
+					const go = (link: HTMLElement) => scrollToAnchor(link, address.slice(1));
+					return <a {...props} role="link" tabIndex={0} onClick={(event) => go(event.currentTarget)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); go(event.currentTarget); } }}>{children}</a>;
+				}
+				return <a href={address} {...props} onClick={(event) => { event.preventDefault(); scrollToAnchor(event.currentTarget, address.slice(1)); }}>{children}</a>;
+			}
 			// A file, a relative or any other address opens nothing here: it shows as text the person can copy.
 			if (!opensOutside(address)) {
 				const written = readableAddress(address);
 				return written && String(children) !== written ? <span>{children} <code>{written}</code></span> : written ? <code>{written}</code> : <span>{children}</span>;
+			}
+			// A file's link carries no address a long press or a context menu could open: a click or Enter asks first.
+			if (onLink) {
+				return (
+					<a role="link" tabIndex={0} title={address} className={props.className} onClick={(event) => { event.preventDefault(); onLink(address); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onLink(address); } }}>
+						{children}
+					</a>
+				);
 			}
 			return (
 				<a href={address} target="_blank" rel="noopener noreferrer" {...props}>
@@ -670,15 +688,18 @@ function markdownComponents(onOpenRoomFile?: (name: string) => void, codeTokens 
 		},
 		img({ src, alt }) {
 			const url = typeof src === "string" ? src : "";
+			// Words someone else wrote (a colleague's note): no picture is fetched, not even one of this server, and
+			// its address shows as text, so whoever adds the words to memory sees all they hold.
+			if (!images) return <span>{url ? (alt ? `${alt} (image: ${url})` : `image: ${url}`) : alt ?? ""}</span>;
 			if (url && isSafeImageSrc(url)) {
 				const image = <img src={url} alt={alt ?? ""} loading="lazy" />;
-				const roomFile = onOpenRoomFile ? roomFileNameFromSrc(url) : null;
+				const roomFile = onOpenRoomFile ? roomFileFromSrc(url) : null;
 				if (roomFile === null) return image;
 				// A shelf picture also carries the copy/download cluster on its
 				// corner; a picture from anywhere else is not the room's to save.
 				return (
-					<ImageActions src={url} name={roomFile}>
-						<button type="button" className="md-image-button" title={`${roomFile} — open`} onClick={() => onOpenRoomFile!(roomFile)}>{image}</button>
+					<ImageActions src={url} name={roomFile.name}>
+						<button type="button" className="md-image-button" title={`Open ${roomFile.name}`} onClick={() => onOpenRoomFile!(roomFile.name, roomFile.room)}>{image}</button>
 					</ImageActions>
 				);
 			}
@@ -703,7 +724,8 @@ function markdownComponents(onOpenRoomFile?: (name: string) => void, codeTokens 
 			const fenced = fencedCode(node);
 			if (!fenced) return <pre {...props}>{children}</pre>;
 			const language = fenced.language?.toLowerCase();
-			if (isMermaidLanguage(language)) {
+			// With pictures off a diagram stays its code: a drawn one may fetch the pictures its nodes name.
+			if (isMermaidLanguage(language) && images) {
 				if (!fenced.fence) return <MermaidDiagram chart={fenced.text} />;
 				if (streaming) return <DiagramBeingDrawn>{children}</DiagramBeingDrawn>;
 			}
@@ -749,8 +771,13 @@ const AnswerBlock = memo(function AnswerBlock({ text, components }: { text: stri
 /**
  * `onOpenRoomFile` opens a shelf file in the viewer; when given, a picture
  * whose source is the room files route becomes a button that calls it with
- * the file name. Pass a stable identity: it is a dependency of the memoised
+ * the file name and the room its address names. Pass a stable identity: it is a dependency of the memoised
  * component map, so a fresh function each render re-parses the markdown.
+ *
+ * `images`: false draws a picture as its alt text and its address, and fetches nothing, for words someone else wrote.
+ *
+ * `asFile`: a chat file drawn in the side panel. Its HTML shows as written, and an outside link holds no
+ * address: a click or Enter hands it to `asFile.onLink`, which asks the person first. Pass a stable identity.
  *
  * `streaming`: the message is still being written, so a diagram waits for
  * its fence to close (a quiet box until then). An answer that streams is drawn in its top-level blocks
@@ -760,8 +787,9 @@ const AnswerBlock = memo(function AnswerBlock({ text, components }: { text: stri
  * before it is drawn (stream-repair.ts), only for the drawing: the text
  * itself, stored, saved and copied, is never changed.
  */
-function MarkdownRendererImpl({ children, streaming = false, onOpenRoomFile, codeTokens = false, answer = false }: { children: string; streaming?: boolean; onOpenRoomFile?: (name: string) => void; codeTokens?: boolean; answer?: boolean }) {
-	const components = useMemo(() => markdownComponents(onOpenRoomFile, codeTokens, answer), [onOpenRoomFile, codeTokens, answer]);
+function MarkdownRendererImpl({ children, streaming = false, onOpenRoomFile, codeTokens = false, answer = false, images = true, asFile }: { children: string; streaming?: boolean; onOpenRoomFile?: (name: string, fromRoom?: string) => void; codeTokens?: boolean; answer?: boolean; images?: boolean; asFile?: { onLink: (address: string) => void } }) {
+	const onLink = asFile?.onLink;
+	const components = useMemo(() => markdownComponents(onOpenRoomFile, codeTokens, answer, images, onLink), [onOpenRoomFile, codeTokens, answer, images, onLink]);
 	const [streamed, setStreamed] = useState(streaming);
 	if (streaming && !streamed) setStreamed(true);
 	const [split] = useState(() => createAnswerSplitter(ANSWER_BLOCK_SYNTAX, ANSWER_BLOCK_NODES));
@@ -769,7 +797,7 @@ function MarkdownRendererImpl({ children, streaming = false, onOpenRoomFile, cod
 		const blocks = split(children);
 		return <AnswerStreaming.Provider value={streaming}>{blocks.map((block, i) => <AnswerBlock key={i} text={streaming && i === blocks.length - 1 ? repairAnswerTail(block.raw) : block.raw} components={components} />)}</AnswerStreaming.Provider>;
 	}
-	return <AnswerStreaming.Provider value={streaming}><ReactMarkdown remarkPlugins={answer ? ANSWER_PLUGINS : MARKDOWN_PLUGINS} rehypePlugins={answer ? ANSWER_REHYPE_PLUGINS : undefined} components={components} urlTransform={keepLinkAddress}>{children}</ReactMarkdown></AnswerStreaming.Provider>;
+	return <AnswerStreaming.Provider value={streaming}><ReactMarkdown remarkPlugins={answer ? ANSWER_PLUGINS : asFile ? FILE_PLUGINS : MARKDOWN_PLUGINS} rehypePlugins={answer ? ANSWER_REHYPE_PLUGINS : undefined} components={components} urlTransform={keepLinkAddress}>{children}</ReactMarkdown></AnswerStreaming.Provider>;
 }
 
 export const MarkdownRenderer = memo(MarkdownRendererImpl);

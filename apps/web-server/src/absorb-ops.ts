@@ -2,7 +2,8 @@
 // value; the run owns the call, the retry and the write. An entry the fold does not name is never touched.
 
 import { classifyNotePair, conflictReason, dropsNoteValue, negationDiffers, noteValueTokens, noteWordsWithin, textDisagreesWith } from "./memory-duplicates.js";
-import { findStructuralLine, hasMustKeepMarker, ISO_DAY, saysMoreThanMustKeep, withoutMustKeepMarkers } from "./memory-entries.js";
+import { findStructuralLine, hasMustKeepMarker, ISO_DAY, type NoteOrigin, saysMoreThanMustKeep, withoutMustKeepMarkers } from "./memory-entries.js";
+import { formatNoteParts, mergeNoteParts, type NotePart, type PageEvidence, parseNoteParts, readOriginOf } from "./note-provenance.js";
 import { estimateTokens } from "./token-estimate.js";
 
 export const ABSORB_FOLD_WORKER_TYPE = "absorb-fold-worker" as const;
@@ -29,6 +30,10 @@ export interface MemoryEntry {
 	disagrees?: string;
 	refs?: number;
 	summary?: true;
+	origin?: NoteOrigin;
+	source?: string;
+	pinnedOn?: string;
+	parts?: string;
 	extra?: Record<string, string>;
 	text: string;
 }
@@ -66,6 +71,8 @@ export interface AreaRow {
 	firstLine: string;
 	/** The whole note: the decision reads it to tell whether a new text repeats it, may disagree with it, or is an older value of it. */
 	text: string;
+	/** Where the text came from: what the room read never rewrites or closes one of hers ("you"). */
+	origin?: NoteOrigin;
 }
 
 /** The prompt's limit, not enforced by code: a fold is a handful of operations, never a rewrite. */
@@ -91,7 +98,6 @@ export type FoldOp =
 	| { op: "update"; id: string; text: string }
 	| { op: "supersede"; id: string; text: string }
 	| { op: "close"; id: string }
-	| { op: "pin"; id: string; because?: string }
 	| { op: "drop"; reason: string }
 	/** Never written by a model: an older page's text that disagrees with a newer note goes to the archive as history, `until` the day the note `of` was learned. */
 	| { op: "history"; of: string; until: string; text: string };
@@ -181,10 +187,6 @@ function toLf(text: string): string {
 
 function toLines(text: string): string[] {
 	return toLf(text).split("\n");
-}
-
-function normalizeLine(value: string): string {
-	return value.replace(/\s+/g, " ").trim();
 }
 
 /** A bullet the way the memory writes one: "- ", "* " or "+ " at the start of the line. */
@@ -851,6 +853,8 @@ export interface FoldDecideContext {
 	keptForFolds?: ReadonlySet<string>;
 	/** Where a change with no usable topic goes when no add of the reply names one; a function is asked only when needed. Unsorted when absent. */
 	homeTopic?: string | (() => string);
+	/** A note newer than a page of its own learned day too, not only of an earlier one. */
+	newerOnItsDay?: (area: AreaRow) => boolean;
 }
 
 interface AddCandidate {
@@ -965,16 +969,15 @@ function addKindOf(rawKind: string | undefined, topic: string, areas: AreaRow[],
 	return kind;
 }
 
-/** The repeat verdict against the notes, the aimed-at note first: same (left out), else disagree, else beside. A must-keep text is never the same as an unpinned note: the add is what pins it. */
+/** The repeat verdict against the notes, the aimed-at note first: same (left out), else disagree, else beside. */
 function repeatVerdictOf(text: string, notes: readonly AreaRow[]): { verdict: "same" | "disagree" | "beside" | "new"; note?: AreaRow } {
 	let disagree: AreaRow | undefined;
 	let beside: AreaRow | undefined;
-	const mustKeep = hasMustKeepMarker(text);
 	for (const note of notes) {
 		if (!note.id) continue;
 		const pair = classifyNotePair(text, note.text);
 		if (pair === "duplicate") {
-			if (noteWordsWithin(text, note.text) && (!mustKeep || note.pinned)) return { verdict: "same", note };
+			if (noteWordsWithin(text, note.text)) return { verdict: "same", note };
 			beside ??= note;
 		} else if (pair === "conflict") disagree ??= note;
 	}
@@ -992,7 +995,7 @@ export function decideFoldOps(items: readonly ReadFoldOp[], areas: AreaRow[], se
 	const kept = ctx.keptForFolds ?? new Set<string>();
 	const pageDay = session.date && ISO_DAY.test(session.date) ? session.date : undefined;
 	/** The note was learned after this page's day: the page cannot rewrite it. */
-	const newerThanPage = (area: AreaRow) => pageDay !== undefined && area.learned !== undefined && ISO_DAY.test(area.learned) && pageDay < area.learned;
+	const newerThanPage = (area: AreaRow) => pageDay !== undefined && area.learned !== undefined && ISO_DAY.test(area.learned) && (pageDay < area.learned || (pageDay === area.learned && !!ctx.newerOnItsDay?.(area)));
 	/** No learned day, but saved by a fold or rewritten after this page's day: the floor the prompt calls newer than the page. */
 	const rewrittenAfterPage = (area: AreaRow) => {
 		const floor = area.learned ? undefined : area.updated ?? (area.from ? area.saved : undefined);
@@ -1057,11 +1060,9 @@ export function decideFoldOps(items: readonly ReadFoldOp[], areas: AreaRow[], se
 	};
 
 	const textOps: { item: ReadFoldOp; op: "update" | "supersede"; area: AreaRow; text: string }[] = [];
+	const pinsQuotingPage = new Set<number>();
 	const closes = new Map<string, ReadFoldOp>();
-	const pins = new Map<string, { item: ReadFoldOp; because: string }>();
 	const drops: ReadFoldOp[] = [];
-	const haystack = normalizeLine(session.text);
-	const haystackKey = quoteKey(session.text);
 
 	// A change with no usable topic never opens one: it goes under the topic of
 	// the reply's first add that names a usable one, else the caller's home.
@@ -1105,6 +1106,9 @@ export function decideFoldOps(items: readonly ReadFoldOp[], areas: AreaRow[], se
 				} else if (kept.has(area.id)) redirect(item, item.text, "beside-kept", { beside: area });
 				// An older text that does not disagree keeps the tag beside a pinned note.
 				else if (area.pinned) redirect(item, item.text, "beside-pinned", { beside: area, besidePinned: true });
+				// A note in her words is hers to change, as a pinned one is: a fold's text lands beside it, tagged, and the card's
+				// Replace is hers to press. No test of the words could tell her correction from a text the room read.
+				else if (area.origin === "you") redirect(item, item.text, "beside-yours", { beside: area, disagrees: true });
 				else if (newerThanPage(area)) redirect(item, item.text, "older-beside", { beside: area });
 				// A note with no learned day rewritten after the page may be newer: a
 				// text that disagrees with it is added beside it, tagged, never over it.
@@ -1127,6 +1131,7 @@ export function decideFoldOps(items: readonly ReadFoldOp[], areas: AreaRow[], se
 				if (typeof area === "string") code(item, area);
 				else if (kept.has(area.id)) code(item, "close-kept");
 				else if (area.pinned) code(item, "close-pinned");
+				else if (area.origin === "you") code(item, "close-yours");
 				else if (area.section !== "Active Items" || area.kind !== "item") code(item, "close-not-item");
 				else if (closes.has(area.id)) code(item, "same-id-again");
 				else {
@@ -1137,18 +1142,12 @@ export function decideFoldOps(items: readonly ReadFoldOp[], areas: AreaRow[], se
 				break;
 			}
 			case "pin": {
+				// Only she pins, on the note itself: a page never does, whoever it quotes (note-provenance.ts).
 				const area = areaOf(item);
-				const quote = normalizeLine(item.because ?? "");
-				if (typeof area === "string") code(item, area);
-				else if (area.pinned && !kept.has(area.id)) code(item, "already-pinned");
-				else if (!quote) code(item, "pin-no-quote");
-				else if (!haystack.includes(quote) && !haystackKey.includes(quoteKey(quote))) code(item, "quote-missing");
-				else if (pins.has(area.id)) code(item, "same-id-again");
-				else {
-					if (!haystack.includes(quote)) fix(item, "quote-normalised");
-					pins.set(area.id, { item, because: item.because ?? "" });
-					fates.set(item.index, "applied");
-				}
+				code(item, typeof area === "string" ? area : "pin-not-hers");
+				// A pin quoting a line of the page names a note that already holds what the page asked to keep.
+				const quote = quoteKey(item.because ?? "");
+				if (typeof area === "object" && quote && quoteKey(session.text).includes(quote)) pinsQuotingPage.add(item.index);
 				foreignText(item, typeof area === "object" ? area : undefined);
 				break;
 			}
@@ -1277,7 +1276,6 @@ export function decideFoldOps(items: readonly ReadFoldOp[], areas: AreaRow[], se
 		ops.push({ op: winner.op, id: winner.area.id, text: winner.text });
 	}
 	for (const [id] of closes) ops.push({ op: "close", id });
-	for (const [id, pin] of pins) ops.push({ op: "pin", id, because: pin.because });
 
 	// A drop stands only when nothing else landed as a change; its reason is
 	// the first one given, or none (the card has its own sentence).
@@ -1298,27 +1296,36 @@ export function decideFoldOps(items: readonly ReadFoldOp[], areas: AreaRow[], se
 		const op = FOLD_OP_KIND_NAMES.has(item.op) ? item.op : "other";
 		return { index: item.index, op, fate: fate === "applied" && fixed.has(item.index) ? "normalised" : fate, codes: codesOf.get(item.index) ?? [] };
 	});
-	const landed = ops.length > 0 || decisions.some((decision) => decision.fate === "left-out");
+	// A pin only she may make, quoting the page, names a note memory already holds: what the page asked to keep is there,
+	// so it has landed and is not asked again. A pin whose quote the page does not hold is asked again, as before.
+	const landed = ops.length > 0 || pinsQuotingPage.size > 0 || decisions.some((decision) => decision.fate === "left-out");
 	return { ops, decisions, pairs, landed };
 }
 
 /** The kinds the diagnostics name as they are; any other is "other". An unpin is named: the grammar dropped it, models still write it. */
 const FOLD_OP_KIND_NAMES = new Set<string>([...FOLD_OP_KINDS, "unpin"]);
 
+/** Where a note's text came from, as its fields say. */
+export type NoteProvenance = Pick<MemoryEntry, "origin" | "source" | "parts">;
+
+function provenanceOf(entry: MemoryEntry): { fromBefore?: NoteProvenance } {
+	const from: NoteProvenance = { ...(entry.origin ? { origin: entry.origin } : {}), ...(entry.source ? { source: entry.source } : {}), ...(entry.parts ? { parts: entry.parts } : {}) };
+	return Object.keys(from).length > 0 ? { fromBefore: from } : {};
+}
+
 export interface FoldRecord {
 	sessionId: string;
 	dropped?: { reason: string };
 	/** `beside` is the tag the card shows: next to a note the person pinned, or it may disagree with a note. */
 	added: { id: string; topic: string; kind: EntryKind; text: string; beside?: FoldBesideTag; besideOf?: string }[];
-	/** `learnedBefore`: the day the old text was learned, for its archive row. */
-	updated: { id: string; before: string; after: string; learnedBefore?: string }[];
+	/** `learnedBefore`: the day the old text was learned, and `fromBefore` where it came from, for its archive row. */
+	updated: { id: string; before: string; after: string; learnedBefore?: string; fromBefore?: NoteProvenance }[];
 	/** `reason` says which value replaced which and why, when the old and the new text disagree on a date, a number or a negation; a mere rewording carries none. */
-	superseded: { id: string; before: string; after: string; reason?: string; learnedBefore?: string }[];
+	superseded: { id: string; before: string; after: string; reason?: string; learnedBefore?: string; fromBefore?: NoteProvenance }[];
 	closed: { id: string; text: string }[];
-	pinned: string[];
 	newTopics: string[];
 	/** Older values kept as history: never a note, each an archive row of its own id, beside the note `of` that stays as it is. */
-	history: { id: string; of: string; topic: string; section: MemoryTopic["section"]; kind: FoldAddKind; text: string; learned?: string; until: string }[];
+	history: ({ id: string; of: string; topic: string; section: MemoryTopic["section"]; kind: FoldAddKind; text: string; learned?: string; until: string } & NoteProvenance)[];
 }
 
 export interface AppliedFold {
@@ -1334,6 +1341,10 @@ export interface FoldApplyContext {
 	/** YYYY-MM-DD: the day the session is from, as its heading names it and the fold prompt says "this session is from"; absent when the heading carries no date. Every text the session writes is learned on this day. */
 	sessionDate?: string;
 	nextEntryNumber: number;
+	/** What the page's conversation says (note-provenance.ts): where each text it writes came from. Absent: none gets an origin. */
+	evidence?: PageEvidence;
+	/** The parts of the conversation the page was read from; every text the page writes keeps them. */
+	parts?: NotePart[];
 }
 
 export function foldEntryId(n: number): string {
@@ -1378,7 +1389,7 @@ function resolveAddTopic(doc: MemoryDocument, title: string, kind: FoldAddKind, 
 /** Applies decided ops to a copy; entries no op names are copied through unchanged, and Recent Context is left as it is. An undecided op (an unknown id) throws rather than half-apply. */
 export function applyFoldOps(doc: MemoryDocument, ops: FoldOp[], ctx: FoldApplyContext): AppliedFold {
 	const next = cloneDocument(doc);
-	const record: FoldRecord = { sessionId: ctx.sessionId, added: [], updated: [], superseded: [], closed: [], pinned: [], newTopics: [], history: [] };
+	const record: FoldRecord = { sessionId: ctx.sessionId, added: [], updated: [], superseded: [], closed: [], newTopics: [], history: [] };
 	let counter = ctx.nextEntryNumber;
 	const entryAt = (id: string) => {
 		const found = findEntry(next, id);
@@ -1399,13 +1410,18 @@ export function applyFoldOps(doc: MemoryDocument, ops: FoldOp[], ctx: FoldApplyC
 		else delete entry.learned;
 		rewritten.add(entry);
 	};
-	// A must-keep marker is the user's own request: the entry is pinned and the marker leaves the text. The pin is recorded
-	// even on a note already pinned, since a resume unpins its folds-only pins unless a record says a fold pinned it.
-	const pinIfMustKeep = (entry: MemoryEntry) => {
-		if (!hasMustKeepMarker(entry.text)) return;
+	// Where a text the page writes came from, and the parts it came from; a page with nothing to tell by leaves no origin.
+	// A must-keep marker leaves the text and pins nothing: a page's words are never hers, whoever they quote (note-provenance.ts).
+	const placeText = (entry: MemoryEntry) => {
 		entry.text = withoutMustKeepMarkers(entry.text);
-		entry.pinned = true;
-		if (!record.pinned.includes(entry.id)) record.pinned.push(entry.id);
+		const read = readOriginOf(entry.text, ctx.evidence);
+		delete entry.source;
+		if (read) {
+			entry.origin = read.origin;
+			if (read.source) entry.source = read.source;
+		} else delete entry.origin;
+		const parts = mergeNoteParts(parseNoteParts(entry.parts), ctx.parts ?? []);
+		if (parts.length > 0) entry.parts = formatNoteParts(parts);
 	};
 
 	for (const op of ops) {
@@ -1428,7 +1444,7 @@ export function applyFoldOps(doc: MemoryDocument, ops: FoldOp[], ctx: FoldApplyC
 					...(learned ? { learned } : {}),
 				};
 				topic.entries.push(entry);
-				pinIfMustKeep(entry);
+				placeText(entry);
 				record.added.push({ id, topic: topic.title, kind: op.kind, text: entry.text, ...(op.beside ? { beside: op.beside, ...(op.besideOf ? { besideOf: op.besideOf } : {}) } : {}) });
 				break;
 			}
@@ -1436,25 +1452,27 @@ export function applyFoldOps(doc: MemoryDocument, ops: FoldOp[], ctx: FoldApplyC
 				const { entry } = entryAt(op.id);
 				const before = entry.text;
 				const learnedBefore = entry.learned;
+				const fromBefore = provenanceOf(entry);
 				entry.text = op.text;
 				touch(entry);
 				learn(entry);
-				pinIfMustKeep(entry);
-				record.updated.push({ id: op.id, before, after: entry.text, ...(learnedBefore ? { learnedBefore } : {}) });
+				placeText(entry);
+				record.updated.push({ id: op.id, before, after: entry.text, ...(learnedBefore ? { learnedBefore } : {}), ...fromBefore });
 				break;
 			}
 			case "supersede": {
 				const { entry } = entryAt(op.id);
 				const before = entry.text;
 				const learnedBefore = entry.learned;
+				const fromBefore = provenanceOf(entry);
 				entry.text = op.text;
 				touch(entry);
 				learn(entry);
-				pinIfMustKeep(entry);
+				placeText(entry);
 				// Two texts that disagree on a value say why the newer one won: the
 				// day each was learned, when both are known. A rewording says nothing.
 				const reason = classifyNotePair(before, entry.text) === "conflict" ? conflictReason(before, entry.text, learnedBefore, entry.learned, ctx.savedDate) : undefined;
-				record.superseded.push({ id: op.id, before, after: entry.text, ...(reason ? { reason } : {}), ...(learnedBefore ? { learnedBefore } : {}) });
+				record.superseded.push({ id: op.id, before, after: entry.text, ...(reason ? { reason } : {}), ...(learnedBefore ? { learnedBefore } : {}), ...fromBefore });
 				break;
 			}
 			case "close": {
@@ -1465,16 +1483,14 @@ export function applyFoldOps(doc: MemoryDocument, ops: FoldOp[], ctx: FoldApplyC
 				record.closed.push({ id: op.id, text: entry.text });
 				break;
 			}
-			case "pin": {
-				const { entry } = entryAt(op.id);
-				entry.pinned = true;
-				record.pinned.push(op.id);
-				break;
-			}
 			case "history": {
 				// A fresh id, never a version of the note: a restore can never bring it back as the current text.
 				const { topic, entry } = entryAt(op.of);
-				record.history.push({ id: foldEntryId(counter), of: op.of, topic: topic.title, section: topic.section, kind: entry.kind === "event" ? "fact" : entry.kind, text: withoutMustKeepMarkers(op.text), ...(learned ? { learned } : {}), until: op.until });
+				// Placed as any text the page writes, so it says where it came from and keeps its parts.
+				const older: MemoryEntry = { id: foldEntryId(counter), kind: entry.kind === "event" ? "fact" : entry.kind, saved: ctx.savedDate, pinned: false, text: op.text };
+				placeText(older);
+				const from = provenanceOf(older).fromBefore ?? {};
+				record.history.push({ id: older.id, of: op.of, topic: topic.title, section: topic.section, kind: older.kind as FoldAddKind, text: older.text, ...(learned ? { learned } : {}), until: op.until, ...from });
 				counter += 1;
 				break;
 			}

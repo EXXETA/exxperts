@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { MarkdownRenderer } from "./Markdown";
-import { canFollowUp, canTransferConsult, consultHasDrift, type ConsultExchange, type ConsultState } from "../consult-stream";
+import { CONSULT_ALREADY_RUNNING } from "../../../web-server/src/consult";
+import { askAgainOf, canFollowUp, canTransferConsult, consultHasDrift, type ConsultExchange, type ConsultState } from "../consult-stream";
 import { ANOTHER_ROOM, ROOM_GONE } from "../mention-popover";
 
 /**
@@ -89,6 +90,8 @@ export interface ConsultDockProps {
 	/** Stacked consult (§8.2): ask the same room a follow-up from the done card.
 	 * Returns whether it was accepted (false → socket down / rejected: draft kept). */
 	onFollowUp: (question: string) => boolean;
+	/** A card cut by the time limit: asks the same question again (askAgainOf says how). */
+	onAskAgain: () => void;
 }
 
 /** "8 Jul 2026": the consulted room's memory-write date for the history's "as of" line. */
@@ -228,7 +231,7 @@ function ConsultFollowUp({ speaker, onFollowUp }: { speaker: string; onFollowUp:
  * The docked consult surface (variant A): the expanded card, or — when
  * minimized — the folded pill. Renders nothing when there is no consult.
  */
-export function ConsultDock({ state, roomGone = false, onMinimize, onOpen, onStop, onDismiss, onTransfer, onFollowUp }: ConsultDockProps) {
+export function ConsultDock({ state, roomGone = false, onMinimize, onOpen, onStop, onDismiss, onTransfer, onFollowUp, onAskAgain }: ConsultDockProps) {
 	if (state.phase === "none") return null;
 
 	const speaker = consultSpeaker(state, roomGone);
@@ -340,19 +343,24 @@ export function ConsultDock({ state, roomGone = false, onMinimize, onOpen, onSto
 		// A room gone meanwhile: the server's words for it name the room's id, so they wait for the list to have the room.
 		if (state.phase === "failed") subline = roomGone ? `${ROOM_GONE}.` : state.failureRead === "listed" ? state.errorMessage ?? "Consult failed." : "Consult failed.";
 		else subline = state.errorMessage ?? "Consult stopped.";
-		footerActions = showTransfer ? (
+		// A card cut by the time limit says to ask again: its button does, and is the one to press.
+		const askAgain = askAgainOf(state, roomGone) !== null;
+		footerActions = (
 			<>
 				<button className="rs-btn rs-btn-sm btn" type="button" onClick={onDismiss} title="Discard this consult: nothing enters the conversation">
 					Dismiss
 				</button>
-				<button className="rs-btn rs-btn-primary rs-btn-sm btn" type="button" onClick={onTransfer} title="Bring this exchange into the room's conversation">
-					Add to this conversation
-				</button>
+				{showTransfer && (
+					<button className={`rs-btn${askAgain ? "" : " rs-btn-primary"} rs-btn-sm btn`} type="button" onClick={onTransfer} title="Bring this exchange into the room's conversation">
+						Add to this conversation
+					</button>
+				)}
+				{askAgain && (
+					<button className="rs-btn rs-btn-primary rs-btn-sm btn" type="button" onClick={onAskAgain} disabled={state.runningElsewhere !== null} title={state.runningElsewhere !== null ? CONSULT_ALREADY_RUNNING : "Ask the same question again"}>
+						Ask again
+					</button>
+				)}
 			</>
-		) : (
-			<button className="rs-btn rs-btn-sm btn" type="button" onClick={onDismiss} title="Discard this consult: nothing enters the conversation">
-				Dismiss
-			</button>
 		);
 	}
 

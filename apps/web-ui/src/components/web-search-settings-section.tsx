@@ -1,7 +1,10 @@
+import { useKeptState, waitingWhile, withinOpeningLimit } from "./kept-state";
+import { Choices } from "./choices";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fetchJson } from "../api";
 import { type RemoteClientContext, SHARED_SERVER_ADMIN_LINE, sharedServerRole, showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
 import { GroupHeader } from "./pane-header";
+import { useSettingsLookNext } from "../settings-look";
 import { providerDisplayName } from "../model-names";
 import { WEB_PAGES_LINES } from "../../../web-server/src/web-pages-text";
 
@@ -172,14 +175,23 @@ function WebPagesRow({ on, publicPages, toggle }: { on: boolean; publicPages: Re
 	);
 }
 
+/** The new look's words for a choice: a short name, and one line once it is chosen. Off keeps its own. */
+const SHORT_WORDS: Record<WebSearchProvider, { label: string; line?: string }> = {
+	duckduckgo: { label: "DuckDuckGo", line: "" },
+	searxng: { label: "Your own", line: "SearXNG, a search you run yourself. Nothing leaves under your name." },
+	disabled: { label: "Off" },
+};
+
 export function WebSearchSettingsSection() {
+	const lookNext = useSettingsLookNext();
 	const remoteClient = useRemoteClientContext();
 	// The SearXNG setup starts a container on this computer: not on a remote
 	// device, and not on a shared server, where its status is not read either.
 	const computerOnlyControls = showsComputerOnlyControls(remoteClient);
 	// On a shared server the admin changes what the server lets them; everyone else reads it.
 	const role = sharedServerRole(remoteClient);
-	const [settings, setSettings] = useState<WebSearchSettingsPayload | null>(null);
+	const [settings, setSettings] = useKeptState<WebSearchSettingsPayload | null>("web-search-settings-section.tsx", null);
+	// What the page showed last time stands while it reads again; nothing on it can be used until that read answers.
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [pending, setPending] = useState<Pending>(null);
@@ -198,6 +210,9 @@ export function WebSearchSettingsSection() {
 	// A finished run must fill the address in once, not on every poll that still
 	// reports the same success.
 	const adoptedBaseUrl = useRef<string | null>(null);
+	// Whether this opening saw a run going, or started one: only then is a ready engine the person's own request. General
+	// shows this part whenever Settings opens, so an engine already ready at the first look was started some other time.
+	const setupSeenRunning = useRef(false);
 
 	function adopt(payload: WebSearchSettingsPayload, clearDraft: boolean) {
 		setSettings(payload);
@@ -211,7 +226,7 @@ export function WebSearchSettingsSection() {
 		setLoading(true);
 		setLoadError(null);
 		try {
-			adopt(await fetchJson<WebSearchSettingsPayload>("/api/settings/web-search"), true);
+			adopt(await withinOpeningLimit(fetchJson<WebSearchSettingsPayload>("/api/settings/web-search")), true);
 			setPendingChoice(null);
 		} catch (e) {
 			const message = (e as Error).message;
@@ -271,35 +286,42 @@ export function WebSearchSettingsSection() {
 	// this screen was opened is picked up the same way, so reloading mid-pull
 	// does not lose sight of it.
 	const setupRunning = setup?.running ?? false;
+	// Nothing here acts by itself until a read has answered: what the page showed last time may be a choice changed
+	// elsewhere since, and a read that failed leaves only that.
+	const readAnswered = !loading && loadError === null;
 	useEffect(() => {
-		if (!computerOnlyControls || shownChoice !== "searxng") return;
+		if (!computerOnlyControls || !readAnswered || shownChoice !== "searxng") return;
 		let stopped = false;
 		async function read() {
 			try {
 				const next = await fetchJson<SearxngSetupStatus>("/api/web-search/searxng/setup");
-				if (!stopped) setSetup(next);
+				if (stopped) return;
+				if (next.running) setupSeenRunning.current = true;
+				setSetup(next);
 			} catch {
 				// An older server has no such endpoint. The button says so when it
 				// is pressed; there is nothing to report from a poll.
 			}
 		}
 		void read();
-		if (!setupRunning) return;
-		const timer = window.setInterval(() => void read(), 2000);
+		const timer = setupRunning ? window.setInterval(() => void read(), 2000) : undefined;
 		return () => {
 			stopped = true;
 			window.clearInterval(timer);
 		};
-	}, [computerOnlyControls, shownChoice, setupRunning]);
+	}, [computerOnlyControls, readAnswered, shownChoice, setupRunning]);
 
 	// A ready engine is only useful once the address is saved, so the flow
 	// finishes itself through the same save path the field uses.
 	useEffect(() => {
-		if (!computerOnlyControls) return;
+		if (!computerOnlyControls || !readAnswered) return;
 		const url = setup?.phase === "ready" ? setup.baseUrl : null;
-		if (!url || adoptedBaseUrl.current === url) return;
+		// Only while Your own is the choice in view: an answer that lands after another choice saves nothing.
+		if (!url || adoptedBaseUrl.current === url || shownChoice !== "searxng") return;
 		adoptedBaseUrl.current = url;
 		if (savedProvider === "searxng" && savedBaseUrl === url) return;
+		// An address the person saved stays, unless they asked for this engine.
+		if (!setupSeenRunning.current && savedProvider === "searxng" && savedBaseUrl) return;
 		baseUrlDirty.current = false;
 		setBaseUrlDraft(url);
 		void put(
@@ -307,7 +329,7 @@ export function WebSearchSettingsSection() {
 			{ kind: "provider", value: "searxng" },
 			"Saved. The next search uses it.",
 		);
-	}, [computerOnlyControls, setup?.phase, setup?.baseUrl]);
+	}, [computerOnlyControls, readAnswered, setup?.phase, setup?.baseUrl, shownChoice]);
 
 	async function startSetup() {
 		setSetupStarting(true);
@@ -315,6 +337,7 @@ export function WebSearchSettingsSection() {
 		setNote(null);
 		try {
 			adoptedBaseUrl.current = null;
+			setupSeenRunning.current = true;
 			setSetup(await fetchJson<SearxngSetupStatus>("/api/web-search/searxng/setup", { method: "POST" }));
 		} catch (e) {
 			const message = (e as Error).message;
@@ -339,10 +362,10 @@ export function WebSearchSettingsSection() {
 		);
 	}
 
-	if (loading) {
+	if (loading && !settings) {
 		return (
 			<section className="ai-setup-section" aria-label="Web search">
-					<p className="ai-setup-copy" role="status">Reading the current setting…</p>
+					<p className="ai-setup-copy loads-late" role="status">Loading…</p>
 			</section>
 		);
 	}
@@ -353,8 +376,7 @@ export function WebSearchSettingsSection() {
 	if (loadError || !settings) {
 		return (
 			<section className="ai-setup-section" aria-label="Web search">
-					<div className="workspaces-error archived-rooms-note" role="alert">{loadError ?? "Could not read the web search settings."}</div>
-				<p><button className="rs-btn" type="button" onClick={() => void load()}>Try again</button></p>
+				<div className="workspaces-error archived-rooms-note" role="alert"><span>{loadError ?? "Could not read the web search settings."}</span><button className="rs-btn" type="button" onClick={() => void load()}>Try again</button></div>
 			</section>
 		);
 	}
@@ -365,7 +387,7 @@ export function WebSearchSettingsSection() {
 	// shared server's member reads the same way: only its admin changes the setting.
 	if (remoteClient.remote || role === "member") {
 		return (
-			<section className="ai-setup-section" aria-label="Web search">
+			<section className="ai-setup-section" aria-label="Web search" {...waitingWhile(loading)}>
 				{settings.unreadable && (
 					<div className="workspaces-error archived-rooms-note" role="alert">
 						The saved settings file {settings.unreadable}, so none of it is in force: provider search is off and the app is
@@ -393,6 +415,19 @@ export function WebSearchSettingsSection() {
 		);
 	}
 
+	function choose(id: WebSearchProvider): void {
+		setNote(null);
+		setError(null);
+		// SearXNG needs an address before it means anything, so it
+		// waits for Save and says so; the other two are the whole
+		// decision, and the radio only moves when the server agrees.
+		if (id === "searxng") {
+			setPendingChoice("searxng");
+			if (lookNext) requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(".web-search-searxng")?.scrollIntoView({ block: "nearest", behavior: "smooth" })));
+		}
+		else void saveProvider(id);
+	}
+
 	const providerSearchOn = settings.providerSearch;
 	const setupMessage = setup ? setupLine(setup) : null;
 	const setupFailed = setup ? setup.phase === "error" || setup.phase === "docker-missing" || setup.phase === "docker-stopped" || setup.phase === "stopped" : false;
@@ -400,8 +435,26 @@ export function WebSearchSettingsSection() {
 	const sharedAdmin = role === "admin";
 	const baseUrlPending = pending?.kind === "baseUrl" || (pending?.kind === "provider" && pending.value === "searxng");
 
+	const choiceLine = SHORT_WORDS[shownChoice].line ?? OPTIONS.find((option) => option.id === shownChoice)?.blurb(providerSearchOn, remoteClient.sharedServer);
+	const choiceRow = (
+		<div className={`settings-row${pending?.kind === "provider" ? " pending" : ""}`}>
+			<div className="settings-row-main">
+				<span className="settings-row-label">{providerSearchOn ? "Other rooms search with" : "Rooms search with"}</span>
+				{choiceLine && <span className="settings-row-sub">{choiceLine}{shownChoice !== savedProvider ? " Not saved yet." : ""}</span>}
+			</div>
+			<Choices className="settings-segments" role="radiogroup" aria-label="Web search">
+				{OPTIONS.map((option) => (
+					<label key={option.id} className={`settings-segment${shownChoice === option.id ? " active" : ""}`} title={option.blurb(providerSearchOn, remoteClient.sharedServer) || undefined}>
+						<input type="radio" className="sr-only" name="web-search-provider" checked={shownChoice === option.id} disabled={pending !== null || !!settings.unreadable} onChange={() => choose(option.id)} />
+						{SHORT_WORDS[option.id].label}
+					</label>
+				))}
+			</Choices>
+		</div>
+	);
+
 	return (
-		<section className="ai-setup-section" aria-label="Web search">
+		<section className="ai-setup-section" aria-label="Web search" {...waitingWhile(loading)}>
 
 			{settings.unreadable && (
 				<div className="workspaces-error archived-rooms-note" role="alert">
@@ -413,8 +466,8 @@ export function WebSearchSettingsSection() {
 			<div className="settings-rows">
 				{sharedAdmin ? <ProviderSearchRow on={providerSearchOn} /> : <label className={`settings-row${togglePending ? " pending" : ""}`}>
 					<div className="settings-row-main">
-						<span className="settings-row-label">Provider search where available{togglePending ? " (saving…)" : ""}</span>
-						<span className="settings-row-sub">{SUBSCRIPTION_ROOMS} search on the provider's side; nothing runs on your machine. Gateway models follow their own per-model web search tick, not this switch. Rooms on a {providerDisplayName("anthropic-api-key")} use the search below.</span>
+						<span className="settings-row-label">{lookNext ? "Use the AI's own search" : "Provider search where available"}{togglePending ? " (saving…)" : ""}</span>
+						<span className="settings-row-sub">{lookNext ? `For ${SUBSCRIPTION_ROOMS}` : <>{SUBSCRIPTION_ROOMS} search on the provider's side; nothing runs on your machine. Gateway models follow their own per-model web search tick, not this switch. Rooms on a {providerDisplayName("anthropic-api-key")} use the search below.</>}</span>
 					</div>
 					<input
 						className="workspaces-tool-switch"
@@ -422,25 +475,26 @@ export function WebSearchSettingsSection() {
 						checked={providerSearchOn}
 						disabled={pending !== null || !!settings.unreadable}
 						onChange={(e) => void saveProviderSearch(e.target.checked)}
-						aria-label="Provider search where available"
+						aria-label={lookNext ? "Use the AI's own search" : "Provider search where available"}
 					/>
 				</label>}
+				{lookNext && choiceRow}
 			</div>
 
 			<div className="settings-group">
-				<GroupHeader
+				{!lookNext && <GroupHeader
 					kicker="Everything else"
 					line={sharedAdmin ? undefined : providerSearchOn
 						? `The search every room uses except ${SUBSCRIPTION_ROOMS}. Gateway models use it alongside their own.`
 						: `The search every room uses, including ${SUBSCRIPTION_ROOMS} while the switch above is off.`}
-				/>
+				/>}
 				{envHeld && (
 					<p className="settings-help web-search-env-note" role="status">
-						This computer forces {settings.provider === "disabled" ? "no search backend" : settings.provider} over this screen.
-						Your choice is saved and takes over when the forced one is removed; provider search above is unaffected.
+						{lookNext ? `This computer is set to ${SHORT_WORDS[settings.provider].label}, so your choice here has to wait.` : <>This computer forces {settings.provider === "disabled" ? "no search backend" : settings.provider} over this screen.
+						Your choice is saved and takes over when the forced one is removed; provider search above is unaffected.</>}
 					</p>
 				)}
-				<div className="settings-rows" role="radiogroup" aria-label="Web search provider">
+				{!lookNext && <div className="settings-rows" role="radiogroup" aria-label="Web search provider">
 					{OPTIONS.map((option) => {
 						const optionPending = pending?.kind === "provider" && pending.value === option.id;
 						const unsaved = pendingChoice === option.id && savedProvider !== option.id;
@@ -452,15 +506,7 @@ export function WebSearchSettingsSection() {
 									name="web-search-provider"
 									checked={shownChoice === option.id}
 									disabled={pending !== null || !!settings.unreadable}
-									onChange={() => {
-										setNote(null);
-										setError(null);
-										// SearXNG needs an address before it means anything, so it
-										// waits for Save and says so; the other two are the whole
-										// decision, and the radio only moves when the server agrees.
-										if (option.id === "searxng") setPendingChoice("searxng");
-										else void saveProvider(option.id);
-									}}
+									onChange={() => choose(option.id)}
 								/>
 								<span className="settings-row-main">
 									<span className="settings-row-label">
@@ -473,7 +519,7 @@ export function WebSearchSettingsSection() {
 							</label>
 						);
 					})}
-				</div>
+				</div>}
 				{shownChoice === "searxng" && (
 					<div className="web-search-searxng">
 						<label className="web-search-searxng-label" htmlFor="web-search-base-url">Address</label>

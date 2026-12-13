@@ -3,7 +3,6 @@
 :root[data-theme="light"] .sidebar .list-btn .desc,
 :root[data-theme="light"] .sidebar .list-btn .meta,
 :root[data-theme="light"] .sidebar .row-action,
-:root[data-theme="light"] .sidebar-footer,
 :root[data-theme="light"] .standalone-header,
 :root[data-theme="light"] .standalone-title,
 :root[data-theme="light"] .standalone-subtitle {
@@ -74,7 +73,6 @@
 :root[data-theme="light"] .sidebar .list-btn .meta,
 :root[data-theme="light"] .sidebar .row-action,
 :root[data-theme="light"] .sidebar .section-toggle,
-:root[data-theme="light"] .sidebar-footer,
 :root[data-theme="light"] .sidebar .conversation-inline-action,
 :root[data-theme="light"] .sidebar .conversation-action-sep {
 	color: var(--muted);
@@ -84,7 +82,7 @@
 	color: var(--fg);
 }
 
-:root[data-theme="light"] .sidebar .sidebar-primary-nav .list-btn {
+:root[data-theme="light"] .sidebar .product-nav .list-btn {
 	color: var(--fg-soft);
 }
 
@@ -95,11 +93,15 @@
 }
 
 :root[data-theme="light"] .sidebar .list-btn:hover,
-:root[data-theme="light"] .sidebar .list-btn:focus-visible,
-:root[data-theme="light"] .sidebar .sidebar-primary-nav .list-btn:hover,
-:root[data-theme="light"] .sidebar .sidebar-primary-nav .list-btn:focus-visible {
+:root[data-theme="light"] .sidebar .list-btn:focus-visible {
 	background: color-mix(in srgb, var(--fg) 8%, transparent);
 	border-color: var(--border-soft);
+	color: var(--fg);
+}
+:root[data-theme="light"] .sidebar .product-nav .list-btn:hover,
+:root[data-theme="light"] .sidebar .product-nav .list-btn:focus-visible {
+	background: color-mix(in srgb, var(--fg) 4%, transparent);
+	border-color: transparent;
 	color: var(--fg);
 }
 
@@ -146,18 +148,10 @@
 :root[data-theme="light"] .create-room-copy {
 	color: var(--muted);
 }
-:root[data-theme="light"] .create-room-input {
-	background: var(--bg-2);
-	border-color: var(--border-soft);
-	color: var(--fg);
-}
-:root[data-theme="light"] .create-room-input:hover:not(:disabled) {
-	background: var(--panel);
-	border-color: var(--border);
-}
+:root[data-theme="light"] .create-room-input { background: var(--bg-2); }
 
 /* Menus and tooltips drawn on the canvas or a grey: white in light, as the others are there. */
-:root[data-theme="light"] :is(.room-sort-menu, .bash-mode-menu, .composer-context-popover, .mention-pop, .att-menu, .mem-tip),
+:root[data-theme="light"] :is(.bash-mode-menu, .composer-context-popover, .mention-pop, .mem-tip),
 :root[data-theme="light"] .figure-icon:is(:hover, :focus-visible)::before {
 	background: var(--exx-surface);
 }

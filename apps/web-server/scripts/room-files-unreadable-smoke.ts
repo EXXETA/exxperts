@@ -3,8 +3,8 @@
 // room_files_unreadable, whether the state file or the conversation's record
 // is unreadable; Remember is refused the same way, in its own words, never as
 // "went on in another window"; and in the page a message refused before the
-// room began the turn goes back into an empty box, its line saying so, while a
-// box holding other text keeps it and the message stays above. ONLY=wire,
+// room began the turn shows once below, not sent, its line saying so, and the
+// box keeps what was typed in it, if anything. ONLY=wire,
 // remember, page, box or settings runs one part. Offline: a synthetic model
 // that is never called. Throwaway HOME.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -153,7 +153,8 @@ try {
 					const text = String(message);
 					const isPrompt = (() => { try { return JSON.parse(text)?.type === "prompt"; } catch { return false; } })();
 					if (isPrompt && wire.answerNext) {
-						ws.send(JSON.stringify(wire.answerNext));
+						// Named by the prompt's id, as the server's own refusal is.
+						ws.send(JSON.stringify({ ...wire.answerNext, id: JSON.parse(text).id }));
 						wire.answerNext = null;
 						return;
 					}
@@ -166,11 +167,11 @@ try {
 				});
 				upstream.onMessage((message) => ws.send(message));
 			});
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.waitForLoadState("networkidle");
 			const dismiss = page.locator(".whats-new-close");
 			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: "Page Desk" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Page Desk" }).getByRole("link").click();
 			await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15_000 });
 			await page.waitForLoadState("networkidle");
 			await page.waitForTimeout(800);
@@ -180,7 +181,9 @@ try {
 			const composer = page.locator("textarea").first();
 			// The line shows its cause and the rest as two blocks; read it as one sentence run.
 			const errorLines = async () => (await page.locator(".system-line.error").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
-			const bubbles = (text: string) => page.locator(".bubble-row.user", { hasText: text }).count();
+			// The conversation's own bubbles with these words, and the messages below that show as not sent.
+			const bubbles = (text: string) => page.locator(".bubble-row.user:not(.queued)", { hasText: text }).count();
+			const notSent = (text: string) => page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: text }) }).count();
 			const send = async (text: string) => {
 				await composer.fill(text);
 				await sendFromBox(page);
@@ -201,7 +204,7 @@ try {
 				}
 			};
 
-			// 3. A refused message goes back into the empty box, and its line says so.
+			// 3. A refused message shows once below, not sent, and its line says so.
 			if (!only || only === "page") {
 				const before = (await errorLines()).length;
 				await unreadableWhile(stateFile, async () => {
@@ -210,13 +213,12 @@ try {
 				});
 				await page.waitForTimeout(300);
 				assert((await errorLines()).at(-1) === MESSAGE_BACK_LINE, `the line says the message was not sent, got ${JSON.stringify((await errorLines()).at(-1))}`);
-				assert((await composer.inputValue()) === "Plan the week.", `the message is back in the box, got ${JSON.stringify(await composer.inputValue())}`);
+				assert((await notSent("Plan the week.")) === 1 && (await composer.inputValue()) === "", `the message shows once, not sent, and the box stays empty, got ${await notSent("Plan the week.")}, box ${JSON.stringify(await composer.inputValue())}`);
 				assert((await bubbles("Plan the week.")) === 0, "its bubble is gone, so sending it again makes one");
-				await composer.fill("");
-				console.log("  ok  a message refused before the turn began is back in the empty box, and its line says so");
+				console.log("  ok  a message refused before the turn began shows once, not sent, and its line says so");
 			}
 
-			// 4. With other text in the box, that text stays, and so does the message above.
+			// 4. With other text in the box, that text stays, and the message shows below, not sent.
 			if (!only || only === "box") {
 				const before = (await errorLines()).length;
 				await unreadableWhile(stateFile, async () => {
@@ -226,29 +228,30 @@ try {
 					await composer.fill("Something else.");
 					wire.upstream?.send(String(wire.held));
 					wire.held = null;
-					await waitUntil(async () => (await errorLines()).length > before, "the refusal is shown");
+					// The same words as the refusal before it, so the line it adds may be that one, still the newest: the message shows the refusal.
+					await waitUntil(async () => (await notSent("Draft the agenda.")) === 1, "the refusal is shown");
 				});
 				await page.waitForTimeout(300);
-				assert((await errorLines()).at(-1) === MESSAGE_LINE, `the line keeps "Nothing was lost.", got ${JSON.stringify((await errorLines()).at(-1))}`);
+				assert((await errorLines()).at(-1) === MESSAGE_BACK_LINE && (await errorLines()).length <= before + 1, `the line says the message was not sent, got ${JSON.stringify((await errorLines()).slice(before - 1))}`);
 				assert((await composer.inputValue()) === "Something else.", `the box keeps what was typed in it, got ${JSON.stringify(await composer.inputValue())}`);
-				assert((await bubbles("Draft the agenda.")) === 1, "the message stays above");
+				assert((await bubbles("Draft the agenda.")) === 0 && (await notSent("Draft the agenda.")) === 1, `the message shows once, not sent, got ${await bubbles("Draft the agenda.")} bubble(s), ${await notSent("Draft the agenda.")} not sent`);
 				await composer.fill("");
-				console.log("  ok  with other text in the box, the box keeps it and the message stays above");
+				console.log("  ok  with other text in the box, the box keeps it and the message shows once, not sent");
 			}
 
-			// 5. The new settings could not be applied: the same hand-back, and the raw error is never shown.
+			// 5. The new settings could not be applied: not sent the same way, and the raw error is never shown.
 			if (!only || only === "settings") {
-				const before = (await errorLines()).length;
 				wire.answerNext = { type: "error", code: "room_settings_not_applied", message: SETTINGS_LINE, details: "EACCES: permission denied, open '/synthetic/L1a.md'" };
 				await send("Sum up the notes.");
-				await waitUntil(async () => (await errorLines()).length > before, "the refusal is shown");
+				// The newest failure line is the only one drawn in full; the one before it folds, so the lines are not counted.
+				await waitUntil(async () => (await page.locator(".failure-line:not(.is-folded)").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()).at(-1) === SETTINGS_BACK_LINE, "the refusal is shown");
 				await page.waitForTimeout(300);
 				assert((await errorLines()).at(-1) === SETTINGS_BACK_LINE, `the settings line says the message was not sent, got ${JSON.stringify((await errorLines()).at(-1))}`);
-				assert((await composer.inputValue()) === "Sum up the notes.", `the message is back in the box, got ${JSON.stringify(await composer.inputValue())}`);
+				assert((await notSent("Sum up the notes.")) === 1 && (await composer.inputValue()) === "", `the message shows once, not sent, and the box stays empty, got ${await notSent("Sum up the notes.")}, box ${JSON.stringify(await composer.inputValue())}`);
 				assert((await bubbles("Sum up the notes.")) === 0, "its bubble is gone");
 				assert(!(await page.locator("body").innerText()).includes("EACCES"), "the raw error is never shown");
 				await composer.fill("");
-				console.log("  ok  a message the new settings could not take is back in the box, and the raw error is not shown");
+				console.log("  ok  a message the new settings could not take shows once, not sent, and the raw error is not shown");
 			}
 		} finally {
 			await browser.close();

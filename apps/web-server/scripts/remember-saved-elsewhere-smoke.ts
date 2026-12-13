@@ -1,11 +1,14 @@
-// A Remember Save that finds its entry already saved, in the browser: when
-// another window saved it first, this window goes Home and says so ("Already
-// saved in another window."); when this window's own save landed and opening
+// A Remember Save that finds its entry already saved, in the browser, on a
+// shared server (the one place Remember stays): when another window saved it
+// first, the entry is saved once, and this window either follows the room to
+// its fresh conversation (every page of a room follows it on a shared server)
+// or, its Save sent before it followed, goes Home and says so ("Already saved
+// in another window."), never an error; when this window's own save landed and opening
 // the fresh conversation fails, Home keeps the plain "Saved." line; and when
 // the first answer to Save was lost on the way back, the page finds it saved
 // by itself and shows its saved page. The dialog never asks for an estimate
 // of the empty conversation a save leaves behind. Offline: one synthetic provider.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -13,7 +16,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 
@@ -95,12 +100,9 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
 function startServer(): void {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 }
@@ -141,18 +143,15 @@ try {
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismissWhatsNew = async (p: typeof page) => { const dismiss = p.locator(".whats-new-close"); if (await dismiss.count()) await dismiss.click(); };
-		await dismissWhatsNew(page);
+		await openAppHome(page, baseUrl);
 		const homeLine = page.locator(".home-resume-status");
 		const refusedEstimates: string[] = [];
 		page.on("response", (response) => { if (response.url().includes("/checkpoint/estimate") && response.status() >= 400) refusedEstimates.push(`${response.status()} ${response.url()}`); });
 		const activeConversation = (id: string) => authedFetch(`${baseUrl}/api/persistent-agents/${encodeURIComponent(id)}/status`).then(async (r) => (await r.json()).activeThread?.threadId as string);
 
-		// Enters the room from Home, has one exchange, and opens Remember's review on the entry.
+		// Enters the room from its door on All rooms, has one exchange, and opens Remember's review on the entry.
 		async function reviewEntry(p: typeof page, room: string): Promise<ReturnType<typeof page.getByRole>> {
-			await p.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await p.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			const composer = p.locator("textarea").first();
 			await p.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await p.waitForTimeout(800);
@@ -170,8 +169,8 @@ try {
 		const first = await reviewEntry(page, "Remember Room");
 		const second = await ctx.newPage();
 		await second.goto(page.url());
+		// Whether the review opens again by itself is known once the window's reads have landed.
 		await second.waitForLoadState("networkidle");
-		await dismissWhatsNew(second);
 		const secondDialog = second.getByRole("dialog", { name: "Remember this conversation" });
 		if (!(await secondDialog.isVisible().catch(() => false))) {
 			await second.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
@@ -182,12 +181,20 @@ try {
 		await secondDialog.getByRole("button", { name: "Save to memory" }).click();
 		assert((await secondSave).ok(), "the second window's Save lands");
 		await second.close();
-		const firstSave = page.waitForResponse((r) => r.url().includes("/checkpoint/approve"));
-		await first.getByRole("button", { name: "Save to memory" }).click();
-		assert((await (await firstSave).json()).alreadySaved === true, "the first window's Save finds the entry saved");
-		await homeLine.waitFor({ timeout: 15000 });
-		assert(await homeLine.innerText() === SAVED_ELSEWHERE, `Home says another window saved it, got ${JSON.stringify(await homeLine.innerText())}`);
-		console.log("  ok  a Save that another window made first: Home says it was saved in another window");
+		// The first window races the room's move: a Save it still sends finds the entry saved.
+		const firstSaves: Array<Promise<unknown>> = [];
+		page.on("response", (r) => { if (r.url().includes("/checkpoint/approve")) firstSaves.push(r.json()); });
+		await first.getByRole("button", { name: "Save to memory" }).click({ timeout: 3000 }).catch(() => {});
+		const followed = async () => (await first.count()) === 0 && (await page.locator('button[title="Send"]').count()) > 0;
+		await waitUntil(async () => (await homeLine.isVisible().catch(() => false)) || await followed(), "the first window goes Home or follows the room");
+		for (const answer of await Promise.all(firstSaves)) assert((answer as { alreadySaved?: unknown }).alreadySaved === true, `a Save the first window sent finds the entry saved, got ${JSON.stringify(answer)}`);
+		if (await homeLine.isVisible().catch(() => false)) assert(await homeLine.innerText() === SAVED_ELSEWHERE, `Home says another window saved it, got ${JSON.stringify(await homeLine.innerText())}`);
+		const records = fs.readdirSync(path.join(agentsRoot, agentId, "events", "checkpoint")).filter((name) => name.endsWith(".json"));
+		assert(records.length === 1, `the entry is saved once, got ${records.length} records`);
+		console.log("  ok  a Save that another window made first: saved once, and this window follows the room or Home says so");
+		// The next step starts on Home: a window that followed the room goes back there.
+		if (!(await homeLine.isVisible().catch(() => false))) await page.locator(".sidebar-home-btn").click();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Bind Room" }).waitFor({ timeout: 15000 });
 
 		// 2. This window's save lands and only opening the fresh conversation fails.
 		const bindDialog = await reviewEntry(page, "Bind Room");

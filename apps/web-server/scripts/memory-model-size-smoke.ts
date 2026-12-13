@@ -14,12 +14,13 @@
 // Memorize and Review after a gateway's window shrank, with the code the model
 // notice reads.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-memory-model-size-"));
 const tempHome = path.join(tempRoot, "home");
@@ -167,17 +168,14 @@ const tooSmall = (model: string) => `${model} is too small for this room's memor
 // Memorize, Remember and Review say it outside Room settings, so they say where the budget is.
 const tooSmallOutside = (model: string) => `${model} is too small for this room's memory. Choose another Memory model, or lower the memory budget in Room settings, Memory.`;
 const tooSmallForRoomOnDefault = (model: string, room: string) => `${model} is too small for ${room}'s memory. Choose a larger default, or give ${room} its own Memory model in its Room settings.`;
-const defaultTooSmall = (model: string) => `The default, ${model}, is too small for this room's memory. Keep this room's own Memory model, or choose a larger default in Settings, AI setup.`;
+const defaultTooSmall = (model: string) => `The default, ${model}, is too small for this room's memory. Keep this room's own Memory model, or ask your admin for a larger default.`;
 
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	const deadline = Date.now() + 20_000;

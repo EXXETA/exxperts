@@ -312,14 +312,14 @@ export function notOnAccountLine(error: unknown, model: ModelNoticeModel, where?
 }
 
 /**
- * The plain line for a failed call on a Memory model the provider no longer
+ * The plain line for a failed call on a model the provider no longer
  * serves, or undefined for any other failure: the sentence the row's own
- * refusal says before a call. For the same paths as notOnAccountLine.
+ * refusal says before a call, the Memory model's on a shared server. For the same paths as notOnAccountLine.
  */
 export function notOfferedLine(error: unknown, model: ModelNoticeModel, of: RoomModelRefusalOf): string | undefined {
 	const failure = classifyModelFailure(error);
 	if (failure.cause !== "unreachable" || failure.detail !== "not-offered") return undefined;
-	return roomModelUnavailableSentence({ provider: model.provider, model: model.model }, "not-offered", "memory", catalogModelNames(createRoomModelCatalog()), of);
+	return roomModelUnavailableSentence({ provider: model.provider, model: model.model }, "not-offered", isSharedServer() ? "memory" : "conversation", catalogModelNames(createRoomModelCatalog()), of);
 }
 
 // --- The one notice's error -------------------------------------------------------
@@ -461,7 +461,9 @@ export interface ProviderFailureLogFields {
  * and the provider's error type and request id when the failure kept them or
  * its words carry them.
  * Codes only, never the words, so a key a provider echoes back cannot reach
- * the log. Undefined for a call that was cancelled. `provider`: the call's,
+ * the log. A declined message has no error type: the safety check that
+ * declined it sums up what the person asked. Undefined for a call that was
+ * cancelled. `provider`: the call's,
  * so a gateway's bare 403 is logged as the chat reads it.
  */
 export function providerFailureLogFields(error: unknown, provider?: string): ProviderFailureLogFields | undefined {
@@ -470,7 +472,7 @@ export function providerFailureLogFields(error: unknown, provider?: string): Pro
 	const words = failureWords(error);
 	const codes = failureCodesOf(error);
 	const status = failureStatusOf(error);
-	const errorType = codes.errorType ?? /"error"\s*:\s*\{[^{}]*?"type"\s*:\s*"([A-Za-z][\w.-]{0,63})"/.exec(words)?.[1];
+	const errorType = failure.cause === "refused" ? undefined : codes.errorType ?? /"error"\s*:\s*\{[^{}]*?"type"\s*:\s*"([A-Za-z][\w.-]{0,63})"/.exec(words)?.[1];
 	const requestId = /"request_id"\s*:\s*"([\w-]{1,128})"/.exec(words)?.[1];
 	return {
 		cause: "detail" in failure ? `${failure.cause}:${failure.detail}` : failure.cause,

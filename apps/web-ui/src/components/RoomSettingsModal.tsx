@@ -8,27 +8,35 @@ import { RoomModelSection } from "./RoomModelSection";
 import { RoomInstructionsSection } from "./RoomInstructionsSection";
 import { RoomSkillsSection } from "./RoomSkillsSection";
 import { RoomConnectorsSection } from "./RoomConnectorsSection";
-import { RoomScheduledTasksSection } from "./RoomScheduledTasksSection";
+import { RoomTasksPane } from "./room-tasks";
 import { RoomDangerZone } from "./RoomDangerZone";
 import { confirmChoice } from "./confirm-dialog";
-import { PencilIcon } from "./icons";
 import { SettingsDialog } from "./settings-dialog";
-import { useSettingsLookNext } from "../settings-look";
+import { SETTINGS_ICONS } from "./settings-icons";
+import { settingsLookOn } from "../settings-look";
 import { ROOM_STATE_BADGE } from "./launcher-room-card";
+import { rememberGone, ROOM_SETTINGS_LABEL, ROOM_SETTINGS_MEMORY_PAGE_LABEL } from "../memory-surface-copy";
+import { useRemoteClientContext } from "../remote-client-context";
 import { shownRoomName, trimHumanText } from "../../../web-server/src/room-name";
+import { roomSettingsPanesFor, type AddedRoomPane } from "../room-additions";
+import { roomControls, sharedRoomLabel } from "../../../web-server/src/shared-room-label";
+import { RoomReadOnly } from "../room-read-only";
+import { PaneHeader } from "./pane-header";
 
-export type SettingsPane = "workspace" | "model" | "memory" | "instructions" | "skills" | "connectors" | "schedules" | "session" | "danger";
+export type SettingsPane = "general" | "workspace" | "model" | "memory" | "instructions" | "skills" | "connectors" | "schedules" | "session" | "danger" | AddedRoomPane;
 
-const PANES: { id: SettingsPane; label: string }[] = [
-	{ id: "model", label: "Model" },
-	{ id: "memory", label: "Memory" },
-	{ id: "instructions", label: "Instructions" },
-	{ id: "workspace", label: "Folder" },
-	{ id: "skills", label: "Skills" },
-	{ id: "connectors", label: "Connectors" },
-	{ id: "schedules", label: "Scheduled tasks" },
-	{ id: "session", label: "Conversation" },
+const PANES: { id: SettingsPane; label: string; icon: ReactNode }[] = [
+	{ id: "general", label: "General", icon: SETTINGS_ICONS.general },
+	{ id: "workspace", label: "Files and folders", icon: SETTINGS_ICONS.files },
+	{ id: "skills", label: "Skills", icon: SETTINGS_ICONS.skills },
+	{ id: "connectors", label: "Connectors", icon: SETTINGS_ICONS.connectors },
+	{ id: "memory", label: ROOM_SETTINGS_MEMORY_PAGE_LABEL, icon: SETTINGS_ICONS.memory },
+	{ id: "schedules", label: "Scheduled", icon: SETTINGS_ICONS.scheduled },
 ];
+
+/** The page a setting is on now: what callers name stays what it was. */
+const PAGE_OF: Partial<Record<SettingsPane, SettingsPane>> = { instructions: "general", model: "general", session: "danger" };
+const pageOf = (pane: SettingsPane): SettingsPane => PAGE_OF[pane] ?? pane;
 
 // Bold the occurrences the rename will actually replace: the server matches the
 // old name case-sensitively at word boundaries, so the preview must do the same.
@@ -57,15 +65,12 @@ function highlightMention(text: string, name: string): ReactNode {
 	return parts.length > 0 ? parts : text;
 }
 
-/** The room's name and its way to Rename: in the new look a pencil, and a click on the name does the same; the word in the old one. */
-function RoomTitle({ name, onEdit, children }: { name: string; onEdit: () => void; children?: ReactNode }) {
-	const lookNext = useSettingsLookNext();
+/** The old look's room name and its Rename; the new look renames on General's name row. Without `onEdit`, the name alone: the asker's role can't rename the room. */
+function RoomTitle({ name, onEdit, children }: { name: string; onEdit?: () => void; children?: ReactNode }) {
 	return (
 		<div className="settings-dialog-title-row">
-			<h2 id="room-settings-title" className="settings-dialog-title" onClick={lookNext ? onEdit : undefined}>{name}</h2>
-			{lookNext
-				? <span className="settings-dialog-title-edit"><button className="rs-btn rs-btn-icon rs-btn-sm settings-dialog-title-action" type="button" aria-label="Rename room" title="Rename this room" onClick={onEdit}><PencilIcon size={14} /></button></span>
-				: <button className="rs-btn rs-btn-quiet rs-btn-sm settings-dialog-title-action" type="button" aria-label="Rename room" title="Rename this room" onClick={onEdit}>Rename</button>}
+			<h2 id="room-settings-title" className="settings-dialog-title">{name}</h2>
+			{onEdit && <button className="rs-btn rs-btn-quiet rs-btn-sm settings-dialog-title-action" type="button" aria-label="Rename room" title="Rename this room" onClick={onEdit}>Rename</button>}
 			{children}
 		</div>
 	);
@@ -73,6 +78,8 @@ function RoomTitle({ name, onEdit, children }: { name: string; onEdit: () => voi
 
 export function RoomSettingsModal({ status, answering, onClose, onArchive, onPurge, onRefresh, onMementoApplied, onMementoForget, onOpenSkillsLibrary, onOpenConnectors, onOpenAiSetup, initialPane }: { status: PersistentAgentStatus; /** Whether the room is answering, from the open room's own turn; without it, the room's last read status says. */ answering?: boolean; onClose: () => void; onArchive: (agentId: PersistentAgentId, confirmation: string) => Promise<PersistentAgentArchiveResponse>; onPurge: (agentId: PersistentAgentId, confirmation: string) => Promise<PersistentAgentPurgeResponse>; onRefresh: () => void; onMementoApplied?: () => void; onMementoForget?: () => void; /** Opens Settings, Skills, at a skill's page when given its name. */ onOpenSkillsLibrary?: (skillName?: string) => void; onOpenConnectors?: () => void; /** Opens Settings, AI setup at a provider's row (a refused key's Replace key); without it the Model pane offers none. */ onOpenAiSetup?: (providerId: string) => void; initialPane?: SettingsPane }) {
 	const roomAnswering = answering ?? status.activeThread?.inFlight === true;
+	// Where Memorize is gone (the desktop), nothing waits for it: no badge says it is due, as the room's card says none.
+	const learns = rememberGone(useRemoteClientContext());
 	const instructionsDirtyRef = useRef(false);
 	const handleInstructionsDirtyChange = useCallback((dirty: boolean) => { instructionsDirtyRef.current = dirty; }, []);
 	const instructionsSaveRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -110,7 +117,15 @@ export function RoomSettingsModal({ status, answering, onClose, onArchive, onPur
 	}
 	// Callers that open the modal at a particular pane (the Memory tab's link
 	// into this room's memory) say so once; the nav owns it from then on.
-	const [pane, setPane] = useState<SettingsPane>(initialPane ?? PANES[0].id);
+	const [chosenPane, setPane] = useState<SettingsPane>(initialPane ?? PANES[0].id);
+	const [lookNext] = useState(settingsLookOn);
+	// An edition's panes (room-additions.ts), after the room's own; one that
+	// stops showing while open hands its place back to the first pane.
+	const addedPanes = roomSettingsPanesFor(status);
+	// A control the asker's role refuses is left out (roomControls).
+	const controls = roomControls(status.sharing);
+	const paneGone = chosenPane.startsWith("added-") && !addedPanes.some((added) => added.id === chosenPane);
+	const pane = paneGone ? PANES[0].id : pageOf(chosenPane);
 	// A room named only with invisible characters reads "Unnamed room", and Rename starts empty for it.
 	const currentName = shownRoomName(status.displayName) || status.id;
 	const nameToEdit = trimHumanText(status.displayName || status.id);
@@ -186,12 +201,19 @@ export function RoomSettingsModal({ status, answering, onClose, onArchive, onPur
 			setRenaming(false);
 		}
 	}
+	function endRename(): void {
+		if (renamePreview) cancelRenamePreview();
+		else cancelNameEdit();
+	}
+	const renameRef = useRef<HTMLFormElement>(null);
+	function endWhatShows(): boolean {
+		if (!renameRef.current?.getClientRects().length) return false;
+		endRename();
+		return true;
+	}
 	function requestClose(): void {
-		if (editingName) {
-			if (renamePreview) cancelRenamePreview();
-			else cancelNameEdit();
-			return;
-		}
+		// A rename ends first only while its field shows; from another page the window closes at once.
+		if (editingName && renameRef.current?.getClientRects().length) return endRename();
 		void confirmLeavingUnsaved().then((ok) => { if (ok) onClose(); });
 	}
 	// The jumps to the skills library, the connectors page and AI setup close this
@@ -231,7 +253,7 @@ export function RoomSettingsModal({ status, answering, onClose, onArchive, onPur
 					</p>
 					<ul className="room-settings-rename-preview-lines">
 						{renamePreview.mentions.map((mention, index) => (
-							<li key={`${mention.line}-${index}`}>{highlightMention(mention.text, currentName)}</li>
+							<li key={`${mention.line}-${index}`}>{highlightMention(lookNext ? mention.text.replace(/^\s*[-*]\s+/, "") : mention.text, currentName)}</li>
 						))}
 					</ul>
 					<div className="room-settings-rename-preview-actions">
@@ -247,9 +269,12 @@ export function RoomSettingsModal({ status, answering, onClose, onArchive, onPur
 			{renameNotes.length > 0 && !editingName && <button className="rs-btn" type="button" onClick={() => setRenameNotes([])}>OK</button>}
 		</div>
 	);
+	const badge = status.status !== "ready" && !(learns && status.status === "needs_absorb") && (
+		<span className={`room-settings-status ${status.status}`}>{ROOM_STATE_BADGE[status.status]}</span>
+	);
 	const title = editingName ? (
 		<>
-			<form className="room-settings-rename-form" onSubmit={(e) => { e.preventDefault(); void submitRename(); }}>
+			<form ref={renameRef} className="room-settings-rename-form" onSubmit={(e) => { e.preventDefault(); void submitRename(); }}>
 				<input
 					className="room-settings-rename-input"
 					type="text"
@@ -269,55 +294,75 @@ export function RoomSettingsModal({ status, answering, onClose, onArchive, onPur
 			{nameEmptyShown && <p id={nameEmptyLineId} className="room-settings-meta room-settings-rename-hint" role="status">Type a name to save.</p>}
 		</>
 	) : (
-		<RoomTitle name={currentName} onEdit={startNameEdit}>
-			{status.status !== "ready" && (
-				<span className={`room-settings-status ${status.status}`}>{ROOM_STATE_BADGE[status.status]}</span>
-			)}
+		<RoomTitle name={sharedRoomLabel(currentName, status.sharing)} onEdit={controls.changes ? startNameEdit : undefined}>
+			{badge}
 		</RoomTitle>
 	);
+	const nameRow = (
+		<div className="settings-rows">
+			<div className="settings-row room-name-row">
+				<div className="settings-row-main"><span className="settings-row-label">Name</span></div>
+				{editingName ? title : <div className="settings-row-value">
+					<span className="room-name">{currentName}</span>
+					{controls.changes && <button type="button" className="rs-btn" aria-label="Rename room" onClick={startNameEdit}>Rename</button>}
+				</div>}
+			</div>
+		</div>
+	);
+	// The old look keeps Archive or delete in red; the new look marks no page.
+	const last = { id: "danger" as const, label: controls.ownerOnly ? "Archive or delete" : "Conversation", icon: SETTINGS_ICONS.end, danger: !lookNext && controls.ownerOnly };
+	const part = (id: SettingsPane, content: ReactNode) => <section key={id} className="room-settings-section" hidden={pane !== id}>{content}</section>;
 	return (
 		<SettingsDialog
 			className="rs-shell"
-			labelledBy={editingName ? undefined : "room-settings-title"}
-			label={editingName ? "Room settings" : undefined}
-			kicker="Room settings"
-			title={title}
-			headNote={renameMessages}
+			labelledBy={editingName && !lookNext ? undefined : "room-settings-title"}
+			label={editingName && !lookNext ? ROOM_SETTINGS_LABEL : undefined}
+			kicker={ROOM_SETTINGS_LABEL}
+			title={lookNext ? <>
+				<p className="settings-side-line">Room settings</p>
+				<div className="settings-dialog-title-row">
+					<h2 id="room-settings-title" className="settings-dialog-title" title={currentName}>{sharedRoomLabel(currentName, status.sharing)}</h2>
+					{badge}
+				</div>
+			</> : title}
+			headNote={lookNext ? undefined : renameMessages}
 			navLabel="Room settings sections"
-			nav={[...PANES, { id: "danger" as const, label: "Archive or delete", danger: true }]}
+			nav={[...PANES, ...addedPanes.map(({ id, label }) => ({ id, label, icon: SETTINGS_ICONS.more })), last]}
 			active={pane}
 			onSelect={setPane}
 			onClose={requestClose}
+			onEscape={endWhatShows}
 			initialShowList={!initialPane}
 		>
-			{/* Panes stay mounted so each section fetches once and keeps its edit state across switches. */}
-			<section className="room-settings-section" hidden={pane !== "workspace"}>
-				<RoomWorkspaceSection status={status} answering={roomAnswering} onRefresh={onRefresh} />
-			</section>
-			<section className="room-settings-section" hidden={pane !== "model"}>
-				<RoomModelSection status={status} onRefresh={onRefresh} onOpenAiSetup={onOpenAiSetup ? (providerId) => closeThen(() => onOpenAiSetup(providerId)) : undefined} />
-			</section>
-			<section className="room-settings-section" hidden={pane !== "memory"}>
-				<RoomMaintenanceSection status={status} onRefresh={onRefresh} />
-			</section>
-			<section className="room-settings-section" hidden={pane !== "instructions"}>
-				<RoomInstructionsSection status={status} onDirtyChange={handleInstructionsDirtyChange} registerSave={registerInstructionsSave} />
-			</section>
-			<section className="room-settings-section" hidden={pane !== "skills"}>
-				<RoomSkillsSection status={status} visible={pane === "skills"} onOpenSkillsLibrary={onOpenSkillsLibrary ? (skillName) => closeThen(() => onOpenSkillsLibrary(skillName)) : undefined} />
-			</section>
-			<section className="room-settings-section" hidden={pane !== "connectors"}>
-				<RoomConnectorsSection status={status} onOpenConnectors={onOpenConnectors ? () => closeThen(onOpenConnectors) : undefined} />
-			</section>
-			<section className="room-settings-section" hidden={pane !== "schedules"}>
-				<RoomScheduledTasksSection status={status} />
-			</section>
-			<section className="room-settings-section" hidden={pane !== "session"}>
-				<RoomSessionSection status={status} answering={roomAnswering} onRefresh={onRefresh} onMementoApplied={onMementoApplied} onMementoForget={onMementoForget} />
-			</section>
-			<section className="room-settings-section" hidden={pane !== "danger"}>
-				<RoomDangerZone status={status} visible={pane === "danger"} onArchive={archiveAndClose} onPurge={purgeAndClose} />
-			</section>
+			{/* Every page stays mounted, so each reads once and keeps what is being changed in it. */}
+			<RoomReadOnly.Provider value={!controls.changes}>
+				{part("general", <>
+					{lookNext && <PaneHeader title="General" />}
+					<div className="settings-joined">
+						{lookNext && nameRow}
+						{lookNext && renameMessages}
+						<RoomModelSection status={status} onRefresh={onRefresh} onOpenAiSetup={onOpenAiSetup ? (providerId) => closeThen(() => onOpenAiSetup(providerId)) : undefined} />
+					</div>
+					<div className="settings-part"><RoomInstructionsSection status={status} onDirtyChange={handleInstructionsDirtyChange} registerSave={registerInstructionsSave} /></div>
+				</>)}
+				{part("workspace", <RoomWorkspaceSection status={status} answering={roomAnswering} onRefresh={onRefresh} />)}
+				{part("skills", <RoomSkillsSection status={status} visible={pane === "skills"} onOpenSkillsLibrary={onOpenSkillsLibrary ? (skillName) => closeThen(() => onOpenSkillsLibrary(skillName)) : undefined} />)}
+				{part("connectors", <RoomConnectorsSection status={status} onOpenConnectors={onOpenConnectors ? () => closeThen(onOpenConnectors) : undefined} />)}
+				{part("memory", <RoomMaintenanceSection status={status} onRefresh={onRefresh} />)}
+				{part("schedules", <RoomTasksPane status={status} onRefresh={onRefresh} />)}
+			</RoomReadOnly.Provider>
+			{/* The parts an edition adds say themselves who can change what they show, whatever the room around them is. */}
+			<RoomReadOnly.Provider value={false}>
+				{addedPanes.map(({ id, Content }) => part(id, <Content status={status} onRefresh={onRefresh} onClose={onClose} />))}
+			</RoomReadOnly.Provider>
+			{/* Its header too, so whoever can only read it is told so here, wherever the window opened from. */}
+			{part("danger", <RoomReadOnly.Provider value={!controls.changes}>
+				{lookNext && <PaneHeader title={last.label} />}
+				<div className="settings-joined">
+					<RoomSessionSection status={status} answering={roomAnswering} alone={!controls.ownerOnly} onRefresh={onRefresh} onMementoApplied={onMementoApplied} onMementoForget={onMementoForget} />
+					{controls.ownerOnly && <RoomDangerZone status={status} visible={pane === "danger"} onArchive={archiveAndClose} onPurge={purgeAndClose} />}
+				</div>
+			</RoomReadOnly.Provider>)}
 		</SettingsDialog>
 	);
 }

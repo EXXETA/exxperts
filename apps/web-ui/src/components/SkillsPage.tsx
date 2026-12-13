@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useKeptState, waitingWhile, withinOpeningLimit } from "./kept-state";
 import { PaneBack, PaneHeader } from "./pane-header";
+import { SettingsEmpty } from "./settings-empty";
+import { SETTINGS_ICONS } from "./settings-icons";
 import { apiErrorCode, isServiceUnreachableLine } from "../api";
 import {
 	acceptSkillCandidate,
@@ -9,7 +12,6 @@ import {
 	createSkill,
 	fetchSkill,
 	fetchSkills,
-	fileToBase64,
 	replaceRefusedSinceReview,
 	skillRefusalLine,
 	setSkillAutoUpdate,
@@ -26,13 +28,14 @@ import {
 import { confirmDialog } from "./confirm-dialog";
 import { SkillReview } from "./SkillReview";
 import { SkillDetailPage, skillAddedNotice, skillReplacedNotice, type SkillLibraryView } from "./skill-detail";
-import { ADD_SKILL_WAYS, BROWSE_FEATURED_LINK, CHECK_NOW, CHECKING_NOW, CLOSE_NOTICE, skillsLeftForYouLine, skillsUpdatedAutomaticallyLine, skillUpdateAllLine, type SkillNotUpdated, UPDATE_ALL, SKILL_BY_HAND_TAG, SKILL_DESCRIPTION_LABEL, SKILL_UNREADABLE_LINE, skillNameTakenByOtherLine, SKILL_UPDATE_RECHECKED_LINE, SKILL_UPLOAD_MAX_BYTES, SKILLS_PAGE_LINE, skillChangedHereQuestion, skillTooBigLine, skillUpdatedNotice, skillUpdatesCheckedLine, skillUpdatesFailedLines, skillUpdatesFoundLine, UPDATE_SKILL, WRITE_SKILL_LEAD } from "../skill-source-copy";
+import { ADD_SKILL_WAYS, BROWSE_FEATURED_LINK, CHECK_NOW, CHECKING_NOW, CLOSE_NOTICE, skillsLeftForYouLine, skillsUpdatedAutomaticallyLine, skillUpdateAllLine, type SkillNotUpdated, UPDATE_ALL, SKILL_BY_HAND_TAG, SKILL_DESCRIPTION_LABEL, SKILL_UNREADABLE_LINE, skillNameTakenByOtherLine, SKILL_NAME_MAX_LENGTH, SKILL_UPDATE_RECHECKED_LINE, SKILL_UPLOAD_MAX_BYTES, SKILLS_PAGE_LINE, skillChangedHereQuestion, skillTooBigLine, skillUpdatedNotice, skillUpdatesCheckedLine, skillUpdatesFailedLines, skillUpdatesFoundLine, UPDATE_SKILL, WRITE_SKILL_LEAD } from "../skill-source-copy";
 import { SkillByHandTag, skillFromText } from "./skill-facts";
 import { SHARED_SERVER_ADMIN_LINE, sharedServerNonAdmin, showsComputerOnlyControls, useRemoteClientContext } from "../remote-client-context";
 import { SkillImportFromRepo } from "./SkillImportFromRepo";
 import { SkillBrowseDirectory } from "./SkillBrowseDirectory";
 import { useEscapeKey } from "./use-escape-key";
-import { ChevronDownIcon } from "./icons";
+import { useUnsavedForm } from "./unsaved-form";
+import { PlusIcon } from "./icons";
 import { useSettingsLookNext } from "../settings-look";
 import { useQuietSkillCheck } from "../skills-quiet-check";
 import { useNeededFields } from "./settings-dialog";
@@ -50,7 +53,7 @@ function slugifySkillId(value: string): string {
 		.trim()
 		.replace(/\s+/g, "-")
 		.replace(/-+/g, "-")
-		.slice(0, 48);
+		.slice(0, SKILL_NAME_MAX_LENGTH);
 }
 
 /** Upload-skill modal (MR-P2): a drag-and-drop / click zone that routes the picked file
@@ -97,11 +100,11 @@ function SkillUploadModal({ onClose, onFile }: { onClose: () => void; onFile: (f
 					onChange={(e) => { const file = e.target.files?.[0] ?? null; e.target.value = ""; pick(file); }}
 				/>
 				<div className="skill-upload-reqs">
-					<span className="skill-upload-reqs-title">File requirements</span>
-					<ul>
+					{!lookNext && <span className="skill-upload-reqs-title">File requirements</span>}
+					{lookNext ? <ul><li>A skill's file ends in .md, .zip or .skill.</li></ul> : <ul>
 						<li><code>.md</code> file with the skill name and description in YAML frontmatter</li>
 						<li><code>.zip</code> or <code>.skill</code> file must include a <code>SKILL.md</code></li>
-					</ul>
+					</ul>}
 				</div>
 			</div>
 		</div>,
@@ -141,8 +144,8 @@ function AddSkillMenu({ onWrite, onUpload, onImportRepo, onBrowse }: { onWrite: 
 		<div className="skill-add-menu-wrap" ref={wrapRef}>
 			{/* In the new look an ordinary small button with a caret for its menu, as the button at the top of every page. */}
 			<button ref={buttonRef} className={lookNext ? "rs-btn rs-btn-sm" : "rs-btn"} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+				{lookNext && <PlusIcon size={14} />}
 				Add skill
-				{lookNext && <span className="skill-add-caret" aria-hidden="true"><ChevronDownIcon size={12} /></span>}
 			</button>
 			{open && (
 				<div className="skill-add-menu" role="menu">
@@ -167,6 +170,7 @@ function WriteSkillForm({ view, onCreated, onCancel }: { view: SkillLibraryView;
 	const [instructions, setInstructions] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	useUnsavedForm("skill", [name, description, instructions].some((value) => value.trim() !== ""));
 	const needed = useNeededFields();
 	const nameRef = useRef<HTMLInputElement | null>(null);
 	const descriptionRef = useRef<HTMLInputElement | null>(null);
@@ -218,8 +222,7 @@ function WriteSkillForm({ view, onCreated, onCancel }: { view: SkillLibraryView;
 				<label className="connector-form-field">
 					<span>{lookNext ? SKILL_DESCRIPTION_FIELD.label : SKILL_DESCRIPTION_LABEL}</span>
 					<input ref={descriptionRef} type="text" value={description} placeholder="Always cite sources before answering." {...descriptionNeeded.props} onChange={(e) => setDescription(e.target.value)} />
-					{descriptionNeeded.line}
-					{lookNext && <span className="skill-field-help">{SKILL_DESCRIPTION_FIELD.help}</span>}
+					{descriptionNeeded.line || (lookNext && <span className="skill-field-help">{SKILL_DESCRIPTION_FIELD.help}</span>)}
 				</label>
 				<label className="connector-form-field">
 					<span>Instructions</span>
@@ -387,8 +390,8 @@ function SkillRow({ skill, showsRooms, onOpen, opening = false, onUpdate, updati
 			    table grid (display: contents); the phone layout folds it into a
 			    single dot-separated line under the name. */}
 			<span className="skill-table-facts">
-				{lookNext ? <FromText text={from} /> : <span className="skill-table-cell skill-table-from">{from}</span>}
-				{showsRooms && <span className="skill-table-cell">{countsRooms ? (lookNext ? usedIn.toLowerCase() : usedIn) : ""}</span>}
+				{lookNext ? (skill.description ? <span className="skill-table-cell skill-table-for">{skill.description}</span> : <FromText text={from} />) : <span className="skill-table-cell skill-table-from">{from}</span>}
+				{showsRooms && !lookNext && <span className="skill-table-cell">{countsRooms ? usedIn : ""}</span>}
 			</span>
 			{onUpdate !== undefined && <span className={`skill-table-update-slot${hasUpdate ? " has-update" : ""}`} aria-hidden="true" />}
 			<span className={lookNext ? "skill-table-chevron disclosure-chevron" : "skill-table-chevron"} aria-hidden="true">{lookNext ? null : "›"}</span>
@@ -410,9 +413,17 @@ function SkillRow({ skill, showsRooms, onOpen, opening = false, onUpdate, updati
 }
 
 export function SkillsPage({ serviceBack, focus }: { /** Counts the page's reconnects after an outage. */ serviceBack?: number; /** A skill whose page to open, from a room's Skills page. */ focus?: { name: string } | null }) {
-	const [skills, setSkills] = useState<SkillListItem[]>([]);
+	const [keptSkills, setSkills] = useKeptState<SkillListItem[]>("skills", []);
 	const [loading, setLoading] = useState(true);
+	// Read before: what stood here stays while it is read again, and nothing on it can be used until that read answers.
+	const [seen, setSeen] = useKeptState("skills-read", false);
+	const first = loading && !seen;
 	const [error, setError] = useState<string | null>(null);
+	// This visit's first read has answered. Until then the kept list waits, and if that read fails it goes.
+	const [opened, setOpened] = useState(false);
+	const openedRef = useRef(false);
+	const waiting = !opened && loading && seen;
+	const skills = !opened && error !== null ? [] : keptSkills;
 	const [notice, setNotice] = useState<string | null>(null);
 	const [mode, setMode] = useState<Mode>({ kind: "list" });
 	const [reviewBusy, setReviewBusy] = useState(false);
@@ -451,8 +462,11 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 		setLoading(true);
 		setError(null);
 		try {
-			const read = await fetchSkills();
+			const read = await (openedRef.current ? fetchSkills() : withinOpeningLimit(fetchSkills()));
 			setSkills(read);
+			setSeen(true);
+			openedRef.current = true;
+			setOpened(true);
 			return read;
 		} catch (e) {
 			setError((e as Error).message);
@@ -499,6 +513,8 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	}, [openedName]);
 	const switchSaves = useRef(0);
 	const reread = useCallback(async () => {
+		// Nothing here reads by itself until this visit's opening read has answered: Try again reads it.
+		if (!openedRef.current) return;
 		const saves = switchSaves.current;
 		try {
 			const skills = await fetchSkills();
@@ -546,12 +562,11 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 		setError(null);
 		// A file past what an upload may be is never sent; one under it is measured by the server on what it would write.
 		if (file.size > SKILL_UPLOAD_MAX_BYTES) {
-			setError(skillTooBigLine({ bytes: SKILL_UPLOAD_MAX_BYTES, over: true }));
+			setError(skillTooBigLine({ fileBytes: file.size }));
 			return;
 		}
 		try {
-			const base64 = await fileToBase64(file);
-			const candidate = await uploadSkillFile(file.name, base64);
+			const candidate = await uploadSkillFile(file);
 			setReviewError(null);
 			setReplaceRefused(false);
 			setMode({ kind: "review", candidate });
@@ -751,7 +766,8 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 		}
 	}
 
-	const header = (actions?: ReactNode) => <PaneHeader title="Skills" line={SKILLS_PAGE_LINE} actions={actions} />;
+	const firstSkill = lookNext && !readOnly && !first && skills.length === 0 && !error;
+	const header = (actions?: ReactNode) => <PaneHeader title="Skills" line={firstSkill || first ? undefined : lookNext ? "They show your rooms how you do things. Switch one on in a room's settings." : SKILLS_PAGE_LINE} actions={actions} />;
 	// In the new look a way to add a skill is a page of its own: the arrow back and its name, in place of the Skills title, its lead and Back to library.
 	const subPageBack = <PaneBack aria-label={SKILL_PAGE_BACK_NAME} onClick={() => backToList()} />;
 	const subPageTitles = { write: WRITE_SKILL_TITLE, "import-repo": ADD_SKILL_WAYS.repository, browse: ADD_SKILL_WAYS.featured };
@@ -778,7 +794,7 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	// Review / detail take over the page (the shared trust-moment screen).
 	if (mode.kind === "review") {
 		return (
-			<div className="landing skills-page">
+			<div className="landing skills-page" {...waitingWhile(waiting)}>
 				{!lookNext && header()}
 				<SkillReview
 					back={subPageBack}
@@ -795,7 +811,7 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	}
 	if (mode.kind === "detail") {
 		return (
-			<div ref={pageRef} className="landing skills-page">
+			<div ref={pageRef} className="landing skills-page" {...waitingWhile(waiting)}>
 				{notice && <p className="cli-note" role="status">{notice}</p>}
 				<SkillDetailPage
 					skill={mode.skill}
@@ -812,10 +828,10 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 	}
 
 	return (
-		<div ref={pageRef} className="landing skills-page">
+		<div ref={pageRef} className="landing skills-page" {...waitingWhile(waiting)}>
 			{lookNext && mode.kind !== "list" ? <PaneHeader back={subPageBack} title={subPageTitles[mode.kind]} line={mode.kind === "write" ? WRITE_SKILL_LEAD : undefined} /> : header(mode.kind === "import-repo" || mode.kind === "browse"
 				? backToLibrary
-				: mode.kind === "write" || readOnly
+				: mode.kind === "write" || readOnly || firstSkill
 					? undefined
 					: <AddSkillMenu onWrite={() => setMode({ kind: "write" })} onUpload={() => setUploadOpen(true)} onImportRepo={offersRepoSources ? () => setMode({ kind: "import-repo" }) : undefined} onBrowse={browseFeatured} />)}
 			{uploadOpen && (
@@ -870,9 +886,19 @@ export function SkillsPage({ serviceBack, focus }: { /** Counts the page's recon
 						</div>
 					)}
 					{updateLine && mode.kind === "list" && <div className={messageClass("checkpoint-proposal-error", "failed")}>{updateLine.text}</div>}
-					{error && <div className={messageClass("checkpoint-proposal-error", "failed")}>{error}</div>}
-					{loading && skills.length === 0 && <p className="ai-setup-copy">Loading your skills…</p>}
-					{!loading && skills.length === 0 && !error && (
+					{error && <div className={messageClass("checkpoint-proposal-error", "failed")}><span>{error}</span>{lookNext && skills.length === 0 && <button type="button" className="rs-btn" onClick={() => void refresh()}>Try again</button>}</div>}
+					{first && skills.length === 0 && <p className="ai-setup-copy loads-late">Loading…</p>}
+					{firstSkill && (
+						<SettingsEmpty icon={SETTINGS_ICONS.skills} line="A skill shows your rooms how you do something, like your monthly report">
+							<div className="first-step-ways">
+								<button type="button" onClick={() => setMode({ kind: "write" })}><strong>{ADD_SKILL_WAYS.write}</strong><span>In your own words</span></button>
+								<button type="button" onClick={() => setUploadOpen(true)}><strong>{ADD_SKILL_WAYS.upload}</strong><span>A skill you already have</span></button>
+								{offersRepoSources && <button type="button" onClick={() => setMode({ kind: "import-repo" })}><strong>{ADD_SKILL_WAYS.repository}</strong><span>Shared by someone, like on GitHub</span></button>}
+								{browseFeatured && <button type="button" onClick={browseFeatured}><strong>{ADD_SKILL_WAYS.featured}</strong><span>Ready-made skills</span></button>}
+							</div>
+						</SettingsEmpty>
+					)}
+					{!first && skills.length === 0 && !error && (!lookNext || readOnly) && (
 						<p className="settings-empty">
 							{readOnly ? "No skills yet." : view === "company" ? "No skills yet. Use Add skill to write or upload one." : `No skills yet. Use Add skill to write, upload, or import one${browseFeatured ? ", or " : "."}`}
 							{browseFeatured && <><button type="button" className="rs-text-btn pane-lead-link" onClick={browseFeatured}>{BROWSE_FEATURED_LINK}</button>.</>}

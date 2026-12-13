@@ -8,27 +8,30 @@ import { type BashOperations, createLocalBashOperations } from "@exxeta/exxperts
 
 import { persistentAgentRootPath, resolvePersistentRoomCapabilityPolicy } from "../persistent-room-workspace-policy.js";
 import { ROOM_FOLDER_REFUSED, roomFence, under } from "../room-files.js";
-import { addAlsoAllowedSite, AnswerSites, coversSite, readAlsoAllowed, sameSite, saveAlsoAllowedFolders } from "./also-allowed.js";
+import { addAlsoAllowedSite, AnswerSites, coversSite, PACKAGE_SITES, readAlsoAllowed, sameSite, saveAlsoAllowedFolders } from "./also-allowed.js";
 import { realPathOf } from "./box-closed.js";
 import { ASK_AGAIN_FROM_COMPUTER, boxRefusedLine, FREE_PRIVATE_REFUSAL, LIBREOFFICE_REFUSED_LINE } from "./card-text.js";
 import { runBoxProbe } from "./box-probe.js";
 import { BoxFault, BoxProcess, type DialRefusal, FolderMoved, type SiteAnswer, type SiteAsk } from "./box-process.js";
 import { FILE_PROGRAM_ENV, type FileProgramCall, noteBoxedCommand, ProgramEnded, type ProgramRun } from "./box-files.js";
 import { boxEnvironment, type BoxPlaces, boxRules, MKTEMP_SHIM } from "./box-rules.js";
+import { makeRoomCaches } from "./room-caches.js";
 import { addressRefusal, FREE_DENIED_RANGES, LOCAL_REFUSAL, siteRefusal } from "./site-asks.js";
 import { soundFolders, unsoundForEveryone } from "./folder-offer.js";
 import { QuestionDeclined, type SiteApply } from "../web-ui-context.js";
+import { type PythonForCommand, pythonEnvironment, SETUP_FOLDER } from "../room-python/room-python.js";
 import type { AnswerFolders } from "./folder-question.js";
 
 export { roomBoxAvailable } from "./box-available.js";
 
-/** Who can answer a card right now. */
+/** Who answered a card. */
 export type BoxWatcher = "computer" | "phone" | "none";
 export type SiteChoice = "once" | "room" | "decline";
 
 /** The slice of the room's question bridge the box uses. */
 export interface BoxQuestions {
-	watcher(): BoxWatcher;
+	/** Whether a question gets a card: while someone watches, and while the person is away, when it waits for them. */
+	canAsk(): boolean;
 	/** `apply` stores a yes before the card says so; the answer still decides on its own whether the site is allowed. Aborting `signal` closes this card alone, unanswered. */
 	askSite(card: { host: string; port: number; lasting: boolean }, apply: SiteApply, signal?: AbortSignal): Promise<{ choice: SiteChoice; answeredBy: BoxWatcher }>;
 	/** Ends every site card still open: its command has gone with the turn. */
@@ -49,10 +52,13 @@ export interface RoomBoxOptions {
 	sites?: () => AnswerSites;
 	/** Whether the running answer reaches public websites without asking (`roomReachesFreely`): read when its box starts, and held for that box. */
 	free?: () => boolean;
+	/** The app's own Python for this command, read at each one (room-python/room-python.ts); none where this computer doesn't get it. */
+	python?: () => PythonForCommand | null;
 	warn: (detail: Record<string, unknown>, message: string) => void;
 }
 
 const TURN_ENDED = "the turn that started this has ended";
+const COMMANDS_ENDED = "the command that asked for this site has ended";
 // The library's class for an address on `deniedResolvedAddresses`, which only the box of a room on Auto is given.
 const LISTED_BY_FREE = "a listed address";
 const SITE_DECLINED = "the person declined this site";
@@ -75,6 +81,61 @@ const noAnswerLines = new Set<string>();
 // Distinct site cards one turn may raise, so a loop can't fill a room with them. The web reader's page cards have the same cap.
 export const SITE_REQUESTS_PER_TURN = 8;
 
+/**
+ * Commands' own time limits, kept by the box rather than by the shell or the
+ * sandbox kit, so that they stop counting while a site card of the same run
+ * waits for the person: a command that waits on a site question waits for them,
+ * as Claude Code's does, and isn't hung. A site question doesn't say which
+ * command asked, so every running command's limit pauses. Stop and the
+ * answer's end still end a command whatever its limit.
+ */
+export class CommandClocks {
+	private cards = 0;
+	private readonly running = new Set<{ hold(): void; go(): void }>();
+
+	/** Starts a command's limit: `reached` runs once `ms` have counted. The function it gives ends the limit. */
+	start(ms: number, reached: () => void): () => void {
+		let left = ms;
+		let since = 0;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const clock = {
+			hold: () => {
+				if (timer === undefined) return;
+				clearTimeout(timer);
+				timer = undefined;
+				left -= performance.now() - since;
+			},
+			go: () => {
+				if (timer !== undefined) return;
+				since = performance.now();
+				timer = setTimeout(() => {
+					this.running.delete(clock);
+					reached();
+				}, Math.max(0, left));
+			},
+		};
+		this.running.add(clock);
+		if (this.cards === 0) clock.go();
+		return () => {
+			clock.hold();
+			this.running.delete(clock);
+		};
+	}
+
+	/** A site card opens: every running command's limit stops counting until the last open card ends. The function it gives is this card's end. */
+	cardOpens(): () => void {
+		this.cards += 1;
+		if (this.cards === 1) for (const clock of this.running) clock.hold();
+		let ended = false;
+		return () => {
+			if (ended) return;
+			ended = true;
+			this.cards -= 1;
+			if (this.cards === 0) for (const clock of this.running) clock.go();
+		};
+	}
+}
+
 type Run = {
 	process: BoxProcess;
 	places: BoxPlaces;
@@ -92,6 +153,10 @@ type Run = {
 	declined: SiteAsk[];
 	/** Commands running now. */
 	running: number;
+	/** Their time limits, which stop counting while a site card waits. */
+	clocks: CommandClocks;
+	/** Aborted when no command runs any more: the site cards they raised close unanswered, and a late yes allows nothing. Renewed then. */
+	commandsGone: AbortController;
 	/** Process groups of file programs still running: the turn's end stops them. */
 	programs: Set<number>;
 	/** Where each boxed command's process group and its keeper are noted as it starts, by the command's id, outside every place a command can write. */
@@ -255,6 +320,7 @@ export class RoomBox {
 		};
 		for (const folder of Object.values(places)) fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
 		const real = Object.fromEntries(Object.entries(places).map(([name, folder]) => [name, realPathOf(folder)])) as unknown as BoxPlaces;
+		makeRoomCaches(real.caches);
 		fs.writeFileSync(path.join(real.shim, "mktemp"), MKTEMP_SHIM, { mode: 0o755 });
 		return real;
 	}
@@ -274,6 +340,8 @@ export class RoomBox {
 			siteRefusals: new Set(),
 			declined: [],
 			running: 0,
+			clocks: new CommandClocks(),
+			commandsGone: new AbortController(),
 			programs: new Set(),
 			groups: path.join(path.dirname(places.temp), `groups-${path.basename(places.temp)}`),
 			stopped: new Set(),
@@ -343,9 +411,10 @@ export class RoomBox {
 		return this.options.sites?.() ?? run.sites;
 	}
 
-	/** Whether this site may be reached: this answer's yes, the room's list, or a person's answer. */
+	/** Whether this site may be reached: Python's package site, this answer's yes, the room's list, or a person's answer. */
 	private permission(run: Run, host: string, port: number): Promise<SiteAnswer> {
 		const key = `${host}:${port}`;
+		if (coversSite(PACKAGE_SITES, { host, port })) return Promise.resolve({ allow: true });
 		if (this.answerSites(run).commandsReach({ host, port })) return Promise.resolve({ allow: true });
 		// The room's own list, read now: a yes in the pane or on a card reaches the next connection.
 		if (coversSite(readAlsoAllowed(this.options.roomId).sites, { host, port })) return Promise.resolve({ allow: true });
@@ -360,8 +429,7 @@ export class RoomBox {
 	private async askPerson(run: Run, host: string, port: number): Promise<SiteAnswer> {
 		const { questions } = this.options;
 		const nobodyThere: SiteAnswer = { allow: false, reason: `nobody is here to allow this site; ${ASK_AGAIN_FROM_COMPUTER}` };
-		const watcher = questions.watcher();
-		if (watcher === "none") return nobodyThere;
+		if (!questions.canAsk()) return nobodyThere;
 		const key = `${host}:${port}`;
 		if (!run.siteCards.has(key) && run.siteCards.size >= SITE_REQUESTS_PER_TURN) {
 			return { allow: false, reason: "too many sites were asked for in this turn; the person can allow them, then run it again" };
@@ -371,6 +439,9 @@ export class RoomBox {
 			run.declined.push({ host, port });
 			return { allow: false, reason: SITE_DECLINED };
 		};
+		// A card a running command raised closes once none runs. One a job left behind raises stays until the turn's end, as before.
+		const gone = run.running > 0 ? run.commandsGone.signal : undefined;
+		const cardEnds = run.clocks.cardOpens();
 		try {
 			// Only the computer changes the list; a phone's yes lasts for this answer, and reaches its pages too.
 			const apply: SiteApply = (choice, answeredBy) => {
@@ -381,16 +452,20 @@ export class RoomBox {
 				}
 				return this.answerSites(run).give({ host, port }, "commands") ? "once" : null;
 			};
-			const { choice } = await questions.askSite({ host, port, lasting: watcher === "computer" }, apply);
+			// Always allow is offered by the device that shows the card, and lasts only from the computer (`apply`).
+			const { choice } = await questions.askSite({ host, port, lasting: true }, apply, gone);
 			if (run.ended) return { allow: false, reason: TURN_ENDED };
 			if (choice === "decline") return declined();
 			return { allow: true };
 		} catch (error) {
 			if (run.ended) return { allow: false, reason: TURN_ENDED };
+			if (gone?.aborted) return { allow: false, reason: COMMANDS_ENDED };
 			// A message sent while the card waited is the person's no.
 			if (error instanceof QuestionDeclined) return declined();
-			// The person left, or stopped the turn.
-			return questions.watcher() !== "none" ? { allow: false, reason: "the person stopped this" } : nobodyThere;
+			// The person stopped the turn, or nobody can answer any more.
+			return questions.canAsk() ? { allow: false, reason: "the person stopped this" } : nobodyThere;
+		} finally {
+			cardEnds();
 		}
 	}
 
@@ -410,7 +485,7 @@ export class RoomBox {
 	}
 
 	/** The places the box reopens for reading and writing beyond the room, and the rules for one command. */
-	private commandRules(run: Run, cwd: string) {
+	private commandRules(run: Run, cwd: string, programs: readonly string[]) {
 		const { canChangeFiles, skillFolders } = this.options.rights();
 		const folder = this.chosenFolder(cwd);
 		// Checked at each command too: the file can be edited by hand, the closed list can grow, and a folder can be swapped for a link.
@@ -421,7 +496,7 @@ export class RoomBox {
 		if (unsound.length > 0) saveAlsoAllowedFolders(this.options.roomId, kept);
 		// What the answer was given is judged as the list is, and never saved: one swapped for a link drops out here.
 		const alsoAllowed = soundFolders(this.options.answer?.().over(kept) ?? kept, folder);
-		return boxRules({ folder, canChangeFiles, alsoAllowed, skillFolders, places: run.places });
+		return boxRules({ folder, canChangeFiles, alsoAllowed, skillFolders, places: run.places, programs });
 	}
 
 	/** The one layer every boxed command runs through. Plain operations never reach this class. */
@@ -431,9 +506,10 @@ export class RoomBox {
 		return {
 			exec: async (command, cwd, options) => {
 				const run = await this.ensureRun();
+				const python = this.options.python?.() ?? null;
 				let rules: ReturnType<RoomBox["commandRules"]>;
 				try {
-					rules = this.commandRules(run, cwd);
+					rules = this.commandRules(run, cwd, python?.readable ?? []);
 				} catch (error) {
 					if (error instanceof FolderMoved) throw error;
 					throw new BoxFault((error as Error).message);
@@ -444,14 +520,16 @@ export class RoomBox {
 				});
 				// Before it starts: from here a job of this command may outlive it, so file tools never fall back to the server's own reads until the computer restarts.
 				noteBoxedCommand();
-				const env = boxEnvironment(options.env ?? process.env, run.places);
+				const boxed = boxEnvironment(options.env ?? process.env, run.places);
+				// The room's setup lives in its caches, which only its boxed commands write.
+				const env = python ? pythonEnvironment(boxed, python, path.join(run.places.caches, SETUP_FOLDER)) : boxed;
 				const output = readCommandOutput();
 				const onData = (chunk: Buffer) => {
 					output.read(chunk);
 					options.onData(chunk);
 				};
 				const finish = (end: CommandEnd) => {
-					const asks = this.options.folderAsk?.offered() === true && this.options.questions.watcher() !== "none";
+					const asks = this.options.folderAsk?.offered() === true && this.options.questions.canAsk();
 					const notes = [...run.siteRefusals, ...refusedLines(command, output.end(), end, asks)];
 					run.siteRefusals.clear();
 					if (notes.length > 0) options.onData(Buffer.from(`\n${notes.join("\n")}\n`));
@@ -466,17 +544,28 @@ export class RoomBox {
 				// A no lasts while commands run: one that starts after every other had ended asks again.
 				if (run.running === 0) run.declined = [];
 				run.running += 1;
+				// The command's own limit, kept here so a site card stops it counting; the shell gets none. The runtime reads the same error for it.
+				const limit = new AbortController();
+				const seconds = options.timeout;
+				const endLimit = seconds !== undefined && seconds > 0 ? run.clocks.start(seconds * 1000, () => limit.abort()) : () => {};
+				const signal = options.signal ? AbortSignal.any([options.signal, limit.signal]) : limit.signal;
 				try {
-					const result = await local.exec(noted, cwd, { ...options, onData, env });
+					const result = await local.exec(noted, cwd, { ...options, timeout: undefined, signal, onData, env });
 					end = result.exitCode ?? "failed";
 					return result;
 				} catch (error) {
 					// Stop is the person's, not a refusal.
 					if (options.signal?.aborted) end = "stopped";
+					else if (limit.signal.aborted) throw new Error(`timeout:${seconds}`);
 					throw error;
 				} finally {
+					endLimit();
 					run.running -= 1;
-					if (run.running === 0) run.declined = [];
+					if (run.running === 0) {
+						run.declined = [];
+						run.commandsGone.abort();
+						run.commandsGone = new AbortController();
+					}
 					// The library's refusals at the dial reach this command's result.
 					await run.process.request("settle", {}).catch(() => {});
 					finish(end);

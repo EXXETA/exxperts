@@ -6,7 +6,8 @@
 //   Send whose values don't fit gets a line under each such field and nothing
 //   reaches the connector; one that fits reaches it as its form asks;
 // - Not now declines; a form the connector stops waiting for closes as
-//   withdrawn; one nobody is there for is declined as a question is today;
+//   withdrawn; one left when the window closes waits, and a Send on return
+//   reaches the connector;
 // - the model's result says how the form ended on the one call that asked it,
 //   after the connector's own answer and with no value typed; with two calls
 //   to the connector running, in either order of their ends, neither gets it;
@@ -35,7 +36,6 @@ import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { connectorFormModelLine, connectorFormTitle, FORM_FIELD_LINES } from "../src/connector-form-ask.js";
 import { createWebUiContext } from "../src/web-ui-context.js";
-import { declinedQuestionNoteText } from "../src/thread-items-by-id.js";
 import { ANSWER_FLOOR_MS } from "../src/room-box/card-text.js";
 
 if (os.platform() === "win32") {
@@ -274,20 +274,25 @@ try {
 		console.log("ok 2b a form the connector stopped waiting for closes with its own end");
 	}
 
-	// --- 3. Nobody there: the form is declined as a question is today, and the landing says so.
+	// --- 3. The window closes while the form waits: the form waits, and a Send on return reaches the connector.
 	if (runs("3")) {
-		const window = await startTurn("conv-away", [tool("ask", { label: "away" })]);
+		const window = await startTurn("conv-away", [tool("ask", { label: "away", form: "one" })]);
 		const card = await formFrame(window, "away");
 		window.ws.close();
-		await waitUntil(() => eventsOf("away", "form").length === 1, "away: the connector got an answer");
-		await waitForTurnSettled(json, room, "away: the turn landed");
-		const items: any[] = (await json(threadPath("conv-away"))).body?.thread?.items ?? [];
-		const note = declinedQuestionNoteText(card.title);
-		assert(eventsOf("away", "form")[0]?.action === "cancel", `nobody there: the connector is told the form was dismissed, got ${eventsOf("away", "form")[0]?.action}`);
-		assert(items.some((item) => item.kind === "system" && item.text === note), `the landing says a question came up while away, got ${JSON.stringify(items.filter((item) => item.kind === "system").map((item) => item.text))}`);
+		await pause(2_000);
+		assert(eventsOf("away", "form").length === 0, `the connector got an answer while the person was away, got ${JSON.stringify(eventsOf("away", "form"))}`);
+		const back = await openWindow("conv-away");
+		const again = await back.seen((frame) => frame.type === "ui_request" && frame.id === card.id && frame.again === true, "away: the form is sent again on return");
+		assert(again.kind === "form" && typeof again.askedAt === "number", `the form comes back as it was asked, with when, got ${JSON.stringify({ kind: again.kind, askedAt: again.askedAt })}`);
+		await afterFloor();
+		back.answer(card.id, { values: { city: "Lisbon" } });
+		await waitUntil(() => eventsOf("away", "form").length === 1, "away: the connector got the form's answer");
+		assert(eventsOf("away", "form")[0]?.action === "accept", `a Send on return reaches the connector, got ${eventsOf("away", "form")[0]?.action}`);
+		await back.ended();
 		const toModel = requests.at(-1)?.toolResults.join("\n") ?? "";
-		assert(toModel.endsWith(LINES.nobody), `the model reads nobody answered, got ${JSON.stringify(toModel)}`);
-		console.log("ok 3 a form nobody is there for is declined as a question is today");
+		assert(toModel.includes(LINES.sent), `the model reads the form was sent, got ${JSON.stringify(toModel)}`);
+		back.ws.close();
+		console.log("ok 3 a form left when the window closes waits, and a Send on return reaches the connector");
 	}
 
 	// --- 4. Two calls to the connector at once: in either order of their ends, neither gets the form's line.

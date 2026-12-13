@@ -35,7 +35,8 @@ const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
 type Segmenter = { segment(text: string): Iterable<{ segment: string; index: number }> };
 let wordSegmenter: Segmenter | null | undefined;
 let graphemeSegmenter: Segmenter | null | undefined;
-function segmenter(granularity: "word" | "grapheme"): Segmenter | null {
+/** One segmenter of each kind, built once; null where the browser has none. */
+export function segmenter(granularity: "word" | "grapheme"): Segmenter | null {
 	const make = () => {
 		try {
 			const Ctor = (Intl as unknown as { Segmenter?: new (locale?: string, options?: { granularity: string }) => Segmenter }).Segmenter;

@@ -404,7 +404,7 @@ try {
 	assert(orModels.every((model) => model.promptCaching === undefined), "the /models row shapes never declare caching");
 
 	// ---- the price reaches the registry, and only where one was published ----
-	// This is the link the wallet lives on: the registry's cost is what the
+	// This is the link Usage's money lives on: the registry's cost is what the
 	// provider multiplies every turn by, and a model with none multiplies by
 	// zero, which the ledger records as an unpriced turn.
 	const pricedGateway = gateways.writeOpenAiCompatibleGateway({

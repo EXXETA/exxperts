@@ -5,7 +5,7 @@ import { activePersistentRoomLock, assertPersistentRoomNotHeldByAnotherProcess, 
 import { getPersistentAgentThread } from "./persistent-agent-threads.js";
 import { getPersistentAgentStatus } from "./persistent-agent-status.js";
 import { serverHooks } from "./server-hooks.js";
-import { hostHoldingRoom, roomQuietSpell } from "./room-live-sessions.js";
+import { consultRunningIn, hostHoldingRoom, roomQuietSpell } from "./room-live-sessions.js";
 
 export function getPersistentRoomInstructions(agentIdRaw: string): PersistentRoomInstructions {
 	const instance = createPersistentAgentInstance(agentIdRaw);
@@ -143,6 +143,10 @@ export function classifyPersistentRoomBackgroundRunTarget(agentIdRaw: string, op
 			message: "Persistent room is currently open or locked by another surface; background work should retry later.",
 			warnings,
 		};
+	}
+	// A consult asked from the room runs on when its person leaves; the schedule waits for it, as for their answer.
+	if (consultRunningIn(roomId)) {
+		return { status: "deferred", reason: "room_in_use", target: noneTarget, message: "Persistent room has a consult running; background work should retry later.", warnings };
 	}
 	const activeThread = status.activeThread;
 	if (activeThread?.inFlight) {

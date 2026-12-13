@@ -32,9 +32,10 @@ import type {
 } from "../types.js";
 import { CitationMarkerStreamFilter } from "../utils/citation-markers.js";
 import { placeCitations, type SentCitation, webLink } from "../utils/citation-offsets.js";
+import { CONNECTION_LOST, stopsInsideCall } from "../utils/connection-lost.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { headersToRecord } from "../utils/headers.js";
-import { parseStreamingJson } from "../utils/json-parse.js";
+import { endArguments, endOpenCalls, readArgumentsPiece } from "../utils/streamed-arguments.js";
 import { fetchWithBoundedRetryDelay, untilStopped } from "../utils/request-stop.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { isCloudflareProvider, resolveCloudflareBaseUrl } from "./cloudflare.js";
@@ -130,6 +131,11 @@ function placeGatewayCitations(output: AssistantMessage, sent: SentCitation[], r
 	if (placed.sources.length > 0) output.sources = placed.sources;
 }
 
+/** A tool call id of our own, in the form OpenAI's own ids take. */
+function ownCallId(): string {
+	return `call_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+}
+
 export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenAICompletionsOptions> = (
 	model: Model<"openai-completions">,
 	context: Context,
@@ -197,6 +203,11 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			const toolCallBlocksById = new Map<string, StreamingToolCallBlock>();
 			const blocks = output.content as StreamingBlock[];
 			const getContentIndex = (block: StreamingBlock) => blocks.indexOf(block);
+			// Some gateways send a call with no id, or the same id in every answer: each call gets an id no other call of
+			// the conversation has, so its result goes back under it. The stream still finds the block by the server's id.
+			const sentCallIds = new Set(context.messages.flatMap((message) => (message.role === "assistant" ? message.content.filter(isToolCallBlock).map((toolCall) => toolCall.id) : [])));
+			const callIdFor = (block: StreamingToolCallBlock, sent: string) =>
+				sentCallIds.has(sent) || blocks.some((other) => other !== block && other.type === "toolCall" && other.id === sent) ? ownCallId() : sent;
 			const finishBlock = (block: StreamingBlock) => {
 				const contentIndex = getContentIndex(block);
 				if (contentIndex === -1) {
@@ -227,7 +238,8 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 						partial: output,
 					});
 				} else if (block.type === "toolCall") {
-					block.arguments = parseStreamingJson(block.partialArgs);
+					if (!block.id) block.id = ownCallId();
+					endArguments(block, block.partialArgs);
 					// Finalize in-place and strip the scratch buffers so replay only
 					// carries parsed arguments.
 					delete block.partialArgs;
@@ -268,12 +280,14 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				const streamIndex = typeof toolCall.index === "number" ? toolCall.index : undefined;
 				let block = streamIndex !== undefined ? toolCallBlocksByIndex.get(streamIndex) : undefined;
 				if (!block && toolCall.id) {
-					block = toolCallBlocksById.get(toolCall.id);
+					// One id on two stream indexes is two calls.
+					const named = toolCallBlocksById.get(toolCall.id);
+					if (streamIndex === undefined || named?.streamIndex === undefined) block = named;
 				}
 				if (!block) {
 					block = {
 						type: "toolCall",
-						id: toolCall.id || "",
+						id: "",
 						name: toolCall.function?.name || "",
 						arguments: {},
 						partialArgs: "",
@@ -283,6 +297,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 						toolCallBlocksByIndex.set(streamIndex, block);
 					}
 					if (toolCall.id) {
+						block.id = callIdFor(block, toolCall.id);
 						toolCallBlocksById.set(toolCall.id, block);
 					}
 					blocks.push(block);
@@ -315,6 +330,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				}
 			};
 
+			let ended = false;
 			for await (const chunk of openaiStream) {
 				if (!chunk || typeof chunk !== "object") continue;
 
@@ -338,6 +354,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				}
 
 				if (choice.finish_reason) {
+					ended = true;
 					const finishReasonResult = mapStopReason(choice.finish_reason);
 					output.stopReason = finishReasonResult.stopReason;
 					if (finishReasonResult.errorMessage) {
@@ -424,7 +441,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 						for (const toolCall of choice.delta.tool_calls) {
 							const block = ensureToolCallBlock(toolCall);
 							if (!block.id && toolCall.id) {
-								block.id = toolCall.id;
+								block.id = callIdFor(block, toolCall.id);
 								toolCallBlocksById.set(toolCall.id, block);
 							}
 							if (!block.name && toolCall.function?.name) {
@@ -435,7 +452,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 							if (toolCall.function?.arguments) {
 								delta = toolCall.function.arguments;
 								block.partialArgs = (block.partialArgs ?? "") + toolCall.function.arguments;
-								block.arguments = parseStreamingJson(block.partialArgs);
+								readArgumentsPiece(block, toolCall.function.arguments);
 							}
 							stream.push({
 								type: "toolcall_delta",
@@ -452,11 +469,10 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 					if (reasoningDetails && Array.isArray(reasoningDetails)) {
 						for (const detail of reasoningDetails) {
 							if (detail.type === "reasoning.encrypted" && detail.id && detail.data) {
-								const matchingToolCall = output.content.find(
-									(b) => b.type === "toolCall" && b.id === detail.id,
-								) as ToolCall | undefined;
+								// Found by the server's id; replayed under the call's, which may be one of our own.
+								const matchingToolCall = toolCallBlocksById.get(detail.id);
 								if (matchingToolCall) {
-									matchingToolCall.thoughtSignature = JSON.stringify(detail);
+									matchingToolCall.thoughtSignature = JSON.stringify(matchingToolCall.id === detail.id ? detail : { ...detail, id: matchingToolCall.id });
 								}
 							}
 						}
@@ -466,12 +482,14 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			}
 
 			placeGatewayCitations(output, sentCitations, rawText);
+			const cutOff = !ended && stopsInsideCall(blocks);
 			for (const block of blocks) {
 				finishBlock(block);
 			}
 			if (options?.signal?.aborted) {
 				throw new Error("Request was aborted");
 			}
+			if (cutOff) throw new Error(CONNECTION_LOST);
 
 			if (output.stopReason === "aborted") {
 				throw new Error("Request was aborted");
@@ -483,10 +501,9 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (error) {
+			endOpenCalls(output.content);
 			for (const block of output.content) {
 				delete (block as { index?: number }).index;
-				// Streaming scratch buffers are only used during parsing; never persist them.
-				delete (block as { partialArgs?: string }).partialArgs;
 				delete (block as { streamIndex?: number }).streamIndex;
 			}
 			placeGatewayCitations(output, sentCitations, rawText);

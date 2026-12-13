@@ -148,12 +148,12 @@ export function SkillImportFromRepo({ onImported, back }: { onImported?: (name: 
 			</div>
 			{urlNeeded.line}
 
-			{phase === "scanning" && <div className="skill-import-loading">Scanning repository…</div>}
+			{phase === "scanning" && !lookNext && <div className="skill-import-loading">Scanning repository…</div>}
 
 			{error && <div className={lookNext ? "checkpoint-proposal-error skill-message skill-message-failed" : "checkpoint-proposal-error"}>{error}</div>}
 
 			{phase === "list" && scan && scan.skills.length === 0 && (
-				<p className="cli-note">No SKILL.md skills found in this repository.</p>
+				<p className="cli-note">{lookNext ? "There are no skills at this address." : "No SKILL.md skills found in this repository."}</p>
 			)}
 
 			{lookNext && phase === "list" && scan && scan.skills.length > 0 && (

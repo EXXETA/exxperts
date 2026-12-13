@@ -12,14 +12,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-8CA5FF" alt="License: Apache 2.0"></a>
 </p>
 
-<h1 align="center">Most AI apps learn about you on their&nbsp;own.<br>exxperts learns with&nbsp;you.</h1>
+<h1 align="center">An AI that learns as you&nbsp;work.<br>You see everything it&nbsp;learns.</h1>
 
 <p align="center">
-  An AI knows what you told it. Only you know why it matters and what has changed since. So what it remembers is a guess, and every later answer builds on it.
+  A room learns from your chat by itself. Each time it does, a line in the chat says what it kept, and you can undo it. Correct it by saying so, make it forget by asking, and read every note, with where it came from, in the room's Memory tab.
 </p>
 
 <p align="center">
-  <b>exxperts shows you that guess first, so you can fix it before anything is saved.</b>
+  <b>The memory is a file on your computer, and it works with the AI you already have.</b>
 </p>
 
 <p align="center">
@@ -29,6 +29,7 @@
 
 <p align="center"><sub>Also as a <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-win-x64.zip">portable Windows .zip</a> · <a href="#install">Linux, Intel Mac and the terminal</a> · <a href="https://github.com/EXXETA/exxperts/releases/latest">All downloads</a></sub></p>
 
+<!-- Picture owed: a room's chat with an answer and under it the line "Saved to memory: ...", beside the Memory tab's History showing that change with Undo. -->
 <p align="center">
   <picture>
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset=".github/readme/hero-phone-dark.webp">
@@ -44,10 +45,11 @@
 
 ## AI can read your chats, not your mind
 
-An AI learns from what you type: what comes up often, what you asked last, what you spent an hour on. It can't see the meeting where you changed your mind. Say you spend a week asking about a new reporting tool because you are deciding whether to adopt it. Then, in a meeting, you decide against it. An AI that learns on its own now counts that tool as part of your work, and its next answers build on it. At best, other apps let you find and delete it later, if you notice.
+An AI learns from what you type: what comes up often, what you asked last, what you spent an hour on. It can't see the meeting where you changed your mind. Say you spend a week asking about a new reporting tool because you are deciding whether to adopt it. Then, in a meeting, you decide against it.
 
-In exxperts you see it before it is kept. When you press **Remember**, the draft says "Adopting the new reporting tool". You change it to "Decided against the new reporting tool" and save. A conversation you never remember leaves nothing in memory.
+In exxperts you see what the room learned when it learns it. Under one of its answers, a line says "Saved to memory: Evaluating the new reporting tool for the weekly report." After the meeting you write "We decided against the new reporting tool." The next line says "Changed in memory: Decided against the new reporting tool for the weekly report." Had it got something wrong, press the line, and **Undo** takes it back.
 
+<!-- Clip owed: the reporting-tool story above: "Saved to memory: Evaluating the new reporting tool ...", then "We decided against the new reporting tool.", then "Changed in memory: Decided against ...", then a new day's "How do I send this week's report?" answered from the changed note. -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/remember-dark.webp">
@@ -58,25 +60,25 @@ In exxperts you see it before it is kept. When you press **Remember**, the draft
 ## How it works
 
 1. **Work in a room.** Ask, write and research as you would in any AI chat.
-2. **Press Remember.** The room drafts what is worth keeping from the conversation. You edit the draft, save it or discard it.
-3. **The next conversation knows it.** The room starts every conversation with its saved notes.
+2. **It learns as you go.** A few minutes after an answer, the room keeps what you will need again as short notes by topic, and a line in the chat says what it saved. Press it to see the change, with **Undo**.
+3. **It answers from what it knows.** The room starts from its notes, and looks up earlier chats when it needs to.
 
-When enough has piled up, the room's card says it is time to sort what you saved into short notes by topic, so the memory stays small and easy to read. You start it from the card. Once 20 saved conversations are waiting to be sorted, the room needs that sorting before you start a new one. The room shows every change before saving, and asks when a new note may disagree with an older one: keep both, or replace the older one.
+To correct a fact, say the new one. To make the room forget something, ask; the note is deleted at once, and the line under the answer has Undo. The **Learning** switch under the message box turns learning off: then nothing new is learned, and the room still uses its notes.
 
 ## Quick answers
 
 - **Is it free?** Yes, and it needs no account with us. You pay only your AI provider, if it charges you.
-- **Which AI does it use?** The one you already have. Sign in with a ChatGPT Plus or Pro plan, a Claude Pro or Max plan, or GitHub Copilot (GitHub's plan, not Microsoft 365 Copilot). Or use an API key, a code you create on the provider's website and pay for by use: Claude, OpenAI, Gemini, Mistral, OpenRouter and others work. Or connect your company's gateway. [All the ways in](#bring-your-own-ai).
-- **Do I have to check every conversation?** Only the ones you keep. When a conversation is done, **Remember** shows the draft, and **Forget** deletes the conversation instead. Once you trust a room, a switch can skip the draft.
-- **Memory or chat history: what is kept?** A conversation you remember is kept on your computer: the notes you confirm go into memory, and the whole conversation stays there to read and search. A conversation you forget is deleted for good.
-- **How is it different from memory in ChatGPT or Claude?** They save memory on their own and show it afterwards, where you can edit or delete it, and both can keep a separate memory per project. exxperts shows you what it would keep before keeping it, stores the memory as a file on your computer, and works with whichever AI you use.
+- **Which AI does it use?** The one you already have. Sign in with a ChatGPT Plus or Pro plan, a Claude Pro or Max plan, or GitHub Copilot (GitHub's plan, not Microsoft 365 Copilot). Or use an API key, a code you create on the provider's website and pay for by use: Claude, OpenAI, Gemini, Mistral and OpenRouter work. Or connect your company's gateway. [All the ways in](#bring-your-own-ai).
+- **Do I have to check what it learns?** No. Each change is one quiet line in the chat: look when you want, and press it for **Undo** when it got something wrong.
+- **Memory or chat history: what is kept?** Both, on your computer. The chat stays, to read and search. The memory is the short notes the room learned from it. Asking the room to forget something deletes the note, not your messages. **Delete conversation** in the room's menu deletes the chat for good; the notes stay until you forget or delete them.
+- **How is it different from memory in ChatGPT or Claude?** Like them, a room learns from the chat by itself, you can ask it to forget something, and each project keeps its own memory. What exxperts adds: every change has Undo right where it shows in the chat; every note says where it came from; the memory is a file on your computer; and it works with whichever AI you use.
 - **Does one project's memory reach another?** Only when you ask. Each room has its own memory. Mention another room with @ and the answer comes from that room's memory.
-- **Can I use it with confidential work?** Yes, with an AI provider your company allows for that data. Your messages and the room's memory go to that provider, under its terms for the way you connect, including whether it may train on them. What changes: you decide what the memory holds, it is stored on your computer, each project can have a room of its own, and nothing goes to us. [Where your data goes](#where-your-data-goes).
-- **Does the memory help?** On a public test of long chat histories, a room answering from its memory did as well as the same model reading the whole history, using under a quarter of the tokens to answer each question. [How it was measured](#measured).
+- **Can I use it with confidential work?** Yes, with an AI provider your company allows for that data. Your messages and the room's memory go to that provider, under its terms for the way you connect, including whether it may train on them. What changes: you see each change the room makes to its memory and can undo it, it is stored on your computer, each project can have a room of its own, and nothing goes to us. [Where your data goes](#where-your-data-goes).
 - **Who makes it?** [Exxeta](https://exxeta.com/en/exxperts). The people behind it are named [at the end of this page](#license-and-credits).
 
 ## One room per project or topic
 
+<!-- Picture owed: Rooms as this version shows them. -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/rooms-dark.webp">
@@ -84,10 +86,11 @@ When enough has piled up, the room's card says it is time to sort what you saved
   </picture>
 </p>
 
-A room is an assistant for one thing you keep coming back to: a project, a product, a course you teach, a thesis, a trip. It has its own instructions, memory, folder and choice of AI model, and its memory holds only what you confirmed in that room. It is a personal app: rooms are not shared with a team.
+A room is an assistant for one thing you keep coming back to: a project, a product, a course you teach, a thesis, a trip. It has its own instructions, memory, folder and choice of AI model, and its memory holds only what it learned in that room, what you added, and what you chose to bring when you made it from another room. It is a personal app: rooms are not shared with a team.
 
 ## Memory you can check
 
+<!-- Picture owed: the Memory tab with notes by topic and their "From the chat, ..." lines, or History with Undo on each change. -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/history-dark.webp">
@@ -95,35 +98,35 @@ A room is an assistant for one thing you keep coming back to: a project, a produ
   </picture>
 </p>
 
-- **History.** Every change to a room's memory, newest first, with what was added, updated or archived. Every note shows the day it was saved.
-- **Look back.** The growth chart has a point for every save. Click one to read the memory as it was then.
-- **Undo.** Take back the room's last sorting or tidy-up, as long as nothing has changed the memory since.
-- **Edit by hand.** Add, edit, pin, move or delete any note. A deleted note goes to the archive, where you can restore it or delete it for good.
-- **Tidy up with AI.** The room can make the notes shorter and clearer and move what is finished to the archive. You see every change first.
+- **A line in the chat.** Every time the room learns or forgets, a line under the answer says what changed. Press it for **Undo**.
+- **Where each note came from.** The Memory tab shows every note by topic, with a line such as "From the chat, 24 Nov" or "Per supplier-note.md, 3 Dec".
+- **History.** Every change to a room's memory, newest first. A note added, changed, moved, pinned or archived has its own **Undo**; a note you asked the room to forget has it on its line in the chat; a note deleted for good can't come back.
+- **Edit by hand.** Add, edit, pin or archive any note. A pinned note stays in view, and the room never changes it. An archived note can be brought back or deleted for good.
+- **Secrets left out.** Passwords, keys, card and account numbers the room recognises are removed before it learns. The **Learning** switch turns learning off.
 
 <details>
 <summary><b>For developers: the memory is a Markdown file</b></summary>
 
-A room's memory lives in one file, `~/.exxperts/app/personalized-agents/<room>/L1b/current.md`, and any editor can open it. Its notes are read with every message, within the room's memory budget; the archive and the conversations you remembered are searched only when a question needs them. Two notes, as they are on disk:
+A room's memory lives in one file, `~/.exxperts/app/personalized-agents/<room>/L1b/current.md`, and any editor can open it. Its notes are read with every message, within the room's memory size; the archive and earlier chats are searched only when a question needs them. Two notes, with their hidden lines shortened:
 
 ```markdown
 ### Launch plan
 
-<!-- e: id=m-0002 kind=fact saved=2026-10-01 from=RC-0001 learned=2026-09-26 -->
+<!-- e: id=m-0002 kind=fact saved=2026-12-03 learned=2026-12-03 origin=chat -->
 - Alex owns the Harbor beta launch, end to end; Sam leads engineering for the beta.
 
-<!-- e: id=m-0004 kind=fact saved=2026-10-01 from=RC-0001 learned=2026-09-26 -->
+<!-- e: id=m-0004 kind=fact saved=2026-12-03 learned=2026-12-03 origin=chat -->
 - Everyone on the waitlist gets in on the same day, so nobody hears about it second-hand.
 ```
 
-Compared with a `CLAUDE.md` or rules file you keep by hand, a room drafts each update and shows it to you before saving. It does not feed Claude Code or Cursor; they can only read the file like any other. How the pieces fit: [How exxperts works](docs/how-exxperts-works.md) and [Memory](docs/memory.md).
+Compared with a `CLAUDE.md` or rules file you keep by hand, a room writes it by itself from the chat and shows each change in the chat, with Undo. It does not feed Claude Code or Cursor; they can only read the file like any other. How the pieces fit: [How exxperts works](docs/how-exxperts-works.md) and [Memory](docs/memory.md).
 
 </details>
 
 ## What a room can do
 
 - **Search the web** through your AI plan's own search, DuckDuckGo, or a search engine you run yourself, and read the pages it finds.
-- **Work in a folder you choose.** Its file tools stay in that folder and the folders you allow, except in a room without protection on Auto. On a Mac and on Windows 11 its commands do too, held there by the computer itself, and they reach a website only after you say yes, unless you put the room on Auto, where public websites need no yes. There a new room's commands start on, running without asking. [Folders, commands and protection](docs/workspace-and-bash.md).
+- **Work in a folder you choose.** Its file tools stay in that folder and the folders you allow, except in a room without protection on Auto. On a Mac and on Windows 11 its commands do too, held there by the computer itself, and they reach a website only after you say yes, except Python's package site, unless you put the room on Auto, where public websites need no yes. There a new room's commands start on, running without asking. [Folders, commands and protection](docs/workspace-and-bash.md).
 - **Draw charts, diagrams and formulas** right in its answer, and write files such as notes, tables and web pages into a folder you choose.
 - **Use your tools.** Connect GitHub, Notion, Linear, Atlassian and more, or any MCP server, and switch each one on per room.
 - **Learn skills.** Import skills from GitHub, including Anthropic's, update them when new versions come, and switch each one on per room.
@@ -133,8 +136,8 @@ Compared with a `CLAUDE.md` or rules file you keep by hand, a room drafts each u
 <summary>And three more</summary>
 
 - **Ask your rooms** answers one question from the memory of all your rooms, or the ones you pick, and names the room each fact came from.
-- **Remote access** opens your rooms on your own phone, over a private network you set up yourself. It is off until you turn it on. On a company computer, leave it off unless your IT team allows it.
-- **The Wallet** shows what each room and model spends, measured on your computer.
+- **Phone access** opens your rooms on your own phone, over a private network you set up yourself. It is off until you turn it on. On a company computer, leave it off unless your IT team allows it.
+- **Usage** shows how much you used your rooms, when, and what it cost, measured on your computer.
 
 </details>
 
@@ -145,10 +148,10 @@ Compared with a `CLAUDE.md` or rules file you keep by hand, a room drafts each u
 | **ChatGPT** | A ChatGPT Plus or Pro plan. Sign in from the app. |
 | **Claude** | A Claude Pro or Max plan. Sign in from the app. |
 | **GitHub Copilot** | A Copilot plan. Sign in from the app. Its models include Claude where your plan has them. |
-| **API key** | A key for Claude, OpenAI, Google Gemini, Mistral, OpenRouter, DeepSeek, xAI, Groq or about twenty more. |
+| **API key** | A key for Claude, OpenAI, Google Gemini, Mistral or OpenRouter. One OpenRouter key reaches the models of many other providers. |
 | **Your gateway** | Any OpenAI-compatible address, such as a company LiteLLM or vLLM gateway. The app loads its models for you. |
 
-Each room picks its own model in **Room settings, Model**: one for conversations and one for memory work. You can change the model between answers, even in the middle of a conversation, and the room keeps its memory. When an answer fails, the room says why in plain words, and **Try again** picks up where it stopped. [Provider setup](docs/provider-setup.md).
+Each room picks its own model in **Room settings, General**, under **Model**: it answers, and it makes the room's notes. You can change the model between answers, even in the middle of a conversation, and the room keeps its memory. When an answer fails, the room says why in plain words, and **Try again** picks up where it stopped. [Provider setup](docs/provider-setup.md).
 
 Local model servers such as Ollama or LM Studio offer the same kind of address as a gateway, but we have not tested them with exxperts yet.
 
@@ -158,25 +161,27 @@ Local model servers such as Ollama or LM Studio offer the same kind of address a
 
 **Sent out, only to do the work:**
 
-- **To the AI provider you chose:** the conversation, the room's instructions and memory, and the files it reads. This happens with every answer, when you press Remember, and when the room sorts or tidies its memory.
-- **To a search engine and the sites it finds:** search terms go to your AI plan's own search, DuckDuckGo or a search engine you run, and the room opens the pages it needs. Search is on at first. To turn it off, choose **Off** in **Settings, Web search** and untick **Provider search where available**; a gateway model still searches while web search is ticked for it in **Settings, AI setup**. Rooms can still open links you give them, search results, pages on sites you named or already allowed in that answer, and the sites listed for the room, and ask before opening any other address, unless the room is on Auto, where they open any public address.
-- **To sites you allow for a room, and from a room on Auto to any public website:** whatever its commands and its web reader send there, which can be anything they can read, such as the files in the room's folders. Where protection is off or not available, and for a command run outside the room, commands can reach any site.
+- **To the AI provider you chose:** the conversation, the room's instructions and memory, and the files it reads. This happens with every answer, and when the room learns from the chat: then it sends the part of the chat it has not learned yet, with the secrets it recognises removed, and the notes closest to it. Once, when an older room is updated, its saved summaries, its notes and what the room still read of the chat that was open go too. With Learning off, nothing is sent for learning.
+- **To a search engine and the sites it finds:** search terms go to your AI plan's own search, DuckDuckGo or a search engine you run, and the room opens the pages it needs. Search is on at first. To turn it off, go to **Settings, General**, and under **Web search** choose **Off** and switch off **Use the AI's own search**; a gateway model still searches while web search is ticked for it in **Settings, AI models**. Rooms can still open links you give them, search results, pages on sites you named or already allowed in that answer, and the sites listed for the room, and ask before opening any other address, unless the room is on Auto, where they open any public address.
+- **To sites you allow for a room, to Python's package site (`pypi.org` and `files.pythonhosted.org`) from its commands, and from a room on Auto to any public website:** whatever its commands and its web reader send there, which can be anything they can read, such as the files in the room's folders. Where protection is off or not available, and for a command run outside the room, commands can reach any site.
 - **To a connector's server:** when you add a connector, sign in to it or open **Settings, Connectors**, and when a room that has it switched on opens or uses it.
 - **To GitHub:** the desktop app checks for a new version at launch and every six hours. An update downloads only when you choose **Install and restart**.
 
 <details>
 <summary><b>For IT and security teams</b></summary>
 
-- **Local only.** The app's server listens only on this computer (127.0.0.1) and every request needs a sign-in token. Remote access, off by default, adds the person's own paired devices over a private tunnel they set up themselves. It is meant for a personal computer; on a company computer, company policy decides. [SECURITY.md](SECURITY.md) has the threat model.
+- **Local only.** The app's server listens only on this computer (127.0.0.1) and every request needs a sign-in token. Phone access, off by default, adds the person's own paired devices over a private tunnel they set up themselves. It is meant for a personal computer; on a company computer, company policy decides. [SECURITY.md](SECURITY.md) has the threat model.
 - **Sign-ins and keys.** AI sign-ins and API keys are kept in `~/.exxperts/agent/auth.json`, connector sign-ins in `~/.exxperts/agent/mcp-oauth/`, and connector tokens in `~/.exxperts/agent/mcp.json`; none are in the system keychain. On Mac and Linux only the person's account can read `auth.json` (file mode 600); on Windows it has the user folder's permissions.
-- **Off by default:** saving memory without the previews, and remote access. Connectors and skills are switched on per room.
+- **Memory.** A room learns from its chat by itself, on the room's own model, and shows each change in the chat. The **Learning** switch under the message box turns learning off per room.
+- **Off by default:** remote access. Connectors and skills are switched on per room.
 - **Files.** The room's file tools work only in the room's folder and the folders the person allows, and refuse a built-in list of secret files and folders, such as `.env` files, keys, `.ssh`, cloud logins and shell startup files, and the app's own data, except in a room without protection on Auto: there they read any file the person can reach, key files included, and change it while **Can change files** is on, but not in a folder set to **Can read**; the app's own data and the connector settings file `~/.config/mcp/mcp.json` stay closed to them, and a `.mcp.json` file can be read but not changed. The file tools can also read the skills that are on in the room.
-- **Commands.** On a Mac, and on Windows 11 where Windows makes its sandbox available (x64, build 26100 or later; on build 26200, 26200.9278 or later), a room's commands run inside the operating system's sandbox: they change files only in the room's folders, can't read the person's other files or keys, and reach a website only after the person's yes, unless the person puts the room on Auto, where public websites need no yes and sites on the person's own network stay closed. The app calls this the room's protection. A new room with a folder starts with commands on, running without asking, inside it. Only the person can turn protection off for a room, at the computer, after a confirm; then each command asks first. Where protection isn't available, such as on Linux or Windows 10, commands start off; once turned on, each one asks first. In a room without protection, the person can choose Auto, after a confirm; the room then asks nothing: it runs commands, opens public websites and uses its connectors' tools, a tool set to Ask first included; only a tool set to Blocked doesn't run. [What it doesn't cover](docs/workspace-and-bash.md#what-protection-doesnt-cover).
+- **Commands.** On a Mac, and on Windows 11 where Windows makes its sandbox available (x64, build 26100 or later; on build 26200, 26200.9278 or later), a room's commands run inside the operating system's sandbox: they change files only in the room's folders, can't read the person's other files or keys, and reach a website only after the person's yes, except Python's package site (`pypi.org` and `files.pythonhosted.org`), unless the person puts the room on Auto, where public websites need no yes and sites on the person's own network stay closed. The app calls this the room's protection. A new room with a folder starts with commands on, running without asking, inside it. Only the person can turn protection off for a room, at the computer, after a confirm; then each command asks first. Where protection isn't available, such as on Linux or Windows 10, commands start off; once turned on, each one asks first. In a room without protection, the person can choose Auto, after a confirm; the room then asks nothing: it runs commands, opens public websites and uses its connectors' tools, a tool set to Ask first included; only a tool set to Blocked doesn't run. [What it doesn't cover](docs/workspace-and-bash.md#what-protection-doesnt-cover).
 - **Every other connection**, besides the list above:
   - Each saved gateway is asked for its model list and prices at start, once a day, and when a model is not found.
   - Sign-ins are refreshed with Anthropic, OpenAI or GitHub as needed. GitHub also serves Copilot's model list, the skills someone browses or imports, and ripgrep when a terminal install has none (the desktop app ships its own).
   - The repositories of skills someone added are asked for new versions when **Settings, Skills** opens (at most once an hour), and, with the person's git sign-in where needed, a few minutes after each start and once a day.
   - **Health Check** tests whether cdn.sheetjs.com can be reached when a source install lacks spreadsheet support, and reach the person's own search engine if one is set.
+  - The desktop app's own Python, on a Mac with Apple silicon and on 64-bit Windows, comes from `releases.astral.sh` (GitHub if that fails), and its libraries from Python's package site. It is set up with the first answer in a room with commands on, once for each data profile, and again after an update that changes it. [Behind a company firewall](docs/workspace-and-bash.md#the-apps-own-python-behind-a-company-firewall).
   - Docker Hub, only if the local search engine is set up. A terminal install that builds from source downloads its npm packages and a headless Chromium.
   - Pages the person opens in a browser load their own resources.
   - Requests to OpenRouter name exxperts as the app.
@@ -191,9 +196,9 @@ Local model servers such as Ollama or LM Studio offer the same kind of address a
 
 **The app.** Download it for [Mac with Apple silicon](https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-mac-arm64.dmg) or [Windows 64-bit](https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-setup-win-x64.exe) (also as a [portable .zip](https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-win-x64.zip)). The Mac app is signed by Exxeta AG and notarized by Apple, and the Windows installer is signed by Exxeta AG; if Windows shows a SmartScreen notice for a new release, **More info** names that publisher. Then:
 
-1. Open **Settings, AI setup** and sign in. With a ChatGPT Plus or Pro plan or a Claude Pro or Max plan, that is all you need: no API key, no terminal. For Copilot, an API key or a gateway, choose **Add provider**.
+1. Open **Settings, AI models** and sign in. With a ChatGPT Plus or Pro plan or a Claude Pro or Max plan, that is all you need: no API key, no terminal. For Copilot, an API key or a gateway, choose **Add provider**.
 2. In Rooms, create a room and give it a name.
-3. Talk to it, then press **Remember** when you are done.
+3. Talk to it. It learns as you go, and a line in the chat shows each note it saves.
 
 **The terminal**, for Linux and Intel Macs, or to run the app in your browser on Mac or Windows:
 
@@ -222,13 +227,12 @@ If it misbehaves, `exxperts doctor` checks the terminal install and prints the f
 
 ## Measured
 
-- **Memory.** On LongMemEval-S, a public test of long chat histories, a room answered 47 of 50 questions from its memory, using under a quarter of the tokens to answer each question, once its memory was built. The same model reading the whole history answered 41. The model was Claude Sonnet 5. In the test every conversation was saved without a person checking it, so it measures the memory, not the check. [How it was measured](docs/memory.md#how-well-it-works-measured).
 - **Tests.** GitHub runs the smoke tests on Linux, macOS and Windows for every pull request and every change to main; those that need a browser are skipped there.
 
 ## Docs and help
 
 - **Start:** [Quickstart](docs/quickstart.md) · [Connect your AI](docs/provider-setup.md) · [How exxperts works](docs/how-exxperts-works.md)
-- **Use:** [Memory](docs/memory.md) · [Folders, commands and protection](docs/workspace-and-bash.md) · [Connectors](docs/mcp.md) · [Web search](docs/web-search.md) · [Wallet](docs/wallet.md)
+- **Use:** [Memory](docs/memory.md) · [Folders, commands and protection](docs/workspace-and-bash.md) · [Connectors](docs/mcp.md) · [Web search](docs/web-search.md) · [Usage](docs/usage.md)
 - **Trust:** [Security](SECURITY.md) · [What's new](CHANGELOG.md) · [All docs](docs/README.md)
 
 Stuck? Run **Health Check** in the desktop app, or `exxperts doctor` on a terminal install, and open an [issue](https://github.com/EXXETA/exxperts/issues) with what it says.

@@ -2,6 +2,8 @@ import { notesToSortCount } from "./absorb-reread.js";
 import { extractAssessmentSection, extractLabeledBullets } from "./assessment-parsing.js";
 import { analyzeRecentContextIds, isStubRecentContextId } from "./recent-context-entries.js";
 import { estimateTokens } from "./token-estimate.js";
+import { parsePageParts } from "./note-provenance.js";
+import type { RememberReadPart } from "./persistent-agent-types.js";
 import { ASSESSMENT_MAX_CHARS, ASSESSMENT_TARGET_CHARS, ASSESSMENT_TARGET_WORDS, DISCUSSION_HANDOFF_MAX_CHARS, DISCUSSION_HANDOFF_TARGET_CHARS, DISCUSSION_HANDOFF_TARGET_WORDS } from "./discussion-handoff.js";
 
 export const ABSORB_CONSOLIDATION_WORKER_TYPE = "absorb-consolidation-worker" as const;
@@ -193,6 +195,8 @@ export interface AbsorbRecentContextSession {
 	conversationId?: string;
 	/** The Remember (checkpoint event) that wrote this entry, read off the same comment; absent on an entry written by hand. */
 	checkpointId?: string;
+	/** The parts of the conversation Remember read, read off the same comment; absent on an entry from before parts. */
+	parts?: RememberReadPart[];
 }
 
 const ISO_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -207,12 +211,13 @@ const RC_METADATA_COMMENT = /<!--\s*rc_metadata:([\s\S]*?)-->/;
  * the run copies them into its record while the entry is still in the file.
  * An entry without the comment names nothing.
  */
-function recentContextEntryNames(text: string): { conversationId?: string; checkpointId?: string } {
+function recentContextEntryNames(text: string): { conversationId?: string; checkpointId?: string; parts?: RememberReadPart[] } {
 	const meta = text.match(RC_METADATA_COMMENT);
 	if (!meta) return {};
 	const conversationId = meta[1].match(/conversation_id=([^;\s]+)/)?.[1];
 	const checkpointId = meta[1].match(/checkpoint_id=([^;\s]+)/)?.[1];
-	return { ...(conversationId ? { conversationId } : {}), ...(checkpointId ? { checkpointId } : {}) };
+	const parts = parsePageParts(meta[1].match(/parts=([^;\s]+)/)?.[1]);
+	return { ...(conversationId ? { conversationId } : {}), ...(checkpointId ? { checkpointId } : {}), ...(parts ? { parts } : {}) };
 }
 
 interface RecentContextBlock {

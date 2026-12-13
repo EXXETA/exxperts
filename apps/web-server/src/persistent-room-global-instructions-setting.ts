@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
+import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
 
 /**
  * Whether a room follows the global instructions.
@@ -40,8 +41,9 @@ function safeSettingsAgentId(raw: string): string {
 	return id;
 }
 
+/** The switch's file; a linked room reads the one of the room whose content it reads (room-content-source.ts). */
 export function persistentRoomGlobalInstructionsSettingPath(agentIdRaw: string, options: PersistentRoomGlobalInstructionsSettingStorageOptions = {}): string {
-	const agentId = safeSettingsAgentId(agentIdRaw);
+	const agentId = safeSettingsAgentId(contentRoomOf(String(agentIdRaw ?? "").trim()));
 	return path.join(persistentAgentRootPath(agentId, options.persistentAgentsRoot ?? DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT), "runtime", "global-instructions.json");
 }
 
@@ -70,6 +72,7 @@ function refuse(message: string): Error {
 }
 
 export function writePersistentRoomGlobalInstructionsEnabled(agentIdRaw: string, enabled: unknown, options: PersistentRoomGlobalInstructionsSettingStorageOptions = {}, now = new Date()): PersistentRoomGlobalInstructionsSetting {
+	refuseContentWriteOf(String(agentIdRaw ?? "").trim());
 	if (typeof enabled !== "boolean") throw refuse("enabled must be true or false");
 	const settingsPath = persistentRoomGlobalInstructionsSettingPath(agentIdRaw, options);
 	const settings: PersistentRoomGlobalInstructionsSetting = { schemaVersion: 1, enabled, updatedAt: now.toISOString() };

@@ -1,10 +1,12 @@
 // Projection for agent-session events forwarded to the web client over the
 // WebSocket. Every message_update from the agent loop carries the full
 // accumulated assistant message twice (the `message` field plus
-// `assistantMessageEvent.partial`), so a long thinking or tool-call phase
-// floods the socket with hundreds of progressively larger frames the UI
-// parses and discards. Slim each variant to what the web client actually
-// reads:
+// `assistantMessageEvent.partial`), a running command's update carries its
+// output so far every 100 ms, and a turn's and a run's end carry every
+// message again. A running answer keeps each frame it sends for a page that
+// steps back in, up to a cap (room-live-sessions.ts), so what the page never
+// reads fills that record. Slim each variant to what the web client actually
+// reads (App.tsx, handleEvent):
 //   - text deltas, and text_end's final block text;
 //   - thinking as it is written: its start and end stamped with the server's
 //     clock, so a reattach shows the same duration, and its deltas;
@@ -14,10 +16,20 @@
 //   - a tool the provider runs itself (its own web search): its id, name and
 //     query when it starts, and whether it worked when it ends;
 //   - a connector call's naming update: its id and the names it is shown by;
-//   - type-only heartbeats for the rest (a "model is busy" signal).
-// message_end stays the authoritative full-message reconciliation for the
-// client. No frame carries what the page never reads and the provider keeps
-// for itself: a thinking signature (a ChatGPT one is the whole encrypted
+//   - a command's wait for the app's Python: its id and whether it waits;
+//   - type-only heartbeats for the rest (a "model is busy" signal);
+//   - a step's start and end: its id and the time, on the server's clock;
+//   - any other update of a step, such as a command's output so far: its id;
+//   - a step's result, in its message_end, as the session keeps it, without
+//     picture data;
+//   - a turn's and a run's end: their kind (the run's end gains its flags in
+//     room-socket.ts);
+//   - the start and end of the person's message and of any message other
+//     than the assistant's: their role.
+// The assistant's message_end stays the authoritative full-message
+// reconciliation for the client: the page builds its saved steps from it. No
+// frame carries what the page never reads and the provider keeps for
+// itself: a thinking signature (a ChatGPT one is the whole encrypted
 // reasoning item), a redacted block's payload, or the raw wire blocks.
 
 /**
@@ -55,6 +67,15 @@ export function connectorPlaced(details: unknown): { connector: string; connecto
 	return typeof connector === "string" && typeof connectorId === "string" && typeof use === "string" ? { connector, connectorId, use } : null;
 }
 
+/** A command's wait for the app's Python, as its step shows it: waiting, then done. */
+export type PythonWait = "preparing" | "done";
+
+/** A command's wait for the app's Python, from its update's details. Null for any other update. */
+export function pythonWaitOf(details: unknown): PythonWait | null {
+	const { pythonWait } = (details ?? {}) as Record<string, unknown>;
+	return pythonWait === "preparing" || pythonWait === "done" ? pythonWait : null;
+}
+
 const heartbeat = (type: string, contentIndex: unknown) => ({ type: "message_update", assistantMessageEvent: { type, contentIndex } });
 
 /** A message as the page may see it: no raw wire blocks, and thinking blocks without their signature, a redacted payload, or (when off) their words. */
@@ -76,31 +97,18 @@ function cleanMessage(message: any, thinkingWords: boolean): any {
 	};
 }
 
-/** Every message a frame carries, cleaned: the event's own, a run's list, a turn's tool results, and an update's copies. */
+/** The message a frame carries, cleaned. */
 function cleanFrame(event: any, thinkingWords: boolean): any {
-	if (!event || typeof event !== "object") return event;
-	let out = event;
-	const replace = (key: string, value: unknown) => {
-		if (value !== out[key]) out = { ...out, [key]: value };
-	};
-	if ("message" in event) replace("message", cleanMessage(event.message, thinkingWords));
-	for (const key of ["messages", "toolResults"]) {
-		const list = event[key];
-		if (!Array.isArray(list)) continue;
-		const cleaned = list.map((message) => cleanMessage(message, thinkingWords));
-		if (cleaned.some((message, index) => message !== list[index])) replace(key, cleaned);
-	}
-	const update = event.assistantMessageEvent;
-	if (update && typeof update === "object") {
-		let cleanedUpdate = update;
-		for (const key of ["partial", "message", "error"]) {
-			if (!(key in update)) continue;
-			const cleaned = cleanMessage(update[key], thinkingWords);
-			if (cleaned !== update[key]) cleanedUpdate = { ...cleanedUpdate, [key]: cleaned };
-		}
-		replace("assistantMessageEvent", cleanedUpdate);
-	}
-	return out;
+	if (!event || typeof event !== "object" || !("message" in event)) return event;
+	const message = cleanMessage(event.message, thinkingWords);
+	return message === event.message ? event : { ...event, message };
+}
+
+/** A step's result as the page reads it: its words, whether it failed and its details, and a picture's kind without its data. */
+function withoutPictureData(message: any): any {
+	const content = message?.content;
+	if (!Array.isArray(content) || !content.some((block: any) => block?.type === "image")) return message;
+	return { ...message, content: content.map((block: any) => (block?.type === "image" ? { type: "image", mimeType: block.mimeType } : block)) };
 }
 
 /**
@@ -116,12 +124,21 @@ export function createWebClientEventProjector(now: () => number = Date.now, thin
 	return (event) => {
 		// A step's start carries when it began, and its end when it ended. The
 		// frames are kept as sent for a reattach, so a page that reloads counts
-		// the step's time from here.
-		if (event?.type === "tool_execution_start") return { ...event, startedAt: now() };
-		if (event?.type === "tool_execution_end") return { ...event, endedAt: now() };
-		// A connector call's naming update names what it uses as the person knows it (mcp/room-scope.ts): only those, never its arguments again.
-		const placed = event?.type === "tool_execution_update" ? connectorPlaced(event.partialResult?.details) : null;
-		if (placed) return { type: "tool_execution_update", toolCallId: event.toolCallId, details: placed };
+		// the step's time from here. Its arguments and result travel once, in
+		// the assistant's message_end and the result's.
+		if (event?.type === "tool_execution_start") return { type: event.type, toolCallId: event.toolCallId, startedAt: now() };
+		if (event?.type === "tool_execution_end") return { type: event.type, toolCallId: event.toolCallId, endedAt: now() };
+		if (event?.type === "tool_execution_update") {
+			// A connector call's naming update names what it uses as the person knows it (mcp/room-scope.ts): only those, never its arguments again.
+			const placed = connectorPlaced(event.partialResult?.details);
+			if (placed) return { type: event.type, toolCallId: event.toolCallId, details: placed };
+			// A command waiting for the app's Python says so on its step (room-python/room-python.ts): only that, by name.
+			const pythonWait = pythonWaitOf(event.partialResult?.details);
+			return pythonWait ? { type: event.type, toolCallId: event.toolCallId, details: { pythonWait } } : { type: event.type, toolCallId: event.toolCallId };
+		}
+		if (event?.type === "turn_end" || event?.type === "agent_end") return { type: event.type };
+		const role = event?.type === "message_start" || event?.type === "message_end" ? event.message?.role : undefined;
+		if (role !== undefined && role !== "assistant") return event.type === "message_end" && role === "toolResult" ? { type: event.type, message: withoutPictureData(event.message) } : { type: event.type, message: { role } };
 		if (event?.type === "message_start") {
 			toolCalls.clear();
 			thinking.clear();
@@ -181,7 +198,61 @@ export function createWebClientEventProjector(now: () => number = Date.now, thin
 			case "server_tool_end":
 				return { type: "message_update", assistantMessageEvent: { type: "server_tool_end", id: String(update.id ?? ""), ok: update.ok === true, at: now() } };
 			default:
-				return cleanFrame(event, thinkingWords);
+				// start, done, error and any kind the page has no reading for: each carries the whole message again.
+				return heartbeat(update?.type, update?.contentIndex);
 		}
 	};
+}
+
+/**
+ * The runtime events the page reads (App.tsx, handleEvent). On a shared server no other event reaches a page: one the
+ * page has no reading for can still carry what is not that page's to see, as the runtime's queue update carries the
+ * words a person added to their own running answer.
+ */
+export const PAGE_EVENT_TYPES: ReadonlySet<string> = new Set(["agent_start", "agent_end", "message_start", "message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "auto_retry_start", "auto_retry_end", "compaction_start", "compaction_end"]);
+
+/** Where an event frame keeps the provider's own words: a failed message's, a retry's and a failed shortening's. */
+const PROVIDER_WORD_FIELDS = ["errorMessage", "finalError"] as const;
+
+const withoutFields = (value: Record<string, unknown>): Record<string, unknown> | null => {
+	if (!PROVIDER_WORD_FIELDS.some((field) => field in value)) return null;
+	const kept = { ...value };
+	for (const field of PROVIDER_WORD_FIELDS) delete kept[field];
+	return kept;
+};
+
+/**
+ * A turn frame as a page that is not the asker's is sent it on a shared server: without the provider's own words, or
+ * null when it carries none. The cause the server read (`failure`) stays, so every page draws the same plain line. A
+ * failed shortening's notice loses its `words`; a turn's error frame with no code, whose message is whatever the
+ * failure threw, says `plainError` instead (a frame with a code says one of the server's own sentences).
+ */
+/**
+ * A turn's failure as a page other than the asker's is sent it on a shared server: the answer's end marked `forOthers`,
+ * so that page draws no failure line of its own, only a plain mark under the part of the answer it saw. Null for
+ * any frame that ends no answer in a failure.
+ */
+export function failureForOthers(frame: unknown): unknown | null {
+	const f = frame as { type?: unknown; event?: { type?: unknown; retrying?: unknown; failure?: unknown; message?: { stopReason?: unknown } } } | null;
+	const event = f?.type === "event" ? f.event : undefined;
+	if (event?.type !== "message_end" || event.retrying === true) return null;
+	return event.message?.stopReason === "error" || event.failure === "empty-answer" ? { ...f, event: { ...event, forOthers: true } } : null;
+}
+
+export function withoutProviderWords(frame: unknown, plainError: () => string): unknown | null {
+	if (!frame || typeof frame !== "object") return null;
+	const f = frame as Record<string, unknown>;
+	if (f.type === "event" && f.event && typeof f.event === "object") {
+		const event = f.event as Record<string, unknown>;
+		const message = event.message && typeof event.message === "object" ? withoutFields(event.message as Record<string, unknown>) : null;
+		const outer = withoutFields(event);
+		if (!message && !outer) return null;
+		return { ...f, event: { ...(outer ?? event), ...(message ? { message } : {}) } };
+	}
+	if (f.type === "ui_request" && "words" in f) {
+		const { words: _words, ...kept } = f;
+		return kept;
+	}
+	if (f.type === "error" && f.code === undefined && typeof f.message === "string") return { ...f, message: plainError() };
+	return null;
 }

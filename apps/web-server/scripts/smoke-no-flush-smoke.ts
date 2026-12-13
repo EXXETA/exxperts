@@ -1,8 +1,9 @@
 // The smoke runner skips the drive flush in the smokes and the processes they
 // start (smoke-no-flush-preload.mjs says why and how). This smoke fails when a
 // run loses it, so a slower battery shows, and holds its walls: a home outside
-// the smokes' temp folder refuses it, the smokes on the list keep the real
-// flush, and neither the bundled server, the files shipped beside it nor the
+// the smokes' temp folder refuses it, a worker thread started after a smoke
+// removed its home still starts, the smokes on the list keep the real flush,
+// and neither the bundled server, the files shipped beside it nor the
 // built page name it. Run it through the runner:
 // `npm run smokes -- smoke-no-flush`.
 import { spawnSync } from "node:child_process";
@@ -69,6 +70,21 @@ try {
 		const outside = start(elsewhere, options);
 		assert(outside.status !== 0 && outside.stderr.includes(`${PRELOAD}.mjs refused: the home ${elsewhere} is not inside the smokes' temp folder ${smokesTemp}`), `a process with its home outside the temp folder refuses to start, got ${outside.status}: ${outside.stdout}${outside.stderr}`);
 		console.log("homes: a started process skips the flush; a home in the temp folder skips it, one beside it refuses");
+
+		// A worker thread loads the preload too, with the env its process has
+		// then. cache-policy-smoke.ts points HOME at a folder it later removes,
+		// and esbuild's first transform after that starts a worker and waits on
+		// it with no limit: a worker the preload refused hung that smoke. The
+		// process made the check on its main thread, so its workers start.
+		const workerFile = path.join(tempRoot, "worker.mjs");
+		fs.writeFileSync(workerFile, `import { parentPort } from "node:worker_threads"; parentPort.postMessage("worker answered");`);
+		// Files, not -e: a worker started from -e takes its --input-type and fails.
+		const goneFile = path.join(tempRoot, "home-gone.mjs");
+		fs.writeFileSync(goneFile, `import fs from "node:fs"; import os from "node:os"; import { Worker } from "node:worker_threads"; fs.rmSync(os.homedir(), { recursive: true }); const worker = new Worker(process.argv[2]); worker.on("message", (said) => { console.log(said); process.exit(0); }); worker.on("error", (error) => { console.log("worker failed: " + error.message); process.exit(1); });`);
+		const goneHome = fs.mkdtempSync(path.join(smokesTemp, "home-"));
+		const homeGone = spawnSync(process.execPath, [goneFile, workerFile], { env: { ...process.env, HOME: goneHome, USERPROFILE: goneHome, NODE_OPTIONS: options }, encoding: "utf-8", timeout: 60_000 });
+		assert(homeGone.status === 0 && homeGone.stdout.trim() === "worker answered", `a worker started after its process's home was removed answers, got ${homeGone.status}: ${homeGone.stdout}${homeGone.stderr}`);
+		console.log("workers: a worker started after the home was removed still starts");
 	}
 
 	// 3. The list: these smokes run with the real flush, and every other one,

@@ -45,13 +45,14 @@
 }
 .workspaces-root-title span {
 }
+/* One switch everywhere, each place at its own size: lila when on, with a white knob. */
 .workspaces-tool-switch {
 	appearance: none;
 	width: 38px;
 	height: 22px;
-	border: 1px solid var(--border);
+	border: 1px solid transparent;
 	border-radius: 999px;
-	background: color-mix(in srgb, var(--muted) 18%, transparent);
+	background: color-mix(in srgb, var(--exx-text) 22%, transparent);
 	position: relative;
 	flex: 0 0 auto;
 	cursor: pointer;
@@ -65,21 +66,20 @@
 	width: 16px;
 	height: 16px;
 	border-radius: 50%;
-	background: var(--fg);
+	background: #ffffff;
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 	transition: transform 140ms ease, background 140ms ease;
 }
+@media (hover: hover) {
+	.workspaces-tool-switch:hover:not(:checked, :disabled) {
+		background: color-mix(in srgb, var(--exx-text) 30%, transparent);
+	}
+}
 .workspaces-tool-switch:checked {
-	background: var(--success);
-	border-color: var(--success);
+	background: var(--exx-plan-shape);
 }
 .workspaces-tool-switch:checked::before {
-	background: #111111;
 	transform: translateX(16px);
-}
-/* In light a black knob reads as on: the knob is white in both states. */
-:root[data-theme="light"] .workspaces-tool-switch::before {
-	background: #ffffff;
 }
 .workspaces-tool-switch:disabled {
 	cursor: wait;
@@ -98,11 +98,10 @@
 	color: var(--fg);
 }
 .web-search-fallback-heading {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 12px;
 	color: var(--muted);
 	margin: 0;
-	font-weight: 400;
+	font-weight: 700;
 }
 /* A path or a folder named in a row, in the code face as a quiet chip. */
 .settings-chip {
@@ -202,7 +201,6 @@
 	font-size: 12.5px;
 	margin: 0;
 }
-.configure-profile-model-option input[type="checkbox"],
 .add-provider-block input[type="checkbox"] {
 	accent-color: var(--fg);
 	cursor: pointer;
@@ -278,48 +276,9 @@
 	font-size: 12px;
 	letter-spacing: 0.01em;
 }
-.create-room-mode-field {
-	grid-column: 1 / -1;
-}
-.create-room-mode-options {
-	display: grid;
-	gap: 8px;
-}
-.create-room-mode-option {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	cursor: pointer;
-}
-.create-room-mode-option input {
-	margin-top: 3px;
-	flex-shrink: 0;
-	accent-color: var(--fg);
-}
-.create-room-mode-copy {
-	color: var(--fg-soft);
-	font-size: 13px;
-	line-height: 1.45;
-}
-.create-room-mode-copy strong {
-	color: var(--fg);
-	font-size: 13px;
-}
-.create-room-mode-note {
-	margin: 0;
-	color: var(--fg-soft);
-	font-size: 12px;
-}
-.create-room-input {
-	background: color-mix(in srgb, var(--bg-2) 88%, var(--panel) 12%);
-	min-height: 42px;
-	padding: 11px 12px;
-	transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
-}
-.create-room-input:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--bg-2) 72%, var(--panel-2) 28%);
-	border-color: color-mix(in srgb, var(--fg-soft) 28%, var(--border-soft));
-}
+/* A step lighter than the window, never a hole in it; in use it has one calm line. */
+.create-room-input.launcher-path-input { min-height: 42px; padding: 11px 12px; border-color: var(--exx-border); border-radius: 12px; background: var(--exx-surface-raised); }
+.create-room-input.launcher-path-input:focus { outline: 0; border-color: color-mix(in srgb, var(--exx-text) 60%, transparent); }
 .create-room-input::placeholder {
 	color: var(--dim);
 }
@@ -370,7 +329,6 @@
 .ai-setup-status-pill {
 	border: 1px solid var(--border);
 	border-radius: 999px;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 11px;
 	font-weight: 700;
 	line-height: 1;
@@ -415,7 +373,6 @@
 	font-style: normal;
 }
 .ai-setup-status-row span {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 11px;
 	font-weight: 700;
 }
@@ -440,7 +397,6 @@
 	gap: 10px;
 }
 .ai-setup-block h3 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 13px;
 	margin: 0;
 }
@@ -492,7 +448,6 @@
 	padding-top: 12px;
 }
 .ai-setup-details summary {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 11px;
 	font-weight: 700;
 	cursor: pointer;

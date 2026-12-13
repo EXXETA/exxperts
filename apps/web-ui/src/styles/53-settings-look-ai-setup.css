@@ -27,7 +27,6 @@
    rows stop 16 px short of them. */
 .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-card {
 	padding: 0 16px;
-	background: var(--exx-surface-card);
 }
 
 /* A provider: one list row (44's pattern), 64 tall. Its name over one status
@@ -196,10 +195,6 @@
 .settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-models-toggle > .disclosure-chevron {
 	top: 0;
 	background-color: var(--exx-icon-quiet);
-	transform: rotate(90deg);
-}
-.settings-dialog.settings-look-next .ai-profile-switcher-section .ai-profile-models-toggle[aria-expanded="true"] > .disclosure-chevron {
-	transform: rotate(-90deg);
 }
 
 /* The opened models: their names under the row's line, on its left edge, a
@@ -435,9 +430,10 @@
 
 /* A refused key's line under a provider's note: scrolled in far enough that
    the card's end clears the window's bottom by 16. Below the line: the form's
-   6, the note's two lines (38), its 12 and the card's edge (1). */
+   6, the note's two lines (38), its 12, the card's edge (1) and one more for
+   the lines' fractions. */
 .settings-dialog.settings-look-next .ai-profile-switcher-section .add-provider-row-group:has(.add-provider-key-note) .add-provider-key-error {
-	scroll-margin-bottom: calc(74px + var(--phone-keyboard-lift, 0px));
+	scroll-margin-bottom: calc(75px + var(--phone-keyboard-lift, 0px));
 }
 /* The phone keyboard covers the pane's bottom without shrinking it: while a
    refused key's line shows, the section ends with the keyboard's height more
@@ -446,4 +442,9 @@
 	.settings-dialog.settings-look-next .ai-profile-switcher-section:has(.add-provider-key-error) {
 		padding-bottom: var(--phone-keyboard-lift, 0px);
 	}
+}
+
+:root:root:root .settings-dialog.settings-look-next {
+	/* AI MODELS: the code to type while a sign-in waits reads like any other line. */
+	& .add-provider-instructions { color: var(--exx-text); font-size: 13.5px; font-weight: 400; line-height: 20px; letter-spacing: normal; }
 }

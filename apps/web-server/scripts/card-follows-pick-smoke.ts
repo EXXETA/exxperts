@@ -1,18 +1,19 @@
-// Home's card and a conversation nobody has written in yet: the card shows
+// A room's model button and a conversation nobody has written in yet: it shows
 // the model the first message will run on. The room enters on Claude and
-// leaves the conversation empty; the room's pick moves to GPT, and the card
-// says GPT with the "talks with" title. After the first message (on GPT) the
-// conversation holds its lock, so a pick moved back to Claude leaves the card
-// on GPT with the "continues on its current model" title.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+// leaves the conversation empty; the room's pick moves to GPT, and the room
+// says GPT when it opens again. After the first message (on GPT) the
+// conversation holds its lock, so a pick moved back to Claude leaves it on GPT.
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { chromium, type WebSocket } from "playwright";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome, openAllRooms } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -106,10 +107,7 @@ try {
 	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Card Pick Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	roomModels.writeRoomModels(agentId, { conversation: CLAUDE });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -120,45 +118,49 @@ try {
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 		const card = page.locator(".persistent-agent-card").filter({ hasText: "Card Pick Room" });
-		const label = card.locator(".card-model-label");
-		const cardSays = async () => ({ name: (await label.locator(".card-model-label-name").textContent())?.trim() ?? "", title: (await label.getAttribute("title")) ?? "" });
-		// Leaving the room: the socket closes and the conversation stands by;
-		// Home reads the room's status fresh.
+		// All rooms reads the room's status fresh.
 		const home = async () => {
-			await page.goto(`${baseUrl}/`);
-			await page.waitForLoadState("networkidle");
+			await openAllRooms(page, baseUrl);
 			await card.waitFor({ timeout: 10000 });
 			await page.waitForTimeout(800);
 		};
 
-		// Enter on Claude, say nothing, go back Home: an empty standby conversation.
-		await card.getByRole("button", { name: /Enter/ }).click();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-		await page.waitForTimeout(800);
+		// The room entered and bound: the model its button names once the room's ready, which carries the model the
+		// server bound on, has been drawn.
+		const entered = async () => {
+			// The listener goes on the room's socket as it is made, so a quick ready is not missed.
+			let ready = false;
+			const onSocket = (socket: WebSocket) => {
+				if (new URL(socket.url()).pathname !== "/ws") return;
+				page.off("websocket", onSocket);
+				socket.on("framereceived", (frame) => { try { if (JSON.parse(String(frame.payload)).type === "ready") ready = true; } catch {} });
+			};
+			page.on("websocket", onSocket);
+			await card.getByRole("link").click();
+			await waitUntil(() => ready, "the room's ready has come");
+			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+			return (await page.getByRole("button", { name: /^Model(?: and effort)?: / }).first().getAttribute("aria-label")) ?? "";
+		};
+
+		// Enter on Claude, say nothing, go back to All rooms: an empty standby conversation.
+		let says = await entered();
+		assert(says.includes("Claude Fake"), `the room starts on Claude, got ${says}`);
 		await home();
 		const status = await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/status`)).json() as { runtime?: { state?: string }; activeThread?: { followsConversationPick?: boolean } };
 		assert((status.runtime?.state === "standby" || status.runtime?.state === "active") && status.activeThread?.followsConversationPick === true, `the room holds an empty conversation, got ${JSON.stringify(status.runtime)} ${JSON.stringify(status.activeThread)}`);
-		let says = await cardSays();
-		assert(says.name === "Claude Fake", `the card starts on Claude, got ${JSON.stringify(says)}`);
 
-		// The room's pick moves to GPT: the card shows the model the first message runs on.
+		// The room's pick moves to GPT: the room's model button shows the model the first message runs on.
 		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: { provider: "fake-gpt", model: "gpt-fake" } }) });
 		assert(picked.ok, `the pick moves to GPT, got ${picked.status}`);
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
-		says = await cardSays();
-		assert(says.name === "GPT Fake" && says.title.includes("The model this room talks with"), `an empty conversation's card shows the room's pick, got ${JSON.stringify(says)}`);
+		await home();
+		says = await entered();
+		assert(says.includes("GPT Fake"), `an empty conversation follows the room's pick, got ${says}`);
 
 		// The first message runs on GPT; afterwards the conversation keeps its lock.
-		await card.getByRole("button", { name: /Resume|Enter/ }).click();
 		const composer = page.locator("textarea").first();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-		await page.waitForTimeout(800);
 		await composer.fill("First message.");
 		await sendFromBox(page);
 		await page.getByText("Answer from gpt-fake.").waitFor({ timeout: 20000 });
@@ -166,10 +168,9 @@ try {
 		await home();
 		const back = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: CLAUDE }) });
 		assert(back.ok, `the pick moves back to Claude, got ${back.status}`);
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
-		says = await cardSays();
-		assert(says.name === "GPT Fake" && says.title.includes("continues on its current model"), `a written conversation's card keeps its lock, got ${JSON.stringify(says)}`);
+		await home();
+		says = await entered();
+		assert(says.includes("GPT Fake"), `a written conversation keeps its model, got ${says}`);
 		await ctx.close();
 	} finally {
 		await browser.close();

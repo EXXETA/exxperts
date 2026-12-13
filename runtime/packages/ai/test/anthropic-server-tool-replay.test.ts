@@ -163,9 +163,10 @@ describe("anthropic server tool replay", () => {
 		expect(sent.content[0].signature).toBe("sig_abc123");
 		expect(sent.content[0].thinking).toBe("I should look this up.");
 		expect(sent.content[2].tool_use_id).toBe("srvtoolu_1");
+		expect(calls[0].system).toBeUndefined();
 	});
 
-	it("lets an older searched turn go back to the lean form", async () => {
+	it("keeps a note in place of an older search without its results", async () => {
 		const model = getModel("anthropic", "claude-haiku-4-5")!;
 		const searched = await runSearchedTurn();
 
@@ -196,7 +197,84 @@ describe("anthropic server tool replay", () => {
 		await streamAnthropic(model, context, { client, onPayload: (params: unknown) => withServerTool(params) } as any).result();
 
 		const olderSent = calls[0].messages[1];
-		expect(olderSent.content.map((block: any) => block.type)).toEqual(["thinking", "text", "tool_use"]);
+		expect(olderSent.content.map((block: any) => block.type)).toEqual(["thinking", "text", "text", "tool_use"]);
+		expect(olderSent.content[1].text).toBe('[A web search ran here for "weather today". Its results are no longer attached.]');
+		expect(JSON.stringify(calls[0].messages)).not.toContain("Forecast");
+		expect(calls[0].system[0].text).toBe(
+			'In your earlier messages, a line in square brackets such as [A web search ran here for "..."] is written by the app, not by you. The search it names did run and returned results at the time; only those results are left out of this conversation now, to save space.',
+		);
+	});
+
+	it("keeps the search beside the client call when the result came in the next response", async () => {
+		const { client, calls } = createSequencedClient([
+			sse([messageStart("first"), ...signedThinkingBlocks(0), ...serverSearchBlocks(1).slice(0, 3), ...clientToolCallBlocks(2), messageDelta("tool_use")]),
+			sse([messageStart("second"), ...serverSearchBlocks(0).slice(3), ...textBlock(2, "Sunny."), messageDelta("end_turn")]),
+			sse([messageStart("third"), ...textBlock(0, "Yes."), messageDelta("end_turn")]),
+		]);
+		const model = getModel("anthropic", "claude-haiku-4-5")!;
+		const context: Context = { systemPrompt: "Be brief.", messages: [{ role: "user", content: "Check the weather.", timestamp: 1 }] };
+		const answer = () => streamAnthropic(model, context, { client, onPayload: withServerTool }).result();
+		context.messages.push(await answer(), { role: "toolResult", toolCallId: "toolu_client_1", toolName: "fetch_url", isError: false, content: [], timestamp: 2 });
+		context.messages.push(await answer(), { role: "user", content: "Are you sure?", timestamp: 3 });
+		await answer();
+		expect(calls[1].messages[1].content[1].type).toBe("server_tool_use");
+		expect(calls[1].system).toHaveLength(1);
+		expect(calls[2].messages[1].content[1]).toEqual({ type: "text", text: '[A web search ran here for "weather today". Its results are no longer attached.]' });
+		expect(calls[2].system.map((block: any) => block.text)).toEqual(["Be brief.", expect.stringContaining("written by the app")]);
+		expect(JSON.stringify(calls[2])).not.toContain("Forecast");
+	});
+
+	it("keeps the search after a model switch without sending the original results", async () => {
+		const searched = await runSearchedTurn();
+		const model = getModel("anthropic", "claude-haiku-4-5")!;
+		const { client, calls } = createSequencedClient([sse([messageStart("done"), ...textBlock(0, "OK."), messageDelta("end_turn")])]);
+		const messages: Context["messages"] = [{ ...searched, model: "previous" }, { role: "user", content: "Again?", timestamp: 2 }];
+		await streamAnthropic(model, { messages }, { client }).result();
+		expect(calls[0].messages[0].content[1].text).toContain("A web search ran here");
+		expect(JSON.stringify(calls[0])).not.toContain("Forecast");
+		expect(searched.content).toHaveLength(3);
+	});
+
+	it("leaves the search query behind when changing providers", async () => {
+		const searched = await runSearchedTurn();
+		const model = getModel("anthropic", "claude-haiku-4-5")!;
+		const { client, calls } = createSequencedClient([sse([messageStart("done"), ...textBlock(0, "OK."), messageDelta("end_turn")])]);
+		const messages: Context["messages"] = [{ ...searched, provider: "previous" }, { role: "user", content: "Again?", timestamp: 2 }];
+		await streamAnthropic(model, { messages }, { client }).result();
+		expect(calls[0].system).toBeUndefined();
+		expect(JSON.stringify(calls[0])).not.toContain("weather today");
+	});
+
+	it("does not claim results for an unfinished or failed search", async () => {
+		const model = getModel("anthropic", "claude-haiku-4-5")!;
+		const searched = await runSearchedTurn();
+		const { client, calls } = createSequencedClient([0, 1].map(() => sse([messageStart("done"), ...textBlock(0, "OK."), messageDelta("end_turn")])));
+		for (const result of [[], [{ type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: { type: "web_search_tool_result_error" } }]]) {
+			const rawContent = [...searched.rawContent!.slice(0, 2), ...result, ...searched.rawContent!.slice(3)];
+			const messages: Context["messages"] = [{ ...searched, rawContent }, { ...searched, rawContent: undefined, content: [{ type: "text", text: "No forecast." }] }, { role: "user", content: "Again?", timestamp: 2 }];
+			await streamAnthropic(model, { messages }, { client }).result();
+			expect(calls.at(-1).system).toBeUndefined();
+			expect(JSON.stringify(calls.at(-1))).not.toContain("search ran");
+		}
+	});
+
+	it("sends the same bytes in a conversation without searches", async () => {
+		const model = getModel("anthropic", "claude-haiku-4-5")!;
+		const { client, calls } = createSequencedClient(["Hi.", "Yes."].map((text) => sse([messageStart("plain"), ...textBlock(0, text), messageDelta("end_turn")])));
+		const context: Context = { systemPrompt: "Be brief.", messages: [{ role: "user", content: "Hello", timestamp: 1 }] };
+		const answer = () => streamAnthropic(model, context, { client, maxTokens: 100, cacheRetention: "short" }).result();
+		context.messages.push(await answer(), { role: "user", content: "Ready?", timestamp: 2 });
+		await answer();
+		expect(JSON.stringify(calls[1])).toBe(JSON.stringify({
+			model: model.id,
+			messages: [
+				{ role: "user", content: "Hello" },
+				{ role: "assistant", content: [{ type: "text", text: "Hi." }] },
+				{ role: "user", content: [{ type: "text", text: "Ready?", cache_control: { type: "ephemeral" } }] },
+			],
+			max_tokens: 100, stream: true,
+			system: [{ type: "text", text: "Be brief.", cache_control: { type: "ephemeral" } }],
+		}));
 	});
 
 	it("keeps no raw copy when parsing lost nothing", async () => {

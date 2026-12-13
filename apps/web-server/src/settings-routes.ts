@@ -8,6 +8,7 @@ import { REPO_ROOT } from "./server-install-root.js";
 import { app } from "./server-app.js";
 import { remoteRoomExposure } from "./request-checks.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
+import { roomOrderNoFileMode } from "./room-order.js";
 
 // How the app's own web_search tool runs. Settable, and it takes effect on the
 // next search rather than the next launch: the tool re-reads the file. The
@@ -65,7 +66,8 @@ const roomOrderHiddenRooms = async (req: FastifyRequest): Promise<HiddenRooms> =
 
 const roomOrderStorage = (req: FastifyRequest): RoomOrderStorageOptions => {
 	const appStateRoot = serverHooks().roomOrderFolder?.(req);
-	return appStateRoot === undefined ? {} : { appStateRoot };
+	const noFileMode = roomOrderNoFileMode(isSharedServer());
+	return appStateRoot === undefined ? { noFileMode } : { appStateRoot, noFileMode };
 };
 
 // The viewer's answer comes first, so the read is not older than it.

@@ -1,12 +1,13 @@
-// The context meter in a room's page after an answer that moved no usage, in
+// The context meter in a shared server's room, the only place that has one, after an answer that moved no usage, in
 // the browser against a real spawned server and a synthetic gateway: the pill
 // and its popover show one reading, the conversation's current one.
 // - After an answer that fails part way, and after one the person stops, the
 //   message that stays above is in it.
-// - A message handed back to the box has left it: the number before it stays.
+// - A message the room did not take shows below, not sent, and has left the
+//   reading: the number before it stays, and the box stays empty.
 // - An unknown reading is a dash, never the old number.
 // In none of them does the popover count a turn or a cost, and after a good
-// answer it counts one.
+// answer it counts one. A reading past its mark is red.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -101,7 +102,7 @@ try {
 	write(path.join(appDir, "persistent-agent-ai-profile.json"), { profileId: "custom-fake-gpt" });
 	const agents = await import("../src/persistent-agents.js");
 	const roomModels = await import("../src/room-models.js");
-	const names = ["Midway Room", "Stopped Room", "Returned Room", "Unknown Room"];
+	const names = ["Midway Room", "Stopped Room", "Returned Room", "Unknown Room", "Full Room"];
 	for (const displayName of names) roomModels.writeRoomModels(agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId, { conversation: MODEL });
 
 	server = spawn("npx", ["tsx", "src/index.ts"], {
@@ -135,12 +136,13 @@ try {
 	const openRoom = async (name: string): Promise<{ page: Page; socket: PageSocket; cost: string }> => {
 		const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await context.newPage();
+		await page.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true }) }));
 		const socket = await routePageSocket(page);
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
-		await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: "Enter" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 		await page.locator("textarea").first().waitFor({ timeout: 15000 });
 		await typeAndSend(page, "A first question.");
 		await page.getByText("A short answer.").first().waitFor({ timeout: 20000 });
@@ -169,7 +171,8 @@ try {
 
 	await row("an answer that fails part way: pill and popover hold its message", "Midway Room", async ({ page, cost }) => {
 		await typeAndSend(page, `FAILS-MIDWAY ${LONG_TEXT}`);
-		await page.locator(".system-line.error").first().waitFor({ timeout: 20000 });
+		// Its words follow the line, which stands folded above them.
+		await page.locator(".failure-line").first().waitFor({ timeout: 20000 });
 		await assertMessageCounted(page, cost);
 	});
 
@@ -180,9 +183,11 @@ try {
 		await assertMessageCounted(page, cost);
 	});
 
-	await row("a message handed back to the box: the number before it stays", "Returned Room", async ({ page }) => {
+	await row("a message not sent has left the reading: the number before it stays", "Returned Room", async ({ page }) => {
 		await typeAndSend(page, `FAILS-AT-ONCE ${LONG_TEXT}`);
-		await waitUntil(async () => (await page.locator("textarea").first().inputValue()).startsWith("FAILS-AT-ONCE"), "the message is back in the box");
+		const notSent = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: "FAILS-AT-ONCE" }) });
+		await waitUntil(async () => (await notSent.count()) === 1 && (await page.locator(".bubble-row.user:not(.queued)", { hasText: "FAILS-AT-ONCE" }).count()) === 0, "the message shows once below, not sent, its bubble gone");
+		assert((await page.locator("textarea").first().inputValue()) === "", `the box stays empty, got ${JSON.stringify(await page.locator("textarea").first().inputValue())}`);
 		await page.locator(".system-line.error").first().waitFor({ timeout: 20000 });
 		assert((await pillText(page)) === GOOD_PERCENT, `the pill keeps the number before it, got ${await pillText(page)}`);
 		const rows = await popover(page);
@@ -194,6 +199,13 @@ try {
 		await waitUntil(async () => (await pillText(page)) === "–", "the pill shows the dash");
 		const rows = await popover(page);
 		assert(rows.context === "appears after the next response" && rows.lead === undefined && rows.turns === "1", `no number and no turn more, got ${JSON.stringify(rows)}`);
+	});
+
+	await row("a reading past its mark is red", "Full Room", async ({ page, socket }) => {
+		socket.send({ type: "usage_turn", agent: "full-room", contextHealth: { tokens: 120_000, contextWindow: 200_000, checkpointTokens: 80_000, checkpointPercent: 150, zone: "red", source: "runtime-context-usage" } });
+		await waitUntil(async () => (await pillText(page)) === "150%", "the pill shows the reading");
+		const zone = await pill(page).getAttribute("class");
+		assert(zone?.includes("red"), `the pill is red, got class "${zone}"`);
 	});
 
 	if (failures.length > 0) throw new Error(`${failures.length} of ${names.length} rows failed`);

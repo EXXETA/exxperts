@@ -1,3 +1,4 @@
+import type { FastifyReply } from "fastify";
 import fs from "node:fs";
 import { ensureProductAppStateRoot, productAppStatePath } from "../../../pi-package/product-state-paths.js";
 
@@ -12,8 +13,23 @@ import { ensureProductAppStateRoot, productAppStatePath } from "../../../pi-pack
 // not-found shape as an unknown id, filtered out of memory aggregations, and
 // its task artifacts unreachable. Every check goes through the one store
 // request-checks.ts creates (remoteRoomExposure): remote-routes.ts refuses
-// direct access by id, and the listings, the memory routes and the room socket
-// leave hidden rooms out. This module is only the stored set.
+// direct access by id, taking a room only exactly as the page spells it, and
+// the listings, the memory routes, the room socket and a consult a remote
+// device sends, as its asking or consulted room, leave hidden rooms out. This
+// module is the stored set, and the config a room route names its own
+// missing-room answer with.
+
+declare module "fastify" {
+	interface FastifyContextConfig {
+		/**
+		 * How the route answers a room that isn't there, when that is not the
+		 * room routes' usual 404 "persistent agent not found". The handler sends
+		 * the same function, and remote-routes.ts sends it to a paired device
+		 * for a room hidden from it or missing.
+		 */
+		missingRoom?: (reply: FastifyReply) => FastifyReply;
+	}
+}
 
 const EXPOSURE_FILE = () => productAppStatePath("remote-room-exposure.json");
 
@@ -46,9 +62,20 @@ export function createRemoteRoomExposureStore(log: RemoteRoomExposureLogger): Re
 		}
 	}
 
+	// Written beside the file, flushed, then renamed over it: a cut mid-write leaves the old list whole, never an
+	// unreadable file that the next start reads as no hidden rooms.
 	function save(): void {
 		ensureProductAppStateRoot();
-		fs.writeFileSync(EXPOSURE_FILE(), `${JSON.stringify({ hidden: [...hidden].sort() }, null, "\t")}\n`, { mode: 0o600 });
+		const file = EXPOSURE_FILE();
+		const temp = `${file}.tmp-${process.pid}`;
+		const fd = fs.openSync(temp, "w", 0o600);
+		try {
+			fs.writeSync(fd, `${JSON.stringify({ hidden: [...hidden].sort() }, null, "\t")}\n`);
+			fs.fsyncSync(fd);
+		} finally {
+			fs.closeSync(fd);
+		}
+		fs.renameSync(temp, file);
 	}
 
 	return {

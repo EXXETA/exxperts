@@ -250,7 +250,9 @@ try {
 			return (await getStatus(roomId)).activeThread?.inFlight === false;
 		}, "continued: failed turn settled", 90_000);
 		const failedEnd = await ws.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "continued: failed turn end", firstEnd + 1);
-		assert(!ws.frames.some((frame) => frame.type === "prompt_returned"), `continued: a failed answer with text stays on screen, got ${JSON.stringify(ws.frames.filter((frame) => frame.type === "prompt_returned"))}`);
+		// A failed answer with text stays on screen: its message is never taken away and held as not sent.
+		const takenAway = (frame: any) => (frame.type === "returned_prompt_outcome" && frame.kept === false) || (frame.type === "held_changed" && (frame.held ?? []).some((message: any) => message?.notSent === true && message?.text === nextPrompt));
+		assert(!ws.frames.some(takenAway), `continued: a failed answer with text stays on screen, got ${JSON.stringify(ws.frames.filter(takenAway))}`);
 		const requestsBeforeContinue = gatewayRequests.length;
 		ws.send({ type: "continue" });
 		const latePut = await putThread(roomId, conversationId, [
@@ -264,6 +266,7 @@ try {
 		continued.release();
 		await ws.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "continued: continued turn end", failedEnd + 1, 30_000);
 		await settledCompleted(roomId, "continued: continued");
+		assert(!ws.frames.some(takenAway), `continued: the continued message was never held as not sent, got ${JSON.stringify(ws.frames.filter(takenAway))}`);
 		ws.close();
 		const items = await landedItems(roomId, conversationId, "continued");
 		const ids = items.map((item) => String(item.id ?? ""));

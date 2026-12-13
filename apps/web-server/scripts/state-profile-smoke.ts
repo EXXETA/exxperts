@@ -1,10 +1,11 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // Pins the data-profile unit (pointer + env indirection, NO renames):
 //
@@ -123,10 +124,7 @@ function legEnv(opts: { supervised?: boolean; profile?: string | null } = {}): R
 }
 
 function spawnServer(opts: { supervised?: boolean; profile?: string | null } = {}): ChildProcessWithoutNullStreams {
-	return spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	return startSmokeServer({
 		env: legEnv(opts),
 	});
 }
@@ -162,7 +160,6 @@ async function switchAndAwaitExit(server: ChildProcessWithoutNullStreams, target
 	assert(response.body.signInPath === `/auth/session?token=${encodeURIComponent(SMOKE_AUTH_TOKEN)}`, `switch reply must carry the sign-in link, got ${response.body.signInPath}`);
 	let exitTimer: NodeJS.Timeout | undefined;
 	const code = await Promise.race([exited, new Promise<never>((_, reject) => { exitTimer = setTimeout(() => reject(new Error("server did not exit after switch")), 15000); })]).finally(() => clearTimeout(exitTimer));
-	// npx→tsx wrap the server, but both propagate the child's exit code.
 	assert(code === stateProfiles.SWITCH_EXIT_CODE, `server must exit with the sentinel code, got ${code}`);
 	assert(stateProfiles.readActiveProfile(tempHome) === target, `the pointer must name ${JSON.stringify(target)} after the switch`);
 }

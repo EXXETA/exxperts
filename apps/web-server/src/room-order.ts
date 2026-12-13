@@ -15,11 +15,20 @@ import { shownRoomName } from "./room-name.js";
 export const ROOM_ORDER_MODES = ["recent", "name-asc", "name-desc", "custom"] as const;
 export type RoomOrderMode = (typeof ROOM_ORDER_MODES)[number];
 
+/** What a person on this computer who never chose an order sees: the rooms they used last first (a shared server: roomOrderNoFileMode). A saved choice is kept as it was saved. */
+export const ROOM_ORDER_DEFAULT_MODE: RoomOrderMode = "recent";
+
+/** The order a person with nothing saved reads: on a shared server A to Z, as it always was; on this computer the default. */
+export function roomOrderNoFileMode(sharedServer: boolean): RoomOrderMode {
+	return sharedServer ? "name-asc" : ROOM_ORDER_DEFAULT_MODE;
+}
+
 /**
- * What a home screen without a saved preference shows: the order it always
- * had, with one difference, numbers in names now count as numbers.
+ * What a saved order the app cannot use or load shows meanwhile, and what a
+ * mode from a newer build reads as: A to Z, as the order's line says
+ * (roomOrderLine, RoomSortControl.tsx; change both together).
  */
-export const ROOM_ORDER_DEFAULT_MODE: RoomOrderMode = "name-asc";
+export const ROOM_ORDER_FALLBACK_MODE: RoomOrderMode = "name-asc";
 
 /** A ceiling for the saved arrangement, far above any real number of rooms; it bounds the file, nothing else. */
 export const ROOM_ORDER_CUSTOM_MAX = 2000;

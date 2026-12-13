@@ -1,5 +1,6 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +20,11 @@ function assert(condition: unknown, message: string): asserts condition {
 
 function readText(file: string): string {
 	return fs.readFileSync(file, "utf-8");
+}
+
+/** The whole-file copies a memory write leaves in an archive folder; its change log's folder beside them is not one. */
+function copiesIn(dir: string): string[] {
+	return fs.readdirSync(dir).filter((name) => name.endsWith(".md"));
 }
 
 function readJson(file: string): any {
@@ -67,10 +73,7 @@ let server: ChildProcessWithoutNullStreams | null = null;
 const serverOutput: string[] = [];
 
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,
@@ -253,7 +256,7 @@ try {
 	assert(readText(renameL1bPath) === l1bBeforeRename, "preview must not touch L1b");
 	assert(readText(renameL1aPath) === l1aBeforeRename, "preview must not touch L1a");
 	assert(readText(renameAgentJsonPath) === agentJsonBeforeRename, "preview must not touch agent.json");
-	assert(!fs.existsSync(renameArchiveDir) || fs.readdirSync(renameArchiveDir).length === 0, "preview must not create archive entries");
+	assert(!fs.existsSync(renameArchiveDir) || copiesIn(renameArchiveDir).length === 0, "preview must not create archive entries");
 
 	const renamed = await requestJson(`/api/persistent-agents/${encodeURIComponent(recreatedId)}/rename`, {
 		method: "POST",
@@ -280,7 +283,7 @@ try {
 	assert(l1bAfterRename.includes("(Renamed Smoke Room)"), "L1b parenthesized whole-phrase mention should carry the new name");
 	assert(l1bAfterRename.includes("Archive Smoke Rooms and xArchive Smoke Room stay as-is"), "inside-longer-word decoys must stay untouched");
 	assert(readText(path.join(renameRoot, String(renamed.body.archivedL1b))) === l1bBeforeRename, "the archived L1b must be the exact pre-rename content");
-	assert(fs.readdirSync(renameArchiveDir).length === 1, "apply should create exactly one archive entry");
+	assert(copiesIn(renameArchiveDir).length === 1, "apply should create exactly one archive entry");
 
 	// Customized constitution: a broken heading anchor is left untouched and reported.
 	fs.writeFileSync(renameL1aPath, l1aAfterRename.replace("# Renamed Smoke Room Constitution", "# My Custom Charter"), { mode: 0o600 });
@@ -297,7 +300,7 @@ try {
 	assert(l1aAfterPartial.includes("You are **Partial Anchor Room**"), "identity anchor should carry the newest name");
 	assert(readJson(renameAgentJsonPath).displayName === "Partial Anchor Room", "agent.json should carry the newest name after partial rename");
 	assert(renamedPartial.body?.memoryUpdated === true, "partial rename should still rewrite memory mentions");
-	assert(fs.readdirSync(renameArchiveDir).length === 2, "each memory rewrite should add one archive entry");
+	assert(copiesIn(renameArchiveDir).length === 2, "each memory rewrite should add one archive entry");
 
 	// Unicode boundary: a diacritic name must match whole phrases only.
 	const accented = await requestJson("/api/persistent-agents", {

@@ -19,6 +19,8 @@
 //     envelope and cut to a budget that follows the model's window;
 //  6. `details.rows` ranks every matched row in score order, saying which of
 //     them the size cut left out — the contract the bench reads;
+//  6b. an item ticked off as done is out of the search, its open neighbour
+//     is not, and the item reopened is found again;
 //  7. the envelope is there and cannot be forged from inside a row, in its own
 //     spelling or in the one it used to have;
 //  8. every room has the tool and no specialist can be granted it.
@@ -65,7 +67,7 @@ const {
 const { writePersistentAgentAiProfileState } = await import("../src/persistent-agent-ai-profile-state.js");
 writePersistentAgentAiProfileState("openai-compatible");
 
-const { archiveIndex, renderArchive, renderMemoryDocument, parseMemoryDocument } = await import("../src/memory-entries.js");
+const { applyUserEdit, archiveIndex, renderArchive, renderMemoryDocument, parseMemoryDocument } = await import("../src/memory-entries.js");
 const { appendArchive } = await import("../src/memory-entries-store.js");
 const { invalidateRoomCorpus } = await import("../src/memory-search-sources.js");
 const { createPersistentRoomMemoryRecallTool } = await import("../src/persistent-room-memory-recall-tool.js");
@@ -272,15 +274,13 @@ try {
 	assert(tool.name === "memory_recall" && tool.label === "memory recall", `the tool is memory_recall / "memory recall", got ${tool.name} / ${tool.label}`);
 
 	// A room that has been told nothing has nothing to search: no notes, no
-	// archive, and no conversation it has memorized. A scaffolded room is not
-	// quite that room — it is handed a first Active Item to get to know the
-	// person — so the file is emptied to the state a room reaches by finishing
-	// what it was given.
+	// archive, and no conversation it has memorized. The file is emptied to
+	// its sections alone, without the scaffold's words about who it works with.
 	const l1bPath = path.join(root, roomId, "L1b", "current.md");
 	fs.writeFileSync(l1bPath, "<!-- exxeta:l1b schema_version=1 -->\n\n## Deep Memory\n\n## Active Items\n\n## Recent Context\n", { mode: 0o600 });
 	invalidateRoomCorpus(roomId);
 	const fresh = await recall(tool, { query: "rebate" });
-	assert(fresh.details.outcome === "empty" && /remembered conversations/.test(fresh.text), `a room with nothing to search says so in one sentence that counts conversations too, got: ${fresh.text}`);
+	assert(fresh.details.outcome === "empty" && fresh.text === "This room has nothing to search yet: no notes, no archived notes, and no earlier chat.", `a room with nothing to search says so in one sentence that counts its earlier chat too, got: ${fresh.text}`);
 
 	// A room nobody can read answers in a sentence too. An id that is not an id
 	// is the one that gets there: an unreadable file of a real room costs that
@@ -573,6 +573,47 @@ try {
 		if (row.shown) assert(ranked.text.includes(row.source === "conversation" ? `from a conversation on ${row.date}` : row.topic!), `a shown row is in the envelope, and ${row.id} is not`);
 	}
 
+	// --- 7b. A ticked item is out of what the room's search reads ------------
+	// The room reads its open items and not the ones ticked off as done, and its
+	// own search reads them the same way: an item ticked off is not found, its
+	// open neighbour is, and the item reopened is found again.
+	const tickRoom = createPersistentAgentFromScaffoldInput({ displayName: "Memory Recall Ticked Items Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
+	const tickRoomId = tickRoom.agent.agentId;
+	const tickPath = path.join(root, tickRoomId, "L1b", "current.md");
+	fs.writeFileSync(tickPath, [
+		"<!-- exxeta:l1b schema_version=1 -->",
+		"",
+		"## Deep Memory",
+		"",
+		"<!-- entries: next=10 -->",
+		"",
+		"### Launch",
+		"",
+		"<!-- e: id=m-0001 kind=item saved=2026-09-01 status=open -->",
+		"- Book the QUILLMARSH hall for the launch.",
+		"",
+		"<!-- e: id=m-0002 kind=item saved=2026-09-02 status=open -->",
+		"- Send the BRACKENFOLD invitations.",
+		"",
+		"## Active Items",
+		"",
+		"## Recent Context",
+		"",
+	].join("\n"), { mode: 0o600 });
+	const tickTool = recallTool(tickRoomId);
+	const writeTicked = (id: string, status: "open" | "done") => {
+		fs.writeFileSync(tickPath, renderMemoryDocument(applyUserEdit(parseMemoryDocument(fs.readFileSync(tickPath, "utf-8")), { op: "status", id, status, today: RUN_DAY }).doc, "storage"), { mode: 0o600 });
+		invalidateRoomCorpus(tickRoomId);
+	};
+	assert(rowIds((await recall(tickTool, { query: "QUILLMARSH" })).details).includes("m-0001"), "an open item is found before it is ticked");
+	writeTicked("m-0001", "done");
+	assert(parseMemoryDocument(fs.readFileSync(tickPath, "utf-8")).topics.flatMap((topic) => topic.entries).find((entry) => entry.id === "m-0001")?.status === "done", "the item is ticked off in the file");
+	const ticked = await recall(tickTool, { query: "QUILLMARSH" });
+	assert(!rowIds(ticked.details).includes("m-0001") && !ticked.text.includes("Book the"), `a ticked item is out of the room's search, got: ${ticked.text}`);
+	assert(rowIds((await recall(tickTool, { query: "BRACKENFOLD" })).details).includes("m-0002"), "its open neighbour is still found");
+	writeTicked("m-0001", "open");
+	assert(rowIds((await recall(tickTool, { query: "QUILLMARSH" })).details).includes("m-0001"), "the item reopened is found again");
+
 	// --- 8. The output budget follows the model's window ----------------------
 	// One room, rows of one size, four windows. 8% of the window in tokens at
 	// four bytes to the token: 128,000 → 40,960 bytes, 1,000,000 → the 48 KiB
@@ -658,8 +699,8 @@ try {
 	for (const name of ["query", "topic", "since", "until", "sources", "maxResults"]) {
 		assert(parameterNames.includes(name), `the tool's schema should take ${name}, got ${JSON.stringify(parameterNames)}`);
 	}
-	assert(!/literal text/i.test(tool.description ?? "") && /remembered/i.test(tool.description ?? ""), "the description no longer promises literal text, and says remembered conversations are searchable");
-	assert((tool.description ?? "").includes("Every conversation the room remembered is searchable from its Remember, including the ones a Memorize took no notes from."), "the description says every memorized conversation is searchable, the ones no notes were taken from included");
+	assert(!/literal text/i.test(tool.description ?? "") && (tool.description ?? "").includes("the earlier parts of its chat with this room's earlier conversations."), "the description no longer promises literal text, and says the earlier chat and this room's earlier conversations are searchable");
+	assert(!/\b(?:Remember|Memorize)\b/.test(tool.description ?? ""), "on the desktop the description names no Remember or Memorize, which it no longer has");
 	assert(/read-only/i.test(tool.description ?? ""), "the description keeps the read-only sentence");
 
 	console.log("memory-recall-smoke: OK");

@@ -14,7 +14,194 @@ import type { AgentSession } from "@exxeta/exxperts-runtime";
  * scripts/patch-mcp-adapter.mjs), so a stuck program or a slow start never
  * holds an end longer than this; the close goes on after.
  */
-const SESSION_END_WAIT_MS = 5_000;
+export const SESSION_END_WAIT_MS = 5_000;
+
+/**
+ * Each followed session's count of runs started and not yet ended, and who waits for it to reach none; and since when
+ * the runtime owes a run it starts on its own after a summary (its ask-again, or a waiting message), until it starts.
+ */
+const runsOf = new WeakMap<AgentSession, { open: number; waiters: (() => void)[]; owedSince?: number }>();
+
+/**
+ * The followed sessions of each room's conversation until they are disposed, whichever page or run opened them: one
+ * still writes after the page that sent its message has left (conversationStillWriting).
+ */
+const followedIn = new Map<string, Set<AgentSession>>();
+const conversationKey = (agentId: string, conversationId: string): string => `${agentId}\u0000${conversationId}`;
+
+/**
+ * Counts a one-chat room's session's runs from now on, so its end and a close wait until the runtime has handled the
+ * last run's end, and then for a summary it began there (settleSummary).
+ */
+export function followRuns(session: AgentSession, where: { agentId: string; conversationId: string }): void {
+	if (runsOf.has(session)) return;
+	const runs: { open: number; waiters: (() => void)[]; owedSince?: number } = { open: 0, waiters: [] };
+	runsOf.set(session, runs);
+	const key = conversationKey(where.agentId, where.conversationId);
+	followedIn.set(key, (followedIn.get(key) ?? new Set()).add(session));
+	session.subscribe((event) => {
+		// The runtime decides here, after telling its listeners, whether it starts a run of its own: its ask-again, or a
+		// message that waited for the summary (agent-session.ts, _runAutoCompaction).
+		if (event.type === "compaction_end" && event.result && (event.willRetry || queuedMessages(session))) runs.owedSince = Date.now();
+		if (event.type === "agent_start") {
+			runs.open += 1;
+			runs.owedSince = undefined;
+		}
+		if (event.type !== "agent_end") return;
+		runs.open = Math.max(0, runs.open - 1);
+		if (runs.open === 0) runs.waiters.splice(0).forEach((resolve) => resolve());
+	});
+}
+
+/** Once a followed session has handled the end of every run it started, at most SESSION_END_WAIT_MS from now. */
+function runsHandled(session: AgentSession): Promise<void> {
+	const runs = runsOf.get(session);
+	if (!runs || runs.open === 0) return Promise.resolve();
+	return new Promise<void>((resolve) => {
+		runs.waiters.push(resolve);
+		setTimeout(resolve, SESSION_END_WAIT_MS).unref?.();
+	});
+}
+
+function queuedMessages(session: AgentSession): boolean {
+	try {
+		return session.agent.hasQueuedMessages();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether a followed session may still write into the file it read: a run whose end it has not handled yet, a summary
+ * it is writing, or a run it starts on its own next (owed after a summary, or a retry after a failed attempt). What
+ * changes the file under it meanwhile is written over by what the session appends, and the run it starts sends the
+ * model what it read before. An owed run counts until it starts or is cancelled (cancelOverdueRuns).
+ */
+function sessionStillWriting(session: AgentSession): boolean {
+	const runs = runsOf.get(session);
+	if ((runs?.open ?? 0) > 0) return true;
+	if (runs?.owedSince !== undefined) return true;
+	try {
+		return session.isCompacting === true || session.isRetrying === true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether a session of the room's conversation may still write into the file it read (sessionStillWriting), the one
+ * a page left included: what changes the file meanwhile is written over by what it appends.
+ */
+export function conversationStillWriting(agentId: string, conversationId: string): boolean {
+	return [...(followedIn.get(conversationKey(agentId, conversationId)) ?? [])].some(sessionStillWriting);
+}
+
+/**
+ * Cancels each run a session of the conversation has owed for the summaries' ceiling or longer, as a stop does: the
+ * runtime checks its stops before it starts that run (agent-session.ts), so the session then writes nothing more. A
+ * run a stop already dropped tells nothing, and one stuck in the runtime's hook may never start: either way the
+ * conversation is free once this returns. Waits at most SESSION_END_WAIT_MS for the session to be idle. Never throws.
+ */
+export async function cancelOverdueRuns(agentId: string, conversationId: string): Promise<void> {
+	await Promise.all([...(followedIn.get(conversationKey(agentId, conversationId)) ?? [])].map(async (session) => {
+		const runs = runsOf.get(session);
+		const since = runs?.owedSince;
+		if (!runs || since === undefined || Date.now() - since < OVERFLOW_RECOVERY_CEILING_MS) return;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			// The stop counts before abort's first wait, so the owed run is dropped even when the wait runs out.
+			await Promise.race([session.abort(), new Promise<void>((resolve) => { timer = setTimeout(resolve, SESSION_END_WAIT_MS); })]);
+		} catch {
+			return;
+		} finally {
+			clearTimeout(timer);
+		}
+		if (runs.owedSince === since) runs.owedSince = undefined;
+	}));
+}
+
+/** A disposed session writes nothing more. */
+function unfollow(session: AgentSession): void {
+	for (const [key, sessions] of followedIn) {
+		if (sessions.delete(session) && sessions.size === 0) followedIn.delete(key);
+	}
+}
+
+// A summary the runtime writes is waited for at most this long, so one that never ends cannot hold the conversation.
+export const OVERFLOW_RECOVERY_CEILING_MS = 4 * 60_000;
+
+/**
+ * Waits for a summary the session is writing, which may go on after its run has ended and lands in the file it read.
+ * Only for a session followRuns follows (a one-chat room's); any other session's end is as before. The runtime
+ * begins the summary as it handles a run's agent_end, which can come after the run's prompt has returned, so it
+ * first waits for that. Past the ceiling the summary is stopped: after the stop the runtime appends
+ * nothing (agent-session.ts checks the abort just before it appends), so its end is then waited for only briefly.
+ * Never throws.
+ */
+export async function settleSummary(session: AgentSession): Promise<void> {
+	if (!runsOf.has(session)) return;
+	await runsHandled(session);
+	// The runtime begins a summary in the same turn of the event loop as it handles the run's end, after its listeners.
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	const writing = () => { try { return session.isCompacting; } catch { return false; } };
+	if (!writing()) return;
+	await new Promise<void>((resolve) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let unsubscribe = () => {};
+		// The runtime tells its listeners from the list a removal splices, so one removed while it hears an event makes the
+		// next miss it: a second end of the session, or the room's own listener. It goes once the telling is over.
+		const done = () => { clearTimeout(timer); queueMicrotask(unsubscribe); resolve(); };
+		try { unsubscribe = session.subscribe((event) => { if (event.type === "compaction_end") done(); }); } catch {}
+		if (!writing()) return done();
+		timer = setTimeout(() => {
+			try { session.abortCompaction(); } catch {}
+			timer = setTimeout(done, SESSION_END_WAIT_MS);
+		}, OVERFLOW_RECOVERY_CEILING_MS);
+	});
+}
+
+/**
+ * Each conversation's summary still being written, by its session id, which every window's session of the conversation
+ * shares. It lands in the chat where it began, so a message put in meanwhile would be cut off from the chat: the message
+ * waits for it.
+ */
+const summariesUnderWay = new Map<string, { session: AgentSession; written: Promise<void> }>();
+
+/** Called as the session tells its listeners a summary begins; resolves once it has ended. */
+export function summaryBegins(session: AgentSession): Promise<void> {
+	const { sessionId } = session;
+	const written = summaryEnds(session);
+	summariesUnderWay.set(sessionId, { session, written });
+	void written.then(() => { if (summariesUnderWay.get(sessionId)?.written === written) summariesUnderWay.delete(sessionId); });
+	return written;
+}
+
+/**
+ * Once the session's summary has ended, however it did. Past the ceiling it is stopped, and still waited for: a summary
+ * begun before the stopped one has ended would let that one land after all. Asked of the session itself: a window that
+ * closes takes its listeners with it, while its summary goes on and lands in the chat.
+ */
+async function summaryEnds(session: AgentSession): Promise<void> {
+	const until = Date.now() + OVERFLOW_RECOVERY_CEILING_MS;
+	let stopped = false;
+	do {
+		// The runtime marks the session as writing right after it told its listeners.
+		await new Promise<void>((resolve) => { setTimeout(resolve, 100).unref?.(); });
+		if (stopped || Date.now() < until || !session.isCompacting) continue;
+		stopped = true;
+		try { session.abortCompaction(); } catch {}
+	} while (session.isCompacting);
+}
+
+/**
+ * The summary being written in this conversation, by any of its sessions. Only while that session still writes it: the
+ * runtime stops writing as it tells its listeners the summary ended, before `summaryEnds` next looks, and a message sent
+ * on that word is taken.
+ */
+export function summaryUnderWay(sessionId: string | undefined): Promise<void> | undefined {
+	const under = sessionId ? summariesUnderWay.get(sessionId) : undefined;
+	return under?.session.isCompacting ? under.written : undefined;
+}
 
 /**
  * Each conversation's end still under way, by its session id. A session opened on that conversation meanwhile shares
@@ -27,12 +214,54 @@ export function endUnderWay(sessionId: string | undefined): Promise<void> | unde
 	return sessionId ? endsUnderWay.get(sessionId) : undefined;
 }
 
-/** Tells the session's extensions it ended, waits for them up to the limit, then disposes it. Never throws. */
+/** The followed sessions a run of theirs has asking the model now. */
+const asking = new Set<AgentSession>();
+/** Ended sessions not disposed yet: another session of their conversation was asking the model. */
+const heldBack = new Set<AgentSession>();
+
+/**
+ * Knows from now on when the session asks the model, so that another session of its conversation that ends meanwhile
+ * is disposed only after: what the provider keeps under the conversation's id is what the answer is running on.
+ */
+export function followAsks(session: AgentSession): void {
+	// On the agent, whose listeners outlive the session's dispose.
+	session.agent.subscribe((event) => {
+		if (event.type === "agent_start") asking.add(session);
+		else if (event.type === "agent_end") askEnded(session);
+	});
+}
+
+function askEnded(session: AgentSession): void {
+	asking.delete(session);
+	for (const held of [...heldBack]) {
+		heldBack.delete(held);
+		disposeOnceUnused(held);
+	}
+}
+
+/** Disposes the session, at once or when the last other session of its conversation has stopped asking the model. Nothing waits for it. */
+function disposeOnceUnused(session: AgentSession): void {
+	if ([...asking].some((other) => other !== session && other.sessionId === session.sessionId)) {
+		heldBack.add(session);
+		return;
+	}
+	unfollow(session);
+	try {
+		session.dispose();
+	} catch {
+		// dispose is best-effort cleanup
+	}
+}
+
+/**
+ * Waits for a summary the session is still writing (settleSummary), tells its extensions it ended, waits for them up
+ * to the limit, then disposes it (disposeOnceUnused). Never throws.
+ */
 export async function endRoomSession(session: AgentSession | null | undefined): Promise<void> {
 	if (!session) return;
 	let sessionId: string | undefined;
 	try { sessionId = session.sessionId; } catch {}
-	const ending = endSession(session);
+	const ending = settleSummary(session).then(() => endSession(session));
 	if (!sessionId) return ending;
 	// A quicker later end of the same conversation doesn't stand for a slower earlier one: the record waits for both.
 	const earlier = endsUnderWay.get(sessionId);
@@ -60,11 +289,14 @@ export function endCutSession(session: AgentSession, late: { answered(message: u
 	} catch {
 		// A session whose extensions were never bound has nothing to tell.
 	}
+	unfollow(session);
 	try {
 		session.dispose();
 	} catch {
 		// dispose is best-effort cleanup
 	}
+	// Its run may never end, and nothing held back may wait for it.
+	askEnded(session);
 }
 
 async function endSession(session: AgentSession): Promise<void> {
@@ -81,9 +313,5 @@ async function endSession(session: AgentSession): Promise<void> {
 	} catch {
 		// A session whose extensions were never bound has nothing to tell.
 	}
-	try {
-		session.dispose();
-	} catch {
-		// dispose is best-effort cleanup
-	}
+	disposeOnceUnused(session);
 }

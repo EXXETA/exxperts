@@ -1,0 +1,83 @@
+/* A PROVIDER'S WINDOWS: add a gateway, edit it, and its models. One frame; the list scrolls inside it, the buttons stay. */
+:root:root:root .provider-window {
+	--pw-line: color-mix(in srgb, var(--exx-text) 10%, transparent);
+	--pw-field: color-mix(in srgb, var(--exx-text) 5%, transparent);
+	display: flex; flex-direction: column; width: min(520px, calc(100vw - 32px)); max-width: none; max-height: min(720px, calc(100dvh - 48px)); overflow: hidden;
+	border: 1px solid var(--exx-edge-dialog); border-radius: 16px; background: var(--panel);
+	& .room-settings-head { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 0; padding: 18px 16px 10px 24px; border: 0; background: none; }
+	/* At a finger's 44 px the closer keeps its 32 px place, as everywhere (36-settings-dialog.css), so the head keeps its height. */
+	@media (hover: none), (max-width: 760px) {
+		& .room-settings-head .settings-dialog-close { margin-block: calc((32px - var(--exx-btn-h)) / 2); margin-right: calc((32px - var(--exx-btn-h)) / 2); }
+	}
+	& .room-settings-head h2 { margin: 0; overflow: hidden; font: 600 18px/24px var(--exx-font-sans); letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+	& .room-settings-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 16px; min-height: 0; padding: 4px 24px 20px; overflow: hidden auto; }
+	& .provider-window-foot { display: flex; flex: none; justify-content: flex-end; gap: 8px; padding: 14px 24px 18px; border: 0; }
+	& .provider-window-foot .rs-btn { --btn-h: 36px; --btn-pad: 16px; --btn-radius: 9px; --btn-font: 14px; margin: 0; }
+	/* The foot's buttons at a finger's 44 px. */
+	@media (hover: none), (max-width: 760px) {
+		& .provider-window-foot .rs-btn { --btn-h: var(--exx-btn-h); }
+	}
+	& :is(.provider-window-back, .provider-window-remove) { margin-right: auto !important; }
+	& .provider-window-line { margin: 0; color: var(--exx-text-muted); font-size: 14px; line-height: 20px; }
+	& .provider-window-error { margin: 0; color: var(--exx-danger, #e58a8a); font-size: 13.5px; line-height: 20px; }
+	& .provider-window-error button { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--exx-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+	& :is(input:not([type="checkbox"]), select) { box-sizing: border-box; height: 40px; margin: 0; padding: 0 14px; border: 1px solid transparent; border-radius: 10px; background-color: var(--pw-field); box-shadow: none; color: var(--exx-text); font: 400 14px/20px var(--exx-font-sans); outline: 0; }
+	& :is(input:not([type="checkbox"]), select):is(:focus, :focus-visible) { border-color: color-mix(in srgb, var(--exx-text) 40%, transparent); }
+	& :is(input:not([type="checkbox"]), select)[aria-invalid="true"] { border-color: var(--exx-danger, #e58a8a); }
+	& input::placeholder { color: color-mix(in srgb, var(--exx-text) 38%, transparent); }
+	& select { appearance: none; padding-right: 34px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%23999' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E"); background-position: right 13px center; background-repeat: no-repeat; background-size: 10px; }
+
+	& .provider-window-fields { display: flex; flex-direction: column; gap: 16px; }
+	& .provider-window-fields > label { display: flex; flex-direction: column; gap: 7px; }
+	& .provider-window-fields > label > span { font: 500 13.5px/18px var(--exx-font-sans); }
+	& .provider-window-fields input { width: 100%; }
+	& .configure-profile-field { display: grid; gap: 7px; margin: 0; }
+	& .configure-profile-field h3 { margin: 0; font: 500 13.5px/18px var(--exx-font-sans); }
+	& .configure-profile-field .cli-note { margin: 0; color: var(--exx-text-muted); font-size: 13px; }
+
+	/* The list. */
+	& .model-ticks { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; }
+	& .model-ticks-search { flex: none; width: 100%; padding-left: 38px !important; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23999' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.5'/%3E%3Cpath d='M10.5 10.5L14 14'/%3E%3C/svg%3E"); background-position: 13px center; background-repeat: no-repeat; background-size: 16px; }
+	& .model-ticks-list { flex: 1 1 auto; min-height: 120px; margin: 0 -10px; overflow: hidden auto; overscroll-behavior: contain; }
+	& .model-tick { border-radius: 10px; }
+	& .model-tick.open { margin: 2px 0; background: var(--pw-field); }
+	& .model-tick-row { display: flex; align-items: center; min-height: 40px; padding: 0 4px 0 10px; border-radius: 10px; }
+	& .model-tick:not(.open) > .model-tick-row:hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); }
+	& .model-tick-row > label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 40px; cursor: pointer; }
+	& .model-tick-name { flex: 0 1 auto; overflow: hidden; font-size: 14.5px; text-overflow: ellipsis; white-space: nowrap; }
+	& .model-tick-note { flex: none; margin-left: auto; padding: 0 8px; color: var(--exx-text-muted); font-size: 13px; }
+	& .model-tick-warning { margin: -6px 0 8px 40px; color: var(--exx-danger, #e58a8a); font-size: 13px; }
+	& .model-tick-more { display: grid; flex: none; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--exx-text-muted); opacity: .55; cursor: pointer; }
+	& .model-tick-more:hover { background: color-mix(in srgb, var(--exx-text) 8%, transparent); color: var(--exx-text); opacity: 1; }
+	/* The down chevron turned to the shared disclosure's way (23-room-settings.css): right while shut, down while open. */
+	& .model-tick-more svg { transform: rotate(-90deg); transition: transform 120ms ease; }
+	& .model-tick-more[aria-expanded="true"] svg { transform: none; }
+	& .model-ticks-none { margin: 14px 10px; color: var(--exx-text-muted); font-size: 14px; }
+	& .model-tick-row input[type="checkbox"] { appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border: 1.5px solid color-mix(in srgb, var(--exx-text) 32%, transparent); border-radius: 5px; background: center / 12px no-repeat; cursor: pointer; }
+	& .model-tick-row input[type="checkbox"]:is(:checked, :indeterminate) { border-color: transparent; background-color: var(--exx-plan-shape, #8ca5ff); }
+	& .model-tick-row input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2316181f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5'/%3E%3C/svg%3E"); }
+	& .model-tick-row input[type="checkbox"]:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' stroke='%2316181f' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E"); }
+
+	/* What a model can do. */
+	& .model-tick-detail { display: grid; gap: 2px; padding: 0 14px 12px 40px; }
+	& .model-ability { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; font-size: 14px; }
+	& :is(.model-ability, .provider-memory-model) small { display: block; color: var(--exx-text-muted); font-size: 13px; line-height: 18px; }
+	& .model-ability-number { width: 112px; height: 34px !important; background-color: color-mix(in srgb, var(--exx-text) 6%, transparent) !important; text-align: right; font-variant-numeric: tabular-nums !important; }
+	& .model-ability-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 6px 0 0; color: var(--exx-text-muted); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+	& .model-ability-foot button { padding: 0; border: 0; background: none; color: var(--exx-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+	& .model-add-start { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 40px; padding: 0 11px; border: 0; border-radius: 10px; background: none; color: var(--exx-text-muted); font: 400 14.5px/20px var(--exx-font-sans); cursor: pointer; }
+	& .model-add-start:hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); color: var(--exx-text); }
+	& .model-add { display: flex; gap: 8px; padding: 6px 10px; }
+	& .model-add input { flex: 1; min-width: 0; }
+	& .model-add .rs-btn { --btn-h: 40px; --btn-pad: 16px; --btn-radius: 10px; }
+
+	& .provider-memory-model { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 20px; padding-top: 14px; border-top: 1px solid var(--pw-line); font-size: 14px; }
+	& .provider-memory-model select { flex: none; width: 210px; text-overflow: ellipsis; }
+	& .model-ticks-loading { display: grid; gap: 22px; padding: 12px 0; }
+	& .model-ticks-loading i { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
+}
+@media (max-width: 560px) {
+	:root:root:root .provider-window .provider-memory-model { flex-direction: column; align-items: stretch; gap: 10px; }
+	:root:root:root .provider-window .provider-memory-model select { width: 100%; }
+}

@@ -39,6 +39,10 @@ export const thinkingTextStore = {
 			if (set.size === 0) listeners.delete(id);
 		};
 	},
+	/** The words of rows that left the chat (a delete): they show nowhere again. */
+	drop(ids: readonly string[]) {
+		for (const id of ids) if (texts.delete(id)) changed(id);
+	},
 	clear() {
 		const ids = [...texts.keys()];
 		texts.clear();

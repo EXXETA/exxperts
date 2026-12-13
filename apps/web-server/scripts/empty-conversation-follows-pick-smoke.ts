@@ -10,6 +10,7 @@
 // sentence instead of binding on the lock the conversation was prepared with.
 // And a conversation open on a gateway whose address and key are saved anew
 // sends its next message only to the new address, with the new key.
+// With that gateway removed, the next message is refused and kept for its sender.
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -266,17 +267,36 @@ try {
 		pass("with models.json unreadable for a message, the open conversation answers on its bound address instead of refusing");
 	}
 
-	// The gateway removed while its conversation is open: this computer answers the next message as before, with the
-	// turn's own failure, never with the refusal a shared server sends, which alone hands the message back to the box.
+	// The gateway removed while its conversation is open: the next message is refused with the notice of a model no longer
+	// offered, reaches no model, and is kept once for its sender, not sent: in the held list, not in the conversation.
 	const removedGateway = await api(`/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gatewayId)}`, { method: "DELETE" });
 	assert(removedGateway.status === 200, `removing the gateway, got ${removedGateway.status} ${JSON.stringify(removedGateway.body).slice(0, 300)}`);
+	const goneText = "Fourth message, the gateway removed.";
+	const goneId = "m_gateway_removed_0001";
 	frames.length = 0;
 	const goneFrom = requests.length;
-	socket.send(JSON.stringify({ type: "prompt", text: "Fourth message, the gateway removed." }));
-	await waitUntil(() => frames.some((frame) => frame.type === "prompt_returned"), "the message after the gateway's removal returned");
+	socket.send(JSON.stringify({ type: "prompt", id: goneId, text: goneText }));
+	await waitUntil(() => frames.some((frame) => frame.type === "error"), "the message after the gateway's removal is refused");
 	const goneErrors = frames.filter((frame) => frame.type === "error");
-	assert(goneErrors.length === 1 && goneErrors[0].code === undefined && requests.length === goneFrom, `after the gateway's removal the message got ${JSON.stringify(frames.filter((frame) => frame.type === "error"))} and reached ${requests.length - goneFrom} call(s)`);
-	pass("with its gateway removed, an open conversation's next message fails as its turn, with no room_model_unavailable refusal");
+	assert(goneErrors.length === 1 && goneErrors[0].code === "room_model_unavailable" && goneErrors[0].id === goneId, `after the gateway's removal the message got ${JSON.stringify(goneErrors)}`);
+	// The refusal closed the connection; a page opening the room again is refused too, and told what is held.
+	await waitUntil(() => socket.readyState === WebSocketImpl.CLOSED, "the refusal closed the connection");
+	frames.length = 0;
+	socket = new WebSocketImpl(`ws://127.0.0.1:${port}/ws?persistentAgentId=${gatewayRoom}&conversationId=${gatewayConversation}`, { headers: { ...SMOKE_AUTH_HEADERS } });
+	socket.addEventListener("message", (event: { data: unknown }) => { try { frames.push(JSON.parse(String(event.data))); } catch {} });
+	await waitUntil(() => frames.some((frame) => frame.type === "error" || frame.type === "ready"), "the room opened again answers");
+	const reopened = frames.find((frame) => frame.type === "error" || frame.type === "ready");
+	const keptGone = (reopened.held ?? []).filter((message: any) => message?.text === goneText);
+	assert(reopened.code === "room_model_unavailable" && keptGone.length === 1 && keptGone[0].id === goneId && keptGone[0].notSent === true, `the message is kept once for its sender, not sent, got ${JSON.stringify(reopened)}`);
+	// The last answer lands in the saved conversation once its page has gone; the refused message never does.
+	let goneSaved = "";
+	await waitUntil(async () => {
+		goneSaved = JSON.stringify((await api(`/api/persistent-agents/${gatewayRoom}/threads/${gatewayConversation}`)).body.thread.items);
+		return goneSaved.includes("Answer from gw-fake.");
+	}, "the conversation holds its last answer");
+	assert(!goneSaved.includes(goneText), `the message is not in the conversation too, got ${goneSaved.slice(0, 600)}`);
+	assert(requests.length === goneFrom, `the message reached ${requests.length - goneFrom} call(s)`);
+	pass("with its gateway removed, an open conversation's next message is refused as a model no longer offered, and kept once for its sender, not sent");
 
 	console.log("empty conversation follows pick smoke passed");
 } catch (error) {

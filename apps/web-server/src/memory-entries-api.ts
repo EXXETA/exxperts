@@ -2,14 +2,16 @@
 // over HTTP. Every route here is the Memory pane's one request for one action
 // — list, add, edit, pin, move, close, delete, restore, delete for good — and every write goes
 // through the store, so it carries the same snapshot, event record and
-// active-turn refusal a Memorize carries. No model is ever involved.
+// active-turn rule a Memorize carries. No model is ever involved.
 //
-// READS NEVER REFUSE. A write waits for a running turn, because memory is the
-// one thing that turn is reading; a read changes nothing, so the three GETs here
-// answer while the room is mid-conversation and say `readOnly` with the reason
-// instead of handing a pane an error where its memory should be. On a room whose
-// file has no entry ids yet, a busy read migrates in memory only — cards with
-// ids, a file nobody touched.
+// WHILE THE ROOM ANSWERS. On the desktop a note change (add, edit, tick, pin,
+// move, archive, restore) is saved at once, as a Remember save is: the answer
+// keeps the memory it started with. Delete for good and Forget wait for the
+// answer to end, and a shared server refuses every change then, as before. The
+// three GETs answer either way and say `readOnly` with the reason instead of
+// handing a pane an error where its memory should be. On a room whose file has
+// no entry ids yet, a busy read migrates in memory only: cards with ids, a file
+// nobody touched.
 //
 // The routes live under /api/persistent-agents/:id/ beside the room's other
 // per-room routes, share their auth, their `{ error, code? }` envelope and
@@ -17,6 +19,12 @@
 // line next to the maintenance-settings pair.
 
 import type { FastifyInstance } from "fastify";
+import fs from "node:fs";
+import path from "node:path";
+import { writeFileAtomic } from "@exxeta/exxperts-runtime";
+import { noteMemoryBack, noteMemoryByHand } from "./persistent-agent-conversation-model.js";
+import { openConversation } from "./room-change-line.js";
+import type { MemoryChangesQuery } from "./memory-api.js";
 import {
 	applyUserEdit,
 	archiveIndex,
@@ -27,6 +35,8 @@ import {
 	formatEntryId,
 	MEMORY_ACTIVE_ITEMS_TOPIC,
 	restoreEntry,
+	sameNoteWords,
+	withoutMustKeepMarkers,
 	type ArchivedEntry,
 	type ArchiveTopicIndexRow,
 	type EntryKind,
@@ -35,8 +45,24 @@ import {
 	type MemoryEntry,
 	type MemorySection,
 	type MemoryTopic,
+	type NoteOrigin,
 } from "./memory-entries.js";
+import { recentContextSessions } from "./absorb-consolidation.js";
+import { summaryPageWords } from "./absorb-summary.js";
+import { isSharedServer } from "./server-hooks.js";
+import { requestIdOf } from "./page-request-id.js";
+import { forgottenRowKeyOfSave, isForgottenRowKey } from "./persistent-room-tool-policy.js";
 import { withRoomSaveLock } from "./memory-commit.js";
+import { roomLinesReaderFor } from "./room-from-room.js";
+import type { RoomLinesReader, ShownRoom } from "./thread-items-by-id.js";
+import { refusedOnceWaited } from "./room-thread-routes.js";
+import { CHAT_DELETE_MOST, CHAT_DELETE_MOST_BYTES, chatDeleteBytes, deleteForGoodLocked, forgetNoteListing, forgetNotes, noteInUseHas, refuseDeleteAskedOtherwise } from "./forget-note.js";
+import { keepAnswersSoFarOutOfLearningLocked } from "./memory-learn.js";
+import { comparableNoteText } from "./memory-changes.js";
+import { moveProgressOf, type MoveProgress } from "./memory-summaries-to-notes.js";
+import { FORGET_TOO_MANY_SENTENCE } from "./forget-note-words.js";
+import { tellMemoryChanged } from "./memory-changed-frame.js";
+import { codeSorter } from "./memory-placement.js";
 import { createPersistentAgentInstance, saveWithOpenConversationCheck } from "./persistent-agents.js";
 import { MEMORY_NOTE_MAX_CHARS, MEMORY_TOPIC_NAME_MAX_CHARS, memoryTextHasWords, memoryTopicName, memoryTopicNameProblem, memoryTypedText, topicNameSentence } from "./memory-typed-text.js";
 import {
@@ -49,9 +75,11 @@ import {
 	memoryRoomBusy,
 	MEMORY_ROOM_BUSY_SENTENCE,
 	readArchive,
+	readArchiveToRewrite,
 	writeMemoryDocument,
 	type MemoryDocumentLoad,
 	type MemoryEditOperation,
+	type MemoryWriteOptions,
 } from "./memory-entries-store.js";
 
 /** One entry as the pane shows it. The text never carries the metadata line. */
@@ -66,6 +94,19 @@ export interface EntryCard {
 	status?: ItemStatus;
 	updated?: string;
 	refs?: number;
+	/** A note copied from another room: that room as this reader is shown it, and the day (room-from-room.ts). */
+	copied?: { room: ShownRoom; day: string };
+	/** The day the text was learned, which the note's line dates "from the chat" and "per ‹source›" by. */
+	learned?: string;
+	/** Where the text came from (note-provenance.ts); absent on a note from before. */
+	origin?: NoteOrigin;
+	/** Her words came from her hand edit: only beside origin "you". */
+	edited?: true;
+	source?: string;
+	/** The day she pinned it. */
+	pinnedOn?: string;
+	/** The notes it disagrees with: a kept pair's other note, or the pinned note a learn set it beside. */
+	disagrees?: string[];
 	tokens: number;
 	text: string;
 }
@@ -76,6 +117,10 @@ export interface ArchivedEntryCard extends EntryCard {
 	/** The day the text was learned and the day it stopped holding, when known: the Archive dates an older value by them. */
 	learned?: string;
 	until?: string;
+	/** The conversation and step that took it out at the person's ask, "<conversation>/<call>". */
+	askedIn?: string;
+	/** A note in use has this row's id (noteInUseHas): its Delete takes the row alone, and its earlier versions stay. */
+	idInUse?: true;
 }
 
 export interface MemoryEntryRouteDeps {
@@ -83,14 +128,16 @@ export interface MemoryEntryRouteDeps {
 	usableRoom(idRaw: string): { id: string };
 	/** The room routes' error envelope: `{ error, code? }` at the error's own status. */
 	errorReply(reply: any, error: unknown): unknown;
-	/** Today's memory history for the room, so the pane and the Memory tab read one list. */
-	history(idRaw: string): unknown[];
+	/** One page of the room's memory history, newest first, from the cursor a page before ended on; `changes` reads it as the Memory tab's Changes. */
+	history(idRaw: string, before?: string, changes?: MemoryChangesQuery, save?: string): { history: unknown[]; next?: string };
 }
 
 const ARCHIVE_PAGE_DEFAULT = 50;
+/** The longest search Changes sends: words past it are not read. */
+const HISTORY_SEARCH_MAX_CHARS = 200;
 const ARCHIVE_PAGE_MAX = 200;
 
-function entryCard(entry: MemoryEntry, topic: MemoryTopic): EntryCard {
+function entryCard(entry: MemoryEntry, topic: MemoryTopic, rooms?: RoomLinesReader): EntryCard {
 	return {
 		id: entry.id,
 		section: topic.section,
@@ -102,8 +149,29 @@ function entryCard(entry: MemoryEntry, topic: MemoryTopic): EntryCard {
 		...(entry.status ? { status: entry.status } : {}),
 		...(entry.updated ? { updated: entry.updated } : {}),
 		...(entry.refs !== undefined ? { refs: entry.refs } : {}),
+		// With no reader to ask, the room reads as another room: never a name a phone may not see.
+		...(entry.copiedFrom && entry.copied ? { copied: { room: rooms?.room(entry.copiedFrom) ?? { is: "another" as const }, day: entry.copied } } : {}),
+		...(entry.learned ? { learned: entry.learned } : {}),
+		...provenanceFields(entry),
+		...(entry.disagrees ? { disagrees: entry.disagrees.split(",") } : {}),
 		tokens: entryTokens(entry),
 		text: entry.text,
+	};
+}
+
+/**
+ * Where a note came from, as its card says it. On a shared server "yours" and
+ * "kept by you" would name whoever reads the card, so they stay off it there:
+ * whose words a shared room's note came from is for a later step. The marks
+ * stay in the file, where they guard her notes all the same.
+ */
+function provenanceFields(entry: MemoryEntry): Pick<EntryCard, "origin" | "edited" | "source" | "pinnedOn"> {
+	const shared = isSharedServer();
+	return {
+		...(entry.origin && !(shared && entry.origin === "you") ? { origin: entry.origin } : {}),
+		...(entry.edited && entry.origin === "you" && !shared ? { edited: true as const } : {}),
+		...(entry.source && entry.origin && entry.origin !== "you" && entry.origin !== "chat" ? { source: entry.source } : {}),
+		...(entry.pinnedOn && !shared ? { pinnedOn: entry.pinnedOn } : {}),
 	};
 }
 
@@ -120,28 +188,43 @@ function archivedCard(entry: ArchivedEntry, doc: MemoryDocument): ArchivedEntryC
 		...(entry.status ? { status: entry.status } : {}),
 		...(entry.updated ? { updated: entry.updated } : {}),
 		...(entry.refs !== undefined ? { refs: entry.refs } : {}),
+		...provenanceFields(entry),
 		tokens: entryTokens(entry),
 		text: entry.text,
 		archived: entry.archived,
 		why: entry.why,
 		...(entry.learned ? { learned: entry.learned } : {}),
 		...(entry.until ? { until: entry.until } : {}),
+		...(entry.askedIn ? { askedIn: entry.askedIn } : {}),
 		...(entry.why !== "history" && findEntryVersion(doc, entry.id) ? { standing: true } : {}),
+		...(noteInUseHas(doc, entry.id) ? { idInUse: true as const } : {}),
 	};
 }
 
-function cardOf(doc: MemoryDocument, id: string): EntryCard {
+function cardOf(doc: MemoryDocument, id: string, rooms?: RoomLinesReader): EntryCard {
 	const found = findEntryLocation(doc, id);
 	if (!found) throw memoryEntryUnknownError();
-	return entryCard(found.entry, found.topic);
+	return entryCard(found.entry, found.topic, rooms);
 }
 
-function topicsPayload(doc: MemoryDocument): Array<{ section: MemorySection; title: string; entries: EntryCard[] }> {
+function topicsPayload(doc: MemoryDocument, rooms?: RoomLinesReader): Array<{ section: MemorySection; title: string; entries: EntryCard[] }> {
 	return doc.topics.map((topic) => ({
 		section: topic.section,
 		title: topic.title,
-		entries: topic.entries.map((entry) => entryCard(entry, topic)),
+		entries: topic.entries.map((entry) => entryCard(entry, topic, rooms)),
 	}));
+}
+
+/** The summaries Remember saved that are not notes yet, newest first, read-only; none on a shared server, whose Maintain shows them. */
+function summariesPayload(doc: MemoryDocument): { summaries?: Array<{ id: string; saved: string; text: string }> } {
+	const waiting = isSharedServer() ? [] : recentContextSessions(doc.recentContext);
+	return waiting.length > 0 ? { summaries: waiting.map((page) => ({ id: page.checkpointId ?? page.id, saved: page.date, text: summaryPageWords(page) })).reverse() } : {};
+}
+
+/** Where the room's move of its older memory stands, while one is owed or unfinished, Memory on or off; never on a shared server. */
+function movePayload(id: string): { move?: MoveProgress } {
+	const move = moveProgressOf(id);
+	return move ? { move } : {};
 }
 
 // The same per-topic counts the context render's pointer lines are built from,
@@ -156,6 +239,12 @@ function badRequest(message: string, code = "memory_bad_request"): Error {
 	(error as any).statusCode = 400;
 	(error as any).code = code;
 	return error;
+}
+
+function itemStatusOf(raw: unknown): ItemStatus {
+	const status = String(raw ?? "").trim();
+	if (status !== "open" && status !== "done") throw badRequest("An open loop is either open or done.");
+	return status;
 }
 
 /**
@@ -183,11 +272,7 @@ function requireTopic(raw: unknown, typedNew: boolean): string {
 	return topic;
 }
 
-/** The page's id for an add, so the add sent again after a lost answer finds its first one. */
-function requestIdOf(raw: unknown): string | undefined {
-	const id = typeof raw === "string" ? raw.trim() : "";
-	return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : undefined;
-}
+export { requestIdOf };
 
 function requireKind(raw: unknown): EntryKind {
 	const kind = String(raw ?? "").trim() as EntryKind;
@@ -200,10 +285,19 @@ function today(now = new Date()): string {
 }
 
 /**
+ * A person's note change while the room answers: saved at once on the desktop, as a Remember save is (memory-apply.ts),
+ * since the answer keeps the memory it started with. A shared server refuses it then, as before.
+ */
+function whileAnswering(): Pick<MemoryWriteOptions, "duringTurn"> {
+	return isSharedServer() ? {} : { duringTurn: true };
+}
+
+/**
  * What the read-only fields say when the room is mid-turn, and nothing at all
  * when it is not. Reading a memory is never a change to it, so the pane opens
- * either way; what it loses while a turn is in flight is the ability to edit,
- * and that is what these two fields tell it.
+ * either way; what waits while a turn is in flight is delete for good and
+ * Forget, and on a shared server every change, and that is what these two
+ * fields tell it.
  */
 function readOnlyFields(readOnly: boolean): { readOnly: true; reason: string } | Record<string, never> {
 	return readOnly ? { readOnly: true, reason: MEMORY_ROOM_BUSY_SENTENCE } : {};
@@ -237,18 +331,172 @@ async function withOpenConversationLine<T>(idRaw: string, save: () => Promise<T>
 	return checked.openConversationKeepsMemory && plain ? ({ ...answer, openConversationKeepsMemory: true } as T) : (answer as T);
 }
 
+/** An add as a request sends it, read here; `by`, who adds, is the caller's, never the request's. */
+export type MemoryAddInput = { readonly kind?: unknown; readonly topic?: unknown; readonly newTopic?: unknown; readonly text?: unknown; readonly requestId?: unknown };
+
+/**
+ * Adds one note to the room's memory, inside the room's save lock (the caller's). The same add sent again, by its
+ * request id, after its answer was lost: it landed once, and the answer names that note and who added it. A note sent
+ * with no topic field at all (the Memory tab's Add a note) is filed by code: under the topic whose notes share the
+ * most words with it, else a topic named by its own first words (memory-placement.ts, codeSorter). An empty topic
+ * stays what it was: an open item among the open items, a refusal for any other note.
+ */
+export function addMemoryEntry(id: string, body: MemoryAddInput, by?: { readonly person: string; readonly space: string }) {
+	const kind = requireKind(body.kind);
+	const byCode = body.topic === undefined && kind !== "item";
+	const typedTopic = byCode ? null : kind === "item" && !String(body.topic ?? "").trim() ? MEMORY_ACTIVE_ITEMS_TOPIC : requireTopic(body.topic, body.newTopic !== false);
+	const text = requireText(body.text);
+	const requestId = requestIdOf(body.requestId);
+	const load = loadMemoryDocument(id, whileAnswering());
+	const sent = requestId ? findMemoryEditRecord(id, (record) => record.requestId === requestId && record.entryOperation === "add") : null;
+	if (sent?.entryId) {
+		const card = findEntryLocation(load.doc, sent.entryId) ? cardOf(load.doc, sent.entryId) : null;
+		return { agentId: id, entry: card, budget: load.budget, alreadySaved: true as const, ...(sent.by ? { by: sent.by } : {}) };
+	}
+	// The id the add is about to take: the document's own counter, which
+	// applyUserEdit consumes. Reading it here beats hunting for "the new
+	// one" in the result.
+	const addedId = formatEntryId(load.doc.nextEntryNumber);
+	const topic = typedTopic ?? requireTopic(codeSorter()(load.doc, text), false);
+	const next = applyUserEdit(load.doc, { op: "add", topic, kind, text, saved: today() }).doc;
+	const write = writeMemoryDocument(id, next, { why: "user_edit", snapshotLabel: "edit", operation: "add", entryId: addedId, ...(requestId ? { requestId } : {}), ...(by ? { by } : {}), ...whileAnswering() });
+	return { agentId: id, entry: cardOf(next, addedId), budget: write.budget };
+}
+
+
+/** How many undone chat deletes the room keeps the keys of; an older line offers Undo again, and a press adds nothing. */
+const UNDONE_IN_CHAT_KEPT = 200;
+
+// The keys of the lines of deletes asked in the chat whose Undo was pressed, oldest first, so a line reads back after a
+// reload (forgotten-notes-row.tsx). A file of its own, written under the room's save lock once the notes are back.
+function undoneInChatFile(id: string): string {
+	return path.join(createPersistentAgentInstance(id).runtimeDir(), "chat-deletes-undone.json");
+}
+
+/** The undone lines' keys; none where the file is missing or can't be read, so those lines offer Undo again. */
+export function undoneInChat(id: string): string[] {
+	try {
+		const parsed = JSON.parse(fs.readFileSync(undoneInChatFile(id), "utf-8"));
+		return parsed?.schemaVersion === 1 && Array.isArray(parsed.keys) ? parsed.keys.filter((key: unknown): key is string => typeof key === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+function noteUndoneInChat(id: string, key: string): void {
+	const keys = [...undoneInChat(id).filter((kept) => kept !== key), key].slice(-UNDONE_IN_CHAT_KEPT);
+	fs.mkdirSync(path.dirname(undoneInChatFile(id)), { recursive: true });
+	writeFileAtomic(undoneInChatFile(id), JSON.stringify({ schemaVersion: 1, keys }) + "\n");
+}
+
+/**
+ * Undo under an answer whose step deleted notes at the person's ask (forget-note.ts deleteNotesAskedInChat): the notes
+ * the step's result holds, each with its words, topic, kind and pin, go back into memory as new notes, as one save.
+ * The erase kept nothing of them, so the words come from the step's result in the chat. `undoOf` is the step's row key
+ * and the save's request id: a second press finds the first and adds nothing. A note whose words are in memory again
+ * by then is not added a second time; older wordings of a note never come back. A note the step kept shortened
+ * (`kept`) comes back whole, and the shortened note leaves memory in the same save, with no copy in the archive. The
+ * conversation the answer is in tells its model, with the next message there, which notes are back: its chat says deleted.
+ */
+export function restoreDeletedNotes(id: string, body: { undoOf?: unknown; notes?: unknown }) {
+	// A shared server deletes nothing at an ask in the chat, so there is no such step to undo there.
+	if (isSharedServer()) throw Object.assign(new Error("Not found."), { statusCode: 404, code: "memory_not_found" });
+	// The step's row key (forgottenRowKey).
+	const key = typeof body.undoOf === "string" && isForgottenRowKey(body.undoOf) ? body.undoOf : "";
+	if (!key) throw badRequest("Name the answer whose notes come back.");
+	if (!Array.isArray(body.notes) || body.notes.length === 0 || body.notes.length > CHAT_DELETE_MOST || chatDeleteBytes(body.notes) > CHAT_DELETE_MOST_BYTES) throw badRequest("Name the notes that come back.");
+	const asked = body.notes.map((raw) => {
+		const note = (raw ?? {}) as { text?: unknown; topic?: unknown; kind?: unknown; pinned?: unknown; kept?: unknown };
+		return { text: requireText(note.text), topic: requireTopic(note.topic, false), kind: requireKind(note.kind), pinned: note.pinned === true, ...(note.kept === undefined ? {} : { kept: requireText(note.kept) }) };
+	});
+	const load = loadMemoryDocument(id, whileAnswering());
+	if (findMemoryEditRecord(id, (record) => record.requestId === key && record.entryOperation === "restore")) {
+		// A cut after the save may have left the line's key out: the repeat writes it.
+		try { noteUndoneInChat(id, key); } catch {}
+		return { agentId: id, restored: 0, budget: load.budget, alreadySaved: true as const };
+	}
+	const inMemory = new Set(load.doc.topics.flatMap((topic) => topic.entries.map((entry) => comparableNoteText(entry.text))));
+	let doc = load.doc;
+	const back: string[] = [];
+	let shortenedOut = 0;
+	// Only a note the step's shortening made goes, by its id: where a note with the kept words was there already, the
+	// shortening made none, and that older note stays as it is.
+	const made = new Set(findMemoryEditRecord(id, (record) => record.entryOperation === "shorten" && forgottenRowKeyOfSave(record.requestId) === key)?.made ?? []);
+	for (const { kept } of asked) {
+		if (kept === undefined) continue;
+		const shortened = doc.topics.flatMap((topic) => topic.entries).find((entry) => made.has(entry.id) && comparableNoteText(entry.text) === comparableNoteText(kept));
+		if (!shortened) continue;
+		doc = applyUserEdit(doc, { op: "delete", id: shortened.id }).doc;
+		inMemory.delete(comparableNoteText(kept));
+		shortenedOut += 1;
+	}
+	for (const note of asked) {
+		if (inMemory.has(comparableNoteText(note.text))) continue;
+		inMemory.add(comparableNoteText(note.text));
+		const addedId = formatEntryId(doc.nextEntryNumber);
+		doc = applyUserEdit(doc, { op: "add", topic: note.topic, kind: note.kind, text: note.text, saved: today() }).doc;
+		if (note.pinned) doc = applyUserEdit(doc, { op: "pin", id: addedId, today: today() }).doc;
+		back.push(addedId);
+	}
+	if (back.length === 0 && shortenedOut === 0) return { agentId: id, restored: 0, budget: load.budget };
+	const write = writeMemoryDocument(id, doc, { why: "user_edit", snapshotLabel: "edit", operation: "restore", requestId: key, made: back, ...whileAnswering() });
+	// Best effort once the notes are back: without the first, the line offers Undo again after a reload, and a press adds
+	// nothing; without the second, the room's rule to look in memory first still holds.
+	try { noteUndoneInChat(id, key); } catch {}
+	try { noteMemoryBack(id, key.slice(0, key.indexOf("/")), key, back); } catch {}
+	return { agentId: id, restored: back.length, budget: write.budget };
+}
+
+/** The most places one Forget takes with the note; a longer list is refused whole, never cut. */
+const FORGET_ALSO_MAX = 10_000;
+
+/**
+ * A note she added, reworded or brought back from Archived notes by hand, told to the room's open conversation with her
+ * next message there (cut-answer-note.ts memoryChangedText). Saved already: a failure here tells nothing. A shared server
+ * tells nothing, as before.
+ */
+function toldByHand(agentId: string, noteId: string): void {
+	if (isSharedServer()) return;
+	try {
+		const open = openConversation(agentId)?.threadId;
+		if (open) noteMemoryByHand(agentId, open, noteId);
+	} catch {}
+}
+
 export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntryRouteDeps): void {
 	const roomId = (req: any): string => deps.usableRoom(String((req.params as any).id ?? "").trim()).id;
+	/** How this request's reader is shown the rooms copied notes came from: a paired phone never sees a room hidden from it. */
+	const roomsShownTo = (req: any, id: string): RoomLinesReader => roomLinesReaderFor(id, Boolean(req.exxRemoteDevice));
 	// Each write takes the room's save lock (memory-commit.ts), keyed by the id
 	// the request names, so it never interleaves with another save of the room.
-	const saveLocked = <T>(req: any, save: () => Promise<T>): Promise<T> => {
+	// Another window or device, and anything showing these notes, reads them again once the lock is let go; a refused write changed nothing.
+	const saveLocked = async <T>(req: any, reply: any, save: () => Promise<T>): Promise<T> => {
 		const idRaw = String((req.params as any).id ?? "");
-		return withRoomSaveLock(idRaw, () => withOpenConversationLine(idRaw, save));
+		const answer = await withRoomSaveLock(idRaw, async () => {
+			// Every change here is the room's owner's and editors' to make: a role on a shared server, or a paired device's
+			// pairing, can go while the change waits for the lock, so it is read again now, and a change from someone no
+			// longer allowed writes nothing.
+			const refused = refusedOnceWaited(req, idRaw.trim());
+			if (refused) {
+				reply.code(refused.status);
+				return refused.body as T;
+			}
+			return withOpenConversationLine(idRaw, save);
+		});
+		if (reply.statusCode < 400) tellMemoryChanged(idRaw.trim());
+		return answer;
 	};
 	const entryIdOf = (req: any): string => {
 		const id = String((req.params as any).entryId ?? "").trim();
 		if (!id) throw memoryEntryUnknownError();
 		return id;
+	};
+	// `askedIn` names the archive row an answer's row took out; a row of that id taken out again since is another, and
+	// the press refuses it as gone. A row moved before long call ids were digested holds the whole id, and its line now
+	// names it by the digest's key (forgottenRowKeyOfSave).
+	const refuseAnotherAsked = (req: any, archive: readonly ArchivedEntry[], entryId: string): void => {
+		const askedIn = (req.query as { askedIn?: unknown } | undefined)?.askedIn;
+		if (typeof askedIn === "string" && archive.some((entry) => entry.id === entryId && entry.askedIn !== askedIn && forgottenRowKeyOfSave(entry.askedIn) !== askedIn)) throw memoryEntryUnknownError(true);
 	};
 
 	app.get("/api/persistent-agents/:id/memory/entries", async (req, reply) => {
@@ -258,8 +506,11 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 			return {
 				agentId: id,
 				budget: load.budget,
-				topics: topicsPayload(load.doc),
+				topics: topicsPayload(load.doc, roomsShownTo(req, id)),
+				...summariesPayload(load.doc),
+				...movePayload(id),
 				archive: archivePayload(load.archive, load.doc),
+				undoneInChat: undoneInChat(id),
 				...(load.migrated ? { migrated: true } : {}),
 				...readOnlyFields(readOnly),
 			};
@@ -288,63 +539,59 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 		}
 	});
 
-	app.post("/api/persistent-agents/:id/memory/entries", async (req, reply) => saveLocked(req, async () => {
+	app.post("/api/persistent-agents/:id/memory/entries", async (req, reply) => saveLocked(req, reply, async () => {
 		try {
-			const id = roomId(req);
-			const body = (req.body ?? {}) as any;
-			const kind = requireKind(body.kind);
-			const topic = kind === "item" && !String(body.topic ?? "").trim() ? MEMORY_ACTIVE_ITEMS_TOPIC : requireTopic(body.topic, body.newTopic !== false);
-			const text = requireText(body.text);
-			const requestId = requestIdOf(body.requestId);
-			const load = loadMemoryDocument(id);
-			// The same add sent again after its answer was lost: it landed once, and the answer names that note.
-			const sent = requestId ? findMemoryEditRecord(id, (record) => record.requestId === requestId && record.entryOperation === "add") : null;
-			if (sent?.entryId) {
-				const card = findEntryLocation(load.doc, sent.entryId) ? cardOf(load.doc, sent.entryId) : null;
-				return { agentId: id, entry: card, budget: load.budget, alreadySaved: true };
-			}
-			// The id the add is about to take: the document's own counter, which
-			// applyUserEdit consumes. Reading it here beats hunting for "the new
-			// one" in the result.
-			const addedId = formatEntryId(load.doc.nextEntryNumber);
-			const next = applyUserEdit(load.doc, { op: "add", topic, kind, text, saved: today() }).doc;
-			const write = writeMemoryDocument(id, next, { why: "user_edit", snapshotLabel: "edit", operation: "add", entryId: addedId, ...(requestId ? { requestId } : {}) });
-			return { agentId: id, entry: cardOf(next, addedId), budget: write.budget };
+			const body = (req.body ?? {}) as MemoryAddInput & { undoOf?: unknown; notes?: unknown };
+			// Undo under an answer that deleted notes at her ask: they come back as they were in the step's result.
+			if (body.undoOf !== undefined) return restoreDeletedNotes(roomId(req), body);
+			const added = addMemoryEntry(roomId(req), body);
+			if (!("alreadySaved" in added) && added.entry) toldByHand(roomId(req), added.entry.id);
+			return added;
 		} catch (e) {
 			return deps.errorReply(reply, e);
 		}
 	}));
 
-	// One field per request, exactly as the pane's controls are one action each.
-	app.put("/api/persistent-agents/:id/memory/entries/:entryId", async (req, reply) => saveLocked(req, async () => {
+	// One field per request, exactly as the pane's controls are one action each; but an open item ticked off with its
+	// words changed sends both, as one change. Both are checked before either is written.
+	app.put("/api/persistent-agents/:id/memory/entries/:entryId", async (req, reply) => saveLocked(req, reply, async () => {
 		try {
 			const id = roomId(req);
 			const entryId = entryIdOf(req);
 			const body = (req.body ?? {}) as any;
-			const load = loadMemoryDocument(id);
+			const load = loadMemoryDocument(id, whileAnswering());
 			if (!findEntryLocation(load.doc, entryId)) throw memoryEntryUnknownError();
 			let operation: MemoryEditOperation;
 			let next: MemoryDocument;
 			if (body.text !== undefined) {
+				const text = requireText(body.text);
+				const status = body.status === undefined ? undefined : itemStatusOf(body.status);
 				operation = "edit";
-				next = applyUserEdit(load.doc, { op: "edit", id: entryId, text: requireText(body.text), today: today() }).doc;
+				next = applyUserEdit(load.doc, { op: "edit", id: entryId, text, today: today() }).doc;
+				if (status !== undefined) {
+					// Both worked out before the words are written, each then kept as its own change in the history.
+					const ticked = applyUserEdit(next, { op: "status", id: entryId, status, today: today() }).doc;
+					writeMemoryDocument(id, next, { why: "user_edit", snapshotLabel: "edit", operation, entryId, ...whileAnswering() });
+					operation = "status";
+					next = ticked;
+				}
 			} else if (body.pinned !== undefined) {
 				if (typeof body.pinned !== "boolean") throw badRequest("Pinned is on or off.");
 				operation = body.pinned ? "pin" : "unpin";
-				next = applyUserEdit(load.doc, { op: body.pinned ? "pin" : "unpin", id: entryId }).doc;
+				next = applyUserEdit(load.doc, body.pinned ? { op: "pin", id: entryId, today: today() } : { op: "unpin", id: entryId }).doc;
 			} else if (body.topic !== undefined) {
 				operation = "move";
 				next = applyUserEdit(load.doc, { op: "move", id: entryId, topic: requireTopic(body.topic, body.newTopic !== false) }).doc;
 			} else if (body.status !== undefined) {
-				const status = String(body.status ?? "").trim();
-				if (status !== "open" && status !== "done") throw badRequest("An open loop is either open or done.");
+				const status = itemStatusOf(body.status);
 				operation = "status";
 				next = applyUserEdit(load.doc, { op: "status", id: entryId, status, today: today() }).doc;
 			} else {
 				throw badRequest("Nothing to change: send the entry's text, pinned, topic or status.");
 			}
-			const write = writeMemoryDocument(id, next, { why: "user_edit", snapshotLabel: "edit", operation, entryId });
-			return { agentId: id, entry: cardOf(next, entryId), budget: write.budget };
+			const write = writeMemoryDocument(id, next, { why: "user_edit", snapshotLabel: "edit", operation, entryId, ...whileAnswering() });
+			if (body.text !== undefined) toldByHand(id, entryId);
+			return { agentId: id, entry: cardOf(next, entryId, roomsShownTo(req, id)), budget: write.budget };
 		} catch (e) {
 			return deps.errorReply(reply, e);
 		}
@@ -352,26 +599,41 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 
 	// A delete is a demotion to the archive with why=user: nothing a person
 	// removes from the core is destroyed, and the archive list can restore it.
-	app.delete("/api/persistent-agents/:id/memory/entries/:entryId", async (req, reply) => saveLocked(req, async () => {
+	// It may carry the words an open note was changed to (`text`): they are saved
+	// first, in the same change, and words that can't be saved archive nothing.
+	app.delete("/api/persistent-agents/:id/memory/entries/:entryId", async (req, reply) => saveLocked(req, reply, async () => {
 		try {
 			const id = roomId(req);
 			const entryId = entryIdOf(req);
-			const load = loadMemoryDocument(id);
+			const words = ((req.body ?? {}) as any).text;
+			const load = loadMemoryDocument(id, whileAnswering());
 			const found = findEntryLocation(load.doc, entryId);
-			// A delete sent again after its answer was lost: the note is in the archive already, and the answer says so.
+			// A delete sent again after its answer was lost: the note is in the archive already, and the answer says so. One
+			// whose words aren't the ones archived is another change, which comes too late: refused, so her words come back.
 			const gone = found ? undefined : load.archive.find((entry) => entry.id === entryId && entry.why === "user");
-			if (gone) return { agentId: id, archived: archivedCard(gone, load.doc), budget: load.budget, alreadySaved: true };
+			if (gone && (words === undefined || sameNoteWords(withoutMustKeepMarkers(requireText(words)), gone.text))) return { agentId: id, archived: archivedCard(gone, load.doc), budget: load.budget, alreadySaved: true };
 			if (!found) throw memoryEntryUnknownError();
 			const section = found.topic.section;
 			const topicTitle = found.topic.title;
-			const applied = applyUserEdit(load.doc, { op: "delete", id: entryId });
+			let doc = load.doc;
+			if (words !== undefined) {
+				// The words are saved before the archive is written: an archive that can't be read refuses here, before
+				// they are, so the refusal's "nothing was changed" stays true.
+				readArchiveToRewrite(id);
+				doc = applyUserEdit(doc, { op: "edit", id: entryId, text: requireText(words), today: today() }).doc;
+				writeMemoryDocument(id, doc, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId, ...whileAnswering() });
+			}
+			const applied = applyUserEdit(doc, { op: "delete", id: entryId });
 			if (!applied.archived) throw memoryEntryUnknownError();
+			// Before the archive is saved, so the note is never learned back from what the chat said before.
+			keepAnswersSoFarOutOfLearningLocked(id, []);
 			const write = writeMemoryDocument(id, applied.doc, {
 				why: "user_edit",
 				snapshotLabel: "edit",
 				operation: "delete",
 				entryId,
 				archiveAppend: [{ entry: applied.archived, why: "user", topic: topicTitle, section }],
+				...whileAnswering(),
 			});
 			return { agentId: id, archived: archivedCard(write.archived[0], applied.doc), budget: write.budget };
 		} catch (e) {
@@ -384,15 +646,16 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 	// room now stands. A note the core already holds — in this version or
 	// another — is not put in beside itself: that is a conflict, with its own
 	// sentence, and the archive row stays where it is.
-	app.post("/api/persistent-agents/:id/memory/archive/:entryId/restore", async (req, reply) => saveLocked(req, async () => {
+	app.post("/api/persistent-agents/:id/memory/archive/:entryId/restore", async (req, reply) => saveLocked(req, reply, async () => {
 		try {
 			const id = roomId(req);
 			const entryId = entryIdOf(req);
-			const load = loadMemoryDocument(id);
+			const load = loadMemoryDocument(id, whileAnswering());
+			refuseAnotherAsked(req, load.archive, entryId);
 			const archived = load.archive.find((entry) => entry.id === entryId);
 			// A restore sent again after its answer was lost: the note is back in memory, and the answer says so.
 			const restored = archived ? null : findMemoryEditRecord(id, (record) => record.entryOperation === "restore" && record.entryId === entryId);
-			if (restored && findEntryLocation(load.doc, entryId)) return { agentId: id, entry: cardOf(load.doc, entryId), budget: load.budget, alreadySaved: true };
+			if (restored && findEntryLocation(load.doc, entryId)) return { agentId: id, entry: cardOf(load.doc, entryId, roomsShownTo(req, id)), budget: load.budget, alreadySaved: true };
 			if (!archived) throw memoryEntryUnknownError(true);
 			if (archived.why === "history") throw memoryEntryHistoryError();
 			if (findEntryVersion(load.doc, entryId)) throw memoryEntryAlreadyInCoreError();
@@ -403,26 +666,39 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 				operation: "restore",
 				entryId,
 				archiveRemoveIds: [entryId],
+				...whileAnswering(),
 			});
-			return { agentId: id, entry: cardOf(next, entryId), budget: write.budget };
+			toldByHand(id, entryId);
+			return { agentId: id, entry: cardOf(next, entryId, roomsShownTo(req, id)), budget: write.budget };
 		} catch (e) {
 			return deps.errorReply(reply, e);
 		}
 	}));
 
 	// The one way out of the archive: the row is gone, nothing can bring it back
-	// and no undo serves it. The store refuses a busy room and an unknown row
-	// with the sentences every other write uses, and records the delete in the
-	// room's history with the note's first lines.
-	app.delete("/api/persistent-agents/:id/memory/archive/:entryId", async (req, reply) => saveLocked(req, async () => {
+	// and no undo serves it. On the desktop a note goes as Forget erases it, every
+	// wording it had, and the history keeps only that it was deleted
+	// (deleteForGoodLocked). On a shared server the row leaves the archive alone,
+	// and so does a row under the id of a note in use (noteInUseHas), and the
+	// history records the delete with the note's first lines. The store
+	// refuses a busy room and an unknown row with the sentences every other write uses.
+	app.delete("/api/persistent-agents/:id/memory/archive/:entryId", async (req, reply) => saveLocked(req, reply, async () => {
 		try {
 			const id = roomId(req);
 			const entryId = entryIdOf(req);
+			refuseAnotherAsked(req, readArchive(id), entryId);
 			// A delete for good sent again after its answer was lost: the row is gone already, and the answer says so.
 			const done = findMemoryEditRecord(id, (record) => record.entryOperation === "archive_delete" && record.entryId === entryId);
 			if (done && !readArchive(id).some((entry) => entry.id === entryId)) {
 				const doc = loadForRead(id).load.doc;
 				return { agentId: id, deleted: null, archive: archivePayload(readArchive(id), doc), alreadySaved: true };
+			}
+			// `inUse=1`: its question said the row goes from the archive alone (the card's idInUse).
+			if (!isSharedServer()) refuseDeleteAskedOtherwise(id, [entryId], new Set((req.query as { inUse?: unknown } | undefined)?.inUse === "1" ? [entryId] : []));
+			const row = isSharedServer() ? undefined : readArchive(id).find((entry) => entry.id === entryId);
+			if (row && deleteForGoodLocked(id, [entryId]).length > 0) {
+				const doc = loadForRead(id).load.doc;
+				return { agentId: id, deleted: archivedCard(row, doc), archive: archivePayload(readArchive(id), doc) };
 			}
 			const result = deleteArchivedEntry(id, entryId);
 			const doc = loadForRead(id).load.doc;
@@ -432,12 +708,91 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 		}
 	}));
 
-	// Today's history, unchanged, on the room's own route: user edits and the
-	// migration appear in it beside checkpoints, Memorize and Review.
+	// Several notes deleted for good in one call, as the panel's Archived notes shows them: rows of the archive, and
+	// ticked items. On the desktop each note goes as Forget erases it (deleteForGoodLocked). What is left, every note on
+	// a shared server and a row under the id of a note in use, is one save, and a ticked item never passes through the archive on its way, so no Undo of a step
+	// between brings it back. A note still in memory and not ticked is never deleted here, and an id no longer found is
+	// skipped, so the same call sent again after a lost answer deletes nothing more. Every archive row under a named id
+	// goes, since an older archive can hold two rows under one id. An archive that can't be read refuses the call whole,
+	// so no note is said to be gone while it stays.
+	app.post("/api/persistent-agents/:id/memory/archive/delete", async (req, reply) => saveLocked(req, reply, async () => {
+		try {
+			const id = roomId(req);
+			const asked = (req.body as { ids?: unknown } | null)?.ids;
+			if (!Array.isArray(asked) || asked.length === 0 || !asked.every((each): each is string => typeof each === "string")) return reply.code(400).send({ error: "Name the notes to delete.", code: "ids_required" });
+			// `inUse`: the ids its question said go from the archive alone (the cards' idInUse).
+			const inUse = (req.body as { inUse?: unknown } | null)?.inUse;
+			if (!isSharedServer()) refuseDeleteAskedOtherwise(id, asked, new Set(Array.isArray(inUse) ? inUse.filter((each): each is string => typeof each === "string") : []));
+			const erased = isSharedServer() ? [] : deleteForGoodLocked(id, asked);
+			const ids = [...new Set(asked)].filter((each) => !erased.includes(each));
+			const archivedRows = readArchiveToRewrite(id).map((entry) => entry.id);
+			let { doc } = loadMemoryDocument(id);
+			const notesDeletedForGood: NonNullable<MemoryWriteOptions["notesDeletedForGood"]> = [];
+			for (const entryId of ids) {
+				const found = findEntryLocation(doc, entryId);
+				if (found?.entry.status !== "done") continue;
+				const { section, title: topic } = found.topic;
+				const applied = applyUserEdit(doc, { op: "delete", id: entryId });
+				if (!applied.archived) continue;
+				doc = applied.doc;
+				notesDeletedForGood.push({ entry: applied.archived, topic, section });
+			}
+			// One id per row, so the save takes each row of it out of the archive and records each.
+			const archiveDeleteIds = archivedRows.filter((each) => ids.includes(each));
+			const deleted = notesDeletedForGood.length + archiveDeleteIds.length;
+			if (deleted > 0) writeMemoryDocument(id, doc, { why: "user_edit", snapshotLabel: "edit", operation: "archive_delete", archiveDeleteIds, notesDeletedForGood });
+			return { agentId: id, deleted: erased.length + deleted, archive: archivePayload(readArchive(id), loadForRead(id).load.doc) };
+		} catch (e) {
+			return deps.errorReply(reply, e);
+		}
+	}));
+
+	// Forget on a note: what its sheet lists, the note and where its values come up again, unticked. While an answer
+	// runs the sheet's Forget waits for it (`readOnly`), as a delete for good does.
+	app.get("/api/persistent-agents/:id/memory/entries/:entryId/forget", async (req, reply) => {
+		try {
+			const id = roomId(req);
+			const listing = forgetNoteListing(id, entryIdOf(req));
+			if (!listing) throw memoryEntryUnknownError();
+			return { ...listing, ...readOnlyFields(memoryRoomBusy(id)) };
+		} catch (e) {
+			return deps.errorReply(reply, e);
+		}
+	});
+
+	// Forget: the note's words leave everything the room keeps for memory, with the ticked repeats, and no Undo brings
+	// them back. forgetNotes takes the save lock itself, so this route never takes it first.
+	app.post("/api/persistent-agents/:id/memory/entries/:entryId/forget", async (req, reply) => {
+		try {
+			const id = roomId(req);
+			const entryId = entryIdOf(req);
+			const body = (req.body ?? {}) as { alsoIds?: unknown; requestId?: unknown };
+			const alsoIds = Array.isArray(body.alsoIds) ? body.alsoIds.filter((value): value is string => typeof value === "string") : [];
+			// Never cut: a Forget that took fewer places than were ticked would close the sheet as if all went.
+			if (alsoIds.length > FORGET_ALSO_MAX) throw Object.assign(new Error(FORGET_TOO_MANY_SENTENCE), { statusCode: 400, code: "forget_too_many" });
+			const requestId = requestIdOf(body.requestId);
+			const result = await forgetNotes(id, { noteIds: [entryId], alsoIds, ...(requestId ? { requestId } : {}) });
+			if (!result.erased.includes(entryId)) throw memoryEntryUnknownError();
+			return { agentId: id, forgotten: result.erased };
+		} catch (e) {
+			return deps.errorReply(reply, e);
+		}
+	});
+
+	// The room's history, every save with the rows of the notes it changed, a
+	// page at a time: `before` is the `next` the page before answered with.
+	// `filter` (all or removed) and `q` read it as the Memory tab's Changes,
+	// filtered and searched here, so a match many pages down is found. `save`
+	// reads that one save alone, for the line a learn leaves in the chat.
 	app.get("/api/persistent-agents/:id/memory/history", async (req, reply) => {
 		try {
 			const id = roomId(req);
-			return { agentId: id, history: deps.history(id), ...readOnlyFields(memoryRoomBusy(id)) };
+			const query = (req.query ?? {}) as any;
+			const before = String(query.before ?? "").trim().slice(0, 200);
+			const filter = query.filter === undefined ? undefined : String(query.filter);
+			if (filter !== undefined && filter !== "all" && filter !== "removed") throw badRequest("Show all changes or the removed ones.");
+			const changes: MemoryChangesQuery | undefined = filter === undefined ? undefined : { filter, q: String(query.q ?? "").slice(0, HISTORY_SEARCH_MAX_CHARS) };
+			return { agentId: id, ...deps.history(id, before || undefined, changes, String(query.save ?? "").slice(0, 200) || undefined), ...readOnlyFields(memoryRoomBusy(id)) };
 		} catch (e) {
 			return deps.errorReply(reply, e);
 		}

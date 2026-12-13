@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { findEnvKeys, getProviders } from "@exxeta/exxperts-ai";
 import { AuthStorage, type BashOperations, createBashToolDefinition, createLocalBashOperations, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, findShellConfig, getAgentDir, SettingsManager, type ToolDefinition } from "@exxeta/exxperts-runtime";
 import { Type } from "typebox";
+import { namingMadeFiles } from "./command-made-files.js";
 import { readCatalogCredentialValues } from "./openai-compatible-gateway-catalog.js";
 import { PERSISTENT_ROOM_POWERSHELL_BLOCKED_SENTENCE } from "./persistent-room-shell-missing.js";
 import { NotNowCount } from "./room-box/folder-question.js";
@@ -11,6 +12,7 @@ import { type SpillPlace, withPrivateSpill } from "./room-box/spill.js";
 import { PLAIN_COMMAND_WRAPPER, PLAIN_POWERSHELL_ARGS, plainPowerShellEnvironment } from "./room-box/windows/command-line.js";
 import { WINDOWS_COMMAND_INPUT, WINDOWS_COMMAND_SNIPPET, WINDOWS_COMMAND_TOO_LONG, WINDOWS_READ_SPILL_LINE, windowsCommandDescription } from "./room-box/windows/model-lines.js";
 import { systemPowerShell } from "./room-box/windows/windows-places.js";
+import { pythonEnvironment, type RoomPython } from "./room-python/room-python.js";
 import { isSharedServer } from "./server-hooks.js";
 
 // Secrets no provider table lists: the app's sign-in token, which lets a
@@ -128,6 +130,26 @@ function plainCommandOperations(plain: PlainShell, shellPath: string | undefined
 	};
 }
 
+/** The room's Python for its commands without a box: its own wait and step, and the setup's folder in the room's data. */
+export interface RoomCommandPython {
+	room: RoomPython;
+	plainSetup: string;
+}
+
+// How long the step that makes a room's setup may take: it takes well under a second.
+const STEP_LIMIT_SECONDS = 120;
+
+/** The plain layer with the room's Python setup on PATH, read at each command. Unchanged where this computer doesn't get the app's Python. */
+function withPlainPython(operations: BashOperations, python: RoomCommandPython | undefined): BashOperations {
+	if (!python) return operations;
+	return {
+		exec(command, cwd, options) {
+			const view = python.room.forCommand();
+			return operations.exec(command, cwd, view ? { ...options, env: pythonEnvironment(options.env ?? process.env, view, python.plainSetup) } : options);
+		},
+	};
+}
+
 /** A box a room's commands run in: the Mac's (RoomBox, room-box/box-session.ts) or Windows' (WindowsRoomBox, room-box/windows/windows-engine.ts). */
 export interface CommandBox extends SpillPlace {
 	operations(): BashOperations;
@@ -174,10 +196,11 @@ export interface RoomCommandTools {
  * `plain`: asked once, at the bind, since the tool's text is fixed there too.
  * `log` gets what a refused start of PowerShell said, for the server's log.
  */
-export function createRoomCommandTools(cwd: string, boxed?: RoomCommandBox, commandsOff: () => string | null = () => null, plain: PlainShell = plainShell(), log: (raw: string) => void = () => {}): RoomCommandTools {
+export function createRoomCommandTools(cwd: string, boxed?: RoomCommandBox, commandsOff: () => string | null = () => null, plain: PlainShell = plainShell(), log: (raw: string) => void = () => {}, python?: RoomCommandPython): RoomCommandTools {
 	const { shellPath, shellCommandPrefix } = personalShellSettings();
 	rememberCredentialVariables();
 	const notStarted = new Set<string>();
+	const startChecks = { off: commandsOff, notStarted: (toolCallId: string) => notStarted.add(toolCallId) };
 	/** The one way a tool runs its plain layer: a call that started nothing is noted. */
 	const noted = (tool: ToolDefinition<any, any>): ToolDefinition<any, any> => ({
 		...tool,
@@ -190,7 +213,11 @@ export function createRoomCommandTools(cwd: string, boxed?: RoomCommandBox, comm
 			}
 		},
 	});
+	// The outside tool's layer: a command the person approves never gets the room's Python setup.
 	const operations = plainCommandOperations(plain, shellPath, log);
+	// The bash tool's own layer: without a box, the room's Python setup from its data folder.
+	const roomOperations: BashOperations = boxed ? boxed.box.operations() : withPlainPython(operations, python);
+	const shell = (boxed ? boxed.box.kind === "windows" : plain.kind === "powershell") ? "powershell" : "bash";
 	// The tool is there from the start in a room that may ask for commands, so a yes reaches this answer; until then it runs nothing.
 	const gated = (tool: ToolDefinition<any, any>): ToolDefinition<any, any> => ({
 		...tool,
@@ -202,16 +229,24 @@ export function createRoomCommandTools(cwd: string, boxed?: RoomCommandBox, comm
 				notStarted.add(toolCallId);
 				throw new Error(off);
 			}
+			// Past the gate, so a yes given during this answer gets Python in it too. The step runs as one of the room's commands, its output for no one.
+			await python?.room.beforeCommand({
+				shell,
+				where: boxed ? "boxed" : "plain",
+				signal,
+				onUpdate,
+				runStep: async (command) => (await roomOperations.exec(command, cwd, { onData: () => {}, signal, timeout: STEP_LIMIT_SECONDS })).exitCode === 0,
+			});
 			return tool.execute(toolCallId, params, signal, onUpdate, ctx);
 		},
 	});
 	if (!boxed) {
-		const bash = plain.kind === "powershell" ? powerShellTool(cwd, operations, false) : createBashToolDefinition(cwd, { commandPrefix: shellCommandPrefix, operations });
-		return { tools: [gated(noted(bash))], started: (toolCallId) => !notStarted.has(toolCallId), personSpoke: () => {} };
+		const bash = plain.kind === "powershell" ? powerShellTool(cwd, roomOperations, false) : createBashToolDefinition(cwd, { commandPrefix: shellCommandPrefix, operations: roomOperations });
+		return { tools: [gated(noted(namingMadeFiles(bash, cwd, startChecks)))], started: (toolCallId) => !notStarted.has(toolCallId), personSpoke: () => {} };
 	}
 	const windows = boxed.box.kind === "windows";
 	const spills = (tool: ToolDefinition<any, any>) => withPrivateSpill(tool, boxed.box, (toolCallId) => notStarted.add(toolCallId), windows ? WINDOWS_READ_SPILL_LINE : undefined);
-	const bash = gated(windows ? powerShellTool(cwd, boxed.box.operations(), true) : createBashToolDefinition(cwd, { commandPrefix: shellCommandPrefix, operations: boxed.box.operations() }));
+	const bash = gated(namingMadeFiles(windows ? powerShellTool(cwd, roomOperations, true) : createBashToolDefinition(cwd, { commandPrefix: shellCommandPrefix, operations: roomOperations }), cwd, startChecks));
 	const outside = createOutsideTool(cwd, operations, { ...boxed.outside, notNow: boxed.outside.notNow ?? new NotNowCount(), notStarted: (toolCallId) => notStarted.add(toolCallId), shellFound: () => shellFound(plain, shellPath), commandsOff, besideWindowsBox: windows ? plain.kind : undefined });
 	return {
 		tools: [spills(bash), spills(noted(outside.tool))],

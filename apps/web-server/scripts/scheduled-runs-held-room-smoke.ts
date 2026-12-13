@@ -1,5 +1,7 @@
 // A room held open through several due times, a free room beside it, and runs of a deleted and a switched-off task:
 // the scheduler's tick runs each task once, never lets one held room hold up another, and clears ended tasks at once.
+// A run left waiting from before its task was given a new time, or switched off and on, never runs.
+// A run whose card waits is set aside: it holds its own room, and only its own room, until it ends.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -41,19 +43,24 @@ try {
 	const { scheduledPromptBackgroundAssistantItemId, scheduledPromptBackgroundThreadId } = await import("../src/persistent-room-background-execution.js");
 	const { addPersistentRoomScheduleJob, removePersistentRoomScheduleJob, updatePersistentRoomScheduleJob } = await import("../../../pi-package/extensions/schedule-prompt/index.js");
 	const { writeScheduledPromptBackgroundRunOutputArtifact } = await import("../src/scheduled-prompt-background-artifacts.js");
-	const { formatFriendlyRunReason, recentRunReason } = await import("../../web-ui/src/scheduled-run-reason.js");
-	// A page component (.tsx): loaded at run time, as the server build compiles scripts without JSX.
-	const { findRelevantRunForJob, latestRunsBySchedule, recentScheduledRuns }: any = await import(new URL("../../web-ui/src/components/RoomScheduledTasksSection.tsx", import.meta.url).href);
+	const { lastWords, runOf } = await import("../../web-ui/src/components/scheduled-tasks.js");
 
-	const roomInUse = formatFriendlyRunReason({ status: "deferred", reason: "room_in_use" });
-	assert(roomInUse, "the pane has a line for a room in use");
+	const roomInUse = "Waiting for the room to be free";
 
 	const calls = new Map<string, number>();
 	// What happens elsewhere while a room's turn runs, by room.
 	const whileRunning = new Map<string, () => void>();
+	// A room whose next turn opens a card and waits until it is answered, by room.
+	const answered = new Map<string, Promise<void>>();
 	const fakeExecute = async (input: any) => {
 		calls.set(input.roomId, (calls.get(input.roomId) ?? 0) + 1);
 		whileRunning.get(input.roomId)?.();
+		const answer = answered.get(input.roomId);
+		answered.delete(input.roomId);
+		if (answer) {
+			input.questions?.cardOpened?.();
+			await answer;
+		}
 		return { roomId: input.roomId, threadId: `held_${input.executionId.slice(3, 15)}`, targetKind: input.target.kind, model: input.target.model, assistantText: "ok" };
 	};
 	const tick = (now: Date, limit = 1) => processScheduledPromptBackgroundRunExecutionOnce({ workerId: "scheduler-execution:smoke:held-room", now, limit, leaseMs: 60_000, heartbeatMs: 30_000, executePrompt: fakeExecute as any });
@@ -63,16 +70,15 @@ try {
 	// Ana's tab: the room's lock, as an open page holds it.
 	const lockFile = (roomId: string) => path.join(appDir, ".room-locks", `${roomId}.json`);
 	const hold = (roomId: string) => writeJson(lockFile(roomId), { surface: "web", pid: process.pid, connectionId: "held-room-smoke", host: os.hostname(), label: "smoke", acquiredAt: Date.now(), lastSeen: Date.now() });
-	// What the Scheduled tasks pane reads for a room, as its runs route answers.
+	// What the Scheduled page reads for a room, as its runs route answers.
 	function paneRuns(roomId: string): any {
 		const history = listBackgroundRunsWithNewestPerSchedule({ scope: { kind: "persistent-room", roomId }, limit: 50 });
 		return buildPersistentRoomBackgroundRunsResponse(roomId, history.runs, { limit: 50 }, history.newestPerSchedule);
 	}
-	// What the pane shows for a room: each task's row, and its Recent runs list.
-	function paneLines(roomId: string, job: any): string[] {
-		const response = paneRuns(roomId);
-		const row = findRelevantRunForJob(job, latestRunsBySchedule(response));
-		return [row && row.status !== "succeeded" ? formatFriendlyRunReason(row) : null, ...recentScheduledRuns(response).slice(0, 3).map((run: any) => recentRunReason(run))].filter((line): line is string => !!line);
+	// What the Scheduled page says a task's row last did.
+	function rowSays(roomId: string, job: any): string | null {
+		const task = { room: { status: { id: roomId } }, job: { enabled: true, type: "interval", schedule: "15m", ...job }, run: runOf(job, paneRuns(roomId).latestRuns) } as any;
+		return lastWords(task)?.text ?? null;
 	}
 
 	const t0 = new Date("2026-03-02T09:00:00.000Z");
@@ -100,7 +106,7 @@ try {
 	const waiting = pending(salesReview)[0];
 	assert(waiting.source.dueAt === at(75).toISOString(), `the run that waits is the newest, got ${waiting.source.dueAt}`);
 	assert(salesRuns.filter((run) => run.runId !== waiting.runId).every((run) => run.status === "cancelled" && run.reason === "superseded_by_later_run"), `the older runs end superseded, got ${salesRuns.map((run) => `${run.status}/${run.reason}`).join(",")}`);
-	assert(paneLines(salesReview, salesJob).includes(roomInUse), `while held, the pane says the room is in use, got ${JSON.stringify(paneLines(salesReview, salesJob))}`);
+	assert(rowSays(salesReview, salesJob) === roomInUse, `while held, the task waits for the room, got ${rowSays(salesReview, salesJob)}`);
 
 	// A waiting run waits a minute before it is tried again while its room stays held.
 	const updatedAt = new Date(readBackgroundRun(waiting.runId).updatedAt).getTime();
@@ -120,10 +126,9 @@ try {
 	for (let seconds = 20; seconds <= 80; seconds += 15) await tick(new Date(closedAt + seconds * 1000));
 	assert(calls.get(salesReview) === 1, `held through five due times, the task runs once, got ${calls.get(salesReview)} run(s)`);
 	assert(readBackgroundRun(waiting.runId).status === "succeeded", `the newest run is the one that ran, got ${readBackgroundRun(waiting.runId).status}`);
-	const linesAfter = paneLines(salesReview, salesJob);
-	assert(!linesAfter.includes(roomInUse), `after the room closes, the pane no longer says it is in use, got ${JSON.stringify(linesAfter)}`);
-	const listedAfter = recentScheduledRuns(paneRuns(salesReview));
-	assert(listedAfter.length === 1 && listedAfter[0].runId === waiting.runId, `after the room closes, Recent runs lists the one run that ran and none it replaced, got ${listedAfter.map((run: any) => `${run.status}/${run.reason}`).join(",")}`);
+	assert(rowSays(salesReview, salesJob) === null, `after the room closes, the task no longer waits for it, got ${rowSays(salesReview, salesJob)}`);
+	const shownAfter = runOf(salesJob as any, paneRuns(salesReview).latestRuns);
+	assert(shownAfter?.runId === waiting.runId, `after the room closes, the task's row shows the run that ran and none it replaced, got ${shownAfter?.status}/${shownAfter?.reason}`);
 
 	// Row 2: sixty runs of a deleted task and sixty of a switched-off task clear in one tick.
 	const drainRoom = createRoom("Drain Room");
@@ -150,6 +155,32 @@ try {
 	await tick(at(3, 10));
 	assert(pending(heldOffRoom).length === 0, `the next tick clears a switched-off task's runs while its room is held, ${pending(heldOffRoom).map((run) => `${run.status}/${run.reason}`).join(",")} still wait`);
 	fs.rmSync(lockFile(heldOffRoom), { force: true });
+	// A daily 09:00 task whose 09:00 run waits for its held room, moved to 08:00 at 11:00: when the room is let go, it runs
+	// for neither time, only at 08:00 the next day; switched off and on again at 11:00, it runs at 09:00 the next day.
+	// Renamed instead, its waiting run still runs once the room is let go.
+	for (const change of ["retimed", "switched off and on", "renamed"] as const) {
+		const local = (day: number, hour: number, seconds = 0) => new Date(2026, 2, day, hour, 0, seconds);
+		const room = createRoom(`Held ${change} Room`);
+		const job = addPersistentRoomScheduleJob(room, { name: `Held ${change}`, type: "cron", schedule: "0 0 9 * * *", prompt: `Held ${change} task.`, now: local(3, 7) });
+		hold(room);
+		scanPersistentRoomScheduleDueRuns({ roomId: room, now: local(3, 9, 45) });
+		assert(pending(room).length === 1 && pending(room)[0].reason === "room_in_use", `${change}: the 09:00 run waits for the held room, got ${pending(room).map((run) => `${run.status}/${run.reason}`).join(",")}`);
+		if (change === "retimed") updatePersistentRoomScheduleJob(room, { jobId: job.id }, { type: "cron", schedule: "0 0 8 * * *", now: local(3, 11) });
+		else if (change === "renamed") updatePersistentRoomScheduleJob(room, { jobId: job.id }, { name: `Held ${change} again`, now: local(3, 11) });
+		else for (const enabled of [false, true]) updatePersistentRoomScheduleJob(room, { jobId: job.id }, { enabled, now: local(3, 11) });
+		fs.rmSync(lockFile(room), { force: true });
+		scanPersistentRoomScheduleDueRuns({ roomId: room, now: local(3, 11, 10) });
+		await tick(local(3, 11, 10));
+		if (change === "renamed") {
+			assert(calls.get(room) === 1, `renamed, its waiting run runs once the room is let go, got ${calls.get(room) ?? 0} run(s)`);
+			continue;
+		}
+		assert(!calls.has(room) && pending(room).length === 0, `${change} after its time, its waiting run never runs, got ${calls.get(room) ?? 0} run(s), ${pending(room).length} waiting`);
+		const next = change === "retimed" ? local(4, 8, 45) : local(4, 9, 45);
+		scanPersistentRoomScheduleDueRuns({ roomId: room, now: next });
+		await tick(next);
+		assert(calls.get(room) === 1, `${change}, it runs at its time the next day, got ${calls.get(room) ?? 0} run(s)`);
+	}
 
 	// A newer run of a task that comes due while another room's turn runs takes the older one's place in the same tick.
 	const firstRoom = createRoom("First Room");
@@ -195,6 +226,121 @@ try {
 	scanPersistentRoomScheduleDueRuns({ roomId: freeRoom, now: at(301) });
 	await tick(at(301));
 	assert(calls.get(freeRoom) === 1 && runsOf(freeRoom)[0]?.source.schedulerJobId === freeJob.id, "a free room's task runs on its time");
+
+	const { waitEvery } = await import("./smoke-wait.js");
+	const waitUntil = waitEvery(25, 30_000);
+	/** The tick's summary once it has ended, failing when it still runs after five seconds. */
+	const tickEnded = async <T>(tick: Promise<T>, label: string): Promise<T> => {
+		let ended: { summary: T } | undefined;
+		void tick.then((summary) => { ended = { summary }; });
+		await waitUntil(() => ended !== undefined, label, 5_000);
+		return ended!.summary;
+	};
+	/** A card that waits in the room's next turn, and its answer. */
+	const cardWaitsIn = (roomId: string) => {
+		let answer = () => {};
+		answered.set(roomId, new Promise<void>((resolve) => { answer = resolve; }));
+		return () => answer();
+	};
+	// Ticks on the wall clock, as the lease's heartbeat writes it, with a lease shorter than the wait below.
+	const tickNow = () => processScheduledPromptBackgroundRunExecutionOnce({ workerId: "scheduler-execution:smoke:held-room", now: new Date(), limit: 1, leaseMs: 1_500, heartbeatMs: 500, executePrompt: fakeExecute as any });
+	const dueNowIn = (roomId: string, name: string) => {
+		const job = addPersistentRoomScheduleJob(roomId, { name, type: "interval", schedule: "1h", prompt: `${name}.`, now: new Date() });
+		return createScheduledPromptBackgroundRunPreflight({ roomId, scheduleJobId: job.id, dueAt: new Date().toISOString(), now: new Date() }).run;
+	};
+
+	// Row 3: a run whose card waits is set aside past its lease's length. It keeps its lease, so no tick runs it again, and
+	// its room's lock, so the room's next task is put off as room in use; another room's task runs meanwhile. Once the run
+	// ends, recorded as before, the room's next task runs.
+	{
+		const waitingRoom = createRoom("Waiting Room");
+		const otherRoom = createRoom("Other Room");
+		const answer = cardWaitsIn(waitingRoom);
+		const waitingRun = dueNowIn(waitingRoom, "Waits");
+		const setAside = await tickEnded(tickNow(), "the tick ends while the run's card waits");
+		assert(setAside.parked.length === 1 && setAside.parked[0].runId === waitingRun.runId && setAside.counts.parked === 1 && setAside.processed.length === 0, `the tick set the run aside, got ${JSON.stringify(setAside.counts)}`);
+		const claimedLease = readBackgroundRun(waitingRun.runId).lease!;
+		await waitUntil(() => Date.now() > Date.parse(claimedLease.expiresAt) + 1_000, "the claim's lease length has passed");
+		const otherRun = dueNowIn(otherRoom, "Goes on");
+		const afterLease = await tickEnded(tickNow(), "the other room's task runs");
+		const kept = readBackgroundRun(waitingRun.runId);
+		assert(afterLease.recovered.length === 0 && kept.status === "running" && kept.attempts === 1 && kept.lease?.workerId === claimedLease.workerId && Date.parse(kept.lease!.expiresAt) > Date.now(), `the run set aside keeps its lease past its length, got ${kept.status} after ${kept.attempts} attempt(s), recovered ${JSON.stringify(afterLease.recovered)}`);
+		assert(readBackgroundRun(otherRun.runId).status === "succeeded" && calls.get(otherRoom) === 1, `another room's task runs and finishes meanwhile, got ${readBackgroundRun(otherRun.runId).status}`);
+		const nextRun = dueNowIn(waitingRoom, "Next");
+		await tickEnded(tickNow(), "the waiting room's next task is tried");
+		assert(readBackgroundRun(nextRun.runId).status === "deferred" && readBackgroundRun(nextRun.runId).reason === "room_in_use" && calls.get(waitingRoom) === 1, `the waiting room's next task is put off as room in use, got ${readBackgroundRun(nextRun.runId).status}/${readBackgroundRun(nextRun.runId).reason}`);
+		assert(rowSays(waitingRoom, { id: nextRun.source.schedulerJobId }) === roomInUse, `the task waits for the room, got ${rowSays(waitingRoom, { id: nextRun.source.schedulerJobId })}`);
+		answer();
+		const ended = await setAside.parked[0].ended;
+		assert(ended?.finalStatus === "succeeded" && ended.reason === "completed" && readBackgroundRun(waitingRun.runId).status === "succeeded" && !readBackgroundRun(waitingRun.runId).lease, `the run set aside records its end, its lease cleared, got ${JSON.stringify(ended)}`);
+		await tickEnded(tickNow(), "the waiting room's next task runs after it");
+		assert(readBackgroundRun(nextRun.runId).status === "succeeded" && calls.get(waitingRoom) === 2 && readBackgroundRun(waitingRun.runId).attempts === 1, `once the run ended, the room's next task runs, and the run is never run again, got ${readBackgroundRun(nextRun.runId).status}/${readBackgroundRun(nextRun.runId).reason}`);
+	}
+
+	// Row 4, last: it makes this process a shared server. A run through an open room's session is set aside the same way
+	// while its answer's card waits: another room's task runs, the room's next task is put off as room in use, and the
+	// run's end is recorded and billed once.
+	{
+		const { registerServerHooks } = await import("../src/server-hooks.js");
+		const { roomHosts, trackRoomQuestions } = await import("../src/room-live-sessions.js");
+		const { loadUsage } = await import("../src/usage-log.js");
+		registerServerHooks({});
+		const openRoom = createRoom("Open Room");
+		const otherRoom = createRoom("Other Open Room");
+		const conversationId = "open_room_conversation";
+		const model = { provider: "openai-compatible", model: "gpt-5.5" };
+		writePersistentAgentThread(openRoom, conversationId, { state: "standby", origin: "home", model, items: [{ kind: "user", id: "earlier", text: "An earlier message." }] });
+		// The room's live session, as the shared server keeps it: its pages' lock, and an answer that runs the schedule's prompt.
+		hold(openRoom);
+		let busy = false;
+		let cardOpen = false;
+		let answer = () => {};
+		const asksFor = new Set<string>();
+		const answersBy: string[] = [];
+		roomHosts.set(openRoom, {
+			conversationId,
+			lastActivityAt: () => 0,
+			quietSince: () => (busy ? null : 0),
+			runScheduled: async (ask: any) => {
+				if (busy) throw Object.assign(new Error("The room was answering."), { code: "turn_running" });
+				busy = true;
+				answersBy.push(ask.runId);
+				const release = trackRoomQuestions(openRoom, { asker: undefined, waiting: () => cardOpen, nobodyCanAnswer: () => {}, pagesChanged: () => {} });
+				try {
+					if (asksFor.has(ask.runId)) {
+						cardOpen = true;
+						await new Promise<void>((resolve) => { answer = resolve; });
+						cardOpen = false;
+					}
+					return { threadId: conversationId, model, assistantText: "ok", usage: { input: 40, output: 4, cacheRead: 0, cacheWrite: 0, cost: 0.01 } };
+				} finally {
+					release();
+					busy = false;
+				}
+			},
+		} as any);
+		try {
+			const openRun = dueNowIn(openRoom, "Through the session");
+			asksFor.add(openRun.runId);
+			const setAside = await tickEnded(tickNow(), "the tick ends while the session's card waits");
+			assert(setAside.parked.length === 1 && setAside.parked[0].runId === openRun.runId && readBackgroundRun(openRun.runId).status === "running", `the run through the session is set aside, got ${JSON.stringify(setAside.counts)}`);
+			const otherRun = dueNowIn(otherRoom, "Goes on");
+			await tickEnded(tickNow(), "the other room's task runs");
+			assert(readBackgroundRun(otherRun.runId).status === "succeeded" && calls.get(otherRoom) === 1, `another room's task runs meanwhile, got ${readBackgroundRun(otherRun.runId).status}`);
+			const nextRun = dueNowIn(openRoom, "Next through the session");
+			await tickEnded(tickNow(), "the open room's next task is tried");
+			assert(readBackgroundRun(nextRun.runId).status === "deferred" && readBackgroundRun(nextRun.runId).reason === "room_in_use", `the open room's next task is put off as room in use, got ${readBackgroundRun(nextRun.runId).status}/${readBackgroundRun(nextRun.runId).reason}`);
+			answer();
+			const ended = await setAside.parked[0].ended;
+			const billed = loadUsage().filter((row: any) => row.runId === openRun.runId);
+			assert(ended?.finalStatus === "succeeded" && !readBackgroundRun(openRun.runId).lease && billed.length === 1 && billed[0].input === 40, `the run's end is recorded and billed once, got ${JSON.stringify(ended)}, ${billed.length} row(s)`);
+			await tickEnded(tickNow(), "the open room's next task runs after it");
+			assert(readBackgroundRun(nextRun.runId).status === "succeeded" && answersBy.filter((runId) => runId === openRun.runId).length === 1, `then the open room's next task runs, and the first is never run again, got ${readBackgroundRun(nextRun.runId).status}/${readBackgroundRun(nextRun.runId).reason}, ${JSON.stringify(answersBy)}`);
+		} finally {
+			roomHosts.delete(openRoom);
+			fs.rmSync(lockFile(openRoom), { force: true });
+		}
+	}
 
 	console.log("scheduled runs held-room smoke passed");
 } finally {

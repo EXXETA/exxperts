@@ -116,7 +116,7 @@ export function MemoryWaysOnButtons({ ways, cause, credentialKey, row, busy }: {
 	const again = tryAgain && <button type="button" className={`rs-btn${row && !signIn && !chooseLeads ? " rs-btn-primary" : ""}`} disabled={busy} onClick={tryAgain}>{cause === "restarted" ? "Continue" : ABSORB_TRY_AGAIN_LABEL}</button>;
 	return (
 		<>
-			{signIn && <button type="button" className="rs-btn rs-btn-primary" disabled={busy} onClick={signIn}>{cause === "gateway-not-found" ? "Open AI setup" : memoryModelSignInLabel(credentialKey)}</button>}
+			{signIn && <button type="button" className="rs-btn rs-btn-primary" disabled={busy} onClick={signIn}>{cause === "gateway-not-found" ? "Open AI models" : memoryModelSignInLabel(credentialKey)}</button>}
 			{row ? choose : again}
 			{row ? again : choose}
 		</>

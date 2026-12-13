@@ -22,12 +22,24 @@
  *     the subsequent `error` lands in `stopped` (partial text kept, greyed by
  *     the card) rather than `failed`.
  *
+ * The server keeps the consult for its asker until they dismiss or add it, so
+ * it runs on when they leave, and the ready frame of the same conversation
+ * brings the card back (`reattach`, read by readHeldConsult). Dismiss and Add
+ * both send `consult_done`; another page of theirs is told `consult_gone`.
+ *
  * The reducer is pure — (state, action) → { state, effects } — with no React
  * imports. WS side effects (send the `consult` frame, send `consult_abort`,
  * log a rejected second consult) are returned as effects and applied by the
  * host, mirroring the assistant-stream.ts house pattern. This makes the whole
  * machine testable in plain node: apps/web-server/scripts/consult-card-smoke.ts.
  */
+
+/**
+ * Under another room's answer that joined this chat (on the desktop) although the person pressed Stop: the room finished
+ * before the Stop reached it. While no message has brought it to this chat's model, the button takes it out again.
+ */
+export const STOPPED_LATE_LINE = "This answer finished before your Stop reached it.";
+export const REMOVE_FROM_CONVERSATION = "Remove from this conversation";
 
 export interface ConsultModel {
 	provider: string;
@@ -70,6 +82,8 @@ export interface ConsultState {
 	phase: ConsultPhase;
 	/** Client-generated id, echoed on every server event; the stale-event key. */
 	consultId: string | null;
+	/** Asked, or followed up, from a page showing Memory off: a follow-up and Ask again go so too. */
+	askedOff: boolean;
 	targetRoomId: string | null;
 	/** Best-known display name for the consulted room (chip + sublines). */
 	targetDisplayName: string | null;
@@ -120,7 +134,17 @@ export interface ConsultState {
 	 * remain. Set from a `consult_error` carrying code "prompt_overflow".
 	 */
 	overflow: boolean;
+	/** The machine reason the server ended it with, such as CONSULT_TIME_LIMIT_CODE; null when nothing failed or it carried none. */
+	errorCode: string | null;
+	/**
+	 * Another consult of this person's in this conversation, answering now: its frames reach this page although the card
+	 * shows another one (asked from their other page). The server refuses a second one meanwhile.
+	 */
+	runningElsewhere: string | null;
 }
+
+/** The code a consult cut by an unwatched answer's limits ends with: CONSULT_TOO_LONG in apps/web-server/src/room-live-sessions.ts. */
+export const CONSULT_TIME_LIMIT_CODE = "consult_time_limit";
 
 export type ConsultAction =
 	/** The box asked the room on its label and handed off. */
@@ -129,6 +153,8 @@ export type ConsultAction =
 			consultId: string;
 			targetRoomId: string;
 			question: string;
+			/** The page showed Memory off as the person asked. */
+			memoryOff?: boolean;
 			requestedAt: string;
 			targetDisplayName?: string | null;
 			asOfCheckpointAt?: string | null;
@@ -149,6 +175,8 @@ export type ConsultAction =
 			type: "followUp";
 			consultId: string;
 			question: string;
+			/** The page shows Memory off as the person follows up. */
+			memoryOff?: boolean;
 			requestedAt: string;
 			asOfCheckpointAt?: string | null;
 	  }
@@ -158,8 +186,14 @@ export type ConsultAction =
 	| { type: "minimize" }
 	/** Re-open the expanded card from the pill. */
 	| { type: "open" }
-	/** Remove the card/pill entirely. */
+	/** Remove the card/pill entirely; the server stops keeping it (Dismiss and Add). */
 	| { type: "dismiss" }
+	/** Its answer joined the chat (on the desktop the server joins it): the question goes from the slot. */
+	| { type: "joined"; consultId: string }
+	/** The card as the server holds it, when the page opens the conversation again: it replaces whatever the page held. */
+	| { type: "reattach"; held: HeldConsult }
+	/** Another page of this person dismissed or added the consult. */
+	| { type: "gone"; consultId: string }
 	/** Connection/room teardown: forget everything. */
 	| { type: "reset" };
 
@@ -168,13 +202,98 @@ export type ConsultEffect =
 	 * Send the consult WS frame to start the worker. `priorExchanges` is present on
 	 * a follow-up (§8.1) — B's own earlier Q/A, re-fed so it can build on them.
 	 */
-	| { kind: "send_consult"; consultId: string; targetRoomId: string; question: string; priorExchanges?: { question: string; answerMarkdown: string }[] }
+	| { kind: "send_consult"; consultId: string; targetRoomId: string; question: string; memoryOff: boolean; priorExchanges?: { question: string; answerMarkdown: string }[]; card: ConsultCard }
+	/** Tell the server the card is dismissed or added, so it stops keeping it. */
+	| { kind: "send_done"; consultId: string }
 	/** Send the abort WS frame. */
 	| { kind: "send_abort"; consultId: string }
+	/** The answer ended whole after the person's Stop: where it joins the chat, it says so there, with a way to take it out. */
+	| { kind: "stopped_late"; consultId: string }
 	/** A second consult was requested while one is active — host logs it. */
 	| { kind: "rejected"; reason: string }
 	/** A stale or out-of-phase event was dropped — host may log for tracing. */
 	| { kind: "dropped"; reason: string; consultId: string | null };
+
+/** Sent with the consult: the times the server keeps to show the card again; `exchanges` only marks a follow-up, whose earlier answers the server takes from the consult it holds. */
+export interface ConsultCard {
+	requestedAt: string | null;
+	asOfCheckpointAt: string | null;
+	exchanges: ConsultExchange[];
+}
+
+/** A consult the server keeps for this person, as the ready frame carries it: answering, or ended. */
+export interface HeldConsult extends ConsultCard {
+	consultId: string;
+	targetRoomId: string;
+	targetDisplayName: string | null;
+	model: ConsultModel | null;
+	question: string;
+	/** Asked with Memory off: Ask again goes so too, whatever the page shows. */
+	askedOff: boolean;
+	/** The answer so far; the end's text once done. */
+	text: string;
+	phase: "streaming" | "done" | "stopped" | "failed";
+	l1bFingerprint: L1bFingerprint | null;
+	generatedAt: string | null;
+	warnings: string[];
+	error: { message: string; code: string | null } | null;
+}
+
+// Two lines every answer carries (persistent-agent-consult.ts, buildConsultAnswer): the card's subline already states both.
+const CONSULT_STANDING_WARNINGS = new Set(["no memory has been written", "the consulted room was not activated and records no trace of this consult"]);
+
+/** The warnings a consult's end carries that the card shows, such as Memorize lagging: not the two every answer carries. */
+export function shownConsultWarnings(raw: unknown): string[] {
+	return (Array.isArray(raw) ? raw.map((warning) => String(warning)) : []).filter((warning) => !CONSULT_STANDING_WARNINGS.has(warning));
+}
+
+/** The conversation item an Add makes of this consult, one id on every page: two pages' Adds of it store one item. */
+export function consultItemId(consultId: string): string {
+	return `consult-${consultId}`;
+}
+
+/** Whether the conversation already holds this consult, added by Add (the item keeps its id): a second Add adds nothing. */
+export function consultAdded(items: ReadonlyArray<{ kind: string; consultId?: string }>, consultId: string): boolean {
+	return items.some((item) => item.kind === "consult" && item.consultId === consultId);
+}
+
+/** Reads the consult a ready frame carries; null when there is none or it can't be read. */
+export function readHeldConsult(raw: unknown): HeldConsult | null {
+	if (!raw || typeof raw !== "object") return null;
+	const held = raw as Record<string, any>;
+	const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+	const fingerprint = (value: any): L1bFingerprint | null => (typeof value?.algorithm === "string" && typeof value?.value === "string" ? { algorithm: value.algorithm, value: value.value } : null);
+	const phase = held.phase === "streaming" || held.phase === "done" || held.phase === "stopped" || held.phase === "failed" ? held.phase : null;
+	const consultId = text(held.consultId);
+	const targetRoomId = text(held.targetRoomId);
+	if (!phase || !consultId || !targetRoomId) return null;
+	const end = phase === "done" && held.end && typeof held.end === "object" ? held.end : null;
+	if (phase === "done" && !end) return null;
+	return {
+		consultId,
+		targetRoomId,
+		targetDisplayName: text(held.targetDisplayName),
+		model: typeof held.model?.provider === "string" && typeof held.model?.model === "string" ? { provider: held.model.provider, model: held.model.model, ...(typeof held.model.label === "string" ? { label: held.model.label } : {}) } : null,
+		question: String(held.question ?? ""),
+		askedOff: held.askedOff === true,
+		requestedAt: text(held.requestedAt),
+		asOfCheckpointAt: text(held.asOfCheckpointAt),
+		exchanges: (Array.isArray(held.exchanges) ? held.exchanges : []).map((entry: any) => ({
+			question: String(entry?.question ?? ""),
+			answer: String(entry?.answer ?? ""),
+			l1bFingerprint: fingerprint(entry?.l1bFingerprint),
+			generatedAt: text(entry?.generatedAt),
+			asOfCheckpointAt: text(entry?.asOfCheckpointAt),
+			requestedAt: text(entry?.requestedAt),
+		})),
+		text: end ? String(end.text ?? "") : String(held.text ?? ""),
+		phase,
+		l1bFingerprint: end ? fingerprint(end.l1bFingerprint) : null,
+		generatedAt: end ? text(end.generatedAt) : null,
+		warnings: end ? shownConsultWarnings(end.warnings) : [],
+		error: phase === "stopped" || phase === "failed" ? { message: String(held.error?.message ?? ""), code: text(held.error?.code) } : null,
+	};
+}
 
 export interface ConsultResult {
 	state: ConsultState;
@@ -185,6 +304,7 @@ export function createConsultState(): ConsultState {
 	return {
 		phase: "none",
 		consultId: null,
+		askedOff: false,
 		targetRoomId: null,
 		targetDisplayName: null,
 		question: null,
@@ -201,6 +321,8 @@ export function createConsultState(): ConsultState {
 		failureRead: null,
 		exchanges: [],
 		overflow: false,
+		errorCode: null,
+		runningElsewhere: null,
 	};
 }
 
@@ -264,9 +386,49 @@ export function canTransferConsult(state: ConsultState): boolean {
 	return (state.phase === "failed" || state.phase === "stopped") && state.exchanges.length > 0;
 }
 
+/**
+ * What Ask again sends from a card cut by the time limit, which says to ask again: the same question to the same room,
+ * as a follow-up on the same consult when it has earlier exchanges, else as a new consult. Null wherever the card shows
+ * another line, and when the room is gone.
+ */
+export function askAgainOf(state: ConsultState, roomGone: boolean): { targetRoomId: string; question: string; followUp: boolean } | null {
+	if (roomGone || state.errorCode !== CONSULT_TIME_LIMIT_CODE || !state.targetRoomId || !state.question) return null;
+	// A failure's line shows once the room list has the room (the card's subline).
+	const lineShown = state.phase === "stopped" || (state.phase === "failed" && state.failureRead === "listed");
+	return lineShown ? { targetRoomId: state.targetRoomId, question: state.question, followUp: state.exchanges.length > 0 } : null;
+}
+
+/** What the room is doing as the person asks: whether it answers, whether that answer is someone else's, on a shared server. */
+export type AskingRoom = { answering: boolean; answeringOther: boolean; sharedServer: boolean };
+
+/**
+ * Whether a consult asked now waits as a queued message until this room's answer ends: while it answers, but on a shared
+ * server only for the person's own answer, since a consult writes nothing into this room but through its own transfers.
+ */
+export function consultWaitsForAnswer(room: AskingRoom): boolean {
+	return room.answering && !(room.sharedServer && room.answeringOther);
+}
+
+/**
+ * How Ask again asks (askAgainOf says what): a follow-up again on the same consult; else a new consult that waits in the
+ * queue while this room's answer holds it back (consultWaitsForAnswer), the card going once the queue takes it; or one
+ * asked now, the card going first, since one card shows at a time.
+ */
+export function askAgainStep(state: ConsultState, roomGone: boolean, room: AskingRoom): { kind: "followUp"; question: string } | { kind: "queue" | "now"; targetRoomId: string; question: string } | null {
+	const again = askAgainOf(state, roomGone);
+	if (!again) return null;
+	if (again.followUp) return { kind: "followUp", question: again.question };
+	return { kind: consultWaitsForAnswer(room) ? "queue" : "now", targetRoomId: again.targetRoomId, question: again.question };
+}
+
 /** A server event matches the live consult only when its id is the active one. */
 function isForActiveConsult(state: ConsultState, consultId: string): boolean {
 	return state.consultId !== null && state.consultId === consultId;
+}
+
+/** The consult running from another page ended or went: Ask again can send. */
+function endedElsewhere(state: ConsultState, consultId: string): ConsultState {
+	return state.runningElsewhere === consultId ? { ...state, runningElsewhere: null } : state;
 }
 
 export function reduceConsult(previous: ConsultState, action: ConsultAction): ConsultResult {
@@ -289,21 +451,20 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 				// starts (v1 default). Minimizing folds it to the pill.
 				phase: "streaming",
 				consultId: action.consultId,
+				askedOff: action.memoryOff === true,
 				targetRoomId: action.targetRoomId,
 				targetDisplayName: action.targetDisplayName ?? action.targetRoomId,
 				question: action.question,
 				requestedAt: action.requestedAt,
 				asOfCheckpointAt: action.asOfCheckpointAt ?? null,
 			};
-			effects.push({ kind: "send_consult", consultId: action.consultId, targetRoomId: action.targetRoomId, question: action.question });
+			effects.push({ kind: "send_consult", consultId: action.consultId, targetRoomId: action.targetRoomId, question: action.question, memoryOff: action.memoryOff === true, card: { requestedAt: action.requestedAt, asOfCheckpointAt: action.asOfCheckpointAt ?? null, exchanges: [] } });
 			return { state, effects };
 		}
 
 		case "started": {
-			if (!isForActiveConsult(previous, action.consultId)) {
-				effects.push({ kind: "dropped", reason: "started for a non-active consult", consultId: action.consultId });
-				return { state: previous, effects };
-			}
+			// Another consult of this person's here, started from their other page: the card keeps its own, and Ask again waits.
+			if (!isForActiveConsult(previous, action.consultId)) return { state: { ...previous, runningElsewhere: action.consultId }, effects };
 			// The server confirms the target and names the worker model. Keep the
 			// phase (streaming) and any deltas that raced ahead of this event.
 			return {
@@ -323,8 +484,10 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 		case "end": {
 			if (!isForActiveConsult(previous, action.consultId) || previous.phase !== "streaming") {
 				effects.push({ kind: "dropped", reason: "end outside the active stream", consultId: action.consultId });
-				return { state: previous, effects };
+				return { state: endedElsewhere(previous, action.consultId), effects };
 			}
+			// The room finished before the Stop reached it: where the answer joins the chat, it says so there.
+			if (previous.stopRequested && previous.consultId) effects.push({ kind: "stopped_late", consultId: previous.consultId });
 			// consult_end.text is authoritative — it replaces the live deltas.
 			// stopRequested resets here: in an abort-vs-end race where the end wins,
 			// the armed flag must not leak into `done` (benign
@@ -344,9 +507,10 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 		}
 
 		case "error": {
-			if (!isForActiveConsult(previous, action.consultId) || previous.phase !== "streaming") {
+			// On the desktop an answer that ended whole can still fail to join the chat: the server says so after its end.
+			if (!isForActiveConsult(previous, action.consultId) || (previous.phase !== "streaming" && previous.phase !== "done")) {
 				effects.push({ kind: "dropped", reason: "error outside the active stream", consultId: action.consultId });
-				return { state: previous, effects };
+				return { state: endedElsewhere(previous, action.consultId), effects };
 			}
 			// Stopped vs failed is decided by whether this client asked to abort,
 			// not by the server's wording. Partial text is kept either way. A failed/
@@ -354,7 +518,7 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 			// touch `exchanges` here. §8.6: an overflow error (machine code) flags the
 			// card to show the "no longer fits" state and disable the follow-up input.
 			return {
-				state: { ...previous, phase: previous.stopRequested ? "stopped" : "failed", errorMessage: action.message, failureRead: previous.stopRequested ? null : "checking", overflow: action.code === "prompt_overflow" },
+				state: { ...previous, phase: previous.stopRequested ? "stopped" : "failed", errorMessage: action.message, failureRead: previous.stopRequested ? null : "checking", overflow: action.code === "prompt_overflow", errorCode: action.code ?? null },
 				effects,
 			};
 		}
@@ -385,6 +549,8 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 				...previous,
 				phase: "streaming",
 				consultId: action.consultId,
+				// The earlier exchanges go along, so one asked with Memory off keeps the stack off.
+				askedOff: previous.askedOff || action.memoryOff === true,
 				exchanges: priorStack,
 				question: action.question,
 				requestedAt: action.requestedAt,
@@ -400,13 +566,16 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 				errorMessage: null,
 				failureRead: null,
 				overflow: false,
+				errorCode: null,
 			};
 			effects.push({
 				kind: "send_consult",
 				consultId: action.consultId,
 				targetRoomId: previous.targetRoomId ?? "",
 				question: action.question,
+				memoryOff: previous.askedOff || action.memoryOff === true,
 				priorExchanges: priorStack.map((exchange) => ({ question: exchange.question, answerMarkdown: exchange.answer })),
+				card: { requestedAt: action.requestedAt, asOfCheckpointAt: action.asOfCheckpointAt ?? null, exchanges: priorStack },
 			});
 			return { state, effects };
 		}
@@ -431,6 +600,49 @@ export function reduceConsult(previous: ConsultState, action: ConsultAction): Co
 
 		case "dismiss":
 			// Remove the card/pill entirely, in any state.
+			if (previous.consultId) effects.push({ kind: "send_done", consultId: previous.consultId });
+			return { state: createConsultState(), effects };
+
+		case "joined":
+			return { state: isForActiveConsult(previous, action.consultId) ? createConsultState() : previous, effects };
+
+		case "reattach": {
+			const { held } = action;
+			// The server's copy is the card: a Stop asked just before the page left still counts if it still answers.
+			const same = previous.consultId === held.consultId;
+			return {
+				state: {
+					...createConsultState(),
+					phase: held.phase,
+					consultId: held.consultId,
+					askedOff: held.askedOff || (same && previous.askedOff),
+					targetRoomId: held.targetRoomId,
+					targetDisplayName: held.targetDisplayName ?? held.targetRoomId,
+					question: held.question,
+					requestedAt: held.requestedAt,
+					model: held.model,
+					text: held.text,
+					minimized: same && previous.minimized,
+					asOfCheckpointAt: held.asOfCheckpointAt,
+					l1bFingerprint: held.l1bFingerprint,
+					generatedAt: held.generatedAt,
+					warnings: held.warnings,
+					stopRequested: held.phase === "streaming" && same && previous.stopRequested,
+					errorMessage: held.error?.message ?? null,
+					failureRead: held.phase === "failed" ? "checking" : null,
+					exchanges: held.exchanges,
+					overflow: held.error?.code === "prompt_overflow",
+					errorCode: held.error?.code ?? null,
+				},
+				effects,
+			};
+		}
+
+		case "gone":
+			if (!isForActiveConsult(previous, action.consultId)) {
+				effects.push({ kind: "dropped", reason: "gone for a non-active consult", consultId: action.consultId });
+				return { state: endedElsewhere(previous, action.consultId), effects };
+			}
 			return { state: createConsultState(), effects };
 	}
 }

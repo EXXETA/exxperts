@@ -545,10 +545,8 @@ function queryGroups(words: readonly string[][]): QueryGroup[] {
 
 // --- The index ---------------------------------------------------------------
 
-interface Posting {
-	doc: number;
-	tf: number;
-}
+/** One term's postings in a built index: each document that holds it, by its place in the index, then how often, in pairs. */
+type Postings = Uint32Array;
 
 interface IndexedDocument {
 	doc: SearchDocument;
@@ -556,23 +554,63 @@ interface IndexedDocument {
 	/** Token count, BM25's document length. */
 	length: number;
 	/** The tokens of the document's topic, for the bonus. */
-	topicTokens: Set<string>;
-	topicKeys: string[];
+	topicTokens: ReadonlySet<string>;
+	topicKeys: readonly string[];
 }
 
 interface BuiltIndex extends SearchIndex {
 	readonly size: number;
 	readonly docs: IndexedDocument[];
-	readonly postings: Map<string, Posting[]>;
+	/**
+	 * Each term's place in `terms`; its postings are `data` from `starts[place]` to `starts[place + 1]`. One array for the
+	 * whole index rather than one a term or a posting: a room with years of chat holds tens of millions of postings.
+	 */
+	readonly postings: Map<string, number>;
+	readonly starts: Uint32Array;
+	readonly data: Uint32Array;
 	/** Sorted once, so a prefix is a range rather than a scan of every term. */
 	readonly terms: string[];
-	readonly averageLength: number;
+	/** Every document's token count added up: a joined index's average length is the sum of these over the sum of sizes. */
+	readonly totalLength: number;
 }
 
-function asBuiltIndex(index: SearchIndex): BuiltIndex {
+/** Indexes built apart, read as one (joinIndexes). */
+interface JoinedIndex extends SearchIndex {
+	readonly size: number;
+	readonly parts: readonly BuiltIndex[];
+}
+
+/** The built indexes a search reads, in document order. */
+function partsOf(index: SearchIndex): readonly BuiltIndex[] {
+	const joined = index as JoinedIndex;
+	if (joined && Array.isArray(joined.parts)) return joined.parts;
 	const built = index as BuiltIndex;
 	if (!built || !(built.postings instanceof Map) || !Array.isArray(built.docs)) throw new Error("search: this index did not come from buildIndex");
-	return built;
+	return [built];
+}
+
+/**
+ * Indexes built apart read as one, in the order given: a search over the join ranks, scores and orders exactly as a
+ * search over one index built from all their documents in that order, since the numbers BM25 reads across documents
+ * (how many there are, how many hold a term, their average length) are added up at search time. A part that never
+ * changes is built once and joined again, which is what keeps a room with years of chat quick to search.
+ */
+export function joinIndexes(indexes: readonly SearchIndex[]): SearchIndex {
+	const parts = indexes.flatMap((index) => partsOf(index));
+	const joined: JoinedIndex = { size: parts.reduce((sum, part) => sum + part.size, 0), parts };
+	return joined;
+}
+
+/**
+ * The same index read with other documents: each new one is the old one's text and topic under another name, date,
+ * origin or meta, so nothing indexed changes. Throws when the count differs.
+ */
+export function relabelIndex(index: SearchIndex, docs: readonly SearchDocument[]): SearchIndex {
+	const parts = partsOf(index);
+	if (parts.length !== 1 || parts[0].docs.length !== docs.length) throw new Error("search: a relabelled index needs one document for each it holds");
+	const built = parts[0];
+	const relabelled: BuiltIndex = { ...built, docs: built.docs.map((indexed, position) => ({ ...indexed, doc: docs[position] })) };
+	return relabelled;
 }
 
 /**
@@ -586,7 +624,7 @@ function asBuiltIndex(index: SearchIndex): BuiltIndex {
  */
 export function buildIndex(docs: readonly SearchDocument[]): SearchIndex {
 	const indexed: IndexedDocument[] = [];
-	const postings = new Map<string, Posting[]>();
+	const lists = new Map<string, number[]>();
 	let totalLength = 0;
 
 	for (let position = 0; position < docs.length; position += 1) {
@@ -602,30 +640,46 @@ export function buildIndex(docs: readonly SearchDocument[]): SearchIndex {
 		const frequencies = new Map<string, number>();
 		for (const token of tokens) frequencies.set(token, (frequencies.get(token) ?? 0) + 1);
 		for (const [token, tf] of frequencies) {
-			const list = postings.get(token);
-			if (list) list.push({ doc: position, tf });
-			else postings.set(token, [{ doc: position, tf }]);
+			const list = lists.get(token);
+			if (list) list.push(position, tf);
+			else lists.set(token, [position, tf]);
 		}
 		totalLength += tokens.length;
 		indexed.push({
 			doc,
 			lang,
 			length: tokens.length,
-			topicTokens: new Set(topic ? tokenize(topic, lang) : []),
-			topicKeys: topic ? foldPhraseKeys(topic) : [],
+			// A chunk of a conversation has no topic, and a room holds many thousands: they share one empty set.
+			topicTokens: topic ? new Set(tokenize(topic, lang)) : NO_TOPIC_TOKENS,
+			topicKeys: topic ? foldPhraseKeys(topic) : NO_TOPIC_KEYS,
 		});
 	}
 
-	const built: BuiltIndex = {
-		size: indexed.length,
-		docs: indexed,
-		postings,
-		// Sorted once here rather than at every query, so a prefix is a range.
-		terms: [...postings.keys()].sort(),
-		averageLength: indexed.length > 0 ? totalLength / indexed.length : 0,
-	};
+	// Sorted once here rather than at every query, so a prefix is a range.
+	const terms = [...lists.keys()].sort();
+	const postings = new Map<string, number>();
+	const starts = new Uint32Array(terms.length + 1);
+	let filled = 0;
+	terms.forEach((term, place) => {
+		postings.set(term, place);
+		starts[place] = filled;
+		filled += lists.get(term)!.length;
+	});
+	starts[terms.length] = filled;
+	const data = new Uint32Array(filled);
+	terms.forEach((term, place) => data.set(lists.get(term)!, starts[place]));
+	const built: BuiltIndex = { size: indexed.length, docs: indexed, postings, starts, data, terms, totalLength };
 	return built;
 }
+
+/** A term's postings in one built index; none where it holds no such term. */
+function postingsOf(index: BuiltIndex, term: string): Postings | undefined {
+	const place = index.postings.get(term);
+	return place === undefined ? undefined : index.data.subarray(index.starts[place], index.starts[place + 1]);
+}
+
+const NO_TOPIC_TOKENS: ReadonlySet<string> = new Set();
+const NO_TOPIC_KEYS: readonly string[] = [];
 
 // --- Dates -------------------------------------------------------------------
 
@@ -692,18 +746,22 @@ function lowerBound(terms: readonly string[], prefix: string): number {
 /**
  * The indexed terms a query token may score against: itself, and — once the
  * token is long enough to mean something on its own — everything that starts
- * with it. Four characters is too little: "note" would drag in every notebook
- * and notice in the archive.
+ * with it, in sorted order across every part. Four characters is too little:
+ * "note" would drag in every notebook and notice in the archive.
  */
-function expandTerm(index: BuiltIndex, token: string): string[] {
-	const expanded = index.postings.has(token) ? [token] : [];
-	if (token.length < SEARCH_PREFIX_MIN_CHARS) return expanded;
-	for (let position = lowerBound(index.terms, token); position < index.terms.length; position += 1) {
-		const term = index.terms[position];
-		if (!term.startsWith(token)) break;
-		if (term !== token) expanded.push(term);
+function expandTerm(parts: readonly BuiltIndex[], token: string): string[] {
+	const exact = parts.some((part) => part.postings.has(token));
+	if (token.length < SEARCH_PREFIX_MIN_CHARS) return exact ? [token] : [];
+	const longer = new Set<string>();
+	for (const part of parts) {
+		for (let position = lowerBound(part.terms, token); position < part.terms.length; position += 1) {
+			const term = part.terms[position];
+			if (!term.startsWith(token)) break;
+			if (term !== token) longer.add(term);
+		}
 	}
-	return expanded;
+	const sorted = parts.length === 1 ? [...longer] : [...longer].sort();
+	return exact ? [token, ...sorted] : sorted;
 }
 
 // Newer first, and a note with no date sorts last: unknown is not newest. The
@@ -728,7 +786,7 @@ function newestFirst(left: IndexedDocument, right: IndexedDocument): number {
  * asked for is worse than saying the date could not be read.
  */
 export function search(index: SearchIndex, query: string, opts?: { filters?: SearchFilters; limit?: number }): SearchHit[] {
-	const built = asBuiltIndex(index);
+	const parts = partsOf(index);
 	const limit = normalizeLimit(opts?.limit);
 	const filters = opts?.filters;
 	const since = rangeBound(filters?.since, "from");
@@ -736,29 +794,55 @@ export function search(index: SearchIndex, query: string, opts?: { filters?: Sea
 	const sources = filters?.sources ? new Set<SearchSource>(filters.sources) : null;
 	const topicKeys = filters?.topic ? foldPhraseKeys(filters.topic) : null;
 
-	const eligible: boolean[] = new Array(built.docs.length);
+	// Each part's first document's place in the whole, so a document has one number however the parts were built.
+	const offsets: number[] = [];
+	let size = 0;
+	let totalLength = 0;
+	for (const part of parts) {
+		offsets.push(size);
+		size += part.docs.length;
+		totalLength += part.totalLength;
+	}
+	const averageLength = size > 0 ? totalLength / size : 0;
+	const docAt = (position: number): IndexedDocument => {
+		let low = 0;
+		let high = parts.length - 1;
+		while (low < high) {
+			const middle = (low + high + 1) >> 1;
+			if (offsets[middle] <= position) low = middle;
+			else high = middle - 1;
+		}
+		return parts[low].docs[position - offsets[low]];
+	};
+
+	const eligible: boolean[] = new Array(size);
 	let eligibleCount = 0;
-	for (let position = 0; position < built.docs.length; position += 1) {
-		const indexed = built.docs[position];
-		// A note written before the day was written down has no date. A range
-		// cannot prove it falls outside, so it stays: only the notes that are
-		// provably outside are dropped. Dropping the undated ones would be a
-		// silent claim about when they were written.
-		const date = String(indexed.doc.date ?? "").trim();
-		eligible[position] =
-			(!sources || sources.has(indexed.doc.source)) &&
-			(!since || !date || date >= since) &&
-			(!until || !date || date <= until) &&
-			(!topicKeys || indexed.topicKeys.some((key) => topicKeys.includes(key)));
-		if (eligible[position]) eligibleCount += 1;
+	for (let at = 0; at < parts.length; at += 1) {
+		const docs = parts[at].docs;
+		for (let inPart = 0; inPart < docs.length; inPart += 1) {
+			const indexed = docs[inPart];
+			const position = offsets[at] + inPart;
+			// A note written before the day was written down has no date. A range
+			// cannot prove it falls outside, so it stays: only the notes that are
+			// provably outside are dropped. Dropping the undated ones would be a
+			// silent claim about when they were written.
+			const date = String(indexed.doc.date ?? "").trim();
+			eligible[position] =
+				(!sources || sources.has(indexed.doc.source)) &&
+				(!since || !date || date >= since) &&
+				(!until || !date || date <= until) &&
+				(!topicKeys || indexed.topicKeys.some((key) => topicKeys.includes(key)));
+			if (eligible[position]) eligibleCount += 1;
+		}
 	}
 
-	const filtering = eligibleCount !== built.docs.length;
+	const filtering = eligibleCount !== size;
 
 	const groups = analyzeQuery(query);
 	if (groups.length === 0) {
 		if (!topicKeys) return [];
-		return built.docs
+		return parts
+			.flatMap((part) => part.docs)
 			.filter((_indexed, position) => eligible[position])
 			.sort(newestFirst)
 			.slice(0, limit)
@@ -775,27 +859,35 @@ export function search(index: SearchIndex, query: string, opts?: { filters?: Sea
 		const best = new Map<number, { score: number; token: string }>();
 		for (const token of group.variants) {
 			const perDoc = new Map<number, number>();
-			for (const term of expandTerm(built, token)) {
-				const postings = built.postings.get(term);
-				if (!postings) continue;
+			for (const term of expandTerm(parts, token)) {
 				// Counting the survivors costs a pass over the postings, so an
 				// unfiltered search — the common one — takes the length instead.
-				let documentFrequency = postings.length;
-				if (filtering) {
-					documentFrequency = 0;
-					for (const posting of postings) if (eligible[posting.doc]) documentFrequency += 1;
+				let documentFrequency = 0;
+				for (let at = 0; at < parts.length; at += 1) {
+					const postings = postingsOf(parts[at], term);
+					if (!postings) continue;
+					if (!filtering) documentFrequency += postings.length / 2;
+					else for (let pair = 0; pair < postings.length; pair += 2) if (eligible[offsets[at] + postings[pair]]) documentFrequency += 1;
 				}
 				if (documentFrequency === 0) continue;
 				// Rarity is rarity among the documents the filters left standing:
 				// a term every surviving note carries says nothing, however rare
 				// it may be in the ones the filters took away.
 				const idf = Math.log(1 + (eligibleCount - documentFrequency + 0.5) / (documentFrequency + 0.5));
-				for (const posting of postings) {
-					if (!eligible[posting.doc]) continue;
-					const length = built.docs[posting.doc].length;
-					const normalized = built.averageLength > 0 ? length / built.averageLength : 1;
-					const contribution = (idf * (posting.tf * (SEARCH_K1 + 1))) / (posting.tf + SEARCH_K1 * (1 - SEARCH_B + SEARCH_B * normalized));
-					perDoc.set(posting.doc, (perDoc.get(posting.doc) ?? 0) + contribution);
+				for (let at = 0; at < parts.length; at += 1) {
+					const postings = postingsOf(parts[at], term);
+					if (!postings) continue;
+					const docs = parts[at].docs;
+					for (let pair = 0; pair < postings.length; pair += 2) {
+						const inPart = postings[pair];
+						const tf = postings[pair + 1];
+						const position = offsets[at] + inPart;
+						if (!eligible[position]) continue;
+						const length = docs[inPart].length;
+						const normalized = averageLength > 0 ? length / averageLength : 1;
+						const contribution = (idf * (tf * (SEARCH_K1 + 1))) / (tf + SEARCH_K1 * (1 - SEARCH_B + SEARCH_B * normalized));
+						perDoc.set(position, (perDoc.get(position) ?? 0) + contribution);
+					}
 				}
 			}
 			for (const [position, score] of perDoc) {
@@ -813,7 +905,7 @@ export function search(index: SearchIndex, query: string, opts?: { filters?: Sea
 
 	const hits: Array<{ indexed: IndexedDocument; score: number; matched: string[] }> = [];
 	for (const [position, score] of scores) {
-		const indexed = built.docs[position];
+		const indexed = docAt(position);
 		let namesTopic = topicKeys !== null;
 		if (!namesTopic) for (const token of indexed.topicTokens) if (queryTokens.has(token)) { namesTopic = true; break; }
 		hits.push({

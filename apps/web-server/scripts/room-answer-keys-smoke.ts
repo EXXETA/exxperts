@@ -17,7 +17,7 @@
 //   under everything else in it, at its right.
 //
 // Run: npm run smokes -- room-answer-keys   (or tsx this file)
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -25,7 +25,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { routePageSocket } from "./page-socket.js";
 import { sendFromBox } from "./smoke-wait.js";
 
@@ -155,10 +157,7 @@ try {
 	fs.mkdirSync(workspaceRoot, { recursive: true, mode: 0o700 });
 	const agents = await import("../src/persistent-agents.js");
 	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Keys Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -180,11 +179,8 @@ try {
 			const context = await browser.newContext(options);
 			const page: Page = await context.newPage();
 			const socket = await routePageSocket(page);
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: "Keys Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await openAppHome(page, baseUrl);
+			await page.locator(".persistent-agent-card").filter({ hasText: "Keys Room" }).getByRole("link").click();
 			await page.locator(".composer-box textarea").waitFor({ timeout: 15000 });
 			await waitUntil(() => socket.readies() > 0, "the room's connection is ready");
 			const composer = page.locator(".composer-box textarea");

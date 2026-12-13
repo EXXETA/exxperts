@@ -1,25 +1,3 @@
-/* Settings menu footer: the version in use and the GitHub link, quiet
-   metadata below the menu rows. Spacing separates it; no line. */
-.sidebar-config-menu .menu-meta-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 8px 8px 2px;
-	font-size: var(--exx-font-size-xs);
-	color: var(--muted);
-}
-.sidebar-config-menu .menu-meta-link {
-	color: var(--muted);
-	text-decoration: none;
-}
-.sidebar-config-menu .menu-meta-link:hover,
-.sidebar-config-menu .menu-meta-link:focus-visible {
-	color: var(--fg);
-	text-decoration: underline;
-	outline: none;
-}
-
 /* Update notice (desktop app): a dot on the gear and an "Update to" row in
    the menu. Both dots wear var(--warning), the orange of the room badges, so
    "something here wants you" reads the same everywhere. The gear's dot sits
@@ -64,24 +42,32 @@
 	flex: none;
 }
 
-/* Help ›: its rows, How it works and Shortcuts, open beside the menu as a
+/* Help ›: its rows, with the version under them, open beside the menu as a
    menu of their own, the last row level with Help. The strip before it
    bridges the gap, so a pointer on its way across keeps the rows open. */
 .sidebar-config-menu .menu-sub-wrap { position: relative; }
-.sidebar-config-menu .menu-item-caret { color: var(--muted); }
+.sidebar-config-menu .menu-item-caret {
+	font-size: 0;
+	width: 6px;
+	height: 6px;
+	margin-right: 2px;
+	border: solid var(--exx-text-muted);
+	border-width: 1.5px 1.5px 0 0;
+	transform: rotate(45deg);
+}
+.sidebar-config-menu .menu-version {
+	position: relative;
+	margin-top: 11px;
+	padding: 4px 10px 5px;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--exx-text-muted);
+}
 .sidebar-config-menu .menu-sub {
 	position: absolute;
 	left: calc(100% + 13px);
 	bottom: -7px;
 	min-width: 200px;
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	padding: 6px;
-	background: var(--panel);
-	border: 1px solid var(--border);
-	border-radius: var(--exx-radius-card);
-	box-shadow: var(--exx-shadow-popover);
 }
 .sidebar-config-menu .menu-sub::before {
 	content: "";
@@ -96,7 +82,7 @@
 @media (hover: none), (max-width: 760px) {
 	.sidebar-config-menu .menu-sub { position: static; min-width: 0; padding: 0 0 0 12px; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
 	.sidebar-config-menu .menu-sub::before { content: none; }
-	.sidebar-config-menu .menu-sub-wrap > .menu-item[aria-expanded="true"] .menu-item-caret { transform: rotate(90deg); }
+	.sidebar-config-menu .menu-sub-wrap > .menu-item[aria-expanded="true"] .menu-item-caret { transform: translateY(-2px) rotate(135deg); }
 }
 
 /* The Shortcuts window: the Help window's frame, one row per key, the
@@ -104,23 +90,21 @@
 /* The chord opens it over any screen, Settings and its own dialogs (up to
    95) included, so it stacks above them; a confirm dialog (100) stays on top. */
 .keys-list-overlay { z-index: 96; }
-.keys-list { max-width: 520px; }
+.keys-list { max-width: 520px; outline: none; }
 .keys-list-table {
 	display: block;
 	overflow-y: auto;
-	padding: 12px 22px 20px;
+	padding: 4px 28px 24px;
 	font-size: 14px;
 	line-height: 1.45;
 }
 /* Each row lays itself out, not as a column: the words take what its own keys
    leave, so a short row's words are not wrapped for the widest row's keys. */
 .keys-list-table tbody { display: block; }
-.keys-list-table tr { display: flex; align-items: flex-start; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--border-soft); }
-.keys-list-table tr:last-child { border-bottom: 0; }
+.keys-list-table tr { display: flex; align-items: center; gap: 16px; padding: 6px 0; }
 /* A section's heading: plain words above its rows, no line under it. */
-.keys-list-table .keys-list-section { padding: 0 0 2px; border-bottom: 0; }
 .keys-list-table tbody + tbody .keys-list-section { padding-top: 18px; }
-.keys-list-section th { flex: 1 1 auto; padding: 0; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.keys-list-section th { flex: 1 1 auto; padding: 0; text-align: left; font-size: 12.5px; font-weight: 500; color: var(--exx-text-muted); }
 .keys-list-table td { padding: 0; color: var(--fg-soft); }
 .keys-list-table td:first-child { flex: 1 1 auto; }
 .keys-list-table td + td { flex: 0 1 auto; text-align: right; }
@@ -141,11 +125,8 @@
 	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 	font-size: 12.5px;
 }
-@media (max-width: 760px) {
-	.keys-list-table { padding: 8px 16px 16px; }
-}
 
-/* --- Wallet: Rhythm heatmap hover tooltip --------------------------------- */
+/* --- Usage: Rhythm heatmap hover tooltip --------------------------------- */
 /* Styled hover readout for the weekday-by-hour heatmap: names the slot and
    shows the measured turn count behind the cell's shading. Anchored inside
    the chart wrap; theme-aware through the shared variables. */
@@ -224,28 +205,32 @@
 .mem-budget-fill.over { background: var(--warning); }
 
 /* First-open workspace nudge: one dismissible line above the composer for a
-   room without a workspace. Sized and centred like the consult dock so it sits
-   in the same column as the composer without covering it. */
+   room without a workspace, as wide as the message box under it, its words
+   starting where the box's do. */
 .room-workspace-nudge {
-	margin: 0 26px 10px;
-	max-width: 780px;
+	margin: 0 19px 10px;
+	max-width: 816px;
 	align-self: center;
-	width: calc(100% - 52px);
+	width: calc(100% - 38px);
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: 10px 16px;
 	border: 1px solid var(--border-soft);
-	border-radius: 10px;
+	border-radius: 14px;
 	background: color-mix(in srgb, var(--panel-2) 78%, transparent);
-	padding: 10px 14px;
+	padding: 10px 14px 10px 23px;
 	font-size: 12.5px;
+}
+@media (max-width: 760px) {
+	.room-workspace-nudge { padding-left: 18px; }
 }
 .room-workspace-nudge-actions {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 8px;
+	margin-left: auto;
 }
 .room-workspace-nudge-text { text-wrap: pretty; }
 /* The no-folder notice's way out: a cross like the app's other crosses, its wash
@@ -256,8 +241,6 @@
 @media (hover: none) {
 	.room-workspace-nudge-dismiss { margin: 0 -10px; }
 }
-/* Wrapped under the line, Choose folder and the cross keep to the right, so the cross still closes the notice from its edge. */
-.room-workspace-nudge-actions:has(> .room-workspace-nudge-dismiss) { margin-left: auto; }
 /* A notice that stops the room on its key or sign-in: the failure lines' mark before its sentence. */
 .room-workspace-nudge-text.with-failure-mark {
 	display: flex;

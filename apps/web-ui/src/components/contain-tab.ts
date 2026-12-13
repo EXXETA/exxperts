@@ -3,7 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 /** The controls inside a window that Tab can reach, in page order. */
-function focusablesIn(container: HTMLElement): HTMLElement[] {
+export function focusablesIn(container: HTMLElement): HTMLElement[] {
 	// A control taken out of the Tab order (a list's roving rows) is reachable
 	// by its own keys, not by Tab; the one its keys moved focus to still counts,
 	// so Tab from it wraps inside the window instead of leaving it.

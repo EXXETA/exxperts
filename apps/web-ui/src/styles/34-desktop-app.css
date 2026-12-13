@@ -15,13 +15,11 @@
    the strip, where a click would drag the window. Gated by the shell's UA
    token via the classes set in index.html; the browser app is untouched. */
 html.desktop-app-mac {
-	--sidebar-text-left: 27px;
 	--mac-row-height: env(titlebar-area-height, calc(50px / var(--window-zoom, 1)));
 	--mac-row-centre: calc(var(--mac-row-height) / 2);
 	--mac-point: calc(var(--mac-row-height) / 50);
 }
-html.desktop-app-mac .sidebar-header,
-html.desktop-app-mac .product-sidebar-header {
+html.desktop-app-mac .sidebar-header {
 	-webkit-app-region: drag;
 	display: block;
 	min-height: 0;
@@ -30,26 +28,22 @@ html.desktop-app-mac .product-sidebar-header {
 /* The header's own bottom padding is the air above the list; the list steps
    32px: 28px boxes, as a native mac sidebar's, 4px apart so a selected row and
    a hovered one do not touch. */
-html.desktop-app-mac .sidebar-primary-nav,
-html.desktop-app-mac .product-nav {
-	padding-top: 0;
+/* The pages start as close under the logo as in the browser. */
+html.desktop-app-mac .rooms-sidebar .product-nav {
+	margin-top: -18px;
 	gap: 4px;
 }
-html.desktop-app-mac .sidebar-primary-nav .list-btn,
-html.desktop-app-mac .product-nav .list-btn {
+html.desktop-app-mac .product-nav .list-btn,
+html.desktop-app-mac .rooms-sidebar-row {
 	padding-top: 4px;
 	padding-bottom: 4px;
 }
 html.desktop-app-mac .sidebar-header a,
 html.desktop-app-mac .sidebar-header button,
-html.desktop-app-mac .sidebar-header input,
-html.desktop-app-mac .product-sidebar-header a,
-html.desktop-app-mac .product-sidebar-header button,
-html.desktop-app-mac .product-sidebar-header input {
+html.desktop-app-mac .sidebar-header input {
 	-webkit-app-region: no-drag;
 }
-html.desktop-app-mac .sidebar-header img,
-html.desktop-app-mac .product-sidebar-header img {
+html.desktop-app-mac .sidebar-header img {
 	-webkit-user-drag: none;
 }
 
@@ -85,17 +79,17 @@ html.desktop-app-mac .topbar {
 	position: relative;
 	z-index: 21;
 	-webkit-app-region: drag;
-	/* The bar is as tall as its 28px actions, so they centre 14px under this
-	   padding, on the row. Past about 167% zoom the row is shorter than the
+	/* The bar is as tall as its 32px actions, so they centre 16px under this
+	   padding, on the row. Past about 156% zoom the row is shorter than the
 	   actions and they keep to the window's top. The bar covers the whole
 	   strip: under its bottom edge the strip would be the top layer, and a
 	   click on the chat there would drag the window. */
-	padding-top: max(0px, calc(var(--mac-row-centre) - 14px));
+	padding-top: max(0px, calc(var(--mac-row-centre) - 16px));
 	min-height: var(--mac-row-height);
 }
 /* The row stays one line: a long name ends in an ellipsis rather than
    wrapping or pushing the actions under it. The name's side is padded by
-   half of 28px less its 16.8px line (16px at a 1.05 line height), less the
+   half of 32px less its 16.8px line (16px at a 1.05 line height), less the
    1px its ink sits under its line's centre, so its ink centres where the
    actions do. */
 html.desktop-app-mac .topbar {
@@ -103,7 +97,7 @@ html.desktop-app-mac .topbar {
 	flex-wrap: nowrap;
 }
 html.desktop-app-mac .topbar .left {
-	padding-top: 4.6px;
+	padding-top: 6.6px;
 	flex: 1 1 auto;
 	flex-wrap: nowrap;
 	min-width: 0;
@@ -113,6 +107,7 @@ html.desktop-app-mac .topbar .title-stack {
 }
 html.desktop-app-mac .topbar .title {
 	display: block;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -124,14 +119,13 @@ html.desktop-app-mac .topbar input {
 }
 /* Collapsed sidebar: the chat column becomes the window's left edge, and the
    window buttons, the sidebar toggle and the arrows share the row with the
-   room name. The name starts on the reading column's edge, or 12px past the
-   arrows when the column is so narrow that its edge lies left of that. At
+   room name, which starts 12px past the arrows. At
    phone width the home button sits beside the arrows (38-phone.css), so the
    floor moves past it too. The browser's collapsed clearance for the
    floating toggle stays a separate :not(.desktop-app-mac) rule, in
    35-sidebar-remote.css. */
 html.desktop-app-mac.sidebar-collapsed .topbar {
-	padding-left: max(calc(var(--mac-row-buttons-end) + 12px), var(--topbar-column-edge));
+	padding-left: calc(var(--mac-row-buttons-end) + 12px);
 }
 @media (max-width: 760px) {
 	html.desktop-app-mac .app .topbar {
@@ -157,7 +151,7 @@ html.desktop-app-mac .maintain-workspace .absorb-workspace-header.compact { padd
 /* The Windows app: a step with no sidebar beside it (Memorize's and Review's
    discussion) starts its header 8px under the arrows, which keep the sidebar
    button's line at the top left (35-sidebar-remote.css). */
-html.desktop-app:not(.desktop-app-mac):not(:has(.sidebar, .product-sidebar)) .maintain-workspace .absorb-workspace-header { padding-top: 44px; }
+html.desktop-app:not(.desktop-app-mac):not(:has(.sidebar)) .maintain-workspace .absorb-workspace-header { padding-top: 46px; }
 html.desktop-app-mac .absorb-workspace-header a,
 html.desktop-app-mac .absorb-workspace-header button,
 html.desktop-app-mac .absorb-workspace-header input {
@@ -185,7 +179,9 @@ html.desktop-app-mac .workbench > .preview-pane {
 		padding-top: 0;
 		padding-bottom: 0;
 	}
-	html.desktop-app-mac .attachments-panel .att-head button {
+	/* Its buttons click, and the Memory search takes the caret and a selection. */
+	html.desktop-app-mac .attachments-panel .att-head button,
+	html.desktop-app-mac .attachments-panel .att-head input {
 		-webkit-app-region: no-drag;
 	}
 }
@@ -194,15 +190,10 @@ html.desktop-app-mac .preview-head {
 	-webkit-app-region: drag;
 }
 /* Both heads are the row's stretch over the pane: their text and buttons
-   centre on the row. The file viewer's bare "File" or "Artifact" kicker
-   goes (still read by screen readers), so a file's head is its name on one
-   line; a template's kicker stays, set tight so its two lines fit the row
-   down to 125% zoom. Their ink sits high in the block (the kicker's line
-   is its letters, the name's has air above them), so the block starts 4px
-   lower to centre their ink on the row. A third line (where an earlier
-   conversation made the file) makes the head taller, so the file viewer's
-   icons keep their own place on the row: half a pixel above its centre, as
-   centring them over the head's 1px bottom border puts them. */
+   centre on the row. A template's kicker is set tight so its two lines fit
+   the row down to 125% zoom. Their ink sits high in the block (the kicker's
+   line is its letters, the name's has air above them), so the block starts
+   4px lower to centre their ink on the row. */
 html.desktop-app-mac .artifact-viewer-head,
 html.desktop-app-mac .preview-head {
 	min-height: var(--mac-row-height);
@@ -212,7 +203,14 @@ html.desktop-app-mac .preview-head {
 html.desktop-app-mac .artifact-viewer-provenance {
 	gap: 0;
 }
+/* A file's name alone: its ink sits 0.75px below its line's centre. */
+html.desktop-app .artifact-viewer-provenance:has(> .artifact-viewer-kicker-noun) {
+	padding-bottom: 1.5px;
+}
+/* The kicker's capitals sit low in their line: lifted 1px, kicker and name centre on the row. */
 html.desktop-app-mac .artifact-viewer-kicker {
+	position: relative;
+	top: -1px;
 	line-height: 1;
 }
 html.desktop-app-mac .artifact-viewer-provenance:has(.artifact-viewer-kicker:not(.artifact-viewer-kicker-noun)) {
@@ -221,23 +219,11 @@ html.desktop-app-mac .artifact-viewer-provenance:has(.artifact-viewer-kicker:not
 html.desktop-app-mac .artifact-viewer-provenance:has(.artifact-viewer-kicker:not(.artifact-viewer-kicker-noun)) .artifact-viewer-template {
 	line-height: 1.2;
 }
-html.desktop-app-mac .artifact-viewer-head-right {
-	align-self: flex-start;
-	margin-top: calc(var(--mac-row-centre) - 14.5px);
-}
 /* The preview's kicker line has more air above its letters than its title
    line has below, so their ink sits 1.75px above the block's centre: the
    block starts 3.5px lower to put it on the row. */
 html.desktop-app-mac .preview-head > div {
 	padding-top: 3.5px;
-}
-html.desktop-app-mac .artifact-viewer-kicker-noun {
-	position: absolute;
-	width: 1px;
-	height: 1px;
-	overflow: hidden;
-	clip-path: inset(50%);
-	white-space: nowrap;
 }
 html.desktop-app-mac .artifact-viewer-head a,
 html.desktop-app-mac .artifact-viewer-head button,
@@ -246,10 +232,6 @@ html.desktop-app-mac .preview-head a,
 html.desktop-app-mac .preview-head button,
 html.desktop-app-mac .preview-head input {
 	-webkit-app-region: no-drag;
-}
-/* The gallery sits under the room's bar, on the mac's taller row. */
-html.desktop-app-mac .attachments-gallery {
-	margin-top: var(--mac-row-height);
 }
 /* Full-screen overlays already paint above the strip (z 40-85), but paint
    order alone does not clear a drag region — only an explicit no-drag does.
@@ -265,8 +247,7 @@ html.desktop-app-mac .room-settings-overlay,
 html.desktop-app-mac .help-overlay,
 html.desktop-app-mac .skill-upload-overlay,
 html.desktop-app-mac .ai-profile-menu-backdrop,
-html.desktop-app-mac .settings-dialog-backdrop,
-html.desktop-app-mac .mem-fullscreen {
+html.desktop-app-mac .settings-dialog-backdrop {
 	-webkit-app-region: no-drag;
 }
 /* The open drawer at phone width lies over these bars, and they come after
@@ -352,7 +333,6 @@ html.desktop-app-mac:has(.sidebar-drawer-backdrop) :is(.topbar, .absorb-workspac
 	border: 1px solid var(--exx-action-secondary-border);
 	border-radius: var(--exx-radius-control);
 	color: var(--exx-action-secondary-fg);
-	font-family: var(--exx-font-display);
 	font-size: 11px;
 	font-weight: 700;
 	line-height: 1;

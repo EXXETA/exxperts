@@ -10,8 +10,9 @@
 //   on that can work (the
 //   words then leave out the place the button opens), and "Show details",
 //   which opens the provider's words under "From Anthropic";
-// - Try again sends what is in the box;
-// - an older line folds to its cause, without buttons, and keeps its Details;
+// - a failed message shows once below the line, not sent, with its own Try
+//   again; the line says so and offers no Try again of its own;
+// - two failures in a row, with nothing said between, show the newest line alone;
 // - a connection that never reaches the provider says it could not be reached,
 //   and since this endpoint is on this computer, names the app running it; no
 //   connection was made, so there are no Details;
@@ -24,9 +25,8 @@
 //   has the wait itself): the line promises no time;
 // - a raw red line an older build saved into the conversation shows as the
 //   plain line when the conversation opens;
-// - the conversation and memory more than the model reads at once: the line
-//   says so with Review memory, which opens Review on the room, and Choose
-//   another model; a message larger than the model's window by itself says
+// - the chat and the room's notes more than the model reads at once: the line
+//   says so with Choose another model alone (Review is gone on the desktop); a message larger than the model's window by itself says
 //   that instead, with Choose another model only, and so does a short
 //   message whose text file is larger than the window; an overflow in a room
 //   with nothing in memory yet, where Review has nothing to shrink, names the
@@ -37,23 +37,29 @@
 //   model gone, the list not found at the saved address, the model listed,
 //   or a list that could not be read; two failures read the list once, and
 //   none of the gateway's own words reach the page;
-// - a failure's line and the hand-back that follows it reach the page in one
-//   task, as on a page too busy to draw between them: one line on screen and
-//   one when the room opens again, for a refused message and an empty answer;
+// - a failure's line and the held message that follows it reach the page in
+//   one task, as on a page too busy to draw between them: one line and the
+//   message once, on screen and when the room opens again, for a refused
+//   message and an empty answer;
 // - at a phone's width the lines wrap in the column, with no sideways scroll;
-// - while a model change settles, Try again is grey, as Send is, with Choose
-//   another model still live, and Try again is live again once it has settled.
+// - while a model change settles, the not-sent message's Try again is grey, as
+//   Send is, with Choose another model still live, and live again once it has
+//   settled.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
+import { MESSAGE_NOT_SENT_BELOW, MESSAGE_WENT_BACK } from "../../web-ui/src/turn-failure-line.js";
 import { chromium, type Locator } from "playwright";
+import { failureLines, linesSince, markLines } from "./smoke-failure-lines.js";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { waitEvery } from "./smoke-wait.js";
+import { openAllRooms } from "./smoke-open-app.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -72,6 +78,9 @@ function assert(condition: unknown, message: string): asserts condition {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
+const { serverLaunchArgs } = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "server-entry.cjs")) as {
+	serverLaunchArgs: (root: string, options?: { tsxLoader?: boolean; env?: NodeJS.ProcessEnv }) => string[];
+};
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -226,11 +235,13 @@ try {
 	const gatewayRoomId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Gateway Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	remember(gatewayRoomId);
 	const notFoundRooms = Object.fromEntries(NOT_FOUND_KINDS.map((kind) => [kind, agents.createPersistentAgentFromScaffoldInput({ displayName: `Not Found ${kind} Room`, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId])) as Record<(typeof NOT_FOUND_KINDS)[number], string>;
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
+	const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv;
+	delete env.EXXPERTS_SERVER_BUNDLE;
+	// The spawned process is the server itself, not npx and tsx's CLI relaying to it.
+	server = spawn(process.execPath, serverLaunchArgs(repoRoot, { tsxLoader: true, env }), {
 		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
 		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
+		env,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -240,6 +251,9 @@ try {
 	assert(approved.ok, `the key's models are approved, got ${approved.status} ${await approved.text()}`);
 	const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: ON_KEY }) });
 	assert(picked.ok, `the room picks the key's model, got ${picked.status} ${await picked.text()}`);
+	// Seen once here, What's new never covers a page, so no page load waits to find out whether it comes.
+	const whatsNewSeen = await authedFetch(`${baseUrl}/api/whats-new/seen`, { method: "POST" });
+	assert(whatsNewSeen.ok, `What's new is marked seen, got ${whatsNewSeen.status}`);
 	const smallApproved = await authedFetch(`${baseUrl}/api/persistent-agent-ai-profiles/custom`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ providerId: SMALL_PROVIDER, label: "Small Provider", roomModels: [ON_SMALL.model], learnModel: ON_SMALL.model }) });
 	assert(smallApproved.ok, `the small model is approved, got ${smallApproved.status} ${await smallApproved.text()}`);
 	const smallPicked = await authedFetch(`${baseUrl}/api/persistent-agents/${smallRoomId}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: ON_SMALL }) });
@@ -266,8 +280,8 @@ try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
 		// In the page's own order: each retry frame as it arrives, before the page reads it, and each failure line mounted in full (an older line folding is not a new one).
-		// With __holdTurnEnd set, a model's message_end and every frame after it wait for prompt_returned, then reach the page in their order in one task.
-		await page.addInitScript({ content: 'window.__turnLog = []; window.__holdTurnEnd = false; var Socket = window.WebSocket; window.WebSocket = class extends Socket { constructor(a, b) { super(a, b); this.addEventListener("message", function (e) { try { var d = JSON.parse(String(e.data)); if (d && d.event && d.event.type === "auto_retry_start") window.__turnLog.push({ retry: true }); } catch (x) {} }); } set onmessage(handler) { var held = null; super.onmessage = function (e) { var d = JSON.parse(String(e.data)); if (window.__holdTurnEnd && !held && d.event && d.event.type === "message_end" && d.event.message.role === "assistant") held = []; if (!held) return handler.call(this, e); held.push(e); if (d.type !== "prompt_returned") return; var frames = held; held = null; window.__holdTurnEnd = false; frames.forEach(function (frame) { handler.call(this, frame); }, this); }; } }; var seen = new WeakSet(); new MutationObserver(function () { document.querySelectorAll(".failure-line").forEach(function (el) { if (!seen.has(el)) { seen.add(el); if (!el.classList.contains("is-folded")) window.__turnLog.push({ line: el.innerText.replace(/\\s+/g, " ").trim().slice(0, 120) }); } }); }).observe(document, { childList: true, subtree: true });' });
+		// With __holdTurnEnd set, a model's message_end and every frame after it wait for held_changed, then reach the page in their order in one task.
+		await page.addInitScript({ content: 'window.__turnLog = []; window.__holdTurnEnd = false; var Socket = window.WebSocket; window.WebSocket = class extends Socket { constructor(a, b) { super(a, b); this.addEventListener("message", function (e) { try { var d = JSON.parse(String(e.data)); if (d && d.event && d.event.type === "auto_retry_start") window.__turnLog.push({ retry: true }); } catch (x) {} }); } set onmessage(handler) { var held = null; super.onmessage = function (e) { var d = JSON.parse(String(e.data)); if (window.__holdTurnEnd && !held && d.event && d.event.type === "message_end" && d.event.message.role === "assistant") held = []; if (!held) return handler.call(this, e); held.push(e); if (d.type !== "held_changed") return; var frames = held; held = null; window.__holdTurnEnd = false; frames.forEach(function (frame) { handler.call(this, frame); }, this); }; } }; var seen = new WeakSet(); new MutationObserver(function () { document.querySelectorAll(".failure-line").forEach(function (el) { if (!seen.has(el)) { seen.add(el); if (!el.classList.contains("is-folded")) window.__turnLog.push({ line: el.innerText.replace(/\\s+/g, " ").trim().slice(0, 120) }); } }); }).observe(document, { childList: true, subtree: true });' });
 		const warnings: string[] = [];
 		// Every retry frame the page receives, and the text of every prompt it sends, on every socket it opens.
 		const retryFrames: any[] = [];
@@ -289,15 +303,30 @@ try {
 			});
 		});
 		page.on("console", (message) => { if (message.type() === "warning") warnings.push(message.text()); });
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+		// Home, then a room from its card: resolves once the room's connection is ready.
+		const enterFromHome = async (room: string) => {
+			const before = readies;
+			await openAllRooms(page, baseUrl);
+			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
+			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
+			await waitUntil(() => readies > before, `${room} is ready`);
+		};
 
 		// What each failure line shows: the newest its cause and the rest, an older one its cause.
-		const errorTexts = async () => (await page.locator(".system-line.error .system-line-text").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+		const errorTexts = () => failureLines(page);
 		const newest = () => page.locator(".failure-line:not(.is-folded)");
 		const buttonsOf = async (line: Locator) => (await line.locator(".failure-actions .rs-btn").allInnerTexts()).map((text) => text.trim()).join("|");
+		// A failed message on this computer is held for its sender: its line says it is below, not sent, between the cause and the way on.
+		const heldLine = (cause: string, wayOn: string) => `${cause} ${MESSAGE_NOT_SENT_BELOW} ${wayOn}`;
+		// The messages below that show as not sent, by their words (or the start of them); each with its own Try again.
+		const notSentRows = () => page.locator("[data-queued-id][data-not-sent]");
+		const notSentCount = (start: string) => notSentRows().evaluateAll((rows, words) => rows.filter((row) => (row.querySelector(".bubble.user.queued")?.textContent ?? "").trim().startsWith(words)).length, start);
+		const notSentOnce = async (start: string, label: string) => {
+			await waitUntil(async () => (await notSentCount(start)) === 1, `${label}: the message shows once, not sent, got ${await notSentCount(start)}`, 20000);
+			assert(!(await composer.inputValue()).includes(start), `${label}: its words are never put back in the box, got ${JSON.stringify((await composer.inputValue()).slice(0, 80))}`);
+		};
+		const tryAgainOn = (start: string) => notSentRows().filter({ has: page.locator(".bubble.user.queued", { hasText: start }) }).getByRole("button", { name: "Try again" });
 		// Opens a line's Details: the toggle before and after, the label over the provider's words, and the words.
 		const openDetails = async (line: Locator) => {
 			const toggle = line.locator(".failure-details-toggle");
@@ -334,23 +363,26 @@ try {
 			if (final ? !(after.length > 0 && after.every((entry) => entry.line!.startsWith(final))) : after.length > 0) retryLineFailures.push(`${label}: ${final ? "the turn ends with its line" : "an answer after the retry, and no failure line"}, got ${JSON.stringify(log)}`);
 		};
 
-		// The saved raw line shows as the plain line, folded under the saved overflow line, the newest.
-		await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("button", { name: "Resume" }).click();
+		// The saved raw line reads its plain cause, folded, above the saved overflow line, the newest.
+		await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("link").click();
 		await page.getByText("Earlier question.").first().waitFor({ timeout: 15000 });
-		// Folded, the saved line shows its cause; it never said which model failed.
-		await waitUntil(async () => (await errorTexts()).includes("The model could not answer this message."), `the saved raw line shows as the plain line, folded to its cause, got ${JSON.stringify(await errorTexts())}`, 10000);
+		await page.locator(".failure-line.is-folded").waitFor({ timeout: 10000 }).catch(() => {});
 		assert((await errorTexts()).at(-1) === OVERFLOW_LINE, `a saved overflow line keeps its words without the provider's, and with no button they are all there, got ${JSON.stringify(await errorTexts())}`);
 		assert(!(await errorTexts()).some((text) => /[{}]|invalid_request_error|sign-in/.test(text)), `no provider words from history, got ${JSON.stringify(await errorTexts())}`);
-		const savedLine = page.locator(".failure-line.is-folded", { hasText: "The model could not answer this message." });
-		assert((await savedLine.locator(".rs-btn").count()) === 0, "a folded line has no buttons");
-		const savedDetails = await openDetails(savedLine);
-		assert(savedDetails?.closed.label === "Details" && savedDetails.words === CREDIT_WORDS, `the folded saved line keeps the provider's sentence under its Details, got ${JSON.stringify(savedDetails)}`);
-		assert(savedDetails.from === undefined, `a saved line that never named its provider names none, got ${JSON.stringify(savedDetails.from)}`);
-		console.log("  ok  a raw red line an older build saved shows as the plain line, folded with its Details, and a saved overflow line without the provider's words");
+		// Under the pointer, the message's own buttons take the line's place.
+		await page.mouse.move(0, 0);
+		const savedLine = await page.locator(".failure-line.is-folded").allInnerTexts();
+		assert(JSON.stringify(savedLine) === JSON.stringify(["The model could not answer this message."]) && (await page.locator(".failure-line.is-folded button").count()) === 0, `the saved raw line reads its plain cause, without buttons, got ${JSON.stringify(savedLine)}`);
+		console.log("  ok  a raw red line an older build saved reads its plain cause, and a saved overflow line without the provider's words");
 
 		const composer = page.locator("textarea").first();
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-		const settled = () => waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/status`)).json())?.activeThread?.inFlight === false, "the turn settled", 30000);
+		// The server ends the turn before it hands a failed message back to the box, and in a one-chat room the step back
+		// takes longer: no row here leaves a message above, so the turn has settled once no line still says it is there.
+		const settled = async () => {
+			await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/status`)).json())?.activeThread?.inFlight === false, "the turn settled", 30000);
+			await waitUntil(async () => !(await errorTexts()).some((line) => line.includes("Your message is still above.")), "the failed message is handed back", 10000).catch(() => {});
+		};
 		// Send keeps its title while the room cannot take a message yet (its link not live, a turn or a model change still pending),
 		// and Enter then does nothing: the message goes once Send is enabled, and counts as sent once the page put it on the socket.
 		const sendButton = page.locator('button[title="Send"]').first();
@@ -361,25 +393,23 @@ try {
 			await composer.press("Enter");
 			await waitUntil(() => promptsSent.slice(promptsBefore).some((sent) => sent.endsWith(text.trim())), `the page sends ${JSON.stringify(text.slice(0, 60))}`, 10000);
 		};
-		// Opens the room again from its card on the waits just written, with the lines it showed before and the box as it left it.
-		// A message left in the box comes back with the room's ready frame, which Send does not wait for: typing as it lands can be overwritten, or joined to it.
+		// Opens the room again from its card on the waits just written, with the lines and the not-sent messages it showed before.
 		const reopen = async (baseDelayMs: number) => {
 			retryWaits(baseDelayMs);
 			const shown = (await errorTexts()).length;
-			const box = await composer.inputValue();
-			await page.goto(`${baseUrl}/`);
-			await page.waitForLoadState("networkidle");
-			await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			const held = await notSentRows().count();
+			await openAllRooms(page, baseUrl);
+			await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("link").click();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await waitUntil(async () => (await errorTexts()).length === shown, `the room shows its ${shown} lines again, got ${JSON.stringify(await errorTexts())}`, 10000);
-			await waitUntil(async () => (await composer.inputValue()) === box, `the box holds ${JSON.stringify(box)} again`, 10000);
+			await waitUntil(async () => (await notSentRows().count()) === held, `the room shows its ${held} not-sent messages again, got ${await notSentRows().count()}`, 10000);
 		};
 
 		// A spent credit balance on a Claude API key.
-		const linesBefore = (await errorTexts()).length;
+		await markLines(page);
 		await send("A question with no credit left.");
-		const quotaLine = `${MODEL_NAME} has reached its usage limit or run out of credit. Check the balance at console.anthropic.com, or choose another model.`;
-		await waitUntil(async () => (await errorTexts()).length > linesBefore, "the credit failure shows a line");
+		const quotaLine = heldLine(`${MODEL_NAME} has reached its usage limit or run out of credit.`, "Check the balance at console.anthropic.com, or choose another model.");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the credit failure shows a line");
 		await settled();
 		await waitUntil(async () => (await errorTexts()).at(-1) === quotaLine, `a spent credit balance shows the usage-limit line with the balance line, and the button for another model in place of where it is, got ${JSON.stringify((await errorTexts()).at(-1))}`, 10000);
 		await noRawWords("a spent credit balance");
@@ -389,7 +419,7 @@ try {
 		// The row: the cause, then the rest.
 		assert((await newest().count()) === 1, `one newest line, got ${await newest().count()}`);
 		assert((await newest().locator(".failure-cause").innerText()).trim() === `${MODEL_NAME} has reached its usage limit or run out of credit.`, `the cause comes first, got ${JSON.stringify(await newest().locator(".failure-cause").innerText())}`);
-		assert((await newest().locator(".failure-next").innerText()).trim() === "Check the balance at console.anthropic.com, or choose another model.", `then where the message is and the way on, got ${JSON.stringify(await newest().locator(".failure-next").innerText())}`);
+		assert((await newest().locator(".failure-next").innerText()).trim() === `${MESSAGE_NOT_SENT_BELOW} Check the balance at console.anthropic.com, or choose another model.`, `then where the message is and the way on, got ${JSON.stringify(await newest().locator(".failure-next").innerText())}`);
 		// One button: Try again cannot help with credit; the words name the balance, and the button the other way on.
 		assert((await buttonsOf(newest())) === "Choose another model", `credit offers only Choose another model, got ${JSON.stringify(await buttonsOf(newest()))}`);
 		// Details: a button, closed, that opens the provider's own words under its name.
@@ -405,22 +435,21 @@ try {
 
 		// Any other 400.
 		await composer.fill("");
+		await markLines(page);
 		await send("An odd request, please.");
-		await waitUntil(async () => (await errorTexts()).length > linesBefore + 1, "the odd request shows a line");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the odd request shows a line");
 		await settled();
-		const plainOther = `${MODEL_NAME} could not answer this message. Try again; if it repeats, choose another model.`;
+		const plainOther = heldLine(`${MODEL_NAME} could not answer this message.`, "Try again; if it repeats, choose another model.");
 		await waitUntil(async () => (await errorTexts()).at(-1) === plainOther, `any other failure shows the plain line, got ${JSON.stringify((await errorTexts()).at(-1))}`, 10000);
 		await noRawWords("any other failure");
-		assert((await buttonsOf(newest())) === "Try again|Choose another model", `any other failure offers Try again and Choose another model, got ${JSON.stringify(await buttonsOf(newest()))}`);
-		console.log("  ok  any other failure shows the plain line, with no JSON and no sign-in advice");
+		await notSentOnce("An odd request, please.", "any other failure");
+		assert((await buttonsOf(newest())) === "Choose another model" && (await tryAgainOn("An odd request, please.").count()) === 1, `any other failure offers Choose another model on the line and Try again on the message, got ${JSON.stringify(await buttonsOf(newest()))}`);
+		console.log("  ok  any other failure shows the plain line, with no JSON and no sign-in advice; the message below, not sent, has its own Try again");
 
-		// The second failure folds the first: its cause, no buttons, its Details kept.
-		const creditFolded = page.locator(".failure-line.is-folded", { hasText: `${MODEL_NAME} has reached its usage limit or run out of credit.` });
-		assert((await creditFolded.count()) === 1, `the credit line folds once another failure follows, got ${await creditFolded.count()}`);
-		assert((await creditFolded.locator(".system-line-text").innerText()).trim() === `${MODEL_NAME} has reached its usage limit or run out of credit.` && (await creditFolded.locator(".rs-btn").count()) === 0, `a folded line shows only its cause, with no buttons, got ${JSON.stringify(await creditFolded.innerText())}`);
-		const foldedDetails = await openDetails(creditFolded);
-		assert(foldedDetails?.closed.label === "Details" && foldedDetails.words === CREDIT_WORDS && foldedDetails.from === "From Anthropic", `a folded line keeps its Details, got ${JSON.stringify(foldedDetails)}`);
-		console.log("  ok  the next failure folds the first to its cause, without buttons, and its Details stay");
+		// Two failures in a row, with nothing said between them: the newest line says it for both.
+		const creditLine = page.locator(".failure-line", { hasText: `${MODEL_NAME} has reached its usage limit or run out of credit.` });
+		assert((await creditLine.count()) === 0 && (await newest().count()) === 1, `the credit line gives way to the next failure's, got ${await creditLine.count()} and ${await newest().count()}`);
+		console.log("  ok  two failures in a row show the newest line alone");
 
 		// At a phone's width the lines wrap in the column, with no sideways scroll.
 		await page.setViewportSize({ width: 390, height: 844 });
@@ -437,8 +466,9 @@ try {
 
 		// Details masks anything that looks like a key or a token.
 		await composer.fill("");
+		await markLines(page);
 		await send("A leaky request, please.");
-		await waitUntil(async () => (await errorTexts()).length > linesBefore + 2, "the leaky request shows a line");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the leaky request shows a line");
 		await settled();
 		const leakyDetails = await openDetails(newest());
 		assert(leakyDetails?.words === "The request with key sk-… and header Bearer … was refused.", `Details masks keys and tokens, got ${JSON.stringify(leakyDetails)}`);
@@ -446,34 +476,36 @@ try {
 
 		// A connection that never reaches the provider.
 		await composer.fill("");
-		const linesBeforeDrop = (await errorTexts()).length;
+		await markLines(page);
 		await send("Always dropped, sorry.");
-		await waitUntil(async () => (await errorTexts()).length > linesBeforeDrop, "the dropped connection shows a line", 30000);
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the dropped connection shows a line", 30000);
 		await settled();
-		assert((await errorTexts()).at(-1) === `${MODEL_NAME} could not be reached on this computer. Check that the app running it is open, then try again.`, `a connection that never reached the provider on this computer says so, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		assert((await errorTexts()).at(-1) === heldLine(`${MODEL_NAME} could not be reached on this computer.`, "Check that the app running it is open, then try again."), `a connection that never reached the provider on this computer says so, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		await noRawWords("a dropped connection");
-		assert((await buttonsOf(newest())) === "Try again", `a connection that may come back offers Try again, got ${JSON.stringify(await buttonsOf(newest()))}`);
+		assert((await buttonsOf(newest())) === "" && (await tryAgainOn("Always dropped, sorry.").count()) === 1, `a connection that may come back offers Try again on the message, none on the line, got ${JSON.stringify(await buttonsOf(newest()))}`);
 		assert((await newest().locator(".failure-details-toggle").count()) === 0, `no connection was made, so no Details, got ${JSON.stringify(await newest().innerText())}`);
-		console.log("  ok  a connection that never reaches the provider on this computer says the model could not be reached there, with Try again and no Details");
+		console.log("  ok  a connection that never reaches the provider on this computer says the model could not be reached there, with Try again on the message and no Details");
 
-		// The failure's frame and the hand-back in one task: the page reads the second before it has drawn the first.
+		// The failure's frame and the held message in one task: the page reads the second before it has drawn the first.
 		// A miss on screen in one case still shows the other; reopen stops the smoke on a saved copy that differs from the screen.
 		const lineOnceFailures: string[] = [];
 		for (const [label, text] of [["a refused message", "An odd request, held back."], ["an empty answer", "An empty answer, held back."]] as const) {
 			await composer.fill("");
-			const linesBeforeHeld = (await errorTexts()).length;
+			await markLines(page);
 			await page.evaluate(() => { (window as any).__holdTurnEnd = true; });
 			await send(text);
-			await waitUntil(async () => (await composer.inputValue()) === text, `${label}: the message is back in the box`, 20000);
+			await notSentOnce(text, label);
 			await settled();
-			const shownHeld = (await errorTexts()).length - linesBeforeHeld;
-			if (shownHeld !== 1) lineOnceFailures.push(`${label}: one line on screen, got ${shownHeld}: ${JSON.stringify((await errorTexts()).slice(linesBeforeHeld))}`);
+			const shownHeld = await linesSince(page);
+			if (shownHeld.length !== 1) lineOnceFailures.push(`${label}: one line on screen, got ${JSON.stringify(shownHeld)}`);
+			// Opened again, the room shows as many lines as before (reopen), and the same newest one.
 			await reopen(50);
-			const savedHeld = (await errorTexts()).length - linesBeforeHeld;
-			if (savedHeld !== 1) lineOnceFailures.push(`${label}: one line when the room opens again, got ${savedHeld}`);
+			const savedHeld = (await errorTexts()).at(-1);
+			if (savedHeld !== shownHeld[0]) lineOnceFailures.push(`${label}: the same line when the room opens again, got ${JSON.stringify(savedHeld)}`);
+			if ((await notSentCount(text)) !== 1) lineOnceFailures.push(`${label}: the message once, not sent, when the room opens again, got ${await notSentCount(text)}`);
 		}
-		assert(lineOnceFailures.length === 0, `the line and the hand-back in one task:\n  ${lineOnceFailures.join("\n  ")}`);
-		console.log("  ok  a failure's line and its hand-back in one task show one line, on screen and when the room opens again, for a refused message and an empty answer");
+		assert(lineOnceFailures.length === 0, `the line and the held message in one task:\n  ${lineOnceFailures.join("\n  ")}`);
+		console.log("  ok  a failure's line and its held message in one task show one line and the message once, on screen and when the room opens again, for a refused message and an empty answer");
 
 		// The retry notes say what happened, and a retried attempt draws no line.
 		await composer.fill("");
@@ -493,25 +525,25 @@ try {
 		console.log("  ok  while retrying, the note names an error at the provider, or a dropped connection");
 
 		// Busy through every retry.
-		const linesBeforeBusy = (await errorTexts()).length;
+		await markLines(page);
 		await turnLog();
 		await send("Always busy, sorry.");
 		await page.getByText(`${MODEL_NAME} is busy. Trying again…`).waitFor({ timeout: 15000 });
-		await waitUntil(async () => (await errorTexts()).length > linesBeforeBusy, "the busy failure shows a line", 30000);
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the busy failure shows a line", 30000);
 		await settled();
-		assert((await errorTexts()).at(-1) === `${MODEL_NAME} is still busy after several tries. Try again later.`, `a model busy after the retries says so, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		assert((await errorTexts()).at(-1) === heldLine(`${MODEL_NAME} is still busy after several tries.`, "Try again later."), `a model busy after the retries says so, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		assert((await page.getByText(/Trying again…|Retrying…/).count()) === 0, "the retry note is gone once the retries end");
 		await noRawWords("busy after the retries");
 		linesOnlyAtTheEnd(await turnLog(), "busy through every retry", `${MODEL_NAME} is still busy after several tries.`);
 		console.log("  ok  while retrying, the note says the model is busy; after the retries, the line says it is still busy");
 
 		// A provider that asks for an hour: the line promises no minute.
-		const linesBeforeHour = (await errorTexts()).length;
+		await markLines(page);
 		await send("Busy for an hour, sorry.");
 		await page.getByText(`${MODEL_NAME} is busy. Trying again…`).waitFor({ timeout: 15000 });
-		await waitUntil(async () => (await errorTexts()).length > linesBeforeHour, "a wait of an hour shows a line", 30000);
+		await waitUntil(async () => (await linesSince(page)).length > 0, "a wait of an hour shows a line", 30000);
 		await settled();
-		assert((await errorTexts()).at(-1) === `${MODEL_NAME} is still busy after several tries. Try again later.`, `a model busy for an hour says to try later, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		assert((await errorTexts()).at(-1) === heldLine(`${MODEL_NAME} is still busy after several tries.`, "Try again later."), `a model busy for an hour says to try later, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		await noRawWords("busy for an hour");
 		console.log("  ok  a provider that asks for a wait of an hour: the same line, promising no time");
 
@@ -528,145 +560,126 @@ try {
 		assert(retryFrames.length > 0 && retryFrames.every((frame) => frame.model?.provider === "anthropic-api-key" && frame.model?.model === "claude-haiku-5-5"), `every retry frame carries the model it retries, got ${JSON.stringify(retryFrames.map((frame) => frame.model ?? null))}`);
 		console.log("  ok  a reload mid-retry: the note still names the model, which every retry frame carries");
 
-		// An error at the provider through every retry: Try again and Choose another model, and Try again sends what is in the box.
+		// An error at the provider through every retry: the message below, not sent, with its own Try again, and Choose another model on the line.
 		await reopen(50);
 		await composer.fill("");
-		const linesBeforeServer = (await errorTexts()).length;
+		await markLines(page);
 		await turnLog();
 		await send("A server error until healed, please.");
-		await waitUntil(async () => (await errorTexts()).length > linesBeforeServer, "the server error shows a line", 40000);
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the server error shows a line", 40000);
 		await settled();
 		linesOnlyAtTheEnd(await turnLog(), "a server error through every retry", `${MODEL_NAME} could not answer this message.`);
-		await waitUntil(async () => (await composer.inputValue()) === "A server error until healed, please.", `the message is back in the box, got ${JSON.stringify(await composer.inputValue())}`, 10000);
-		assert((await errorTexts()).at(-1) === `${MODEL_NAME} could not answer this message. Try again; if it repeats, choose another model.`, `an error at the provider says the model could not answer, got ${JSON.stringify((await errorTexts()).at(-1))}`);
-		assert((await buttonsOf(newest())) === "Try again|Choose another model", `a server error offers Try again and Choose another model, got ${JSON.stringify(await buttonsOf(newest()))}`);
+		await notSentOnce("A server error until healed, please.", "a server error through every retry");
+		assert((await errorTexts()).at(-1) === heldLine(`${MODEL_NAME} could not answer this message.`, "Try again; if it repeats, choose another model."), `an error at the provider says the model could not answer, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		assert((await buttonsOf(newest())) === "Choose another model", `a server error offers Choose another model on the line, got ${JSON.stringify(await buttonsOf(newest()))}`);
 		healed = true;
-		await composer.fill("A server error until healed, asked again.");
+		await composer.fill("Words typed meanwhile.");
 		const sentBefore = sentTexts.length;
 		const answersBefore = await page.getByText("Answer from claude-haiku-5-5.").count();
-		await newest().getByRole("button", { name: "Try again" }).click();
-		await waitUntil(() => sentTexts.slice(sentBefore).includes("A server error until healed, asked again."), `Try again sends what is in the box, got ${JSON.stringify(sentTexts.slice(sentBefore))}`, 15000);
+		await tryAgainOn("A server error until healed, please.").click();
+		await waitUntil(() => sentTexts.slice(sentBefore).includes("A server error until healed, please."), `Try again sends the message, got ${JSON.stringify(sentTexts.slice(sentBefore))}`, 15000);
 		await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersBefore, "the message sent again is answered", 20000);
 		await settled();
-		assert((await composer.inputValue()) === "", `the box is empty once its text is sent, got ${JSON.stringify(await composer.inputValue())}`);
+		assert((await composer.inputValue()) === "Words typed meanwhile.", `the box keeps what was typed, got ${JSON.stringify(await composer.inputValue())}`);
+		assert((await notSentCount("A server error until healed, please.")) === 0, "the message sent again is no longer below, not sent");
 		assert((await newest().count()) === 0, "with the answer after it, the line folds");
-		console.log("  ok  a server error offers Try again and Choose another model; Try again sends what is in the box");
+		await composer.fill("");
+		console.log("  ok  a server error: the message below, not sent, with its own Try again, which sends it and leaves the box alone; the line offers Choose another model");
 
 		// The two lines for too much at once, each checked to the end so every miss is named.
 		const sizeFailures: string[] = [];
 		const expect = (condition: unknown, message: string) => { if (!condition) sizeFailures.push(message); };
 
-		// The conversation and the room's memory more than the model reads at once: Review memory, beside Choose another model.
+		// The chat and the room's notes more than the model reads at once. On the desktop Review is gone, so the way on is a
+		// model that reads more: Choose another model alone.
 		const composerState = async () => JSON.stringify({ stop: await page.locator(".stop-btn").count(), send: await page.locator('button[title="Send"]').count(), box: (await composer.inputValue()).slice(0, 60) });
 		const stateAfterReload = await composerState();
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
-		await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-		await page.waitForTimeout(800);
+		await enterFromHome("Failure Room");
 		await composer.fill("");
-		const linesBeforeOverflow = (await errorTexts()).length;
+		await markLines(page);
 		await send("Too much to read at once, with memory.");
-		await waitUntil(async () => (await errorTexts()).length > linesBeforeOverflow, `the overflow shows a line (the room after the reload: ${stateAfterReload}; now ${await composerState()})`);
+		await waitUntil(async () => (await linesSince(page)).length > 0, `the overflow shows a line (the room after the reload: ${stateAfterReload}; now ${await composerState()})`);
 		await settled();
-		const overflowShown = `${MODEL_NAME} can't read this conversation and the room's memory at once. Shrink memory with Review, or continue on a model that can read more at once.`;
+		const overflowShown = heldLine(`${MODEL_NAME} can't read this chat and the room's notes at once.`, "Continue on a model that can read more at once.");
 		await waitUntil(async () => (await errorTexts()).at(-1) === overflowShown, "the overflow line", 10000).catch(() => {});
-		expect((await errorTexts()).at(-1) === overflowShown, `the overflow line names memory and Review, got ${JSON.stringify((await errorTexts()).at(-1))}`);
-		expect((await buttonsOf(newest())) === "Review memory|Choose another model", `an overflow offers Review memory and Choose another model, got ${JSON.stringify(await buttonsOf(newest()))}`);
+		expect((await errorTexts()).at(-1) === overflowShown, `the overflow line names the chat and the notes, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		expect((await buttonsOf(newest())) === "Choose another model", `an overflow offers Choose another model alone, got ${JSON.stringify(await buttonsOf(newest()))}`);
 		await noRawWords("an overflow");
-		const review = newest().getByRole("button", { name: "Review memory" });
-		if (await review.count()) {
-			await review.click();
-			await page.locator('[aria-label="Review workflow"]').waitFor({ timeout: 20000 }).catch(() => {});
-			expect(await page.locator('[aria-label="Review workflow"]').count(), "Review memory opens Review");
-			await waitUntil(() => page.url().endsWith(`#/maintain/${agentId}`), "Review on this room", 10000).catch(() => {});
-			expect(page.url().endsWith(`#/maintain/${agentId}`), `Review opens on this room, got ${page.url()}`);
-		}
 
 		// A message larger than the model's whole window by itself: shrinking memory cannot help, so the line says so.
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
-		await page.locator(".persistent-agent-card").filter({ hasText: "Small Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-		await page.waitForTimeout(800);
+		await enterFromHome("Small Room");
 		// About 35,000 tokens by the app's estimate, over the small model's 32,000.
 		const huge = `Too much to read at once, pasted. ${"A long pasted line of notes. ".repeat(4900)}`;
 		await send(huge);
 		await waitUntil(async () => (await errorTexts()).length > 0, "the large message shows a line", 30000);
 		await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${smallRoomId}/status`)).json())?.activeThread?.inFlight === false, "the small room's turn settled", 30000);
-		const overWindowShown = "Small Model can't read this message at once. Shorten it, or continue on a model that can read more at once.";
+		const overWindowShown = heldLine("Small Model can't read this message at once.", "Shorten it, or continue on a model that can read more at once.");
 		await waitUntil(async () => (await errorTexts()).at(-1) === overWindowShown, "the large message's line", 10000).catch(() => {});
 		expect((await errorTexts()).at(-1) === overWindowShown, `a message over the window by itself says so, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		expect((await buttonsOf(newest())) === "Choose another model", `a message over the window offers Choose another model only, got ${JSON.stringify(await buttonsOf(newest()))}`);
-		expect((await composer.inputValue()).trim() === huge.trim(), `the large message is back in the box, got ${(await composer.inputValue()).length} characters of ${huge.length}`);
+		// Longer than a held message may be on a shared server: the desktop holds it whole.
+		expect((await notSentCount(huge.slice(0, 200))) === 1 && (await composer.inputValue()) === "", `the large message is below once, not sent, and not in the box, got ${await notSentCount(huge.slice(0, 200))}, box ${(await composer.inputValue()).length} characters`);
 
 		// A short message whose text file alone is larger than the window: the file is part of the message, so the line names the message.
 		await composer.fill("");
-		const linesBeforeFile = (await errorTexts()).length;
+		await markLines(page);
 		// About 36,000 tokens by the app's estimate, over the small model's 32,000.
 		await page.locator(".composer-attach-input").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("A line of pasted notes, kept.\n".repeat(4800)) });
 		await page.locator(".composer-staged-card:not(.uploading)").waitFor({ timeout: 15000 });
 		await send("Too much to read at once, with a file.");
-		await waitUntil(async () => (await errorTexts()).length > linesBeforeFile, "the message with a large file shows a line", 30000);
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the message with a large file shows a line", 30000);
 		await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${smallRoomId}/status`)).json())?.activeThread?.inFlight === false, "the small room's turn settled", 30000);
-		const fileOverWindowShown = "Small Model can't read this message at once. Your message is still above. Shorten it, or continue on a model that can read more at once.";
+		const fileOverWindowShown = heldLine("Small Model can't read this message at once.", "Shorten it, or continue on a model that can read more at once.");
 		await waitUntil(async () => (await errorTexts()).at(-1) === fileOverWindowShown, "the large file's line", 10000).catch(() => {});
 		expect((await errorTexts()).at(-1) === fileOverWindowShown, `a short message with a text file over the window says the message is too large, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		expect((await buttonsOf(newest())) === "Choose another model", `a message with a file over the window offers Choose another model only, got ${JSON.stringify(await buttonsOf(newest()))}`);
+		const fileHeld = notSentRows().filter({ has: page.locator(".bubble.user.queued", { hasText: "Too much to read at once, with a file." }) });
+		expect((await fileHeld.count()) === 1 && (await fileHeld.locator(".user-attachment-chip", { hasText: "notes.txt" }).count()) === 1, `the message with a file is below once, not sent, with its file, got ${await fileHeld.count()} row(s), ${JSON.stringify(await fileHeld.allInnerTexts())}`);
 
 		// An overflow in a room with nothing in memory yet, the message short: no memory advice and no Review, which has nothing there to shrink.
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
-		await page.locator(".persistent-agent-card").filter({ hasText: "New Room" }).getByRole("button", { name: /^(Enter|Resume|Start)$/ }).click();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-		await page.waitForTimeout(800);
+		await enterFromHome("New Room");
 		await composer.fill("");
 		await send("Too much to read at once, in a new room.");
 		await waitUntil(async () => (await errorTexts()).length > 0, "the new room's overflow shows a line", 30000);
 		await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${newRoomId}/status`)).json())?.activeThread?.inFlight === false, "the new room's turn settled", 30000);
-		const newRoomShown = `${MODEL_NAME} can't read this conversation at once. Continue on a model that can read more at once.`;
+		const newRoomShown = heldLine(`${MODEL_NAME} can't read this conversation at once.`, "Continue on a model that can read more at once.");
 		await waitUntil(async () => (await errorTexts()).at(-1) === newRoomShown, "the new room's line", 10000).catch(() => {});
 		expect((await errorTexts()).at(-1) === newRoomShown, `an overflow in a room with nothing in memory, the message short, names the conversation, not memory or the message, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		expect((await buttonsOf(newest())) === "Choose another model", `an overflow in a room with nothing in memory offers Choose another model only, got ${JSON.stringify(await buttonsOf(newest()))}`);
 
 		// A gateway's model that reads less than the window set for it in AI setup, in a room with memory: the number is the cause.
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
-		await page.locator(".persistent-agent-card").filter({ hasText: "Gateway Room" }).getByRole("button", { name: /^(Enter|Resume|Start)$/ }).click();
-		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-		await page.waitForTimeout(800);
+		await enterFromHome("Gateway Room");
 		await composer.fill("");
 		await send("A question this model reads less of.");
 		await waitUntil(async () => (await errorTexts()).length > 0, "the gateway room's overflow shows a line", 30000);
 		await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${gatewayRoomId}/status`)).json())?.activeThread?.inFlight === false, "the gateway room's turn settled", 30000);
-		const readsLess = /^(.+) can read only 8,192 tokens at once, less than the context window set in AI setup \(32,768\)\. Correct it in AI setup, or choose another model\.$/;
+		const readsLess = /^(.+) can read only 8,192 tokens at once, less than the context window set in AI models \(32,768\)\. Your message wasn't sent: it's below\. Correct it in AI models, or choose another model\.$/;
 		await waitUntil(async () => readsLess.test((await errorTexts()).at(-1) ?? ""), "the gateway room's line", 10000).catch(() => {});
-		expect(readsLess.test((await errorTexts()).at(-1) ?? ""), `a gateway's model that reads less than its window in AI setup says so, before memory, got ${JSON.stringify((await errorTexts()).at(-1))}`);
+		expect(readsLess.test((await errorTexts()).at(-1) ?? ""), `a gateway's model that reads less than its window in AI models says so, before memory, got ${JSON.stringify((await errorTexts()).at(-1))}`);
 		expect((await buttonsOf(newest())) === "Choose another model", `a model that reads less than its window offers Choose another model only, got ${JSON.stringify(await buttonsOf(newest()))}`);
 		const readsLessCause = (await newest().locator(".failure-cause").allInnerTexts()).join("").trim();
-		expect(/can read only 8,192 tokens at once, less than the context window set in AI setup \(32,768\)\.$/.test(readsLessCause), `the number is the cause, in bold, got ${JSON.stringify(readsLessCause)}`);
+		expect(/can read only 8,192 tokens at once, less than the context window set in AI models \(32,768\)\.$/.test(readsLessCause), `the number is the cause, in bold, got ${JSON.stringify(readsLessCause)}`);
 		assert(sizeFailures.length === 0, `too much at once:\n  ${sizeFailures.join("\n  ")}`);
-		console.log("  ok  an overflow says the conversation and memory are too much at once, and Review memory opens Review on the room");
+		console.log("  ok  an overflow says the chat and the notes are too much at once, with Choose another model alone");
 		console.log("  ok  a message larger than the model's window by itself says so, with Choose another model and no Review");
 		console.log("  ok  so does a short message whose text file is larger than the window; an overflow in a room with nothing in memory names the conversation");
-		console.log("  ok  a gateway's model that reads less than the window set in AI setup names both numbers, before memory, with Choose another model");
+		console.log("  ok  a gateway's model that reads less than the window set in AI models names both numbers, before memory, with Choose another model");
 		assert(retryLineFailures.length === 0, `a retried attempt drew a line:\n  ${retryLineFailures.join("\n  ")}`);
 		assert(retryFrames.every((frame) => frame.model?.provider === "anthropic-api-key" && frame.model?.model === "claude-haiku-5-5"), `every retry frame of the run carries the model it retries, got ${JSON.stringify(retryFrames.map((frame) => frame.model ?? null))}`);
 		console.log("  ok  an attempt the runtime asks again draws no failure line; the attempt that ends the turn does");
 
-		// A model change on the wire: held here, so the room has not settled it. What the box held comes back with the ready.
+		// A model change on the wire: held here, so the room has not settled it.
 		const readiesBefore = readies;
-		await page.goto(`${baseUrl}/`);
-		await page.waitForLoadState("networkidle");
-		await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await openAllRooms(page, baseUrl);
+		await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).getByRole("link").click();
 		await waitUntil(() => readies > readiesBefore, "the room is ready");
 		await composer.fill("");
-		const linesBeforeChange = (await errorTexts()).length;
+		await markLines(page);
 		await send("An odd request, before the model changes.");
-		await waitUntil(async () => (await errorTexts()).length > linesBeforeChange, "the odd request shows a line");
+		await waitUntil(async () => (await linesSince(page)).length > 0, "the odd request shows a line");
 		await settled();
-		const tryAgain = newest().getByRole("button", { name: "Try again" });
-		await waitUntil(() => tryAgain.isEnabled(), "the turn over, Try again is live");
+		const tryAgain = tryAgainOn("An odd request, before the model changes.");
+		await waitUntil(() => tryAgain.isEnabled(), "the turn over, the not-sent message's Try again is live");
 		let letChangeGo = () => {};
 		const changeHeld = new Promise<void>((resolve) => { letChangeGo = resolve; });
 		let changeAsked = false;
@@ -681,26 +694,27 @@ try {
 		if (await modelPanel.locator(".model-pick-effort-model").count()) await modelPanel.locator(".model-pick-effort-model").click();
 		await modelPanel.locator(".model-pick-row:not(.is-current):not(.is-greyed)").first().click();
 		await waitUntil(() => changeAsked, "the model change leaves the page");
-		await waitUntil(() => tryAgain.isDisabled(), "while the model change settles Try again is grey");
+		await waitUntil(() => tryAgain.isDisabled(), "while the model change settles the not-sent message's Try again is grey");
 		await composer.fill("Words for Send.");
 		assert(await sendButton.isDisabled() && await newest().getByRole("button", { name: "Choose another model" }).isEnabled(), "Send is grey with it, and Choose another model stays live");
 		letChangeGo();
-		await waitUntil(() => tryAgain.isEnabled(), "the model change settled, Try again is live again", 15000);
-		console.log("  ok  while a model change settles Try again is grey, as Send is, with Choose another model live; live again once it has settled");
+		await waitUntil(() => tryAgain.isEnabled(), "the model change settled, the not-sent message's Try again is live again", 15000);
+		console.log("  ok  while a model change settles the not-sent message's Try again is grey, as Send is, with Choose another model live; live again once it has settled");
 		await ctx.close();
 
 		// A saved gateway's bare 404: the line says what the gateway's list found, on this computer and then on a shared server.
+		// The message below, not sent, has the Try again: on a shared server's page the line says it went back to its sender.
 		const NOT_FOUND_LINES = {
-			gone: ["Gone gateway no longer has Acme Reader. Choose one of its current models.", "Choose another model"],
-			address: ["Address gateway isn't answering at its saved address. Check the address.", "Open AI setup"],
-			listed: ["Listed gateway lists Acme Reader but couldn't run it. Try again later, or tell whoever runs the gateway.", "Try again"],
-			unread: ["Unread gateway could not find Acme Reader. Check the gateway.", "Open AI setup"],
+			gone: [heldLine("Gone gateway no longer has Acme Reader.", "Choose one of its current models."), "Choose another model"],
+			address: [heldLine("Address gateway isn't answering at its saved address.", "Check the address."), "Open AI models"],
+			listed: [heldLine("Listed gateway lists Acme Reader but couldn't run it.", "Try again later, or tell whoever runs the gateway."), ""],
+			unread: [heldLine("Unread gateway could not find Acme Reader.", "Check the gateway."), "Open AI models"],
 		};
 		const NOT_FOUND_SHARED = {
-			gone: ["Gone gateway no longer has Acme Reader. Choose one of its current models, or tell your admin.", "Choose another model"],
-			address: ["Address gateway isn't answering at its saved address. Tell your admin.", ""],
-			listed: ["Listed gateway lists Acme Reader but couldn't run it. Try again later, or tell your admin.", "Try again"],
-			unread: ["Unread gateway could not find Acme Reader. Tell your admin.", ""],
+			gone: [`Gone gateway no longer has Acme Reader. ${MESSAGE_WENT_BACK} Choose one of its current models, or tell your admin.`, "Choose another model"],
+			address: [`Address gateway isn't answering at its saved address. ${MESSAGE_WENT_BACK} Tell your admin.`, ""],
+			listed: [`Listed gateway lists Acme Reader but couldn't run it. ${MESSAGE_WENT_BACK} Try again later, or tell your admin.`, ""],
+			unread: [`Unread gateway could not find Acme Reader. ${MESSAGE_WENT_BACK} Tell your admin.`, ""],
 		};
 		const notFoundFailures: string[] = [];
 		const framesSeen: string[] = [];
@@ -711,30 +725,33 @@ try {
 			const notFoundCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 			await notFoundCtx.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: shared }) }));
 			const notFoundPage = await notFoundCtx.newPage();
-			notFoundPage.on("websocket", (socket) => socket.on("framereceived", (frame) => framesSeen.push(String(frame.payload))));
-			await notFoundPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await notFoundPage.waitForLoadState("networkidle");
-			const closeNews = notFoundPage.locator(".whats-new-close");
-			if (await closeNews.count()) await closeNews.click();
+			let notFoundReadies = 0;
+			notFoundPage.on("websocket", (socket) => socket.on("framereceived", (frame) => {
+				framesSeen.push(String(frame.payload));
+				if (String(frame.payload).includes('"type":"ready"')) notFoundReadies += 1;
+			}));
+			await notFoundPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			const shownLines = async () => (await notFoundPage.locator(".failure-line:not(.is-folded) .system-line-text").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
 			for (const kind of NOT_FOUND_KINDS) {
 				const [line, buttons] = (shared ? NOT_FOUND_SHARED : NOT_FOUND_LINES)[kind];
-				await notFoundPage.goto(`${baseUrl}/`);
-				await notFoundPage.waitForLoadState("networkidle");
-				await notFoundPage.locator(".persistent-agent-card").filter({ hasText: `Not Found ${kind} Room` }).getByRole("button", { name: /^(Enter|Resume|Start)$/ }).click();
+				const readyBefore = notFoundReadies;
+				await openAllRooms(notFoundPage, baseUrl);
+				await notFoundPage.locator(".persistent-agent-card").filter({ hasText: `Not Found ${kind} Room` }).getByRole("link").click();
 				await notFoundPage.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
-				await notFoundPage.waitForTimeout(800);
+				await waitUntil(() => notFoundReadies > readyBefore, `${where}, ${kind}: the room is ready`);
 				const box = notFoundPage.locator("textarea").first();
 				await box.fill(`A question the ${kind} gateway cannot find${shared ? ", again" : ""}.`);
+				// Enter does nothing while Send is grey, as on the main page.
+				await waitUntil(() => notFoundPage.locator('button[title="Send"]').first().isEnabled(), `${where}, ${kind}: Send is enabled`, 15000);
 				await box.press("Enter");
 				await waitUntil(async () => (await shownLines()).at(-1) === line, `${where}, ${kind}: the line`, 20000).catch(() => {});
 				const shown = (await shownLines()).at(-1);
 				const offered = (await notFoundPage.locator(".failure-line:not(.is-folded) .failure-actions .rs-btn").allInnerTexts()).map((text) => text.trim()).filter((text) => !/details/i.test(text)).join("|");
 				if (shown !== line) notFoundFailures.push(`${where}, ${kind}: the line, got ${JSON.stringify(shown)}`);
 				if (offered !== buttons) notFoundFailures.push(`${where}, ${kind}: the buttons, got ${JSON.stringify(offered)}`);
-				if (!shared && kind === "address" && offered === "Open AI setup") {
-					await notFoundPage.locator(".failure-line:not(.is-folded)").getByRole("button", { name: "Open AI setup" }).click();
-					await notFoundPage.locator(".ai-setup-page").first().waitFor({ timeout: 10000 }).catch(() => notFoundFailures.push("Open AI setup opens AI setup"));
+				if (!shared && kind === "address" && offered === "Open AI models") {
+					await notFoundPage.locator(".failure-line:not(.is-folded)").getByRole("button", { name: "Open AI models" }).click();
+					await notFoundPage.locator(".ai-setup-page").first().waitFor({ timeout: 10000 }).catch(() => notFoundFailures.push("Open AI models opens AI models"));
 					await notFoundPage.keyboard.press("Escape");
 				}
 			}

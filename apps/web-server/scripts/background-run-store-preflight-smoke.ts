@@ -126,7 +126,8 @@ try {
 	const corruptRunId = "bg_ffffffffffffffffffffffffffffffff";
 	writeJson(path.join(expectedRunsDir, corruptRunId, "run.json"), { version: 999, runId: corruptRunId });
 	expectThrow(() => readBackgroundRun(corruptRunId), "corrupt record read");
-	expectThrow(() => listBackgroundRuns(), "corrupt record list");
+	const listedPastCorrupt = listBackgroundRuns().map((run) => run.runId);
+	assert(listedPastCorrupt.length > 0 && !listedPastCorrupt.includes(corruptRunId), "the list should pass over a corrupt record and keep the others");
 
 	const { writePersistentAgentAiProfileState } = await import("../src/persistent-agent-ai-profile-state.js");
 	writePersistentAgentAiProfileState("openai-compatible");

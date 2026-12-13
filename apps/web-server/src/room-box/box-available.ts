@@ -27,7 +27,8 @@ function checking() {
 let check = checking();
 let platformForTests: string | null = null;
 
-function platform(): string {
+/** The computer's platform, or the one a smoke acts as: the app's own Python (room-python/python-store.ts) asks it too. */
+export function computerPlatform(): string {
 	if (platformForTests !== null) return platformForTests;
 	// A smoke acting as another platform (the switch in persistent-room-shell-missing.ts) gets that platform's commands. Refused on a shared server.
 	const actedPlatform = process.env.EXXPERTS_TEST_INTROSPECTION === "1" ? process.env.EXXPERTS_TEST_SHELL_PLATFORM : undefined;
@@ -43,7 +44,7 @@ export function actedWindowsBoxState(): WindowsBoxState | null {
 
 /** Whether this server checks for the Windows box at start: a person's own Windows PC. */
 export function windowsBoxChecks(): boolean {
-	return platform() === "win32" && !isSharedServer();
+	return computerPlatform() === "win32" && !isSharedServer();
 }
 
 /** The Windows box's state now: null while the check runs, and anywhere but a person's own Windows PC. */
@@ -54,8 +55,8 @@ export function windowsBoxState(): WindowsBoxState | null {
 
 export function roomBoxComputer(): RoomBoxComputer {
 	if (isSharedServer()) return null;
-	if (platform() === "darwin") return "mac";
-	if (platform() !== "win32") return null;
+	if (computerPlatform() === "darwin") return "mac";
+	if (computerPlatform() !== "win32") return null;
 	const state = windowsBoxState();
 	if (state === null) return "unknown";
 	return state === "off" ? null : "windows";

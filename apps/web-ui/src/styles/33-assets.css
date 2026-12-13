@@ -1,28 +1,4 @@
-/* ── A room's Attachments: the sidebar's entry, the panel, the gallery ─────── */
-.sidebar-primary-nav .attachments-entry {
-	display: flex;
-	flex-direction: row;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	text-align: left;
-}
-/* Open reads as a selected row of Home's lists (.product-nav .list-btn.active),
-   hovered too: :root .sidebar outranks the light theme's sidebar rows. */
-:root .sidebar .sidebar-primary-nav .attachments-entry[aria-expanded="true"],
-:root .sidebar .sidebar-primary-nav .attachments-entry[aria-expanded="true"]:hover,
-:root .sidebar .sidebar-primary-nav .attachments-entry[aria-expanded="true"]:focus-visible {
-	background: var(--exx-active-muted-bg);
-	border-color: var(--exx-divider);
-	box-shadow: var(--exx-shadow-hover);
-	color: var(--fg);
-}
-.attachments-entry-count {
-	color: var(--muted);
-	font-size: 12px;
-}
-/* On the open row's darker fill the muted number falls under 4.5:1 in light: a step toward the text. */
-.attachments-entry[aria-expanded="true"] .attachments-entry-count { color: color-mix(in srgb, var(--muted) 70%, var(--fg)); }
+/* ── The panel beside the chat: its head, and a room's Files ───────────────── */
 .attachments-browser {
 	min-width: 0;
 	min-height: 0;
@@ -32,59 +8,38 @@
 	background: var(--bg);
 	color: var(--fg);
 }
-/* The gallery lies over the chat column, under the room's bar. The column
-   stays laid out beneath it, so its draft and scroll survive, unseen but for
-   the bar and the composer's toast stack (a delete's Undo), which paint over
-   the gallery as positioned parts of the column. The column is no stacking
-   context, which would hold the bar under the mac app's drag strip. */
-.attachments-gallery {
-	grid-column: 1;
-	grid-row: 1;
-	margin-top: 46px;
-}
-.workbench.attachments-gallery-open > .main {
-	grid-column: 1;
-	grid-row: 1;
-	pointer-events: none;
-}
-.workbench.attachments-gallery-open > .main > .topbar { pointer-events: auto; }
-.workbench.attachments-gallery-open > .main > :not(.topbar) { visibility: hidden; }
-.workbench.attachments-gallery-open .composer-toasts {
-	visibility: visible;
-	bottom: calc(100% - 120px);
-}
-/* The room's bar takes the gallery's edges, not the reading rail's. */
-.workbench.attachments-gallery-open .topbar {
-	--topbar-column-edge: max(24px, calc((100% - 1160px) / 2 + 24px));
-	--topbar-banner-edge: var(--topbar-column-edge);
-}
-.workbench.artifact-pane-maximized > .attachments-gallery { display: none; }
-.attachments-panel { border-left: 1px solid var(--border); }
+.attachments-panel { border-left: 1px solid var(--exx-divider); }
+/* Every line in the panel is the room's one quiet colour. */
+:root[data-theme="light"] :is(.attachments-panel, .artifact-viewer) { --border: var(--exx-divider); }
 .att-backdrop { display: none; }
+/* Level with the room's bar: the three lines under them are one. */
 .att-head {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 4px;
 	flex: none;
-	padding: 10px 24px 14px;
-}
-.attachments-panel .att-head {
-	min-height: 46px;
 	box-sizing: border-box;
-	padding: 7px var(--exx-sp-4);
-	border-bottom: 1px solid var(--border);
+	height: 48px;
+	min-height: 48px;
+	padding: 0 12px 0 16px;
+	border-bottom: 1px solid var(--exx-divider);
 }
-.attachments-gallery .att-head,
-.attachments-gallery .att-grid {
-	width: 100%;
-	box-sizing: border-box;
-	max-width: 1160px;
-	margin-inline: auto;
+/* A back arrow starts where the list under it starts. */
+.att-head:has(> .rs-btn-icon:first-child) { padding-left: 9px; }
+/* Its marks, and an open file's: one size, one tint. A finger keeps its own size (01-base.css). */
+:is(.att-head, .artifact-viewer-head) .rs-btn-icon.rs-btn-icon {
+	--btn-radius: 8px;
+	--btn-fg: var(--exx-text-soft);
 }
+@media (hover: hover) and (min-width: 761px) {
+	:is(.att-head, .artifact-viewer-head) .rs-btn-icon.rs-btn-icon { --btn-h: 30px; }
+}
+.att-head .att-add { --btn-bg: transparent; --btn-bg-hover: var(--exx-row-hover); }
+.panel-right { display: inline-grid; transform: scaleX(-1); }
 .att-title {
 	margin: 0;
-	font-size: 17px;
-	font-weight: 600;
+	font-size: 16px;
+	font-weight: 700;
 	color: var(--fg);
 }
 .att-count {
@@ -97,18 +52,34 @@
 	min-height: 0;
 	overflow-y: auto;
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+	/* The cards flow, each at least about 150px wide, in the panel and the gallery alike. */
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 	grid-auto-rows: max-content;
 	align-content: start;
 	gap: 18px;
 	padding: 4px 24px 32px;
-	scrollbar-width: thin;
-	scrollbar-color: var(--border) transparent;
 }
 .attachments-panel .att-grid {
-	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 	gap: 14px;
 	padding: var(--exx-sp-4);
+}
+/* Every group's heading, quiet, where the panel's title starts; it and an empty line span the grid. */
+.att-section-title {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	min-height: 30px;
+	margin: 0;
+	color: var(--exx-text-muted);
+	font-size: 12.5px;
+	font-weight: 400;
+}
+.att-section-empty {
+	grid-column: 1 / -1;
+	margin: 0;
+	color: var(--muted);
+	font-size: 13px;
+	line-height: 1.5;
 }
 .att-card {
 	position: relative;
@@ -128,6 +99,7 @@
 .att-card.sel { border-color: var(--fg-soft); }
 .att-card:has(.att-menu) {
 	z-index: 6;
+	border-color: var(--border);
 	/* Scrolled into view for its menu, it keeps a gap under the panel's head. */
 	scroll-margin: 16px;
 }
@@ -219,6 +191,7 @@
 /* Cards in a row share a height: the meta sits on the bottom, so a wrapped name
    beside a short one keeps the meta lines level with no line held in reserve. */
 .att-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.att-what { margin-bottom: auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .att-words .assets-rename-input { position: relative; z-index: 2; margin-bottom: auto; }
 .att-name {
 	margin-bottom: auto;
@@ -241,6 +214,9 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* Why the room can't read a file: a whole sentence under the name, in the
+   card's own text colour, apart from the kind and time below. */
+.att-unreadable { padding-bottom: 4px; color: var(--fg); font-size: 12px; line-height: 1.35; }
 /* ⋯ sits over the file's preview: its holder is the surface under it, so the
    mark reads over any picture. With a mouse it shows on the card's hover, on
    keyboard focus and while its menu is open. */
@@ -272,34 +248,11 @@
 	right: 44px;
 	bottom: calc(100% + 8px);
 	z-index: 5;
-	min-width: 124px;
-	display: flex;
-	flex-direction: column;
-	padding: 4px;
-	border: 1px solid var(--border);
-	border-radius: var(--exx-radius-control);
-	background: var(--exx-surface-raised);
-	box-shadow: var(--exx-shadow-popover);
 }
 .att-menu a,
 .att-menu button {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 5px 9px;
-	border: none;
-	border-radius: var(--exx-radius-sm);
-	background: none;
 	color: var(--fg);
-	font: inherit;
-	font-size: 13px;
-	text-decoration: none;
-	text-align: left;
-	cursor: pointer;
-	white-space: nowrap;
 }
-.att-menu a:hover,
-.att-menu button:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .att-menu .att-menu-delete { color: var(--error-text); }
 /* The hover tint darkens dark's menu: the red moves toward the text colour to keep 4.5:1. */
 .att-menu .att-menu-delete:hover { color: color-mix(in srgb, var(--error-text) 70%, var(--fg)); }
@@ -397,19 +350,6 @@
 /* The foot's last button ends on its right edge (--exx-btn-inset-sm), as far
    as the foot's 14 px padding leaves its 4 px focus ring. */
 .asset-viewer-footer-row > .rs-btn:last-child { margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 14px - 4px)); }
-.asset-viewer-iterate { display: flex; gap: 8px; }
-.asset-viewer-iterate-input {
-	flex: 1;
-	min-width: 0;
-	background: var(--exx-surface-raised);
-	border: 1px solid var(--border);
-	border-radius: var(--exx-radius-control);
-	color: var(--fg);
-	font-size: 12.5px;
-	padding: 6px 10px;
-}
-.asset-viewer-iterate-input:focus { outline: none; border-color: var(--fg-soft); }
-.asset-viewer-iterate-notice { font-size: 12px; color: var(--exx-danger, #c0392b); }
 
 /* ── Task-store GC (contract §4) + panel delete ───────────────────────────── */
 .task-store-gc-banner {
@@ -516,3 +456,155 @@
    wraps to two lines. */
 .connection-lost-banner ~ .task-store-gc-banner { bottom: 120px; }
 
+/* The panel's two parts, its title. */
+.panel-tabs { display: flex; gap: 4px; margin-left: -8px; }
+.panel-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	box-sizing: border-box;
+	height: 32px;
+	padding: 0 12px 0 10px;
+	border: 1px solid transparent;
+	border-radius: 9px;
+	background: none;
+	color: var(--exx-text-muted);
+	font: inherit;
+	font-size: 14px;
+	line-height: 20px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.panel-tab:hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); color: var(--exx-text); }
+.panel-tab-on,
+.panel-tab-on:hover { border-color: color-mix(in srgb, var(--exx-text) 12%, transparent); background: color-mix(in srgb, var(--exx-text) 7%, transparent); color: var(--exx-text); }
+.panel-tab:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 1px; }
+/* They keep their look on a phone, and a finger gets 44 px of height. */
+@media (hover: none), (max-width: 760px) {
+	.panel-tab { position: relative; }
+	.panel-tab::after { content: ""; position: absolute; inset: -7px 0; }
+}
+
+/* ── The room's folders in the Files panel (folder-files.tsx): a tree above the chat's files ── */
+.ff-span { grid-column: 1 / -1; min-width: 0; }
+/* Three groups with the same heading and the same gap: the room's folder, the folders it may also use, the chat's files. */
+.ff-places { display: flex; flex-direction: column; gap: 16px; }
+.ff-place { min-width: 0; }
+.ff-level { margin: 0; padding: 0; list-style: none; }
+.ff-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-width: 0;
+	min-height: 30px;
+	padding: 4px 8px;
+	border: none;
+	border-radius: var(--exx-radius-sm);
+	background: none;
+	color: var(--fg);
+	font: inherit;
+	font-size: 13px;
+	text-align: left;
+	cursor: pointer;
+}
+/* The band spans the whole row, its ⋯ included, and stays on the row whose
+   menu is open. The hover only with a pointer that hovers: on touch the last
+   tapped row would keep it. */
+@media (hover: hover) {
+	.ff-file:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+}
+.ff-file:has(> .ff-more-holder > [aria-haspopup="menu"][aria-expanded="true"]) { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+/* On a phone or touch screen a folder row is as tall as a file's row, whose ⋯ takes the tap size. */
+@media (hover: none), (max-width: 760px) {
+	.ff-row { min-height: var(--exx-btn-h); }
+}
+.ff-row:focus-visible { outline-offset: -2px; }
+.ff-chevron { display: inline-flex; flex: none; width: 12px; color: var(--muted); transition: transform 120ms ease; }
+.ff-row[aria-expanded="false"] .ff-chevron { transform: rotate(-90deg); }
+.ff-row > svg { flex: none; }
+.ff-folder > svg { width: 16px; height: 16px; color: var(--muted); }
+.ff-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ff-access { flex: none; margin-left: 4px; color: var(--exx-text-muted); font-size: 12px; }
+/* A row, a file's or a folder's: its name opens it, and ⋯ beside it holds Open and Show. */
+.ff-file { position: relative; display: flex; align-items: center; min-width: 0; padding-left: calc(max(0, var(--ff-depth, 0) - 1) * 18px); border-radius: var(--exx-radius-sm); }
+.ff-file > .ff-row { flex: 1; }
+/* A file's icon stands where a folder's does, past its arrow. */
+.ff-file > .ff-row:not([aria-expanded]) { padding-left: 26px; }
+.att-chat:not(:has(> .att-section-title)) .att-row > .ff-row { padding-left: 8px; }
+.ff-more-holder { position: relative; flex: none; }
+/* With a mouse ⋯ shows on the row's hover, on keyboard focus and while its menu is open; on touch it always shows. */
+@media (hover: hover) {
+	.ff-file > .ff-more-holder { opacity: 0; transition: opacity 120ms ease; }
+	.ff-file:hover > .ff-more-holder,
+	.ff-file:has(:focus-visible) > .ff-more-holder,
+	.ff-more-holder:has([aria-expanded="true"]) { opacity: 1; }
+}
+.ff-menu {
+	position: absolute;
+	top: calc(100% + 4px);
+	right: 0;
+	z-index: 5;
+}
+.ff-menu button {
+	color: var(--fg);
+}
+.ff-note {
+	margin: 2px 0 6px;
+	padding-left: calc(26px + max(0, var(--ff-depth, 0) - 1) * 18px);
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 1.5;
+	list-style: none;
+}
+/* Beside the folder, a file added in the chat is a row as a folder's file is: its kind, its whole
+   name with why the room can't read it under it, its date, and ⋯ (attachments-panel.tsx). */
+.att-rows { display: flex; flex-direction: column; }
+/* Beside the folders the chat's files are one more group, with the folders' gap between groups. */
+.attachments-panel .att-grid.att-grid-rows { gap: 16px; }
+.ff-span:has(> .ff-places > .ff-line) + .att-chat { margin-top: 8px; }
+/* With no chat files, its line starts where the rows' names do. */
+.att-chat .att-section-empty { padding: 0 8px; }
+/* Kind, name, date and ⋯ sit on the name's first line, and a reason or a long name runs on under it;
+   the padding centres one line in the row's height, so a one-line row is a folder row's height. */
+.att-row { align-items: flex-start; }
+.att-row-open { align-items: flex-start; padding-block: calc((30px - 1.35em) / 2); }
+@media (hover: none), (max-width: 760px) {
+	.att-row-open { padding-block: calc((var(--exx-btn-h) - 1.35em) / 2); }
+}
+.att-row-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.att-row-name { overflow-wrap: anywhere; line-height: 1.35; }
+.att-row.orphan .att-row-name { color: var(--muted); }
+.att-row-why,
+.att-row-when { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.att-row-when { flex: none; white-space: nowrap; }
+/* With a mouse the time stands at the row's end, and ⋯ takes its place while the pointer or the keyboard is on the row. */
+@media (hover: hover) and (min-width: 761px) {
+	.ff-file > .ff-more-holder { position: absolute; top: 2px; right: 4px; }
+	.ff-file > .ff-more-holder > .rs-btn { --btn-h: 26px; }
+	.att-row:is(:hover, :has(:focus-visible), :has([aria-expanded="true"])) .att-row-when { visibility: hidden; }
+	.ff-file:not(.att-row):is(:hover, :has(:focus-visible), :has([aria-expanded="true"])) > .ff-row { padding-right: 34px; }
+}
+.att-row.sel { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+/* Its menu drops under ⋯, as a folder file's does, or opens upward at the foot of the list
+   (showOpenedMenu, attachments-panel.tsx), with room to spare when it is scrolled into view. */
+.att-row .att-menu { top: calc(100% + 4px); right: 0; bottom: auto; scroll-margin-block: 12px; }
+.att-row .att-menu[data-side="up"] { top: auto; bottom: calc(100% + 4px); }
+/* A room's folder notice shows once: while the Files panel shows it with its
+   action, the same line above the message box (App.tsx) stands aside, and it
+   is back once the panel closes. */
+html:has(.attachments-panel .ff-line) .room-workspace-nudge:not(.room-model-notice) { display: none; }
+/* The room has no folder that opens: the line and its button, as above the message box. */
+.ff-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--exx-text) 5%, transparent);
+	color: var(--fg);
+	font-size: 13px;
+	line-height: 1.5;
+}
+.ff-line > span { flex: 1 1 200px; }

@@ -1,10 +1,12 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // Pins the request-guard branch for tunnel-tagged sockets (the remote-mode
 // block at the top of the onRequest hook in src/index.ts), with the tunnel
@@ -21,7 +23,9 @@ import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAW
 //   remote_device_auth_required, device keys land in the enrollment unit);
 // - the widened predicates do not leak into the loopback listener: a
 //   tailnet-shaped Host on loopback still 403s, and loopback auth still
-//   works exactly as today.
+//   works exactly as today;
+// - a failed device sign-in is logged and audited with the matched route's
+//   pattern, never the path asked.
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -99,10 +103,7 @@ function tunnelWsUpgradeProbe(headers: Record<string, string>): Promise<{ status
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,
@@ -112,6 +113,8 @@ try {
 			EXXPERTS_CODING_AGENT_DIR: path.join(tempHome, ".exxperts", "agent"),
 			EXXETA_PERSISTENT_AGENTS_ROOT: path.join(tempHome, ".exxperts", "app", "personalized-agents"),
 			EXXPERTS_REMOTE_TEST_ADDRESS: "::1",
+			// The level the desktop app and the launcher run at, so the log below is the one a person's computer keeps.
+			LOG_LEVEL: "warn",
 		},
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -196,6 +199,38 @@ try {
 	assert(loopbackApi.status === 200, `loopback API with master token: expected 200, got ${loopbackApi.status}`);
 	const loopbackHealth = await fetch(`${baseUrl}/healthz`);
 	assert("persona" in ((await loopbackHealth.json()) as any), "loopback healthz keeps its full body");
+
+	// 9. A failed device sign-in is logged and audited with the matched route's pattern, never the path asked: nothing
+	//    of the path reaches the log or the audit file, and neither does it once failures are rate limited. The lines
+	//    are still written, with the pattern.
+	const marker = `path-marker-${crypto.randomUUID()}`;
+	const markedRoute = "/api/persistent-agents/:id/status";
+	let limited = false;
+	for (let attempt = 0; attempt < 40 && !limited; attempt += 1) {
+		const res = await tunnelRequest(`/api/persistent-agents/${marker}/status`);
+		assert(res.status === 401 || res.status === 429, `a sign-in failure: expected 401 or 429, got ${res.status}`);
+		limited = res.status === 429;
+	}
+	assert(limited, "failed sign-ins are rate limited within 40 attempts");
+	const signInLines = () => serverOutput.join("").split("\n").flatMap((line) => {
+		try {
+			const entry = JSON.parse(line);
+			return entry.msg === "remote device auth failed" ? [entry] : [];
+		} catch {
+			return [];
+		}
+	});
+	for (const until = Date.now() + 10000; signInLines().length === 0; ) {
+		assert(Date.now() < until, "the failed sign-in's warning line is written within 10s");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	const auditText = fs.readFileSync(path.join(tempHome, ".exxperts", "app", "remote-auth-audit.jsonl"), "utf8");
+	assert(!serverOutput.join("").includes(marker), "nothing of a failed sign-in's path reaches the log");
+	assert(!auditText.includes(marker), "nothing of a failed sign-in's path reaches the audit file");
+	const auditEntries = auditText.trim().split("\n").map((line) => JSON.parse(line));
+	assert(signInLines().some((entry) => entry.route === markedRoute), "the failed sign-in's warning line names the route's pattern");
+	assert(auditEntries.some((entry) => entry.event === "device_auth_failed" && entry.path === markedRoute), "the failed sign-in's audit entry names the route's pattern");
+	assert(auditEntries.some((entry) => entry.event === "rate_limited" && entry.path === markedRoute), "the rate-limited audit entry names the route's pattern");
 
 	console.log("remote guard smoke passed");
 } catch (error) {

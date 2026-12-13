@@ -11,14 +11,15 @@
 // over the default 1 MiB (an older recap conversation's long transcript) is
 // accepted by the route, not refused before it runs.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -153,10 +154,7 @@ try {
 	seed.appendMessage({ role: "toolResult", toolCallId: "toolu_list_01", toolName: "bash", content: [{ type: "text", text: "release-file-line ".repeat(400) }], isError: false, timestamp: Date.now() } as any);
 	seed.appendMessage({ role: "assistant", content: [{ type: "text", text: "Two files matter: the notes and the checksum." }], api: "anthropic-messages", provider: CLAUDE.provider, model: CLAUDE.model, usage, stopReason: "stop", timestamp: Date.now() } as any);
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -183,7 +181,7 @@ try {
 	assert(needsPreview({ warnings: ["the model declined twice to write the entry, so it was put together from the notes"], fields: { sessionArc: "Arc.", body: "- Body." } }) === false, "an engine warning never stops the quick save");
 	assert(needsPreview({ warnings: [], fields: { sessionArc: "Arc.", body: " " } }) === true, "an entry with no body opens the preview");
 	// App.tsx and the files its top-level code moved into: a check that the page never says something reads them all.
-	const PAGE_FILES = ["App.tsx", "maintain-workflow-state.ts", "maintenance-errors.ts", "components/maintain-workflow-screens.tsx", "components/remember-dialog.tsx", "components/landing.tsx", "components/ai-profile-switcher.tsx", "components/memory-shell.tsx", "components/room-file-dialogs.tsx", "components/task-store-gc.tsx", "room-thread-items.ts"];
+	const PAGE_FILES = ["App.tsx", "maintain-workflow-state.ts", "maintenance-errors.ts", "components/maintain-workflow-screens.tsx", "components/remember-dialog.tsx", "components/landing.tsx", "components/ai-profile-switcher.tsx", "components/memory-home.tsx", "components/memory-ask.tsx", "components/room-file-dialogs.tsx", "components/task-store-gc.tsx", "room-thread-items.ts"];
 	const pageText = PAGE_FILES.map((file) => fs.readFileSync(path.join(process.cwd(), "apps", "web-ui", "src", file), "utf8")).join("\n");
 	assert(!/shortened before reading|rememberReadSentences|displayWarnings|approval\.warnings/.test(pageText), "the preview and the saved line say nothing of how the entry was read");
 	pass("no engine warning stops the quick save, and nothing on screen says how the entry was read");

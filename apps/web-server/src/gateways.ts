@@ -186,6 +186,9 @@ function saveGatewayEverywhere(gateway: OpenAiCompatibleGateway, key: string, is
 /** The code a refusal carries when a new address needs its own key: the edit form says it at the key field. */
 const GATEWAY_KEY_FOR_NEW_ADDRESS = "gateway_key_for_new_address";
 
+/** The code a refusal carries when a replacement key was typed for an address the gateway no longer has: the edit form shows the address it has now. */
+const GATEWAY_ADDRESS_CHANGED = "gateway_address_changed";
+
 /**
  * Whether two gateway addresses name the same server: scheme, host and port,
  * nothing else. The path is deliberately not part of it, because correcting
@@ -270,11 +273,13 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 	const body = (req.body ?? {}) as any;
 	const label = String(body.label ?? body.displayName ?? "").trim();
 	const submittedBaseUrl = String(body.baseUrl ?? "").trim();
-	const { models: roomModels, error: roomModelsError } = parseGatewayRoomModels(body.roomModels);
+	// A saved gateway's edit of its address, key or name sends no models: it keeps
+	// the stored ones, so it never puts back what another window changed since.
+	const keepsModels = body.roomModels === undefined;
+	const { models: submittedModels, error: roomModelsError } = parseGatewayRoomModels(body.roomModels);
 	if (roomModelsError) return reply.code(400).send({ error: roomModelsError });
-	const maintenanceModel = String(body.maintenanceModel ?? "").trim() || roomModels[0]?.modelId || "";
 	const key = typeof body.key === "string" ? body.key.trim() : "";
-	if (roomModels.length === 0) return reply.code(400).send({ error: "at least one room model id is required" });
+	if (!keepsModels && submittedModels.length === 0) return reply.code(400).send({ error: "at least one room model id is required" });
 	if (submittedBaseUrl && !/^https?:\/\//.test(submittedBaseUrl)) return reply.code(400).send({ error: "baseUrl must start with http:// or https://" });
 	// Where its models run is stated only on a shared server; the desktop ignores the field.
 	const runsInSave = isSharedServer() ? savedModelsRunIn(body.runsIn) : { ok: true as const, runsIn: undefined };
@@ -285,6 +290,9 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 	if (gatewayId && !existing && gatewayId !== OPENAI_COMPATIBLE_AI_PROFILE_ID) {
 		return reply.code(404).send({ error: `gateway not found: ${gatewayId}` });
 	}
+	if (keepsModels && !existing) return reply.code(400).send({ error: "at least one room model id is required" });
+	const roomModels = keepsModels && existing ? existing.roomModels : submittedModels;
+	const maintenanceModel = keepsModels && existing ? existing.maintenanceModel : String(body.maintenanceModel ?? "").trim() || roomModels[0]?.modelId || "";
 	// Approve-models edits the model set and nothing else, so it sends no base
 	// URL. Demanding one there would refuse the save over a field that screen
 	// does not even show; the address the gateway already has is the answer.
@@ -294,6 +302,18 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 	// stored label and address.
 	if (existing && existing.providerId === startGatewayProviderId() && (key || (label && label !== existing.label) || (submittedBaseUrl && submittedBaseUrl !== knownBaseUrl) || (runsInSave.runsIn !== undefined && (runsInSave.runsIn ?? undefined) !== existing.runsIn))) {
 		return reply.code(403).send({ error: START_GATEWAY_REFUSAL });
+	}
+	// A replacement key is for the address the person saw when they typed it. The
+	// form names the address it loaded, and a save that moved the gateway since
+	// refuses the key, so it never reaches a server nobody typed it for. A key
+	// that names neither that address nor a new one would be filed under
+	// whatever address the gateway has by then, so it is refused too.
+	if (existing && key) {
+		const loadedBaseUrl = typeof body.loadedBaseUrl === "string" ? body.loadedBaseUrl.trim() : "";
+		if (!loadedBaseUrl && !submittedBaseUrl) return reply.code(400).send({ error: "A replacement key needs loadedBaseUrl, the address it was typed for, or a new baseUrl." });
+		if (loadedBaseUrl && normalizeGatewayBaseUrl(loadedBaseUrl) !== normalizeGatewayBaseUrl(knownBaseUrl)) {
+			return reply.code(409).send({ error: "The gateway's address changed after this key was typed for it.", code: GATEWAY_ADDRESS_CHANGED, gateway: gatewayPayload(existing) });
+		}
 	}
 	const baseUrl = submittedBaseUrl || knownBaseUrl;
 	if (!existing && !baseUrl) return reply.code(400).send({ error: "baseUrl is required" });
@@ -307,7 +327,7 @@ async function gatewaySaveHandler(req: any, reply: any, gatewayIdFromRoute: stri
 	// the detection it already had.
 	let maintenanceModelDetected: GatewayModelDetected | undefined;
 	if (maintenanceModel && !roomModels.some((model) => model.modelId === maintenanceModel)) {
-		const submitted = gatewayBodyObject(body.maintenanceModelDetected);
+		const submitted = keepsModels ? undefined : gatewayBodyObject(body.maintenanceModelDetected);
 		if (submitted) {
 			const snapshot = parseGatewayDetectedSnapshot(submitted);
 			if (Object.keys(snapshot).length > 0) maintenanceModelDetected = snapshot;

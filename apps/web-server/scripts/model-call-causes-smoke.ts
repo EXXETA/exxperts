@@ -20,12 +20,15 @@ import {
 	PATIENCE_WAITS_MS,
 	roomCallWait,
 	signInFailed,
+	failedMessageError,
 	failureCodesOf,
+	providerFailureLogFields,
 	turnFailureOf,
 	withRoomCallWait,
 	type PatienceWait,
 } from "../src/model-call-causes.js";
-import { withoutKey } from "@exxeta/exxperts-ai";
+import { getModel, withoutKey } from "@exxeta/exxperts-ai";
+import { streamAnthropic } from "@exxeta/exxperts-ai/anthropic";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -796,7 +799,9 @@ pass("signed out, out of quota and no longer offered end at once, in the product
 
 		const perMinute = "429 Request too large for gpt-4o in organization org-scripted on tokens per min (TPM): Limit 30000, Requested 45000. The input or output tokens must be reduced in order to run successfully.";
 		assert(turnFailureOf(perMinute, true, "openai") === "too-large", `a request larger than the per-minute limit is its own cause, got ${turnFailureOf(perMinute, true, "openai")}`);
-		assert(turnFailureLine("GPT-4o", "too-large", "openai") === "GPT-4o can't take this much at once on your account. Nothing was lost. Remember, then continue, or choose another model in Room settings, Model.", "it says how to make it smaller");
+		// On the desktop Remember is gone, so the way on is another model; a shared server's line keeps Remember.
+		assert(turnFailureLine("GPT-4o", "too-large", "openai") === "GPT-4o can't take this much at once on your account. Nothing was lost. Choose another model in Room settings, Model.", `on the desktop it names another model, got "${turnFailureLine("GPT-4o", "too-large", "openai")}"`);
+		assert(turnFailureLine("GPT-4o", "too-large", "openai", undefined, true) === "GPT-4o can't take this much at once on your account. Nothing was lost. Remember, then continue, or choose another model in Room settings, Model.", "on a shared server it says how to make it smaller");
 		assert(turnFailureOf("429 Rate limit reached for gpt-4o in organization org-scripted on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000. Please try again in 2s.", true, "openai") === "still-busy", "a plain per-minute rate limit stays busy");
 		pass("a request larger than the per-minute limit says so; a plain rate limit stays busy");
 
@@ -842,11 +847,39 @@ pass("signed out, out of quota and no longer offered end at once, in the product
 // A refusal and an answer cut off mid-way each say what happened, not "could not answer" or "could not be reached".
 {
 	assert(turnFailureOf("the model refused to answer this request", false, "anthropic") === "refused", `a refusal is its own cause, got ${turnFailureOf("the model refused to answer this request", false, "anthropic")}`);
-	assert(turnFailureLine("Claude Sonnet 5", "refused", "anthropic") === "Claude Sonnet 5 declined to answer this message. Nothing was lost. You can reword it, or choose another model in Room settings, Model.", `the refusal line, got "${turnFailureLine("Claude Sonnet 5", "refused", "anthropic")}"`);
+	assert(turnFailureLine("Claude Sonnet 5", "refused", "anthropic") === "Claude Sonnet 5 declined to answer this message. Nothing was lost. You can reword it, or choose another model.", `the refusal line, got "${turnFailureLine("Claude Sonnet 5", "refused", "anthropic")}"`);
 	assert(turnFailureOf("terminated", true, "anthropic", true) === "cut-off", `a failure after part of an answer is its own cause, got ${turnFailureOf("terminated", true, "anthropic", true)}`);
 	assert(turnFailureOf("terminated", true, "anthropic", false) === "connection", "a failure before any answer is still the connection");
 	assert(turnFailureLine("Claude Sonnet 5", "cut-off", "anthropic") === "Claude Sonnet 5 stopped in the middle of its answer. Nothing was lost. Try again.", `the cut-off line, got "${turnFailureLine("Claude Sonnet 5", "cut-off", "anthropic")}"`);
 	pass("a refusal and an answer cut off mid-way each say what happened");
+}
+
+// A declined message's log line says it was declined, never which safety check declined it: that check sums up what the person asked.
+{
+	const declined = Object.assign(new Error("the model refused to answer this request (safety check: cyber)"), { errorType: "cyber" });
+	const logged = providerFailureLogFields(declined, "anthropic");
+	assert(JSON.stringify(logged) === JSON.stringify({ cause: "refused" }), `a declined message logs only that it was declined, got ${JSON.stringify(logged)}`);
+	pass("a declined message's log line names no safety check");
+}
+
+// A refusal whose stream breaks before its end is a lost connection, and its log line names no safety check either.
+{
+	const logLineOf = async (ended: boolean) => {
+		const sse = [
+			{ type: "message_start", message: { id: "msg_declined", usage: { input_tokens: 12, output_tokens: 0 } } },
+			{ type: "message_delta", delta: { stop_reason: "refusal", stop_details: { category: "cyber", explanation: "SECRET question" } }, usage: { output_tokens: 0 } },
+			...(ended ? [{ type: "message_stop" }] : []),
+		].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+		const client = { messages: { create: () => ({ asResponse: async () => new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } }) }) } };
+		const failed = await streamAnthropic(getModel("anthropic", "claude-haiku-5-5"), { messages: [{ role: "user", content: "SECRET question", timestamp: 1 }] }, { client: client as any }).result();
+		// As the room logs a failed answer: its words with the codes kept beside them.
+		return { failed, logged: providerFailureLogFields(failedMessageError(String(failed.errorMessage ?? ""), failureCodesOf(failed)), "anthropic") };
+	};
+	const cut = await logLineOf(false);
+	assert(cut.failed.stopReason === "error" && !/cyber|SECRET/.test(JSON.stringify(cut.logged)), `a refusal cut before its end logs no safety check, got ${JSON.stringify(cut.logged)}`);
+	const whole = await logLineOf(true);
+	assert(whole.failed.errorType === "cyber" && JSON.stringify(whole.logged) === JSON.stringify({ cause: "refused" }), `a refusal that ends keeps its safety check on the message and logs only that it was declined, got ${JSON.stringify(whole)}`);
+	pass("a refusal cut before its end logs no safety check");
 }
 
 // Details is the provider's sentence: no HTML, no status in front, model ids kept, a cut said, the runtime's words plain.

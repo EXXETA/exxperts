@@ -10,6 +10,12 @@ export const SITE_ALLOW_ONCE = "Allow this time";
 export const SITE_ALLOW_ROOM = "Allow for this room";
 export const CARD_DECLINE = "Decline";
 export const WAITING_AT_COMPUTER = "Waiting at the computer";
+/** Where a device that can only view shows a card: drawn waiting, with no answers. */
+export const CANT_ANSWER_ON_DEVICE = "You can't answer from this device.";
+/** How long a card has waited, from the page's "3 hours ago". */
+export const askedAgo = (ago: string): string => `Asked ${ago}`;
+/** A step whose card still waited when exxperts closed: the stop declined it, and nothing was done. */
+export const CLOSED_WHILE_WAITING = "Not done: exxperts closed while this waited for your answer.";
 export const OUTSIDE_CARD_LINE = "This runs outside this room, with all your rights.";
 export const OUTSIDE_RUN_ONCE = "Run once";
 export const OUTSIDE_REASON_LABEL = "The model's reason, in its own words:";
@@ -78,9 +84,9 @@ export const ALLOW_WHEN_ASKED = "The person can allow a folder or a site when th
 /** The same in a room on Auto, where no site asks. */
 export const ALLOW_FOLDER_WHEN_ASKED = "The person can allow a folder when the app asks them.";
 
-/** What the box's line says of sites, on a Mac and on Windows: a clause, after what commands can't do with files. */
+/** What the box's line says of sites, on a Mac and on Windows: a clause, after what commands can't do with files. Python's package site is `PACKAGE_SITES` in also-allowed.ts. */
 export const boxSitesClause = (free: boolean): string =>
-	free ? "and they reach public websites without the person's yes, but not this computer's own addresses, raw addresses or sites on the person's own network" : "and a site needs the person's yes";
+	free ? "and they reach public websites without the person's yes, but not this computer's own addresses, raw addresses or sites on the person's own network" : "and a site needs the person's yes, except Python's package site (pypi.org and files.pythonhosted.org)";
 
 /** What the model reads each answer in a room on Auto, beside the box's line: the web reader's own rule. */
 export const FREE_READER_LINE = "\n\nIn this room fetch_url opens a public address without asking the person; addresses on this computer or on the person's own network stay closed.";
@@ -184,12 +190,14 @@ export const WAITING_FOR_OTHERS = "Waiting";
 export const waitingForAsker = (name: string | null): string => (name ? `Waiting for ${name} to answer` : "Waiting for the person who asked to answer");
 /** The same page's line once its answer to that question was refused. */
 export const onlyAskerAnswers = (name: string | null): string => (name ? `Only ${name} can answer this` : "Only the person who asked can answer this");
+/** A shared room's question in a schedule's run, which is no one's answer, on a member's page: only the owner and editors answer it. */
+export const OWNER_AND_EDITORS_ANSWER = "Only the room's owner and people who can edit it can answer this.";
 /** The panel above the message box that shows the room's folder, commands, site, run and run-outside questions, as a screen reader names it. */
 export const ASK_PANEL_NAME = "The room's question";
 /** Under the room's question when more wait behind it. */
 export const moreQuestionsLine = (count: number): string => (count === 1 ? "1 more question waiting" : `${count} more questions waiting`);
 /** The desktop notification's title, and what a screen reader hears when a question appears. */
-export const roomNeedsAnswer = (room: string): string => `${room} needs your answer`;
+export const roomNeedsAnswer = (room: string): string => `${room} needs your input`;
 export const SENDING_COUNTS_AS_NOT_NOW = "Sending a message counts as Not now.";
 export const SENDING_ENDS_QUESTION = "Sending ends this question.";
 export const folderAskTitle = (roomHasFolder: boolean): string => (roomHasFolder ? "This room needs access to another folder." : "This room needs access to a folder.");
@@ -302,7 +310,7 @@ export const CHOOSING = "Choosing";
 export const COMMANDS_ASK_TITLE = "Allow this room to run commands?";
 export type CommandsAskLine = "in-box" | "in-box-read-only" | "no-box" | "unprotected";
 /** What commands can reach inside the room's protection, as the card says it: true on a Mac and on Windows alike. */
-export const COMMANDS_ASK_REACH = "It can open only files in this room's folders and the folders of the skills that are on here, and reach only the sites you allow, until you turn this off in Room settings.";
+export const COMMANDS_ASK_REACH = "It can open only files in this room's folders and the folders of the skills that are on here, and reach only the sites you allow and Python's package site, until you turn this off in Room settings.";
 export const COMMANDS_ASK_LINES: Record<CommandsAskLine, string> = {
 	"in-box": `${COMMANDS_ASK_REACH} Commands can change or delete the files this room can change.`,
 	"in-box-read-only": `${COMMANDS_ASK_REACH} This room can't change files, so its commands can't either.`,
@@ -335,10 +343,10 @@ export const RUN_WITHOUT_ASKING = "Work without asking";
 // The chip's modes for a room's commands: each item a name and one line, and one line under them.
 /** Auto's line in a protected room. */
 const AUTO_LINE = "Runs commands and reaches public websites without asking.";
-/** In a protected room, where a new website asks unless the room is on Auto. */
+/** In a protected room, where a new website asks unless the room is on Auto; Python's package site never asks. */
 export const MODE_LINES_PROTECTED: Record<CommandMode, string> = {
-	ask: "Asks before each command and each new website.",
-	semi: "Runs commands without asking. Asks before a new website.",
+	ask: "Asks before each command and each new website, except Python's package site.",
+	semi: "Runs commands without asking. Asks before a new website, except Python's package site.",
 	auto: AUTO_LINE,
 };
 /** Under the protected room's modes on a phone: there nobody at the computer can say yes, so a command that needs anything outside is refused. */
@@ -423,7 +431,7 @@ export const FOLDER_PANE_TITLE = "Folder";
 export const FOLDER_PANE_LINE = "The folder this room works in, and what it may do there.";
 export const LOCATION = "Location";
 export const NO_FOLDER_YET = "No folder yet";
-export const NO_FOLDER_YET_LINE = "Choose a room folder to unlock work.";
+export const NO_FOLDER_YET_LINE = "Choose a room folder to unlock work";
 export const FOLDER_NOT_FOUND = "This folder was not found on this computer.";
 export const NOT_FOUND = "Not found";
 /** Where the computer can't open its folder window: the path is typed instead. */
@@ -445,8 +453,10 @@ export const CAN_CHANGE_FILES_OFF_LINE = "The room and its commands can only rea
 export const CAN_CHANGE_FILES_OFF_UNPROTECTED_LINE = "The room can only read files, but its commands can still change them.";
 export const CAN_CHANGE_FILES_OFF_NO_COMMANDS_LINE = "The room can only read files.";
 export const COMMANDS = "Commands";
-/** The Commands line inside the room's protection, whether or not Can change files is on. */
-export const COMMANDS_PROTECTED_REACH = "Commands can open only files in this room's folders and the folders of the skills that are on here, and reach only the sites you allow.";
+/** The Commands line inside the room's protection, whether or not Can change files is on: what they are for. */
+export const COMMANDS_FOR = "Lets the room run programs, for example to convert a file";
+/** The old settings look's line there. */
+export const COMMANDS_PROTECTED_REACH = "Commands can open only files in this room's folders and the folders of the skills that are on here.";
 /** The Commands line inside the room's protection in a room on Auto. */
 export const COMMANDS_FREE_REACH = "Commands can open only files in this room's folders and the folders of the skills that are on here, and reach public websites without asking.";
 /** The Commands line where the person turned protection off, or the folder is why it can't work. */
@@ -479,3 +489,30 @@ export const SHARED_SERVER_NO_FOLDER = "On a shared server, rooms don't use a fo
 export const ROOM_NEEDS_ATTENTION = "This room needs attention before its folder can be changed.";
 export const CREATE_ROOM_FIRST = "Create this room before choosing its folder.";
 export const LOADING = "Loading…";
+
+/** Why the app's own Python isn't ready in a room's commands: still being set up, or why its last try failed (room-python/python-store.ts). */
+export const PYTHON_NOT_READY_REASONS = {
+	preparing: "it is still being set up",
+	offline: "the computer is offline",
+	blocked: "the download was blocked",
+	checksum: "the download didn't match its checksum",
+	start: "it couldn't start",
+} as const;
+export type PythonNotReady = keyof typeof PYTHON_NOT_READY_REASONS;
+
+/** On a command's step while it waits for the app's Python, once per data profile. */
+export const PYTHON_WAIT_LINE = "Getting Python ready on this computer.";
+
+/** What python and pip print in a room's commands while the app's Python isn't ready, where no other Python 3.10 or newer answers. */
+export const pythonStandInLine = (reason: PythonNotReady): string =>
+	`Python isn't ready on this computer yet: ${PYTHON_NOT_READY_REASONS[reason]}. ${reason === "preparing" ? "Try again in a minute." : "No other Python 3.10 or newer was found on this computer."}`;
+
+/** The libraries every build of the app's Python holds, by the names pip knows them (room-python/starter-set.ts installs them). */
+export const PYTHON_STARTER_SET = ["openpyxl", "xlsxwriter", "xlrd", "pandas", "python-docx", "python-pptx", "pypdf", "pdfplumber", "reportlab", "matplotlib", "seaborn", "pillow", "defusedxml"] as const;
+
+/** What the model reads each answer about Python, in a room whose commands run on this computer. */
+export function pythonModelLine(state: "ready" | PythonNotReady): string {
+	if (state === "ready") return `\n\nPython 3.14 with its libraries is ready for this room's commands as python and pip: ${PYTHON_STARTER_SET.slice(0, -1).join(", ")} and ${PYTHON_STARTER_SET[PYTHON_STARTER_SET.length - 1]}. A library you install with pip is kept for this room.`;
+	const after = state === "preparing" ? "A command waits for it." : "Commands use the computer's own Python where it has one.";
+	return `\n\nPython with its libraries isn't ready on this computer yet: ${PYTHON_NOT_READY_REASONS[state]}. ${after}`;
+}

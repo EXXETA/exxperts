@@ -5,14 +5,15 @@
 // numbers, this file words them.
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { AbsorbRun, AbsorbRunSession, ArchiveRow, MaintenanceWorkerModelStatus, RunBudget, RunDemotion } from "../types";
+import type { AbsorbRun, AbsorbRunSession, ArchiveRow, EntryCard, MaintenanceWorkerModelStatus, PersistentAgentId, RunBudget, RunDemotion } from "../types";
 import { MarkdownRenderer } from "./Markdown";
-import { fmtMemoryDay, protectedOpenItemsSentence } from "../memory-surface-copy";
+import { fmtMemoryDay, keptLine, protectedOpenItemsSentence } from "../memory-surface-copy";
 import { MemoryWaysOnButtons, modelWaitLine, useMemoryWaysOn } from "./model-notice";
-import { noteLimitLine } from "../memory-save-answer";
+import { askUntilAnswered, noteLimitLine, SAVE_ANSWER_LOST_SENTENCE, SAVE_NOT_LANDED_SENTENCE, saveAnswerLost } from "../memory-save-answer";
+import { fetchMemoryEntries, updateMemoryEntry } from "../memory-entries-api";
 import { TopicMove } from "./topic-move";
 import { MEMORY_CARD_NOTE_MAX_CHARS } from "../../../web-server/src/memory-typed-text";
-import { ABSORB_REREAD_ROW_LABEL, absorbRunSortedRows, absorbRunSortedTitle, absorbRunAllSummarizedSentence, ABSORB_NOTHING_READ_SAVE_TITLE, ABSORB_NOTHING_READ_SENTENCE, absorbRunNothingRead, absorbRunNothingToSave, ABSORB_CHOOSE_MODEL_LABEL, absorbRunAllSummarized, absorbRunOutageModelName, absorbRunOutageSentence, absorbRunPausedSentence, absorbRunRows, absorbRunWaitingCount, ARCHIVE_EXPLANATION, absorbRunFailedSessionNote, absorbRunGuidanceSummary, absorbRunNotDoneSentence, absorbRunNotesChanged, absorbRunProgressLine, absorbRunReadCount, archiveHeading, archiveLimitSummary, archiveRowTag, archiveTopicGroupSummary, automaticApplyNeedsReviewSentence, changeBesideTag, changeKindLabel, entryFirstLine, HISTORY_ROW_LINE, KEEP_BOTH_LABEL, entryGroupPage, entryKindLabel, entryOriginSentence, filterEntriesByText, groupEntriesByTopic, KEEP_NOTE_HINT, KEEP_TOPIC_LABEL, MEMORY_LIMIT_BAR_LABEL, NEW_TOPIC_TAG, showMoreLabel, topicKept, topicLabel } from "../memory-v2-copy";
+import { absorbRunAddedNotes, SAVED_ADDED_NOTES_HEADING, ABSORB_REREAD_ROW_LABEL, absorbRunSortedRows, absorbRunSortedTitle, absorbRunAllSummarizedSentence, ABSORB_NOTHING_READ_SAVE_TITLE, ABSORB_NOTHING_READ_SENTENCE, absorbRunNothingRead, absorbRunNothingToSave, ABSORB_CHOOSE_MODEL_LABEL, absorbRunAllSummarized, absorbRunOutageModelName, absorbRunOutageSentence, absorbRunPausedSentence, absorbRunRows, absorbRunWaitingCount, ARCHIVE_EXPLANATION, absorbRunFailedSessionNote, absorbRunGuidanceSummary, absorbRunNotDoneSentence, absorbRunNotesChanged, absorbRunProgressLine, absorbRunReadCount, archiveHeading, archiveLimitSummary, archiveRowTag, archiveTopicGroupSummary, automaticApplyNeedsReviewSentence, changeBesideTag, changeKindLabel, entryFirstLine, HISTORY_ROW_LINE, KEEP_BOTH_LABEL, entryGroupPage, entryKindLabel, entryOriginSentence, filterEntriesByText, groupEntriesByTopic, KEEP_NOTE_HINT, KEEP_TOPIC_LABEL, MEMORY_LIMIT_BAR_LABEL, NEW_TOPIC_TAG, showMoreLabel, topicKept, topicLabel } from "../memory-v2-copy";
 
 /** The words of a note, editable in place: the textarea holds the text without its bullet marker. */
 /** A card's Move: rejects with the server's refusal; `onLost` shows the lost-answer line while the page finds out. */
@@ -610,6 +611,81 @@ export function AbsorbRunCard({ run, roomName, memoryModel, working = false, hea
 			)}
 			{working && <p className="checkpoint-footnote">Nothing is saved until you press Save to memory.</p>}
 		</div>
+	);
+}
+
+/** A Pin on a note just added, and what the notes say after it: kept as hers, or why not. */
+function usePinNote(agentId: PersistentAgentId, noteId: string, pinned: EntryCard | null, onPinned?: () => void) {
+	const [kept, setKept] = useState<EntryCard | null>(pinned);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const pin = async () => {
+		setBusy(true);
+		setError(null);
+		try {
+			setKept((await updateMemoryEntry(agentId, noteId, { pinned: true })).entry);
+			onPinned?.();
+		} catch (e) {
+			if (!saveAnswerLost(e)) {
+				setError((e as Error).message);
+				return;
+			}
+			// A lost answer: the notes as saved say whether the pin landed.
+			setError(SAVE_ANSWER_LOST_SENTENCE);
+			try {
+				const saved = (await askUntilAnswered(() => fetchMemoryEntries(agentId))).topics.flatMap((topic) => topic.entries).find((entry) => entry.id === noteId);
+				if (saved?.pinned) {
+					setKept(saved);
+					setError(null);
+					onPinned?.();
+				} else setError(SAVE_NOT_LANDED_SENTENCE);
+			} catch (reloadError) {
+				setError((reloadError as Error).message);
+			}
+		} finally {
+			setBusy(false);
+		}
+	};
+	return { kept, busy, error, pin };
+}
+
+/** A note a saved update added, with Pin: one click keeps it as hers, and the row then says so. */
+function SavedAddedNote({ agentId, note, onPinned }: { agentId: PersistentAgentId; note: EntryCard; onPinned: () => void }) {
+	const { kept, busy, error, pin } = usePinNote(agentId, note.id, note.pinned ? note : null, onPinned);
+	return (
+		<li className="absorb-saved-added-row">
+			<span className="absorb-saved-added-words">
+				<span>{entryFirstLine(note.text)}</span>
+				<span className="absorb-run-sorted-topic">under {topicLabel(note.topic)}{kept && <> · <span className="absorb-saved-added-kept">{keptLine(kept)}</span></>}</span>
+			</span>
+			{!kept && <button type="button" className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet" disabled={busy} onClick={() => void pin()}>Pin</button>}
+			{error && <p className="checkpoint-proposal-error" role="alert">{error}</p>}
+		</li>
+	);
+}
+
+/**
+ * The notes a saved update added, each with its own Pin, read back from memory as saved so each row pins the words it
+ * shows; none, or memory not read, nothing shown. `onPinned` tells the screen a pin landed after the save.
+ */
+export function SavedAddedNotes({ run, onPinned }: { run: AbsorbRun; onPinned: () => void }) {
+	const [saved, setSaved] = useState<EntryCard[] | null>(null);
+	useEffect(() => {
+		let live = true;
+		// Leaving the screen stops the asking, so no read outlives it.
+		askUntilAnswered(() => fetchMemoryEntries(run.agentId), { stopped: () => !live }).then(
+			(memory) => { if (live) setSaved(memory.topics.flatMap((topic) => topic.entries)); },
+			(error) => { if (live) console.warn("the saved notes could not be read", error); },
+		);
+		return () => { live = false; };
+	}, [run.agentId, run.runId]);
+	const notes = saved ? absorbRunAddedNotes(run, saved) : [];
+	if (notes.length === 0) return null;
+	return (
+		<section className="absorb-proposal-section absorb-saved-added" aria-label={SAVED_ADDED_NOTES_HEADING}>
+			<h3>{SAVED_ADDED_NOTES_HEADING}</h3>
+			<ul>{notes.map((note) => <SavedAddedNote key={note.id} agentId={run.agentId} note={note} onPinned={onPinned} />)}</ul>
+		</section>
 	);
 }
 

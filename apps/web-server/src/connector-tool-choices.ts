@@ -81,6 +81,29 @@ export function connectorPin(definition: Record<string, unknown> | undefined): s
 	return createHash("sha256").update(connectorWhere(definition)).digest("hex");
 }
 
+/** A value with every object's keys in order, so another app writing the same entry in another order reads the same. */
+function inKeyOrder(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(inKeyOrder);
+	if (!value || typeof value !== "object") return value;
+	return Object.fromEntries(Object.keys(value).sort().map((key) => [key, inKeyOrder((value as Record<string, unknown>)[key])]));
+}
+
+/**
+ * One connector as a room's session reads it: a hash of its whole saved entry
+ * (its key and address included, as stored: a shared server's sealed values
+ * stay sealed) and of whether a sign-in is stored for it, never what that
+ * holds. An open room compares it before its next answer, and is built again
+ * when it changed. Kept in memory only: never logged, sent or written.
+ */
+export function connectorEntryPrint(definition: Record<string, unknown> | undefined, signedIn: boolean): string {
+	return createHash("sha256").update(JSON.stringify([inKeyOrder(definition ?? null), signedIn])).digest("hex");
+}
+
+/** The connectors a room may use, by name, as one read has them: a connector that read has no entry for counts as gone. */
+export function roomConnectorsPrint(names: readonly string[], prints: ReadonlyMap<string, string>): string {
+	return createHash("sha256").update(JSON.stringify([...new Set(names)].sort().map((name) => [name, prints.get(name) ?? null]))).digest("hex");
+}
+
 function choicesPath(): string {
 	if (!process.env.PI_CODING_AGENT_DIR) process.env.PI_CODING_AGENT_DIR = path.join(stateHome(), ".exxperts", "agent");
 	return path.join(process.env.PI_CODING_AGENT_DIR, "mcp-tool-choices.json");

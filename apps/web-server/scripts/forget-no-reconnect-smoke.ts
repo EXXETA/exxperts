@@ -4,7 +4,7 @@
 // server refuses with a 400 once it is closed). A Forget that fails after the
 // socket closed reconnects, and a real drop (the server restarts) still
 // reconnects and says "Connected again.".
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -12,7 +12,10 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { chooseDeleteConversation, openAppHome } from "./smoke-open-app.js";
+import { DELETE_CONVERSATION } from "../../web-ui/src/forget-clears-words.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -86,10 +89,7 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
 function startServer(): void {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -163,10 +163,7 @@ try {
 				}
 			};
 		});
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 		// Every appearance of the toast counts, however briefly it shows.
 		await page.evaluate(() => {
 			(window as any).__connectedAgain = 0;
@@ -183,7 +180,7 @@ try {
 			return sockets.length > after && newest.readyState === WebSocket.OPEN && newest.readyFrames > 0;
 		}, after);
 
-		await page.locator(".persistent-agent-card").filter({ hasText: "Forget Room" }).getByRole("button", { name: "Enter" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Forget Room" }).getByRole("link").click();
 		const composer = page.locator("textarea").first();
 		await composer.waitFor({ timeout: 15000 });
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
@@ -195,8 +192,8 @@ try {
 			await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 1, `answer ${round}`);
 			await answerSaved(`Question ${round}.`);
 			const socketsBefore = await socketCount();
-			await page.getByRole("button", { name: "Forget", exact: true }).first().click();
-			await page.getByRole("alertdialog").getByRole("button", { name: "Forget", exact: true }).click();
+			await chooseDeleteConversation(page);
+			await page.getByRole("alertdialog").getByRole("button", { name: DELETE_CONVERSATION, exact: true }).click();
 			// The fresh conversation is open and its socket ready.
 			await waitUntil(async () => (await page.getByText("Answer from claude-fake.").count()) === 0, `forget ${round} clears the transcript`);
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
@@ -219,8 +216,8 @@ try {
 			await new Promise((resolve) => setTimeout(resolve, 300));
 			await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Forgetting failed because of a server error." }) });
 		});
-		await page.getByRole("button", { name: "Forget", exact: true }).first().click();
-		await page.getByRole("alertdialog").getByRole("button", { name: "Forget", exact: true }).click();
+		await chooseDeleteConversation(page);
+		await page.getByRole("alertdialog").getByRole("button", { name: DELETE_CONVERSATION, exact: true }).click();
 		await page.getByText("Forgetting failed because of a server error.").waitFor({ timeout: 10000 });
 		await waitUntil(async () => await connectedAgain() > 0, "a failed Forget on a closed socket reconnects", 20_000);
 		await page.unroute("**/memento");

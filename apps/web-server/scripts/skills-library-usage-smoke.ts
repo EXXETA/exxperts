@@ -1,5 +1,7 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { SKILL_UPLOAD_CONTENT_TYPE, SKILL_UPLOAD_NAME_HEADER } from "../../web-ui/src/skill-source-copy.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import fs from "node:fs";
 import JSZip from "jszip";
 import os from "node:os";
@@ -92,10 +94,7 @@ try {
 	writeLibrarySkill("recorded", "Carries a recorded license", [], { frontmatterLicense: "MIT", recordLicense: "Apache-2.0" });
 	writeLibrarySkill("file-only", "Declares its license in the file", [], { frontmatterLicense: "BSD-3-Clause" });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: { ...process.env, HOME: tempHome, USERPROFILE: tempHome, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot },
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -307,7 +306,7 @@ try {
 	const zip = new JSZip();
 	zip.file("cut-notes/SKILL.md", cutManifest);
 	zip.file("cut-notes/scripts/cut-notes-run.py", "print('cut')\n");
-	const uploaded = await api("/api/skills/upload", { method: "POST", body: JSON.stringify({ filename: "cut-notes.zip", contentBase64: (await zip.generateAsync({ type: "nodebuffer" })).toString("base64") }) });
+	const uploaded = await api("/api/skills/upload", { method: "POST", headers: { "content-type": SKILL_UPLOAD_CONTENT_TYPE, [SKILL_UPLOAD_NAME_HEADER]: "cut-notes.zip" }, body: new Uint8Array(await zip.generateAsync({ type: "nodebuffer" })) });
 	assert(uploaded.status === 200 && uploaded.body?.token, `the upload should give a candidate with its files kept, got ${uploaded.status} ${JSON.stringify(uploaded.body)}`);
 	const kept = fs.readdirSync(os.tmpdir())
 		.filter((name) => name.startsWith("exxperts-skill-upload-"))

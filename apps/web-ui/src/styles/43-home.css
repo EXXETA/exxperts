@@ -1,0 +1,117 @@
+/* HOME (memory-home.tsx): what waits for the person, every open item, and what comes up. */
+.home-view { --home-ask-width: 780px; --home-card: color-mix(in srgb, var(--exx-text) 3.5%, transparent); }
+:root[data-theme="light"] .home-view { --home-card: #fff; }
+.landing.home-view .landing-hero { margin-top: 3vh; border: 0; }
+.landing.home-view .landing-hero h1 { font-family: var(--exx-font-display); font-variation-settings: "wght" 760; font-size: 38px; text-align: center; text-wrap: balance; }
+.landing.home-view > .home-resume-status { max-width: var(--home-ask-width); box-sizing: border-box; }
+.home-cards { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: start; margin-top: 38px; padding-bottom: 48px; }
+/* Its place is kept while the first answer is on its way. */
+.home-cards:empty { min-height: 40vh; }
+.home-card { grid-column: 1 / -1; min-width: 0; padding: 20px 24px; border: 1px solid color-mix(in srgb, var(--exx-text) 8%, transparent); border-radius: 18px; background: var(--home-card); }
+.home-cards:not(.is-one) > .home-open { grid-column: span 8; }
+.home-cards:not(.is-one) > .home-coming { grid-column: span 4; }
+.landing .home-card h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; }
+.home-card h2 > span { color: var(--exx-plan-shape); font-family: var(--exx-font-sans); font-size: 14px; font-weight: 400; }
+.home-card ul { margin: 0; padding: 0; list-style: none; }
+.home-cards button { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.landing .home-empty { color: var(--exx-text-muted); font-size: 14px; }
+.home-unread { grid-column: 1 / -1; justify-self: center; }
+
+.home-card.home-waiting { padding: 8px; }
+.home-waits { display: grid; grid-template-columns: 8px minmax(0, 200px) minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 48px; padding: 0 16px; border-radius: 12px; color: var(--exx-text); text-decoration: none; }
+.home-waits:hover { background: color-mix(in srgb, var(--exx-text) 5%, transparent); }
+.home-waits > i { width: 8px; height: 8px; border-radius: 50%; background: var(--exx-unseen); }
+.home-waits.is-asks > i { background: var(--exx-input-needed); }
+.home-waits.is-works > i { background: color-mix(in srgb, var(--exx-text) 30%, transparent); animation: home-works 1.6s ease-in-out infinite alternate; }
+@keyframes home-works { to { opacity: .3; } }
+.home-waits > :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.home-waits > strong { font-weight: 600; }
+.home-waits > :is(span, small) { color: var(--exx-text-muted); }
+.home-waits > small { font-size: 12.5px; }
+
+.home-groups { columns: 2; column-gap: 40px; }
+.home-group { break-inside: avoid; padding-top: 14px; }
+.home-group li { display: flex; align-items: flex-start; gap: 10px; margin-inline: -8px; padding: 7px 8px; border-radius: 8px; font-size: 14px; line-height: 20px; }
+.home-group li:hover, .home-cards .home-coming-run:hover { background: color-mix(in srgb, var(--exx-text) 4%, transparent); }
+.home-item-words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.home-group li.is-done .home-item-words { color: var(--exx-text-muted); text-decoration: line-through; }
+.home-cards .home-tick { flex: none; width: 16px; height: 16px; margin-top: 1px; padding: 0; border: 1.5px solid var(--exx-text-muted); border-radius: 50%; }
+.home-cards .home-tick:not([aria-disabled="true"]):hover { border-color: var(--exx-text); }
+.home-cards .home-tick[aria-checked="true"] { border-color: #4c9a5c; background: #4c9a5c url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 8.2l2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / 14px no-repeat; }
+/* While its save is on its way the tick takes no other: it says so to the pointer too. */
+.home-cards .home-tick[aria-disabled="true"] { cursor: progress; }
+.home-cards :is(.home-group-room, .home-group-more) { padding: 0 0 3px; color: var(--exx-text-muted); font-size: 12.5px; }
+.home-cards .home-group-more { padding: 4px 0 0 28px; }
+.home-cards :is(.home-group-room, .home-group-more):hover { color: var(--exx-text); }
+
+.home-coming ul { margin-top: 8px; }
+.home-cards .home-coming-run { display: grid; gap: 1px; width: calc(100% + 16px); margin-inline: -8px; padding: 8px; border-radius: 8px; line-height: 19px; }
+.home-coming :is(small, li span) { color: var(--exx-text-muted); font-size: 12.5px; }
+.home-coming strong { font-size: 14px; font-weight: 500; }
+.home-cards :is(button, a):focus-visible, .memory-ask-home button:focus-visible, .memory-chat button:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+
+@media (max-width: 900px) {
+	.home-cards { margin-top: 46px; }
+	.home-cards > .home-card.home-card { grid-column: 1 / -1; padding: 18px 16px; }
+	.landing .home-card h2 { margin-bottom: 8px; }
+	.home-cards > .home-card.home-waiting { padding: 8px; }
+	.home-groups { columns: 1; }
+	.home-waits { grid-template-columns: 8px minmax(0, 1fr) auto; row-gap: 0; padding-block: 8px; }
+	.home-waits > span { grid-column: 2 / -1; grid-row: 2; }
+}
+/* A finger gets its height round the small controls; their look stays. */
+@media (hover: none), (max-width: 760px) {
+	.home-cards :is(.home-tick, .home-group-room, .home-group-more) { position: relative; }
+	.home-cards :is(.home-tick, .home-group-room, .home-group-more)::after { content: ""; position: absolute; inset: -10px -8px; }
+}
+@media (prefers-reduced-motion: reduce) { .home-waits.is-works > i, .memory-chat-line.is-asking::before { animation: none; } }
+
+/* ASK YOUR ROOMS (memory-ask.tsx): the room's message box; a question opens a chat of its own. */
+.landing.home-view > :is(.memory-ask-home, .memory-chat) { max-width: var(--home-ask-width); }
+/* Its menus open over the cards below. */
+.landing.home-view > .memory-ask-home { position: relative; z-index: 1; margin-top: 8px; }
+.composer.memory-ask-box { width: 100%; margin: 0; padding: 0; border: 0; background: none; }
+/* Near the top of Home the box never rides up with a phone's keyboard (38-phone.css): that lift is for a box at the bottom. */
+.memory-ask-home .composer.memory-ask-box { transform: none; }
+.memory-ask-box .composer-box { display: flex; flex-direction: row; align-items: flex-end; gap: 10px; min-height: 0; padding: 12px 12px 12px 18px; }
+.memory-ask-box.composer textarea { flex: 1; width: 100%; min-height: 30px; max-height: 200px; padding: 4px 0; border: 0; background: none; box-shadow: none; color: var(--fg); font: inherit; font-size: 15px; line-height: 22px; resize: none; outline: none; }
+.memory-ask-box .send-btn { position: static; flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; }
+.ask-under-row { display: flex; justify-content: space-between; padding: 6px 4px 0 10px; }
+.ask-menu { position: relative; min-width: 0; }
+/* How many characters are left, beside the model, once a question nears the most it can hold. */
+.ask-count { margin-left: auto; padding: 4px 8px; color: var(--exx-text-muted); font-size: 13px; }
+.ask-menu-btn { padding: 4px 8px; border: 0; border-radius: 7px; background: none; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
+.ask-menu-btn:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
+.ask-menu.is-rooms .ask-menu-btn { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--exx-text-muted); }
+:root:root .ask-menu-list { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 230px; max-height: 340px; overflow: auto; }
+:root:root .is-rooms > .ask-menu-list { right: auto; left: 0; min-width: 240px; max-width: 340px; }
+/* On a phone the room menu takes the row under the box, edge to edge, so a long name never carries it off the screen. */
+@media (max-width: 480px) {
+	.ask-under-row { position: relative; }
+	.ask-menu.is-rooms { position: static; }
+	:root:root .is-rooms > .ask-menu-list { right: 0; min-width: 0; max-width: none; }
+}
+:root:root .memory-chat .ask-menu-list { top: auto; bottom: calc(100% + 6px); }
+.ask-menu-list button > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.ask-menu-list > :is(button, div) { flex: none; }
+.ask-menu-list > button { color: var(--fg); }
+.ask-menu-label { padding: 8px 10px 4px; color: var(--exx-text-muted); font-size: 12px; }
+.ask-menu-line { height: 1px; margin: 4px 10px; background: var(--border); }
+.memory-ask-ideas { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.memory-ask-ideas button { padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--exx-text-soft); font: inherit; font-size: 13px; cursor: pointer; }
+.memory-ask-ideas button:hover { background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--fg); }
+.memory-chat { display: flex; flex: none; flex-direction: column; min-height: calc(100vh - 40px); --chat-rail-width: 780px; }
+.memory-chat-head { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; padding: 14px 0; background: var(--bg); }
+/* The page's air above the head is covered too, so no answer shows through it. */
+.memory-chat-head::before { content: ""; position: absolute; right: 0; bottom: 100%; left: 0; height: 80px; background: var(--bg); }
+:is(.memory-chat-head, .memory-chat-line) button { padding: 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 13.5px; cursor: pointer; }
+.memory-chat-head button:hover { color: var(--fg); }
+.memory-chat-thread { flex: 1; display: flex; flex-direction: column; gap: 28px; padding: 12px 0 28px; }
+.memory-chat-turn { display: flex; flex-direction: column; gap: 18px; }
+.landing .memory-chat-line { margin: 0; color: var(--exx-text-muted); font-size: 14px; }
+.memory-chat-line button { text-decoration: underline; }
+.memory-chat-line.is-asking::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 10px; border-radius: 50%; background: var(--exx-plan); animation: home-works 1.2s ease-in-out infinite alternate-reverse; }
+.memory-chat-from { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -8px; }
+.memory-chat-from button { padding: 3px 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--exx-plan) 14%, transparent); color: var(--exx-plan); font: inherit; font-size: 12.5px; cursor: pointer; }
+.memory-chat .memory-ask-box { position: sticky; bottom: 0; padding-bottom: 20px; background: var(--bg); }
+.memory-chat-end { scroll-margin-bottom: 130px; }

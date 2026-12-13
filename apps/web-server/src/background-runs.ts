@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { writeFileAtomic } from "@exxeta/exxperts-runtime";
+import { parseFrontmatter, writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 
 export type BackgroundRunKind = "scheduled-prompt" | "room-consult" | "global-memory-refresh";
@@ -249,11 +249,21 @@ function normalizeNow(now: Date | undefined): Date {
 	return date;
 }
 
-function readJsonFile(file: string): unknown {
+function readRecordText(file: string): string | null {
 	try {
-		return JSON.parse(fs.readFileSync(file, "utf-8"));
+		return fs.readFileSync(file, "utf-8");
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw new Error(`failed to read background run record: ${(error as Error).message}`);
+	}
+}
+
+function readJsonFile(file: string): unknown {
+	const text = readRecordText(file);
+	if (text === null) return null;
+	try {
+		return JSON.parse(text);
+	} catch (error) {
 		throw new Error(`failed to read background run record: ${(error as Error).message}`);
 	}
 }
@@ -789,10 +799,122 @@ function newestDueByTask(records: BackgroundRunRecord[]): Map<string, string> {
 	return newestDue;
 }
 
+/**
+ * A run's record when it reads whole and is this run's; null when it is lost or damaged, and damagedRunHead names the
+ * run in its place. The due scan and a room's delete both read whose a run is through it. A read the disk refuses throws.
+ */
+export function wholeBackgroundRunRecord(runId: string): BackgroundRunRecord | null {
+	const text = readRecordText(backgroundRunRecordPath(runId));
+	try {
+		const record = text === null ? null : normalizeRecord(JSON.parse(text));
+		return record?.runId === runId ? record : null;
+	} catch {
+		// Half a file, or no run record at all.
+		return null;
+	}
+}
+
+/** The damaged runs this process has named in the log. */
+const damagedRunsNamed = new Set<string>();
+
+/**
+ * Every run's folder, with its record when that reads whole. A start that failed or was killed leaves a folder without
+ * one; it is named in the log once, and never stops another run. A record the disk refuses to read still throws: it may
+ * be the run a due time already had, and passed over, that task would run twice.
+ */
+function* backgroundRunFolders(): Generator<{ runId: string; record: BackgroundRunRecord | null }> {
+	for (const entry of readBackgroundRunDirectoryEntries()) {
+		if (!entry.isDirectory() || !isValidBackgroundRunId(entry.name)) continue;
+		const record = wholeBackgroundRunRecord(entry.name);
+		if (!record && !damagedRunsNamed.has(entry.name)) {
+			damagedRunsNamed.add(entry.name);
+			console.warn(`Skipped a background run with a missing or damaged record: ${entry.name}`);
+		}
+		yield { runId: entry.name, record };
+	}
+}
+
+/** Beside a run's record, what identifies its occurrence once a Forget erased its prompt: room, task and due time, no words. */
+const KEPT_OCCURRENCE_FILE = "occurrence.json";
+
+/** The files that say whose a run is when its record is lost or damaged (damagedRunHead): a delete takes them last. */
+export const RUN_FILES_NAMING_ITS_ROOM: readonly string[] = ["input.md", KEPT_OCCURRENCE_FILE];
+
+type KeptOccurrence = { roomId: string; scheduleId: string; dueAt: string };
+
+/**
+ * What a Forget does with a scheduled run's prompt once keepScheduledRunOccurrence ran: erase it, or leave it, cut down
+ * to its head (no words). `kept` false: the occurrence is saved nowhere yet, and the next start tries again.
+ */
+export type ForgottenRunPrompt = { prompt: "erase" | "cut-to-head"; kept: boolean };
+
+/** The head of a prompt inputArtifactMarkdown wrote, up to and with its closing line; null when there is none. */
+function promptHead(prompt: string | null): string | null {
+	if (!prompt?.startsWith("---\n")) return null;
+	const end = prompt.indexOf("\n---\n", 3);
+	return end < 0 ? null : prompt.slice(0, end + 5);
+}
+
+/**
+ * Keeps a scheduled run's occurrence (room, task, due time) beside its record before a Forget erases its prompt, whose
+ * head is how a run with a lost record is still found (damagedRunHead): a task that ran never runs again. When the record
+ * does not name it, or it cannot be saved, the prompt is cut down to its head in place instead, which names it and needs
+ * no new room on the disk. The words go whatever fails.
+ */
+export function keepScheduledRunOccurrence(runId: string): ForgottenRunPrompt {
+	const runDir = path.dirname(backgroundRunRecordPath(runId));
+	const promptFile = path.join(runDir, "input.md");
+	let occurrence: KeptOccurrence | null = null;
+	try {
+		const record = wholeBackgroundRunRecord(runId);
+		if (record && record.kind !== "scheduled-prompt") return { prompt: "erase", kept: true };
+		if (record?.scope.kind === "persistent-room" && record.source.schedulerJobId && record.source.dueAt) {
+			occurrence = { roomId: record.scope.roomId, scheduleId: record.source.schedulerJobId, dueAt: normalizeIsoDateString(record.source.dueAt, "dueAt") };
+		}
+	} catch {
+		// A record that does not read: the prompt's head is what names the occurrence.
+	}
+	if (occurrence) {
+		try {
+			atomicWriteJson(path.join(runDir, KEPT_OCCURRENCE_FILE), occurrence);
+			return { prompt: "erase", kept: true };
+		} catch {}
+	}
+	let head: string | null = null;
+	try {
+		// Written private and writable (inputArtifactMarkdown): a mode changed since does not stop its own server cutting it.
+		if (fs.existsSync(promptFile)) fs.chmodSync(promptFile, 0o600);
+		head = promptHead(fs.readFileSync(promptFile, "utf-8"));
+	} catch {}
+	if (head !== null) {
+		try {
+			fs.truncateSync(promptFile, Buffer.byteLength(head));
+			return { prompt: "cut-to-head", kept: true };
+		} catch {}
+	}
+	// Saved nowhere: only a record that still names the occurrence lets the next start try again.
+	return { prompt: "erase", kept: !occurrence };
+}
+
+/**
+ * What identifies the occurrence of a run with a lost record: the head of the prompt it kept just before sending it
+ * (inputArtifactMarkdown in scheduled-prompt-background-artifacts.ts writes it), or, once a Forget erased that, what
+ * keepScheduledRunOccurrence kept.
+ */
+export function damagedRunHead(runId: string): { roomId?: unknown; scheduleId?: unknown; dueAt?: unknown } | null {
+	const runDir = path.join(backgroundRunsDirectoryPath(), runId);
+	const prompt = readRecordText(path.join(runDir, "input.md"));
+	const kept = prompt === null ? readRecordText(path.join(runDir, KEPT_OCCURRENCE_FILE)) : null;
+	try {
+		if (prompt !== null) return parseFrontmatter(prompt).frontmatter;
+		return kept === null ? null : JSON.parse(kept);
+	} catch {
+		return null;
+	}
+}
+
 function readAllBackgroundRuns(): BackgroundRunRecord[] {
-	return readBackgroundRunDirectoryEntries()
-		.filter((entry) => entry.isDirectory() && isValidBackgroundRunId(entry.name))
-		.map((entry) => readBackgroundRun(entry.name));
+	return [...backgroundRunFolders()].flatMap(({ record }) => record ?? []);
 }
 
 function isPendingBackgroundRun(record: BackgroundRunRecord, now: Date): boolean {
@@ -956,7 +1078,8 @@ export function listBackgroundRunsWithNewestPerSchedule(options: ListBackgroundR
 		.filter((record) => !options.status || record.status === options.status)
 		.filter((record) => !scope || scopesEqual(record.scope, scope))
 		.filter((record) => !schedulerJobId || record.source.schedulerJobId === schedulerJobId)
-		.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+		// Runs made in one pass share a time: the later due time is the newer run.
+		.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (b.source.dueAt ?? "").localeCompare(a.source.dueAt ?? ""));
 	const newestPerSchedule = new Map<string, BackgroundRunRecord>();
 	for (const record of records) {
 		const jobId = record.source.schedulerJobId;
@@ -965,14 +1088,18 @@ export function listBackgroundRunsWithNewestPerSchedule(options: ListBackgroundR
 	return { runs: records.slice(0, limit), newestPerSchedule: [...newestPerSchedule.values()] };
 }
 
-export function findBackgroundRunByScheduledOccurrence(input: FindBackgroundRunByScheduledOccurrenceInput): BackgroundRunRecord | null {
+export function findBackgroundRunByScheduledOccurrence(input: FindBackgroundRunByScheduledOccurrenceInput): Pick<BackgroundRunRecord, "runId"> | null {
 	const scope = normalizeScope({ kind: "persistent-room", roomId: input.roomId });
+	const roomId = validateSafeId(input.roomId, "room id");
 	const schedulerJobId = normalizeSchedulerJobId(input.schedulerJobId);
 	if (!schedulerJobId) throw new Error("scheduler job id is required");
 	const dueAt = normalizeIsoDateString(input.dueAt, "dueAt");
-	for (const entry of readBackgroundRunDirectoryEntries()) {
-		if (!entry.isDirectory() || !isValidBackgroundRunId(entry.name)) continue;
-		const record = readBackgroundRun(entry.name);
+	for (const { runId, record } of backgroundRunFolders()) {
+		if (!record) {
+			const head = damagedRunHead(runId);
+			if (head?.roomId === roomId && head.scheduleId === schedulerJobId && head.dueAt === dueAt) return { runId };
+			continue;
+		}
 		if (record.kind !== "scheduled-prompt") continue;
 		if (!scopesEqual(record.scope, scope)) continue;
 		if (record.source.schedulerJobId !== schedulerJobId) continue;

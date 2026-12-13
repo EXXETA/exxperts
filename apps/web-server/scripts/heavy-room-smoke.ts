@@ -11,18 +11,17 @@
 //
 // Offline: a scripted model, a local server, no provider.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import type { AbsorbRun, AbsorbRunGenerate } from "../src/absorb-run.js";
 import type { ReviewRun, ReviewRunGenerate } from "../src/review-run.js";
 import type { AbsorbGenerateResult, PersistentAgentPiSessionJsonlThreadRuntime } from "../src/persistent-agents.js";
-import { authedFetch, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
-const webServerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "heavy-room-home-"));
 const tempCwd = fs.mkdtempSync(path.join(os.tmpdir(), "heavy-room-cwd-"));
 const appDir = path.join(tempHome, ".exxperts", "app");
@@ -160,10 +159,7 @@ const serverOutput: string[] = [];
 try {
 	// --- Home, entering and a chat save, through the real server -------------------
 	const port = await freePort();
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: { ...process.env, HOME: tempHome, USERPROFILE: tempHome, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV },
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));

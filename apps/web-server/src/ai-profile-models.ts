@@ -1,8 +1,9 @@
 import { type ModelRegistry, getAgentDir } from "@exxeta/exxperts-runtime";
 import { isCustomAiProfileId, readCustomAiProfiles } from "./custom-ai-profiles.js";
-import { getPersistentAgentThread } from "./persistent-agents.js";
+import { getPersistentAgentThread, persistentAgentThreadFollowsConversationPick } from "./persistent-agents.js";
+import { openConversation } from "./room-change-line.js";
 import { MEMORY_BUDGET_MIN_TOKENS, MEMORY_BUDGET_MAX_TOKENS, readPersistentRoomMaintenanceSettings } from "./persistent-room-maintenance-settings.js";
-import { resolveRoomModel, createRoomModelCatalog, providerSignsIn, RoomModelUnavailableError, type RoomModelCatalog, memoryModelHoldsBudget, MemoryModelTooSmallError, memoryBudgetNeedsLargerModelSentence, memoryModelTooSmallSentence } from "./room-models.js";
+import { resolveRoomModel, createRoomModelCatalog, providerSignsIn, type RoomModelResolution, RoomModelUnavailableError, type RoomModelCatalog, memoryModelHoldsBudget, MemoryModelTooSmallError, memoryBudgetNeedsLargerModelSentence, memoryModelTooSmallSentence } from "./room-models.js";
 import { providerCredentialClause, credentialGoneWords, sharedCredentialState } from "./model-not-offered.js";
 import { isSharedServer } from "./server-hooks.js";
 import { type PersistentAgentAiProfile, type PersistentAgentAiProfileId, DEFAULT_PERSISTENT_AGENT_AI_PROFILE_ID, getPersistentAgentAiProfile, getAvailablePersistentAgentAiProfiles, type PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
@@ -204,7 +205,7 @@ function roomConversationModelForNewThread(agentId: string, catalog = createRoom
 	const refusal = roomModelRefusal(resolved, "conversation", catalog);
 	if (refusal) throw refusal;
 	// On a shared server nobody signs in, and only the admin adds a model.
-	if (!resolved.effective) throw Object.assign(new Error(isSharedServer() ? "No AI model is set up on this server yet. Ask your admin to add one in Settings, AI setup, then open the room again." : "No AI provider is signed in. Sign in in Settings, AI setup, then open the room again."), { statusCode: 409 });
+	if (!resolved.effective) throw Object.assign(new Error(isSharedServer() ? "No AI model is set up on this server yet. Ask your admin to add one in Settings, AI models, then open the room again." : "No AI provider is signed in. Sign in in Settings, AI models, then open the room again."), { statusCode: 409 });
 	return resolved.effective;
 }
 
@@ -224,7 +225,8 @@ function resolvePersistentAgentBindModel(registry: ModelRegistry, params: URLSea
 		app.log.info({ roomId: options.agentId, conversationId: options.conversationId, hint: `${hintProvider}/${hintModel}`, bound: `${lock.provider}/${lock.model}` }, "room session binds on the server's model, not the one the client named");
 	}
 	const model = registry.find(lock.provider, lock.model);
-	if (!model) throw new Error(`model not found: ${lock.provider}/${lock.model}`);
+	// Removed, alone or with its gateway: the refusal of a model no longer offered, so the room offers another one.
+	if (!model) throw roomModelRefusal({ stored: lock, chosen: lock, effective: null, source: "room", reason: "not-offered" }, "conversation", createRoomModelCatalog())!;
 	if (!registry.hasConfiguredAuth(model)) {
 		// Named so the client stops redialing and points to the two ways on.
 		const name = roomModelLockPayload(lock, registry)!.name;
@@ -234,7 +236,7 @@ function resolvePersistentAgentBindModel(registry: ModelRegistry, params: URLSea
 		const gone = providerSignsIn(lock.provider) ? "signed-out" : "key-missing";
 		const message = isSharedServer()
 			? `${webChatProviderLabel(lock.provider)} ${sharedCredentialState(gone)}, so this conversation cannot continue on ${name}. Continue it on another model in Room settings, Model, or tell your admin.`
-			: `${providerCredentialClause(webChatProviderLabel(lock.provider), gone)}, so this conversation cannot continue on ${name}. ${credentialGoneWords(gone).again} in Settings, AI setup, or continue it on another model in Room settings, Model.`;
+			: `${providerCredentialClause(webChatProviderLabel(lock.provider), gone)}, so this conversation cannot continue on ${name}. ${credentialGoneWords(gone).again} in Settings, AI models, or continue it on another model in Room settings, Model.`;
 		throw new RoomModelUnavailableError(message, "signed-out", lock.provider);
 	}
 	return model;
@@ -278,10 +280,33 @@ function roomMemoryModelSelection(agentId: string, consultedRoomName?: string): 
 	// The room's own Memory model: Remember, Memorize and Review show the one shared notice, with its buttons.
 	if (refusal && !consultedRoomName && resolved.chosen) throw new ModelUnreachableError(resolved.reason === "signed-out" ? "signed-out" : "not-offered", { provider: resolved.chosen.provider, model: resolved.chosen.model });
 	if (refusal) throw refusal;
-	if (!resolved.effective) throw Object.assign(new Error(isSharedServer() ? "No AI model is set up on this server yet, so this room's memory work has none. Ask your admin to add one in Settings, AI setup." : "No AI provider is signed in, so this room's memory work has no model. Sign in in Settings, AI setup."), { statusCode: 409 });
+	if (!resolved.effective) throw Object.assign(new Error(isSharedServer() ? "No AI model is set up on this server yet, so this room's memory work has none. Ask your admin to add one in Settings, AI models." : "No AI provider is signed in, so this room's memory work has no model. Sign in in Settings, AI models."), { statusCode: 409 });
 	const lock = resolved.effective;
 	const profile = getAvailablePersistentAgentAiProfiles().find((candidate) => candidate.providerId === lock.provider) ?? readPersistentAgentAiProfileState().profile;
 	return { profile, modelLock: lock };
+}
+
+/**
+ * The model a room another room asks (@) answers on. On the desktop a room has one model: its open chat's, else the one
+ * its next chat starts on. On a shared server it is the room's Memory model.
+ */
+function consultedRoomModel(agentId: string, roomName: string): PersistentAgentModelLock {
+	if (isSharedServer()) return roomMemoryModelSelection(agentId, roomName).modelLock;
+	const catalog = createRoomModelCatalog();
+	const open = openConversation(agentId);
+	const chat = open && !persistentAgentThreadFollowsConversationPick(agentId, open.threadId) ? open.model : null;
+	const resolved = chat ? chatModelResolution({ provider: chat.provider, model: chat.model }, catalog.registry) : resolveRoomModel(agentId, "conversation", catalog);
+	const refusal = roomModelRefusal(resolved, "conversation", catalog, roomName);
+	if (refusal) throw refusal;
+	if (!resolved.effective) throw Object.assign(new Error("No AI provider is signed in. Sign in in Settings, AI models."), { statusCode: 409 });
+	return resolved.effective;
+}
+
+/** An open chat's own model, which it answers on as long as the model is known and its account connected, whatever new chats are offered. */
+function chatModelResolution(lock: PersistentAgentModelLock, registry: ModelRegistry): RoomModelResolution {
+	const model = registry.find(lock.provider, lock.model);
+	const runs = Boolean(model && registry.hasConfiguredAuth(model));
+	return { stored: lock, chosen: lock, effective: runs ? lock : null, source: "room", ...(runs ? {} : { reason: model ? "signed-out" : "not-offered" }) };
 }
 
 /** Refuses a Memory model too small for a memory budget (minimumMemoryWindow, the fit guards' own formula), with the sentence `refusal` writes from its name. */
@@ -290,8 +315,9 @@ function refuseMemoryModelTooSmall(lock: PersistentAgentModelLock, budgetTokens:
 	throw new MemoryModelTooSmallError(refusal(roomModelNames(catalog).model(lock)), statusCode);
 }
 
-/** Refuses raising a room's memory budget past what its Memory model holds; keeping or lowering it never is, and a budget out of range gets the settings' own refusal. */
+/** Refuses raising a room's memory budget past what its Memory model holds; keeping or lowering it never is, and a budget out of range gets the settings' own refusal. Never on the desktop, where a room has no Memory model. */
 function refuseMemoryBudgetRaise(agentId: string, budgetTokens: unknown): void {
+	if (!isSharedServer()) return;
 	if (typeof budgetTokens !== "number" || !Number.isFinite(budgetTokens) || budgetTokens < MEMORY_BUDGET_MIN_TOKENS || budgetTokens > MEMORY_BUDGET_MAX_TOKENS) return;
 	if (budgetTokens <= readPersistentRoomMaintenanceSettings(agentId).memoryBudgetTokens) return;
 	const catalog = createRoomModelCatalog();
@@ -337,8 +363,9 @@ function resolveSpecialistModel(registry: ModelRegistry, modelLock: { provider: 
 }
 
 // Fixed worker trigger (house pattern): the question lives in the system
-// prompt, so the trigger carries no user content.
-const CONSULT_TRIGGER_PROMPT = "Answer the consult question now, from your memory only.";
+// prompt, so the trigger carries no user content. It names no source: the
+// envelope says what the room answers from (its memory, and the chat it was asked in).
+const CONSULT_TRIGGER_PROMPT = "Answer the consult question now.";
 
 // Arms the prompt overflow guards (consult + Memorize/Review workers):
 // the room's memory is the prompt material and cannot be elided honestly, so
@@ -377,8 +404,11 @@ async function runIsolatedLifecycleWorker<TModelLock extends { provider: string;
 	// the probe and the placement calls for none, a few words each.
 	// A step with its own output cap (the fold) passes it too.
 	// A call names its kind: its prompt cache follows the policy, and a Memory model call's usage row says which call it was.
-	options?: { signal?: AbortSignal; timeoutMs?: number; thinkingLevel?: "low" | "off"; maxTokens?: number; callKind?: CallKind },
+	// `onText` hears the reply as it is written: all of it so far, each time.
+	options?: { signal?: AbortSignal; timeoutMs?: number; thinkingLevel?: "low" | "off"; maxTokens?: number; callKind?: CallKind; onText?: (soFar: string) => void },
 ) {
+	let soFar = "";
+	const onText = options?.onText;
 	const callKind = options?.callKind;
 	const memoryCallKind = callKind && isMemoryCallKind(callKind) ? callKind : undefined;
 	let result: Awaited<ReturnType<typeof runIsolatedPersistentAgentWorker>>;
@@ -399,6 +429,7 @@ async function runIsolatedLifecycleWorker<TModelLock extends { provider: string;
 			...(options?.signal ? { signal: options.signal } : {}),
 			...(options?.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
 			...(options?.maxTokens ? { maxTokens: options.maxTokens } : {}),
+			...(onText ? { onEvent: (event: any) => { if (event?.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") onText(soFar += event.assistantMessageEvent.delta); } } : {}),
 			...(callKind ? { callKind } : {}),
 			...(attribution ? { attribution } : {}),
 		});
@@ -467,4 +498,4 @@ function curatedModelOptions(available: any[], curatedModels: Record<string, str
 	return options;
 }
 
-export { CONSULT_TRIGGER_PROMPT, MAINTENANCE_WORKER_TIMEOUT_MS, buildPersistentAgentAiProfileDiagnostic, buildPersistentAgentAiProfileSelectionStatus, consultModelWindow, curatedModelOptions, memoryBudgetRaiseRefusal, memoryModelProbe, profileStatusPayload, refuseMemoryBudgetRaise, refuseMemoryModelTooSmall, resolveAbsorbModel, resolveBoundaryFreshThreadModel, resolveConfiguredWorkerModel, resolveConsultModel, resolvePersistentAgentBindModel, resolveSpecialistModel, resolveStructuralReviewModel, roomConversationModelForNewThread, roomMemoryModelForUpkeep, roomMemoryModelSelection, runIsolatedLifecycleWorker, runPatientMemoryWorker };
+export { CONSULT_TRIGGER_PROMPT, MAINTENANCE_WORKER_TIMEOUT_MS, buildPersistentAgentAiProfileDiagnostic, buildPersistentAgentAiProfileSelectionStatus, consultedRoomModel, consultModelWindow, curatedModelOptions, memoryBudgetRaiseRefusal, memoryModelProbe, profileStatusPayload, refuseMemoryBudgetRaise, refuseMemoryModelTooSmall, resolveAbsorbModel, resolveBoundaryFreshThreadModel, resolveConfiguredWorkerModel, resolveConsultModel, resolvePersistentAgentBindModel, resolveSpecialistModel, resolveStructuralReviewModel, roomConversationModelForNewThread, roomMemoryModelForUpkeep, roomMemoryModelSelection, runIsolatedLifecycleWorker, runPatientMemoryWorker };

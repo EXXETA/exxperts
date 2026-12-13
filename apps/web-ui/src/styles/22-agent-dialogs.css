@@ -30,14 +30,12 @@
 	border-bottom: 1px solid var(--border);
 }
 .creator-kicker {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 11px;
 	font-weight: 700;
 	color: var(--dim);
 	margin-bottom: 4px;
 }
 .creator-head h2 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	margin: 0;
 	font-size: 28px;
 	font-weight: 700;
@@ -60,7 +58,6 @@
 }
 .creator-section-full { grid-column: 1 / -1; }
 .creator-section h3 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 16px;
 	font-weight: 700;
 	letter-spacing: -0.005em;
@@ -120,7 +117,6 @@
 .creator-check input { margin-top: 3px; accent-color: var(--fg); }
 .creator-check span { display: flex; flex-direction: column; gap: 2px; }
 .creator-check strong {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 14px;
 }
 .creator-check em {
@@ -195,14 +191,12 @@
 	border-bottom: 1px solid var(--border);
 }
 .agent-details-kicker {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 11px;
 	font-weight: 700;
 	color: var(--dim);
 	margin-bottom: 4px;
 }
 .agent-details-head h2 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	margin: 0;
 	font-size: 28px;
 	font-weight: 700;
@@ -230,7 +224,6 @@
 }
 .agent-details-section-full { grid-column: 1 / -1; }
 .agent-details-section h3 {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 16px;
 	font-weight: 700;
 	letter-spacing: -0.005em;
@@ -294,7 +287,6 @@
 	padding: 8px 10px;
 }
 .agent-details-skill-list strong {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 13px;
 }
 .agent-details-preview {
@@ -336,3 +328,103 @@
 	border-color: var(--border);
 }
 
+
+/* New room from this room: the dialog and the lines in the chat (new-room-from-room.tsx). The ⋯ menu is the room bar's (room-menu.tsx). */
+
+/* The dialog */
+.nrfr-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 90;
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	padding: 36px 16px 24px;
+	background: var(--exx-veil);
+}
+.nrfr-sheet {
+	width: 580px;
+	max-width: 100%;
+	max-height: 100%;
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--exx-edge-dialog);
+	border-radius: var(--exx-radius-card);
+	background: var(--exx-surface-raised);
+	box-shadow: var(--exx-shadow-window);
+	color: var(--fg);
+}
+.nrfr-head { flex: none; padding: 18px 22px 12px; }
+.nrfr-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.nrfr-sub { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.nrfr-name { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; font-size: 12px; color: var(--muted); }
+.nrfr-name input {
+	padding: 8px 10px;
+	border: 1px solid var(--exx-border-field);
+	border-radius: var(--exx-radius-control);
+	background: var(--bg);
+	color: var(--fg);
+	font: inherit;
+	font-size: 14px;
+}
+.nrfr-name input:focus { border-color: var(--exx-focus); outline: none; }
+.nrfr-name-check { font-size: 12px; color: var(--warning-text); }
+.nrfr-name-check:empty { display: none; }
+.nrfr-body { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 0 22px 14px; border-top: 1px solid var(--exx-divider); }
+/* The thin, quiet bar of the settings dialog's pane (36-settings-dialog.css), not the page's dark default. */
+.nrfr-body::-webkit-scrollbar { width: 8px; }
+.nrfr-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.nrfr-body::-webkit-scrollbar-track { background: transparent; }
+.nrfr-heading { margin: 0; padding: 16px 0 4px; font-size: 11px; font-weight: 400; letter-spacing: 0.3px; color: var(--muted); }
+.nrfr-tick,
+.nrfr-radio { display: flex; align-items: flex-start; gap: 9px; padding: 5px 0; font-size: 13.5px; line-height: 1.45; cursor: pointer; }
+.nrfr-tick input,
+.nrfr-radio input { flex: none; width: 14px; height: 14px; margin: 3px 0 0; accent-color: var(--fg-soft); cursor: pointer; }
+/* The browser draws the dialog's ticks and choices: they take the theme from color-scheme, as the ask panel's do (43-ask-panel.css), so one not picked stays an outline in dark. */
+.nrfr-sheet { color-scheme: dark; }
+:root[data-theme="light"] .nrfr-sheet { color-scheme: light; }
+.nrfr-tick-label { flex: 1; min-width: 0; }
+.nrfr-tick-detail { max-width: 48%; font-size: 12px; text-align: right; color: var(--muted); overflow-wrap: anywhere; }
+.nrfr-note { margin: 0; padding: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.nrfr-starts { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 2px; }
+.nrfr-starts span { padding: 1px 9px; border: 1px solid var(--border); border-radius: var(--exx-radius-pill); background: var(--btn-bg); font-size: 12.5px; color: var(--fg-soft); }
+.nrfr-good { margin: 2px 0 0; font-size: 13px; line-height: 1.5; color: var(--fg-soft); }
+.nrfr-error { margin: 10px 0 0; font-size: 12.5px; color: var(--error-text); }
+.nrfr-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 22px 16px; border-top: 1px solid var(--exx-divider); }
+
+/* The lines in the chat */
+/* One sentence that wraps as text does, so Undo stays at its end on a phone. */
+.nrfr-line { display: block; margin: 0 0 18px; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+.nrfr-mark,
+.nrfr-sep { color: var(--dim-2); }
+.nrfr-mark { margin-right: 6px; }
+.nrfr-sep { margin: 0 6px; }
+.nrfr-link { padding: 0; border: none; background: none; color: var(--fg-soft); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.nrfr-link:hover { color: var(--fg); }
+/* A word in a sentence, so its 44 px for a finger come from a layer around it, not from moving the words. */
+.nrfr-undo { position: relative; }
+.nrfr-undo::after { content: ""; position: absolute; inset: -13px -7px; }
+.nrfr-another { color: var(--muted); }
+.nrfr-quote { margin: 0 0 18px; padding: 2px 0 2px 12px; border-left: 2px solid var(--border); font-size: 13.5px; color: var(--muted); }
+.nrfr-quote-head { margin-bottom: 6px; font-size: 11.5px; color: var(--muted); }
+.nrfr-quote-message { margin: 0 0 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.nrfr-quote-message > b { display: block; margin-bottom: 2px; font-weight: 600; color: var(--fg-soft); }
+.nrfr-quote-message .user-message-content { line-height: 1.45; }
+.nrfr-quote-message .user-attachment-strip { margin: 6px 0 2px; }
+.nrfr-quote-message .md > :first-child { margin-top: 0; }
+.nrfr-card { margin: 0 0 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--exx-radius-card); background: var(--exx-surface-raised); font-size: 13.5px; line-height: 1.5; color: var(--fg-soft); }
+.nrfr-card p { margin: 0; }
+.nrfr-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.nrfr-copied .nrfr-link { color: inherit; }
+
+@media (max-width: 760px) {
+	.nrfr-backdrop { align-items: stretch; padding: 0; }
+	.nrfr-sheet { width: 100%; border: 0; border-radius: 0; }
+	.nrfr-tick { flex-wrap: wrap; }
+	.nrfr-tick-detail { flex-basis: 100%; max-width: none; margin-top: -3px; padding-left: 23px; text-align: left; }
+}
+
+/* The chat's column centres what it holds: the lines take the rail's width, as a message row does (12-messages.css). */
+.nrfr-line,
+.nrfr-quote,
+.nrfr-card { box-sizing: border-box; width: min(var(--chat-rail-width), 100%); text-align: left; }

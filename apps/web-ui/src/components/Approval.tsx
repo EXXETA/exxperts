@@ -1,13 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { approvalPreviewFromItem, type ApprovalPreviewData } from "../approval-preview";
+import { CANCELLED, confirmApprovalLabels, EMPTY_ANSWER, splitFencedBrief, SUBMITTED } from "../card-answers";
 import type { ChatItem } from "../types";
 import { handOffApprovalSubject, PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "../../../web-server/src/room-approval-titles";
 
 type ApprovalItem = Extract<ChatItem, { kind: "approval" }>;
 
 /**
- * The chat composer's textarea: the only textarea inside the composer box
- * (in-room-chat.tsx). The keyboard-approval flow needs it twice — to refuse
+ * The chat composer's textarea, the first inside a composer box (in-room-chat.tsx): while a switch to another room
+ * passes, that is the next room's frame's box, which holds the keys then. The keyboard-approval flow needs it twice: to refuse
  * stealing focus from someone mid-typing, and to hand focus back after a
  * card resolves.
  */
@@ -54,36 +55,6 @@ export function approvalMetadata(title: string, detail?: string): string[] {
 	return out.slice(0, isArtifactWrite ? 3 : 8);
 }
 
-/**
- * A delegate approval carries an app-facts section and a model-written brief,
- * separated by a ─── fence line the server composes. Rendering the boundary as
- * real chrome (divider + label chip + quoted block) is stronger anti-spoofing
- * than the text fence: a brief can imitate fact lines, but not app chrome.
- */
-export function splitFencedBrief(text?: string): { facts: string; label: string; brief: string } | null {
-	if (!text) return null;
-	const lines = text.replace(/\r\n/g, "\n").split("\n");
-	const fenceAt = lines.findIndex((line) => /^─{3,}.*─{3,}\s*$/.test(line.trim()));
-	if (fenceAt < 0) return null;
-	const label = lines[fenceAt].trim().replace(/^─+\s*/, "").replace(/\s*─+$/, "");
-	return {
-		facts: lines.slice(0, fenceAt).join("\n").trim(),
-		label,
-		brief: lines.slice(fenceAt + 1).join("\n").trim(),
-	};
-}
-
-/**
- * The words a yes/no card resolves with: a fenced card (a command, a
- * delegate brief) says Approve/Decline, a plain one Yes/No. The composer's
- * Enter and Escape resolve through the same words, so the folded line reads
- * the same whichever way the answer came.
- */
-export function confirmApprovalLabels(item: ApprovalItem): { approve: string; decline: string } {
-	const fenced = !item.done && !approvalPreviewFromItem(item) ? (splitFencedBrief(item.message) ?? splitFencedBrief(item.detail)) : null;
-	return fenced ? { approve: "Approve", decline: "Decline" } : { approve: "Yes", decline: "No" };
-}
-
 /** What the keys answer on a card the composer speaks for: each is the value and the words saved with it. */
 export function keyboardAnswers(item: ApprovalItem): { enter: [unknown, string]; escape: [unknown, string] } {
 	const labels = confirmApprovalLabels(item);
@@ -98,6 +69,17 @@ export function approvalAsking(item: ApprovalItem): boolean {
 /** Whether this page answers a card that still asks: one waiting for another person is theirs to answer. */
 export function answersHere(item: ApprovalItem): boolean {
 	return approvalAsking(item) && item.waitingFor === undefined;
+}
+
+/** A frame's `waitingFor`, read where it enters: the person whose answer asked, or the room's owner and editors for a schedule's run. */
+export function readWaitingFor(value: unknown): NonNullable<ApprovalItem["waitingFor"]> | undefined {
+	if (typeof value === "object" && value !== null && (value as { editors?: unknown }).editors === true) return { editors: true };
+	return readAsker(value);
+}
+
+/** The same wait once this page's answer was refused: a person's then says only they can answer; the owner and editors' says so already. */
+export function refusedWait(waiting: NonNullable<ApprovalItem["waitingFor"]>): NonNullable<ApprovalItem["waitingFor"]> {
+	return "name" in waiting ? { ...waiting, refused: true } : waiting;
 }
 
 /** A frame's `askedBy` or `waitingFor`, read where it enters: the person whose answer asked, by name or null. */
@@ -118,6 +100,15 @@ export function withUnansweredApprovals(items: ChatItem[], live: ReadonlySet<str
 	return items.map((item) => (item.kind === "approval" && approvalAsking(item) && !live.has(item.requestId) ? { ...item, unanswered: true } : item));
 }
 
+/**
+ * The items as a device that can only view shows them: each card still asking
+ * here waits for the person elsewhere, drawn with no answers. The server counts
+ * nothing such a device sends, so the card keeps waiting.
+ */
+export function withViewOnlyApprovals(items: ChatItem[]): ChatItem[] {
+	return items.map((item) => (item.kind === "approval" && answersHere(item) ? { ...item, waitingFor: { viewOnly: true as const } } : item));
+}
+
 /** A card's answer that said no: "No", "Decline", "Cancel". */
 export function declinedAnswer(done: string | undefined): boolean {
 	return typeof done === "string" && /^(no\b|cancel|decline)/i.test(done);
@@ -126,7 +117,7 @@ export function declinedAnswer(done: string | undefined): boolean {
 /** The answer a card takes when the person's message declines it: the words its Deny or Cancel would save. */
 export function declinedAnswerOf(item: ApprovalItem): string {
 	if (item.uiKind === "confirm") return confirmApprovalLabels(item).decline;
-	if (item.uiKind === "input") return "Cancelled";
+	if (item.uiKind === "input") return CANCELLED;
 	return (item.options ?? []).find((choice) => declinedAnswer(choice)) ?? "Declined";
 }
 
@@ -243,7 +234,7 @@ function ApprovalImpl({ item, onResolve, onPreview, keyboardHint = false }: Prop
 			return true;
 		}
 		if (item.uiKind === "input") {
-			resolve(undefined, "Cancelled");
+			resolve(undefined, CANCELLED);
 			return true;
 		}
 		return false;
@@ -375,13 +366,13 @@ function ApprovalImpl({ item, onResolve, onPreview, keyboardHint = false }: Prop
 						<div className="approval-buttons">
 							<button
 								className="btn-primary"
-								onClick={() => resolve(text, text ? "Submitted" : "(empty)")}
+								onClick={() => resolve(text, text ? SUBMITTED : EMPTY_ANSWER)}
 							>
 								Submit
 							</button>
 							<button
 								className="btn-secondary"
-								onClick={() => resolve(undefined, "Cancelled")}
+								onClick={() => resolve(undefined, CANCELLED)}
 							>
 								Cancel
 							</button>

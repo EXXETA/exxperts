@@ -6,12 +6,13 @@
 // room a word names (exact name or id first, else one that starts with it,
 // never one of two; an id only whole until the server has said it is this
 // computer, since a shared server's ids are random), the label at the first space, the line for a later '@'
-// word, a consult as the server keeps it and as it goes back into the box.
+// word, a consult as the server keeps it and as its Edit puts it in the box.
 // Then the picker and the consult card rendered from their components, the
 // message box in a JSDOM window as a person types into it, and the box in a
 // room as the page draws it, on a real server, with a room whose id carries a
 // tail: picked, sent, kept through leaving the room, queued while the room
-// answers, handed back by Stop, refused while a card is open.
+// answers, held by Stop with its label on the held message, refused while a
+// card is open.
 //
 // Run: npm run smokes -- consult-mention   (or tsx this file)
 
@@ -36,13 +37,12 @@ import {
 	fitRoom,
 	labelAtFirstSpace,
 	laterMentionRoom,
-	memoryFreshnessHint,
 	ROOM_GONE,
 	TYPE_QUESTION,
 	type MentionCandidateRoom,
 } from "../../web-ui/src/mention-popover.js";
 import { boxWithHandBack, consultOf, consultText, EDIT_NEEDS_BOX, queuedBubbles, type OutgoingMessage } from "../../web-ui/src/outgoing-messages.js";
-import { failureLineText } from "../../web-ui/src/turn-failure-line.js";
+import { failureLineText, MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -189,14 +189,22 @@ try {
 	assert(consultOf({ text: "@nobody hi" }, names) === null && consultOf({ text: `@${HERE} hi` }, names) === null, "words naming no other room stay words");
 	assert(consultOf({ text: consultText(consult), consult: null }, names) === null, "words the page sent to this room stay words, even when they read like an address");
 	const queuedList: OutgoingMessage[] = [
-		{ id: "q1", text: consultText(consult), state: "consult", consult },
-		{ id: "q2", text: consultText(consult), state: "held" },
-		{ id: "q3", text: consultText({ roomId: "gone-1234abcd", question: "still there?" }), state: "consult", consult: { roomId: "gone-1234abcd", question: "still there?" } },
-		{ id: "q4", text: "and the budget?", state: "later" },
+		{ id: "q1", text: consultText(consult), state: "consult", consult, memoryOff: false },
+		{ id: "q2", text: consultText(consult), state: "held", memoryOff: false },
+		{ id: "q3", text: consultText({ roomId: "gone-1234abcd", question: "still there?" }), state: "consult", consult: { roomId: "gone-1234abcd", question: "still there?" }, memoryOff: false },
+		{ id: "q4", text: "and the budget?", state: "later", memoryOff: false },
 	];
 	const bubbles = queuedBubbles(queuedList, names);
 	assert(JSON.stringify(bubbles.map((bubble) => [bubble.text, bubble.asking ?? null])) === JSON.stringify([["what is the deadline?", "Bid for Client X"], ["what is the deadline?", "Bid for Client X"], ["still there?", ANOTHER_ROOM], ["and the budget?", null]]), `a queued consult shows its room's name and its question, never the id: ${JSON.stringify(bubbles)}`);
 	assert(!JSON.stringify(bubbles).includes(TAIL) && !JSON.stringify(bubbles).includes("gone-1234abcd"), `no id in a bubble: ${JSON.stringify(bubbles)}`);
+	// Send now cuts the running answer: where the person may not stop it, no bubble offers it, and the chord's keys go too.
+	const waitingOnly = queuedBubbles(queuedList, names, false);
+	assert(waitingOnly.every((bubble) => !bubble.sendsNow && !bubble.chord), `an answer the person can't stop: no bubble offers Send now or its keys: ${JSON.stringify(waitingOnly)}`);
+	assert(bubbles.every((bubble) => bubble.sendsNow) && bubbles.filter((bubble) => bubble.chord).length === 1, `control: by default every bubble offers Send now, and one carries the keys: ${JSON.stringify(bubbles)}`);
+	// While another person's answer runs, a message waiting for it says whose answer it goes after; a held one waits for its writer.
+	const afterAnna = queuedBubbles(queuedList, names, false, false, "Anna Berg").map((bubble) => bubble.caption);
+	assert(JSON.stringify(afterAnna) === JSON.stringify(["Queued, goes after Anna Berg's answer", "Queued", "Queued, goes after Anna Berg's answer", "Queued, goes after Anna Berg's answer"]), `during Anna Berg's answer: ${JSON.stringify(afterAnna)}`);
+	assert(bubbles.every((bubble) => bubble.caption === "Queued") && waitingOnly.every((bubble) => bubble.caption === "Queued"), `control: during one's own answer, or another's with no name, each says Queued: ${JSON.stringify(bubbles)}`);
 
 	const handed = (messages: { id: string; text: string; consult?: typeof consult }[], box: { text: string; asking: string | null }) => {
 		const back = boxWithHandBack(messages.map((message) => ({ ...message, consult: message.consult ?? null })), box);
@@ -213,9 +221,6 @@ try {
 	assert(handed([plain], { text: "", asking: BID.id }) === JSON.stringify({ box: { text: "", asking: BID.id }, taken: [], held: ["p"] }), "an ordinary message never joins a box asking a room");
 	assert(handed([plain], { text: "typed", asking: null }) === JSON.stringify({ box: { text: "and the budget?\n\ntyped", asking: null }, taken: ["p"], held: [] }), "an ordinary message goes above what is typed, as before");
 
-	// ---- freshness hint ---------------------------------------------------
-	assert(memoryFreshnessHint(null, NOW) === null, "unknown checkpoint → no hint");
-
 	// ---- what the picker and the card read --------------------------------
 	const pageRequire = createRequire(new URL("../../web-ui/package.json", import.meta.url));
 	const { createElement } = pageRequire("react");
@@ -225,13 +230,13 @@ try {
 	const component = (file: string) => import(pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), `../../web-ui/src/components/${file}`)).href) as Promise<any>;
 	const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
 
-	// The picker: the full room name first, "remembered …" on its own line under
-	// it (one column beside the dot), the keys part apart from the memory line.
+	// The picker: the full room name alone in its row, and at the foot the line
+	// that memory is only read.
 	const { MentionConsultPopover } = await component("mention-consult-popover.tsx");
 	const longRoom: MentionCandidateRoom = { id: "contracts", displayName: "Client Contracts and Procurement Archive", status: "ready", lastCheckpointAt: new Date(Date.now() - 2 * DAY).toISOString() };
 	const picker = renderToStaticMarkup(createElement(MentionConsultPopover, { matches: [longRoom], query: "", activeIndex: 0, onHover: () => {}, onSelect: () => {} })) as string;
-	assert(/<span class="m-lines"><span class="m-name">Client Contracts and Procurement Archive<\/span><span class="m-fresh">remembered 2 days ago<\/span><\/span>/.test(picker), `the row shows the full name with "remembered …" under it: ${picker}`);
-	assert(/<span class="pop-keys">↑↓ choose · Enter select · Esc dismiss<\/span>The room&#x27;s memory is read, never changed/.test(picker), `the keys part stands apart from the memory line: ${picker}`);
+	assert(/<span class="m-lines"><span class="m-name">Client Contracts and Procurement Archive<\/span><\/span>/.test(picker), `the row shows the full name alone: ${picker}`);
+	assert(/<div class="pop-foot">The room&#x27;s memory is read, never changed<\/div>/.test(picker), `the foot is the memory line alone: ${picker}`);
 	// No dot before a row, whatever the room's memory: the consult card carries its warnings.
 	const states = ["ready", "needs_absorb", "error", "missing", undefined].map((status, index) => ({ ...longRoom, id: `room${index}`, status }));
 	const stateRows = renderToStaticMarkup(createElement(MentionConsultPopover, { matches: states, query: "", activeIndex: 0, onHover: () => {}, onSelect: () => {} })) as string;
@@ -432,6 +437,11 @@ try {
 			await answerNext({ sharedServer: true });
 			assert(refreshed === "answered" && clientContext.knownRemoteClientContext()?.sharedServer === true, `the page has heard it is on a shared server: ${refreshed}`);
 			assert(await listsForA() === "Angebot|Archive notes", `on a shared server, "@a" lists only names that start with A: ${shows()}`);
+			// On a shared server the answer is a card above the box: a question while it is open says to follow up there.
+			await mount({ mention: mentionWith({ activeConsultDisplayName: "Budget review" }) });
+			await typeOn("@bid what is the deadline?");
+			await press("Enter");
+			assert(asked.length === 0 && container!.querySelector(".composer-consult-gate")?.textContent === "a consult with @Budget review is open. Follow up in the card, or dismiss it first.", `on a shared server, the line points to the card: ${JSON.stringify(container!.querySelector(".composer-consult-gate")?.textContent ?? null)}, ${shows()}`);
 			await mount(hexMention);
 			await typeOn(`@${BUDGET_HEX.id} `);
 			assert(label() === askingWords("Budget") && box().value === "", `on a shared server, a whole id typed puts its room on the box: ${shows()}`);
@@ -571,11 +581,11 @@ try {
 			accept = false;
 			await press("Enter");
 			assert(asked.slice().length === 1 && label() === askingWords("Bid") && box().value === "what is the deadline?", `a refused question stays, with its label: ${shows()}`);
-			// A card open: refused with a line, nothing asked.
+			// Another room still answering: refused with a line, nothing asked.
 			await mount({ mention: mentionWith({ activeConsultDisplayName: "Budget review" }) });
 			await typeOn("@bid what is the deadline?");
 			await press("Enter");
-			assert(asked.length === 0 && label() === askingWords("Bid") && box().value === "what is the deadline?" && container!.querySelector(".composer-consult-gate"), `with a card open, the question stays: ${shows()}`);
+			assert(asked.length === 0 && label() === askingWords("Bid") && box().value === "what is the deadline?" && container!.querySelector(".composer-consult-gate")?.textContent === "Budget review is still answering.", `with another room still answering, the question stays: ${shows()}`);
 
 			// Cmd/Ctrl+Enter: asked now.
 			await mount({ onSendNow: (text: string) => { sent.push(`now: ${text}`); return true; } });
@@ -584,7 +594,7 @@ try {
 			await press("Enter", (globalThis as any).navigator.userAgent.includes("Macintosh") ? { metaKey: true } : { ctrlKey: true });
 			assert(asked.join("|") === `${BID.id}: when? (now)` && sent.length === 0, `the chord asks the room now: ${shows()}`);
 
-			// Filled again by the page (back in the room, a message handed back): the label comes with its words.
+			// Filled again by the page (back in the room, or a held message's Edit): the label comes with its words.
 			await mount();
 			await render({ ...lastProps, initialDraftValue: "what is the deadline?", initialAsking: BID_X.id, draftResetKey: 1 });
 			assert(label() === askingWords("Bid for Client X") && box().value === "what is the deadline?" && told.at(-1) === BID_X.id, `the box filled again shows its label: ${shows()}`);
@@ -676,7 +686,9 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 			let parsed: any = {};
 			try { parsed = JSON.parse(body); } catch {}
 			const asked = (Array.isArray(parsed?.messages) ? parsed.messages : []).filter((message: any) => message?.role === "user");
-			const users = JSON.stringify(asked);
+			// A question to a room carries the chat it was asked in: only the question itself picks how it answers.
+			const all = JSON.stringify(asked);
+			const users = all.includes("## Consult Question") ? all.slice(all.lastIndexOf("## Consult Question")) : all;
 			const hold = () => new Promise<void>((resolve) => {
 				holding = true;
 				const letGo = () => { holding = false; res.off("close", cutHere); resolve(); };
@@ -684,7 +696,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				release = letGo;
 				res.once("close", cutHere);
 			});
-			if (JSON.stringify(asked.at(-1) ?? null).includes(QUIET)) {
+			if ((users === all ? JSON.stringify(asked.at(-1) ?? null) : users).includes(QUIET)) {
 				await hold();
 				if (!res.destroyed && !res.writableEnded) res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "The model refused the request.", type: "invalid_request_error" } }));
 				return;
@@ -796,7 +808,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 						assert(look.ratio >= 4.5, `${row}: the line reads at 4.5:1 or more, got ${look.ratio.toFixed(2)}:1 (${JSON.stringify(look)})`);
 						assert(look.bottom <= look.boxTop && look.left >= look.textLeft - 1 && look.left <= look.textLeft + 1, `${row}: the line sits above the box, in line with its words: ${JSON.stringify(look)}`);
 						await composer.press("Enter");
-						assert((await page.locator(".consult-card").count()) === 0 && (await composer.inputValue()) === "what changed?", `${row}: Enter asks nothing`);
+						assert((await page.locator(".asked-answer").count()) === 0 && (await composer.inputValue()) === "what changed?", `${row}: Enter asks nothing`);
 						await expectNoId(page, `${row}, the label`);
 						await page.getByRole("button", { name: `Don't ask ${ANOTHER_ROOM}` }).click();
 						await waitUntil(async () => (await asking(page)) === null && (await composer.inputValue()) === "what changed?" && !(await send.isDisabled()) && (await goneLine.count()) === 0, `${row}: × takes the line off, keeps the words, and Send is on`);
@@ -820,11 +832,11 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 					assert(look.offSize >= (phone ? 32 : 22), `${label}: × is big enough to hit, got ${look.offSize}px`);
 					console.log(`  ${label}: label name ${look.name.toFixed(2)}:1, × ${look.off.toFixed(2)}:1 on ${look.ground}`);
 
-					// Send asks that room: its card opens with its name.
+					// Send asks that room: its answer comes in the chat under its name.
 					await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15000 });
 					await composer.press("Enter");
-					await page.locator(".consult-card").first().waitFor({ timeout: 10_000 });
-					await waitUntil(async () => (await page.locator(".consult-card").first().innerText()).includes(NAME), `${label}: the card names ${NAME}`);
+					await page.locator(".asked-answer").first().waitFor({ timeout: 10_000 });
+					await waitUntil(async () => (await page.locator(".asked-answer").first().innerText()).includes(NAME), `${label}: the answer is under ${NAME}`);
 					assert(await composer.inputValue() === "" && (await asking(page)) === null, `${label}: the box empties and its label goes`);
 
 					// A later '@' word that names the room: the line, and Send stays on.
@@ -838,13 +850,15 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 					assert(line.bottom <= line.boxTop && line.left >= line.textLeft - 1 && line.left <= line.textLeft + 1, `${label}: the line sits above the box, in line with its words: ${JSON.stringify(line)}`);
 					assert(!(await page.locator("button.send-btn").isDisabled()), `${label}: with the line, Send stays on`);
 
-					// With a card open, a new question is refused and stays in the box with its label.
+					// Its whole answer joins the chat by itself, and the room can be asked again: the box empties, and
+					// the second answer comes under the first.
+					await waitUntil(async () => (await page.locator(".asked-answer").first().innerText()).includes("Done.") && (await page.locator(".asked-answer button").count()) === 0, `${label}: the whole answer is in the chat`);
 					await composer.fill("");
 					await composer.pressSequentially("@bid and the budget?");
 					await waitUntil(async () => (await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "and the budget?", `${label}: "@bid " labels the room`);
 					await composer.press("Enter");
-					await page.locator(".composer-consult-gate").waitFor({ timeout: 5000 });
-					assert((await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "and the budget?", `${label}: refused, the question stays with its label`);
+					await waitUntil(async () => (await page.locator(".asked-answer").count()) === 2 && (await composer.inputValue()) === "" && (await asking(page)) === null, `${label}: asked again, under the first answer`);
+					assert((await page.locator(".composer-consult-gate").count()) === 0, `${label}: nothing refused the second question`);
 				} finally {
 					await ctx.close();
 				}
@@ -854,16 +868,16 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 			const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 			try {
 				const page = await ctx.newPage();
-				// A failed message the server handed back, as the page hears it: its place is settled after that.
+				// A failed message the server took back and held for its sender, as the page hears it: its place is settled after that.
 				let handedBack = 0;
-				page.on("websocket", (socket) => socket.on("framereceived", (frame) => { if (String(frame.payload).includes('"type":"prompt_returned"')) handedBack += 1; }));
+				page.on("websocket", (socket) => socket.on("framereceived", (frame) => { if (String(frame.payload).includes('"type":"returned_prompt_outcome"')) handedBack += 1; }));
 				let composer = await enterRoom(page, baseUrl, "Desk flow");
 				await composer.click();
 				await composer.pressSequentially("@bid what is the deadline?");
 				await waitUntil(async () => (await asking(page)) === askingWords(NAME), "flow: the room is on the box");
 
 				// Leaving the room and coming back.
-				await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+				await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
 				await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 				composer = await enterRoom(page, baseUrl, "Desk flow", false);
 				await waitUntil(async () => (await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "what is the deadline?", "back in the room, the label and the question are there");
@@ -921,17 +935,28 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				assert(caption.ratio >= 4.5, `the queued bubble's room reads at 4.5:1 or more, got ${caption.ratio.toFixed(3)}:1 on ${caption.ground}`);
 				await expectNoId(page, "flow, a queued question");
 
-				// Stop hands it back: the label comes back with the question.
+				// Removes a held message by its own Remove.
+				const removeHeld = async (bubble: ReturnType<Page["locator"]>, what: string) => {
+					await waitUntil(async () => {
+						await bubble.hover();
+						return bubble.getByRole("button", { name: "Remove" }).click({ timeout: 1_000 }).then(() => true, () => false);
+					}, `${what}: Remove on the held message`);
+					await waitUntil(async () => (await bubble.count()) === 0, `${what}: the held message is removed`);
+				};
+
+				// Stop holds it above the box with its label; the box keeps what was typed (nothing), with no label.
 				await page.locator(".composer-box .stop-btn").click();
 				release();
-				await waitUntil(async () => (await queued.count()) === 0 && (await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "what is the deadline?", "Stop hands the question back with its label");
-				await expectNoId(page, "flow, a handed-back question");
+				await waitUntil(async () => (await queued.count()) === 1 && (await queued.getAttribute("data-held")) === "true" && (await queued.locator(".bubble-asking").innerText().catch(() => "")) === askingWords(NAME) && (await composer.inputValue()) === "" && (await asking(page)) === null, "Stop holds the question with its label, the box as it was").catch(async (error) => {
+					throw new Error(`${error.message}: ${await queued.count()} queued, held ${JSON.stringify(await queued.first().getAttribute("data-held").catch(() => null))}, box ${JSON.stringify(await composer.inputValue())}, label ${JSON.stringify(await asking(page))}`);
+				});
+				assert((await queued.locator(".bubble").innerText()).includes("what is the deadline?"), `the held question shows its words: ${await queued.innerText()}`);
+				await expectNoId(page, "flow, a held question");
 				await page.locator(".composer-box .stop-btn").waitFor({ state: "detached", timeout: 15000 });
-				await page.getByRole("button", { name: `Don't ask ${NAME}` }).click();
-				await composer.fill("");
+				await removeHeld(queued, "flow, the held question");
 
 				// Words that only look like an address, typed after Esc, go to this room: queued, they show as
-				// written, and Stop hands them back with no label.
+				// written, and Stop holds them as written, with no label.
 				const asWritten = `@${target} is this one ours?`;
 				await composer.fill(SLOW);
 				await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15000 });
@@ -948,14 +973,14 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				assert((await queued.locator(".bubble-asking").count()) === 0 && (await queued.locator(".bubble").innerText()).includes(asWritten), `the queued words show as written, asking no room: ${await queued.innerText()}`);
 				await page.locator(".composer-box .stop-btn").click();
 				release();
-				await waitUntil(async () => (await queued.count()) === 0 && (await composer.inputValue()) === asWritten, "Stop hands the words back").catch(async (error) => {
+				await waitUntil(async () => (await queued.count()) === 1 && (await queued.getAttribute("data-held")) === "true" && (await composer.inputValue()) === "", "Stop holds the words as written").catch(async (error) => {
 					throw new Error(`${error.message}: ${await queued.count()} queued, box ${JSON.stringify(await composer.inputValue())}, label ${JSON.stringify(await asking(page))}`);
 				});
-				assert((await asking(page)) === null, `handed back, the words ask no room: label ${JSON.stringify(await asking(page))}`);
+				assert((await queued.locator(".bubble-asking").count()) === 0 && (await queued.locator(".bubble").innerText()).includes(asWritten) && (await asking(page)) === null, `held, the words ask no room: ${await queued.innerText()}, label ${JSON.stringify(await asking(page))}`);
 				await page.locator(".composer-box .stop-btn").waitFor({ state: "detached", timeout: 15000 });
-				await composer.fill("");
+				await removeHeld(queued, "flow, the held words");
 
-				// A room picked while a message to this room fails: the label stays, and the message stays above.
+				// A room picked while a message to this room fails: the label stays, and the message shows below, not sent.
 				await composer.fill(QUIET);
 				const handedBefore = handedBack;
 				await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15000 });
@@ -966,12 +991,15 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				release();
 				await page.locator(".composer-box .stop-btn").waitFor({ state: "detached", timeout: 15000 });
 				const above = page.locator(".bubble-row.user:not(.queued)").filter({ hasText: QUIET });
-				await waitUntil(() => handedBack > handedBefore, "the server hands the failed message back");
+				const notSentQuiet = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: QUIET }) });
+				await waitUntil(() => handedBack > handedBefore, "the server takes the failed message back");
+				await waitUntil(async () => (await notSentQuiet.count()) === 1 && (await above.count()) === 0, "the failed message shows below, not sent");
 				// The page draws what it heard by the next frame.
 				await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
-				assert((await page.locator(".failure-line").filter({ hasText: failureLineText({ cause: "" }, "above") }).count()) === 1, `the line says the message is still above: label ${JSON.stringify(await asking(page))}, box ${JSON.stringify(await composer.inputValue())}`);
-				assert((await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "" && (await above.count()) === 1, `the failed message stays above and the label stays: label ${JSON.stringify(await asking(page))}, box ${JSON.stringify(await composer.inputValue())}, ${await above.count()} above`);
+				assert((await page.locator(".failure-line").filter({ hasText: failureLineText({ cause: "" }, "held", MESSAGE_NOT_SENT_BELOW) }).count()) === 1, `the line says the message is below, not sent: label ${JSON.stringify(await asking(page))}, box ${JSON.stringify(await composer.inputValue())}`);
+				assert((await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "" && (await notSentQuiet.count()) === 1 && (await above.count()) === 0, `the failed message shows once below, not sent, and the label stays: label ${JSON.stringify(await asking(page))}, box ${JSON.stringify(await composer.inputValue())}, ${await notSentQuiet.count()} not sent, ${await above.count()} above`);
 				await page.getByRole("button", { name: `Don't ask ${NAME}` }).click();
+				await removeHeld(notSentQuiet, "flow, the failed message");
 
 				// Edit on a message the box can't take, since the box's message goes elsewhere: the message
 				// stays exactly as it was, and the line above the box says what to do. Queued for the answer's
@@ -1003,20 +1031,21 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				// Typing takes the line away.
 				await composer.pressSequentially(" here");
 				await waitUntil(async () => (await editLine.count()) === 0, `edit: typing takes the line away: ${await where()}`);
-				// Held: Esc stops the answer (Stop shows only in an empty box) and hands back what the box
-				// can't take as held messages.
+				// Held: Esc stops the answer (Stop shows only in an empty box) and keeps the queued question
+				// as a held message.
 				await composer.press("Escape");
 				release();
 				await page.locator(".composer-box .stop-btn").waitFor({ state: "detached", timeout: 15000 });
 				await waitUntil(async () => (await consultBubble.getAttribute("data-held")) === "true", `edit: Stop holds the question: ${await where()}`);
 				await refusedEdit(consultBubble, "plain words here", null, "edit, a held question");
 				assert((await consultBubble.getAttribute("data-held")) === "true", `edit, a held question: it stays held: ${await where()}`);
-				// Cleared, the box takes it, with its label.
+				// Cleared, the box takes its words, with its label; the question stays held, shown as being edited, until the box's Send.
 				await composer.fill("");
 				await useEdit(consultBubble);
-				await waitUntil(async () => (await queued.count()) === 0 && (await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "what is the deadline?" && (await editLine.count()) === 0, `edit: the empty box takes the held question: ${await where()}`);
+				await waitUntil(async () => (await queued.count()) === 1 && (await consultBubble.getAttribute("data-held")) === "true" && (await asking(page)) === askingWords(NAME) && (await composer.inputValue()) === "what is the deadline?" && (await editLine.count()) === 0, `edit: the empty box takes the held question's words and label, the question still held: ${await where()}`);
 				await page.getByRole("button", { name: `Don't ask ${NAME}` }).click();
 				await composer.fill("");
+				await removeHeld(consultBubble, "edit, the held question");
 				// In the running answer's queue: a room on the box's label.
 				const plainBubble = queued.filter({ hasText: "plain two" });
 				await composer.fill(SLOW);
@@ -1049,22 +1078,20 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				await composer.press("ControlOrMeta+Enter");
 				await page.getByRole("button", { name: `Don't ask ${NAME}` }).click();
 				release();
-				await page.locator(".consult-card").first().waitFor({ timeout: 15000 });
-				await waitUntil(async () => (await page.locator(".consult-card").first().innerText()).includes(NAME) && (await queued.count()) === 0, "once the answer ends, the queued question asks the room");
+				await page.locator(".asked-answer").last().waitFor({ timeout: 15000 });
+				await waitUntil(async () => (await page.locator(".asked-answer").last().innerText()).includes(NAME) && (await queued.count()) === 0, "once the answer ends, the queued question asks the room");
 				assert(cut === cutBefore && holding === false, `the label alone sent nothing now: ${cut - cutBefore} answers cut`);
-				await expectNoId(page, "flow, the card asked from the queue");
+				await expectNoId(page, "flow, the answer asked from the queue");
 
-				// Every text the consult card shows from here, as it changes, so a line shown for one frame counts too.
+				// Every text a room's answer in the chat shows from here, as it changes, so a line shown for one frame counts too.
 				const watchCard = () => page.evaluate(() => {
 					const seen: string[] = [];
 					(window as any).cardSaid = seen;
-					new MutationObserver(() => { for (const card of document.querySelectorAll(".consult-card")) seen.push(card.textContent ?? ""); }).observe(document.body, { subtree: true, childList: true, characterData: true });
+					new MutationObserver(() => { for (const card of document.querySelectorAll(".asked-answer")) seen.push(card.textContent ?? ""); }).observe(document.body, { subtree: true, childList: true, characterData: true });
 				});
 				const cardSaid = async () => page.evaluate(() => ((window as any).cardSaid as string[]).join("\n"));
-				await page.locator(".consult-card").getByRole("button", { name: "Dismiss" }).click();
-				await page.locator(".consult-card").waitFor({ state: "detached", timeout: 10_000 });
 				// Asked from the queue, and the room archived in another window before the answer here ends,
-				// this window not told: the card never shows the room's id or the server's words for it, and
+				// this window not told: the chat never shows the room's id or the server's words for it, and
 				// once the page has read the room list it says "another room" and that the room is gone.
 				await composer.fill(SLOW);
 				await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15000 });
@@ -1075,7 +1102,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				await composer.press("Enter");
 				await waitUntil(async () => (await queued.count()) === 1, "spare: the question waits for the answer's end");
 				await roomGoes(page, spare, "archive", `DELETE ${spare}`, false);
-				// The room list held until the card is up, as on a busy server: the card shows before the page knows.
+				// The room list held until the question has ended, as on a busy server: it shows in the chat before the page knows.
 				const roomList = (url: URL) => url.pathname === "/api/persistent-agents";
 				let letList = () => {};
 				const listHeld = new Promise<void>((resolve) => { letList = resolve; });
@@ -1085,23 +1112,24 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				});
 				await watchCard();
 				release();
-				await page.locator(".consult-card").first().waitFor({ timeout: 15000 });
-				const card = page.locator(".consult-card").first();
-				await waitUntil(async () => (await card.innerText()).includes("Consult failed."), "spare: before the list is read, the card says the consult failed").catch(async (error) => {
+				// The question that ended without its answer: the one in the chat with a line under it.
+				const card = page.locator(".asked-answer:has(.asked-ended)");
+				await card.waitFor({ timeout: 15000 });
+				await waitUntil(async () => (await card.innerText()).includes("Spare notes couldn't answer."), "spare: before the list is read, it says the room couldn't answer").catch(async (error) => {
 					throw new Error(`${error.message}: ${JSON.stringify(await card.innerText())}`);
 				});
 				// Let go, the hold passes every later read straight on.
 				letList();
-				await waitUntil(async () => (await card.innerText()).includes(ROOM_GONE), "spare: the card says the room is gone").catch(async (error) => {
+				await waitUntil(async () => (await card.innerText()).includes(ROOM_GONE), "spare: the chat says the room is gone").catch(async (error) => {
 					throw new Error(`${error.message}: ${JSON.stringify(await card.innerText())}`);
 				});
 				const said = await card.innerText();
-				assert(said.includes(ANOTHER_ROOM) && !said.includes("Spare notes"), `spare: the card names another room: ${JSON.stringify(said)}`);
-				await expectNoId(page, "spare, the card");
+				assert(said.includes(ANOTHER_ROOM) && !said.includes("Spare notes"), `spare: the chat names another room: ${JSON.stringify(said)}`);
+				await expectNoId(page, "spare, the chat");
 				const spareSaid = await cardSaid();
-				assert(!spareSaid.includes(TAIL) && !spareSaid.includes("persistent agent"), `spare: the card never showed the id or the server's words: ${JSON.stringify(spareSaid.split("\n").filter((line) => line.includes(TAIL) || line.includes("persistent agent")))}`);
-				// The same while the room list can't be read: the card says the plain failure, never the server's words.
-				await card.getByRole("button", { name: "Dismiss" }).click();
+				assert(!spareSaid.includes(TAIL) && !spareSaid.includes("persistent agent"), `spare: the chat never showed the id or the server's words: ${JSON.stringify(spareSaid.split("\n").filter((line) => line.includes(TAIL) || line.includes("persistent agent")))}`);
+				// The same while the room list can't be read: the chat says the plain failure, never the server's words.
+				await card.getByRole("button", { name: "Remove" }).click();
 				await card.waitFor({ state: "detached", timeout: 10_000 });
 				await composer.fill(SLOW);
 				await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15000 });
@@ -1111,7 +1139,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				await waitUntil(async () => (await asking(page)) === askingWords("Last notes"), "last: the room is on the box");
 				await composer.press("Enter");
 				await waitUntil(async () => (await queued.count()) === 1, "last: the question waits for the answer's end");
-				// The reads held until the card is up, then failed: what the card says after the failed read is what counts.
+				// The reads held until the question has ended, then failed: what the chat says after the failed read is what counts.
 				let letFail = () => {};
 				const failHeld = new Promise<void>((resolve) => { letFail = resolve; });
 				await page.route(roomList, async (route) => {
@@ -1123,7 +1151,7 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				await watchCard();
 				release();
 				await card.waitFor({ timeout: 15000 });
-				await waitUntil(async () => (await card.innerText()).includes("Consult failed."), "last: before the list is read, the card says the consult failed").catch(async (error) => {
+				await waitUntil(async () => (await card.innerText()).includes("Last notes couldn't answer."), "last: before the list is read, it says the room couldn't answer").catch(async (error) => {
 					throw new Error(`${error.message}: ${JSON.stringify(await card.innerText())}`);
 				});
 				const failedRead = page.waitForResponse((response) => roomList(new URL(response.url())) && response.status() === 503, { timeout: 10_000 });
@@ -1131,9 +1159,9 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 				await failedRead;
 				// Two frames: the page has drawn what the failed read left it with.
 				await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-				assert((await card.innerText()).includes("Consult failed."), `last: after the list can't be read, the card still says the consult failed: ${JSON.stringify(await card.innerText())}`);
+				assert((await card.innerText()).includes("Last notes couldn't answer."), `last: after the list can't be read, it still says the room couldn't answer: ${JSON.stringify(await card.innerText())}`);
 				const lastSaid = await cardSaid();
-				assert(!lastSaid.includes(TAIL) && !lastSaid.includes("persistent agent"), `last: the card never showed the id or the server's words: ${JSON.stringify(lastSaid.split("\n").filter((line) => line.includes(TAIL) || line.includes("persistent agent")))}`);
+				assert(!lastSaid.includes(TAIL) && !lastSaid.includes("persistent agent"), `last: the chat never showed the id or the server's words: ${JSON.stringify(lastSaid.split("\n").filter((line) => line.includes(TAIL) || line.includes("persistent agent")))}`);
 				await page.unrouteAll({ behavior: "ignoreErrors" });
 			} finally {
 				await ctx.close();
@@ -1156,12 +1184,12 @@ async function checkMessageBox(chromium: BrowserType): Promise<void> {
 /** Opens a room from Home and waits for its box; signs in first unless `fresh` is false. */
 async function enterRoom(page: Page, baseUrl: string, name: string, fresh = true) {
 	if (fresh) {
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
 	}
-	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: "Enter" }).click();
+	await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 	const composer = page.locator(".composer textarea").first();
 	await composer.waitFor({ timeout: 20_000 });
 	return composer;

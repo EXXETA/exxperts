@@ -12,41 +12,18 @@
    own rules read too. */
 .settings-dialog.settings-look-next {
 	--settings-box-fill: var(--exx-surface-card);
-	--settings-side-w: 240px;
-	--settings-pad: 40px;
 	--settings-scrollbar: 10px;
-	/* The one width of a page's column, its boxes and its words alike: what the
-	   full window leaves. Words run to their box's edge, with no width of their own. */
-	--settings-column: 718px;
-	/* The close button's box: 28 square with a mouse, the family's finger size without one. */
-	--settings-close: 28px;
 	/* The keyboard's ring, and a focused field's edge: the ink at 60%, still
 	   at least 3:1 on the page and the cards, so it never reads as a heavy box. */
 	--settings-focus: color-mix(in srgb, var(--exx-focus) 60%, transparent);
 	position: relative;
-	width: min(1040px, calc(100vw - 48px));
 	max-width: none;
-	/* 36 above and below, as today, so the Mac app's window buttons stay clear of it. */
-	height: min(800px, calc(100vh - 72px));
 	/* The edge alone over the dimmed, blurred veil: a wide shadow on it shows in bands. */
 	border: 1px solid var(--exx-border-card);
-	box-shadow: none;
-	background: var(--exx-surface-page);
 }
 /* Every ring and focused edge inside the window takes the window's ring. */
 .settings-dialog.settings-look-next * {
 	--exx-focus: var(--settings-focus);
-}
-@media (hover: none) {
-	.settings-dialog.settings-look-next {
-		--settings-close: var(--exx-btn-h);
-	}
-}
-@media (min-width: 761px) and (max-width: 879px) {
-	.settings-dialog.settings-look-next {
-		--settings-side-w: 200px;
-		--settings-pad: 24px;
-	}
 }
 .settings-dialog.settings-look-next .settings-dialog-body {
 	grid-template-columns: var(--settings-side-w) minmax(0, 1fr);
@@ -59,28 +36,14 @@
 	flex-direction: column;
 	min-width: 0;
 	min-height: 0;
-	background: var(--exx-surface-side);
-	border-right: 1px solid var(--exx-border-card);
 }
 .settings-dialog.settings-look-next .settings-dialog-head {
 	flex: none;
 	display: block;
-	min-height: 56px;
-	padding: 21px 12px 11px 24px;
 }
 .settings-dialog.settings-look-next .settings-dialog-title-row,
 .settings-dialog.settings-look-next .room-settings-rename-form {
 	min-height: 24px;
-	gap: 8px;
-}
-/* While the name is edited its field takes the column's width, Save and Cancel under it. */
-.settings-dialog.settings-look-next .room-settings-rename-form {
-	flex-wrap: wrap;
-}
-.settings-dialog.settings-look-next .room-settings-rename-input {
-	min-width: 0;
-	flex: 1 0 100%;
-	font-size: 18px;
 }
 /* A refused name says why under Save and Cancel, in normal flow as the line
    for an empty one is, and the list moves down; the question about the room's
@@ -132,67 +95,25 @@
 		max-width: calc(100% - 34px);
 	}
 }
-/* The room's name and its pencil are one target: a pointer on the name's line
-   or the keyboard's focus shows the pencil; without a pointer it always shows.
-   Its box leaves the line 24 tall. */
+/* The room's name and its state beside it. */
 .settings-dialog.settings-look-next .settings-dialog-title-row {
 	gap: 6px;
-}
-.settings-dialog.settings-look-next .settings-dialog-title-row:has(> .settings-dialog-title-edit) > .settings-dialog-title {
-	cursor: pointer;
-}
-.settings-dialog.settings-look-next .settings-dialog-title-edit {
-	display: flex;
-	margin: -2px 0;
-	opacity: 0;
-	transition: opacity 100ms ease;
-}
-.settings-dialog.settings-look-next .settings-dialog-title-row:hover > .settings-dialog-title-edit,
-.settings-dialog.settings-look-next .settings-dialog-title-edit:has(> :focus-visible) {
-	opacity: 1;
-}
-@media (hover: none) {
-	.settings-dialog.settings-look-next .settings-dialog-title-edit {
-		opacity: 1;
-	}
-}
-@media (max-width: 760px), (hover: none) {
-	.settings-dialog.settings-look-next .settings-dialog-title-edit {
-		margin: -10px -4px -10px 0;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.settings-dialog.settings-look-next .settings-dialog-title-edit {
-		transition: none;
-	}
 }
 .settings-dialog.settings-look-next .settings-dialog-title {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
-	min-width: 0;
-	font-family: var(--exx-font-display);
-	font-size: 18px;
-	line-height: 24px;
-	overflow: hidden;
 	overflow-wrap: anywhere;
 }
 .settings-dialog.settings-look-next .settings-dialog-nav {
 	flex: 1 1 auto;
-	gap: 2px;
-	padding: 0 12px 12px;
 }
 .settings-dialog.settings-look-next .settings-dialog-nav-item {
 	display: flex;
 	align-items: center;
 	flex: none;
-	height: 32px;
-	padding: 0 12px;
-	border-radius: 8px;
-	font-size: 14px;
 	line-height: 20px;
 	font-weight: 400;
-	color: var(--fg-soft);
 	/* No fill but on a pointer's hover (below): a finger's last tap leaves none. */
 	background: none;
 	transition: background-color 100ms ease, color 100ms ease;
@@ -200,21 +121,12 @@
 @media (hover: hover) {
 	.settings-dialog.settings-look-next .settings-dialog-nav-item:hover {
 		background: var(--exx-nav-hover);
-		color: var(--fg);
 	}
 }
 .settings-dialog.settings-look-next .settings-dialog-nav-item:active,
 .settings-dialog.settings-look-next .settings-dialog-nav-item.active {
 	background: var(--exx-nav-on);
 	color: var(--fg);
-}
-.settings-dialog.settings-look-next .settings-dialog-nav-item.active {
-	font-weight: 500;
-}
-/* Inside the item, so the scrolling list never cuts it. */
-.settings-dialog.settings-look-next .settings-dialog-nav-item:focus-visible {
-	outline: 2px solid var(--exx-focus);
-	outline-offset: -4px;
 }
 /* Archive or delete sits at the foot, in the ordinary colour: red is kept
    for the button that deletes. */
@@ -231,15 +143,20 @@
    row stops below the header too. */
 .settings-dialog.settings-look-next .settings-dialog-pane {
 	padding: 0 calc(var(--settings-pad) - var(--settings-scrollbar)) var(--settings-pad) var(--settings-pad);
-	scroll-padding-top: 64px;
 }
 .settings-dialog.settings-look-next .settings-dialog-pane > * {
 	max-width: var(--settings-column);
 }
-/* A phone keeps its own scrollbar, drawn over the page, with no room kept for it. */
+/* A phone keeps its own scrollbar, drawn over the page, with no room kept for it.
+   A desktop's is the pane's own, of a known width, so the padding can take
+   that width back and the column is 718 whether the system floats its bars or
+   not. The browser draws it only while the standard properties are auto, so
+   the app's thin one (01-base.css) steps aside here. */
 @media (min-width: 761px) {
 	.settings-dialog.settings-look-next .settings-dialog-pane {
 		scrollbar-gutter: stable;
+		scrollbar-width: auto;
+		scrollbar-color: auto;
 	}
 	.settings-dialog.settings-look-next .settings-dialog-pane::-webkit-scrollbar {
 		width: var(--settings-scrollbar);
@@ -261,8 +178,6 @@
 .settings-dialog.settings-look-next .settings-dialog-bar {
 	position: absolute;
 	z-index: 7;
-	top: calc(33px - var(--settings-close) / 2);
-	right: calc(var(--settings-pad) + 8px - var(--settings-close) / 2);
 	display: flex;
 }
 .settings-dialog.settings-look-next .settings-dialog-close {
@@ -273,39 +188,20 @@
 .settings-dialog.settings-look-next .settings-dialog-bar-title {
 	display: none;
 }
-
-/* The page header: the title has the window name's size and stands on its
-   line, with the close and the page's actions centred on it. The line stays put
-   while the page scrolls, 56 tall, across the pane's whole width; its hairline
-   shows once the page has scrolled. The lead follows it, 8 under the title, and
-   scrolls with the page. */
-.settings-dialog.settings-look-next .pane-top {
-	display: contents;
-}
 .settings-dialog.settings-look-next .pane-head {
-	position: sticky;
 	top: 0;
 	z-index: 5;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 16px;
-	height: 56px;
-	margin: 0 calc(var(--settings-scrollbar) - var(--settings-pad)) 0 calc(-1 * var(--settings-pad));
-	padding: 17px calc(var(--settings-pad) - var(--settings-scrollbar) + 34px) 7px var(--settings-pad);
-	background: var(--exx-surface-page);
-	box-shadow: 0 1px 0 transparent;
 	transition: box-shadow 120ms ease;
-}
-.settings-dialog.settings-look-next.is-scrolled .pane-head {
-	box-shadow: 0 1px 0 var(--exx-hairline);
 }
 .settings-dialog.settings-look-next .pane-head-text {
 	min-width: 0;
 }
 .settings-dialog.settings-look-next .pane-head h2 {
 	margin: 0;
-	font-family: var(--exx-font-display);
 	font-size: 18px;
 	line-height: 24px;
 	overflow: hidden;
@@ -341,7 +237,6 @@
 /* Every page's root but Model's spaces its children 12 apart: the lead sits
    24 above what follows, help's size on the cards' left edge. */
 .settings-dialog.settings-look-next .pane-lead {
-	margin: -15px 0 12px;
 	color: var(--muted);
 	font-size: 13px;
 	line-height: 18px;
@@ -350,7 +245,7 @@
 	margin: -3px 0 24px;
 }
 /* A page inside a page (a skill, a connector, a way to add a skill): the arrow
-   back, its mark on the content's left edge and its box as the close's, then
+   back, its mark on the content's left edge and its box 28 of the line, then
    the name, with a connector's tile before it. A name too long for the line
    wraps and the header grows with it; the arrow and the close stay on its first
    line. Its page spaces its own parts. */
@@ -359,8 +254,6 @@
 	justify-content: flex-start;
 	gap: 12px;
 	height: auto;
-	min-height: 56px;
-	padding: 19px calc(var(--settings-pad) - var(--settings-scrollbar) + 34px) 9px var(--settings-pad);
 }
 .settings-dialog.settings-look-next .pane-head > .pane-head-back {
 	flex: none;
@@ -375,9 +268,6 @@
 	overflow: visible;
 	overflow-wrap: anywhere;
 	white-space: normal;
-}
-.settings-dialog.settings-look-next .pane-top:has(.pane-head-back) > .pane-lead {
-	margin: -3px 0 0;
 }
 /* A page's one way to its library in Settings ends its lead: the lead's own
    words underlined, in the text colour under the pointer and the focus; 44 to
@@ -447,19 +337,7 @@
 	font-size: 13px;
 	line-height: 18px;
 }
-
-/* Sections: a quiet title, its help, then one card 8 below it; 32 px between
-   sections, of which the page's own column gives 12. */
-.settings-dialog.settings-look-next .settings-group {
-	margin-top: 20px;
-}
-.settings-dialog.settings-look-next :is(.pane-top, .pane-head) + .settings-group {
-	margin-top: 0;
-}
-.settings-dialog.settings-look-next .group-head {
-	margin-bottom: 8px;
-}
-.settings-dialog.settings-look-next .settings-group-kicker + :is(.settings-rows, .ai-profile-card, .room-skills-rows, .room-schedules-list, .connector-list, .skill-table) {
+.settings-dialog.settings-look-next .settings-group-kicker + :is(.settings-rows, .ai-profile-card, .room-skills-rows, .connector-list, .skill-table) {
 	margin-top: 8px;
 }
 .settings-dialog.settings-look-next .ai-setup-section > .settings-group-kicker + .settings-rows {
@@ -469,7 +347,7 @@
 	margin: 0;
 }
 /* Every section's label, whatever its page calls it. */
-.settings-dialog.settings-look-next :is(.settings-group-kicker, .room-connector-group-title, .connector-tools-kicker, .room-schedules-history-head strong, .skill-import-found-count, .connector-form-sub) {
+.settings-dialog.settings-look-next :is(.settings-group-kicker, .room-connector-group-title, .connector-tools-kicker, .skill-import-found-count, .connector-form-sub) {
 	font-size: 13px;
 	line-height: 20px;
 	font-weight: 600;
@@ -505,25 +383,10 @@
 .settings-dialog.settings-look-next :is(.connector-custom-form > .connector-form, .skill-write-block > .connector-form, .skill-import-from-repo > .skill-import-row, .web-search-searxng) {
 	max-width: var(--settings-column);
 }
-.settings-dialog.settings-look-next .room-schedules-form .settings-form-foot {
-	justify-content: flex-start;
-}
-.settings-dialog.settings-look-next .room-schedules-form {
-	gap: 20px;
-}
-/* A new task's form, clear of the tasks under its buttons. */
-.settings-dialog.settings-look-next .room-schedules-section > .room-schedules-form {
-	margin-bottom: 20px;
-}
-/* In its task's row, clear of the line above it. */
-.settings-dialog.settings-look-next .room-schedules-list .room-schedules-form {
-	margin-top: 12px;
-}
 .settings-dialog.settings-look-next .settings-field {
 	gap: 6px;
 }
-.settings-dialog.settings-look-next :is(.connector-custom-form, .skill-write-block) .connector-form-field > :is(input, textarea),
-.settings-dialog.settings-look-next .room-schedules-form > .settings-field > :is(input, textarea) {
+.settings-dialog.settings-look-next :is(.connector-custom-form, .skill-write-block) .connector-form-field > :is(input, textarea) {
 	width: 100%;
 }
 .settings-dialog.settings-look-next .connector-custom-form .connector-header-row {
@@ -538,15 +401,6 @@
 }
 .settings-dialog.settings-look-next .group-head-line {
 	color: var(--muted);
-	font-size: 13px;
-	line-height: 18px;
-}
-
-/* Cards: the card colour, the card edge, rows divided by lines that stop
-   16 px short of its sides. */
-.settings-dialog.settings-look-next :is(.settings-rows, .ai-profile-card, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .connector-list, .skill-table) {
-	border: 1px solid var(--exx-border-card);
-	border-radius: 12px;
 }
 /* An empty list, one look and one place on every page: one muted line where
    the list's card would start, no card, nothing beside it. */
@@ -562,7 +416,7 @@
 	text-align: start;
 	overflow-wrap: anywhere;
 }
-.settings-dialog.settings-look-next :is(.settings-rows, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .skill-table) > * + *,
+.settings-dialog.settings-look-next :is(.settings-rows, .room-skills-rows, .skill-table) > * + *,
 .settings-dialog.settings-look-next .ai-profile-row-group + .ai-profile-row-group {
 	border-top: 1px solid var(--exx-hairline);
 }
@@ -574,9 +428,7 @@
    which have no words, at the line's top, their middle on its middle. */
 .settings-dialog.settings-look-next .settings-row {
 	align-items: center;
-	min-height: 56px;
 	gap: 24px;
-	padding: 12px 0;
 }
 .settings-dialog.settings-look-next .settings-row[data-tall] {
 	align-items: first baseline;
@@ -600,7 +452,6 @@
 .settings-dialog.settings-look-next .settings-row-label {
 	font-size: 14px;
 	line-height: 20px;
-	font-weight: 500;
 }
 .settings-dialog.settings-look-next .settings-row-sub {
 	font-size: 13px;
@@ -612,15 +463,19 @@
    on every page it ends on its card's padding. */
 .settings-dialog.settings-look-next .workspaces-tool-switch {
 	margin-inline-end: 0;
-	width: 36px;
-	height: 20px;
 	border: 0;
-	background: var(--exx-switch-off);
 	transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1);
 }
+/* Off, the track reads at 3 to 1 on its card, under the pointer too. */
+.settings-dialog.settings-look-next .workspaces-tool-switch:not(:checked) {
+	background: var(--exx-switch-off);
+}
+@media (hover: hover) {
+	.settings-dialog.settings-look-next .workspaces-tool-switch:hover:not(:checked, :disabled) {
+		background: var(--exx-switch-off-hover);
+	}
+}
 .settings-dialog.settings-look-next .workspaces-tool-switch::before {
-	width: 16px;
-	background: var(--exx-paper);
 	box-shadow: var(--exx-shadow-small);
 	transition: transform 150ms cubic-bezier(0.2, 0, 0, 1), width 150ms cubic-bezier(0.2, 0, 0, 1);
 }
@@ -628,25 +483,6 @@
 	content: "";
 	position: absolute;
 	inset: -6px -4px;
-}
-@media (hover: hover) {
-	.settings-dialog.settings-look-next .workspaces-tool-switch:hover:not(:checked, :disabled) {
-		background: var(--exx-switch-off-hover);
-	}
-}
-.settings-dialog.settings-look-next .workspaces-tool-switch:checked {
-	background: var(--exx-action-primary-bg);
-}
-.settings-dialog.settings-look-next .workspaces-tool-switch:checked::before {
-	background: var(--exx-action-primary-fg);
-	transform: translateX(16px);
-}
-/* Pressed, the knob widens toward the middle. */
-.settings-dialog.settings-look-next .workspaces-tool-switch:active:not(:disabled)::before {
-	width: 18px;
-}
-.settings-dialog.settings-look-next .workspaces-tool-switch:checked:active:not(:disabled)::before {
-	transform: translateX(14px);
 }
 .settings-dialog.settings-look-next .workspaces-tool-switch:focus-visible {
 	outline: 2px solid var(--exx-focus);
@@ -666,14 +502,6 @@
    name and close, and the list of pages shows the window's name in its
    place. The page's lead comes first, then its actions. */
 @media (max-width: 760px) {
-	.settings-dialog.settings-look-next {
-		--settings-pad: 16px;
-		--settings-close: 44px;
-		width: 100%;
-		height: 100%;
-		border: 0;
-		border-radius: 0;
-	}
 	.settings-dialog.settings-look-next .settings-dialog-bar {
 		position: relative;
 		top: auto;
@@ -685,8 +513,6 @@
 		gap: 4px;
 		height: calc(52px + env(safe-area-inset-top, 0px));
 		padding: env(safe-area-inset-top, 0px) 4px 0;
-		border-bottom: 1px solid var(--exx-hairline);
-		background: var(--exx-surface-page);
 	}
 	.settings-dialog.settings-look-next .settings-dialog-back {
 		grid-column: 1;
@@ -732,8 +558,6 @@
 		right: 0;
 		grid-template-columns: 44px;
 		padding-left: 0;
-		border-bottom: 0;
-		background: none;
 	}
 	.settings-dialog.settings-look-next.show-list .settings-dialog-close {
 		grid-column: 1;
@@ -757,37 +581,18 @@
 	.settings-dialog.settings-look-next .settings-dialog-side {
 		height: 100%;
 		overflow-y: auto;
-		background: var(--exx-surface-page);
 		border-right: 0;
 	}
 	.settings-dialog.settings-look-next .settings-dialog-head {
 		min-height: 52px;
-		padding: calc(14px + env(safe-area-inset-top, 0px)) 52px 13px;
-		border-bottom: 1px solid var(--exx-hairline);
-		text-align: center;
-	}
-	.settings-dialog.settings-look-next .settings-dialog-title-row {
-		justify-content: center;
-	}
-	/* Room settings' head (the room's name and its pencil) keeps today's left edge until its own task. */
-	.settings-dialog.settings-look-next.rs-shell .settings-dialog-head {
-		padding-left: 16px;
-		text-align: left;
-	}
-	.settings-dialog.settings-look-next.rs-shell .settings-dialog-title-row {
-		justify-content: flex-start;
 	}
 	.settings-dialog.settings-look-next .settings-dialog-nav {
 		height: auto;
 		gap: 0;
-		padding: 4px 16px 16px;
 		overflow: visible;
 	}
 	.settings-dialog.settings-look-next .settings-dialog-nav-item {
-		justify-content: space-between;
-		height: 52px;
 		padding: 0;
-		border-radius: 0;
 		border-bottom: 1px solid var(--exx-hairline);
 		color: var(--fg);
 	}
@@ -881,27 +686,12 @@
 		margin-left: 0;
 	}
 	/* A card keeps 16 inside its sides here too. */
-	.settings-dialog.settings-look-next :is(.settings-rows, .ai-profile-card, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .connector-list, .skill-table) {
+	.settings-dialog.settings-look-next :is(.settings-rows, .ai-profile-card, .room-skills-rows, .connector-list, .skill-table) {
 		padding-inline: 16px;
 	}
 	/* A control that drops under its words sits 12 below them. */
 	.settings-dialog.settings-look-next .settings-row {
 		row-gap: 12px;
-	}
-	/* The table's head is hidden here, so its first row draws no line. */
-	.settings-dialog.settings-look-next .skill-table > .settings-table-head + * {
-		border-top: 0;
-	}
-	.settings-dialog.settings-look-next .workspaces-tool-switch {
-		width: 44px;
-		height: 24px;
-	}
-	.settings-dialog.settings-look-next .workspaces-tool-switch::before {
-		width: 20px;
-		height: 20px;
-	}
-	.settings-dialog.settings-look-next .workspaces-tool-switch:checked::before {
-		transform: translateX(20px);
 	}
 	.settings-dialog.settings-look-next .workspaces-tool-switch:active:not(:disabled)::before {
 		width: 22px;
@@ -928,15 +718,10 @@
 .settings-dialog.settings-look-next .settings-dialog-pane :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea) {
 	box-sizing: border-box;
 	height: 32px;
-	border: 1px solid var(--exx-border-field);
-	border-radius: 8px;
-	background-color: var(--exx-surface-card);
 	color: var(--fg);
 	font-family: var(--exx-font-sans);
 	font-size: 14px;
 	line-height: 20px;
-	outline: none;
-	box-shadow: none;
 	transition: border-color 100ms ease;
 }
 .settings-dialog.settings-look-next .settings-dialog-pane :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select) {
@@ -946,22 +731,16 @@
 	height: auto;
 	padding-block: 12px;
 	padding-left: 14px;
-	border-radius: 12px;
 	line-height: 22px;
 }
 .settings-dialog.settings-look-next .settings-dialog-pane :is(input, textarea)::placeholder {
 	color: var(--exx-icon-quiet);
 	opacity: 1;
 }
-@media (hover: hover) {
-	.settings-dialog.settings-look-next .settings-dialog-pane :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea):hover:not(:focus, :disabled, [aria-invalid="true"]) {
-		border-color: var(--exx-border-field-hover);
-	}
-}
 /* Why a form can't be saved, one way on every page: the field's red edge
    (below) and, under the field, the reason in the text colour after a red
    dot, 13/18, wrapping under itself. */
-.settings-dialog.settings-look-next :is(.skill-field-error, .settings-needed-line, .state-profiles .settings-row-sub.workspaces-error, .room-schedules-form > .workspaces-error) {
+.settings-dialog.settings-look-next :is(.skill-field-error, .settings-needed-line, .state-profiles .settings-row-sub.workspaces-error) {
 	position: relative;
 	display: block;
 	margin: 0;
@@ -970,7 +749,7 @@
 	font-size: 13px;
 	line-height: 18px;
 }
-.settings-dialog.settings-look-next :is(.skill-field-error, .settings-needed-line, .state-profiles .settings-row-sub.workspaces-error, .room-schedules-form > .workspaces-error)::before {
+.settings-dialog.settings-look-next :is(.skill-field-error, .settings-needed-line, .state-profiles .settings-row-sub.workspaces-error)::before {
 	content: "";
 	position: absolute;
 	top: 5px;
@@ -983,11 +762,6 @@
 /* Under a field that shares its row with its button, as far as under any other. */
 .settings-dialog.settings-look-next .skill-import-from-repo > .skill-import-row + .settings-needed-line {
 	margin-top: 6px;
-}
-.settings-dialog.settings-look-next .settings-dialog-pane :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea):focus {
-	outline: none;
-	border-color: var(--exx-focus);
-	box-shadow: 0 0 0 1px var(--exx-focus);
 }
 /* A field holding something wrong has a red edge, with the focus and without
    it: a pressed button moves the focus to it. The mark goes as it is mended. */
@@ -1141,7 +915,6 @@
 }
 .settings-dialog.settings-look-next .memory-budget-slider {
 	flex: none;
-	width: 200px;
 	margin: 0;
 	accent-color: var(--exx-action-primary-bg);
 }
@@ -1201,7 +974,6 @@
 	font-size: 13px;
 	line-height: 18px;
 	font-weight: 500;
-	text-align: right;
 }
 
 /* The info mark: a 16 px line mark in a 28 px quiet button 4 px after the
@@ -1401,7 +1173,6 @@ body:has(.settings-dialog.settings-look-next) > .ai-profile-menu .ai-profile-men
 		height: 44px;
 	}
 	.settings-dialog.settings-look-next .settings-segment {
-		flex: 1 1 0;
 		height: 40px;
 	}
 	/* A choice that drops under its words takes the row's width. */
@@ -1424,7 +1195,6 @@ body:has(.settings-dialog.settings-look-next) > .ai-profile-menu .ai-profile-men
 	}
 	.settings-dialog.settings-look-next .memory-budget-slider {
 		flex: 1 1 auto;
-		width: auto;
 		min-width: 0;
 	}
 	/* Centred on a mark near the screen's edge, the explanation would run off
@@ -1454,5 +1224,191 @@ body:has(.settings-dialog.settings-look-next) > .ai-profile-menu .ai-profile-men
 	.confirm-dialog-backdrop.settings-look-next .checkpoint-preview-actions {
 		flex-direction: column-reverse;
 		align-items: stretch;
+	}
+}
+
+/* The window, its pages and their cards: one calm window, few lines. These stand on the rules above. */
+:root:root .settings-dialog.settings-look-next {
+	--settings-side-w: 228px;
+	--settings-pad: 44px;
+	--settings-column: 600px;
+	width: min(920px, calc(100vw - 48px));
+	height: min(680px, calc(100vh - 72px));
+	border-color: var(--exx-settings-line);
+	border-radius: 22px;
+	background: var(--exx-settings-page);
+	box-shadow: none;
+
+	/* Cards, as on Usage. */
+	& :is(.settings-rows, .ai-profile-card, .room-skills-rows, .connector-list, .skill-table) {
+		border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card);
+	}
+	& .settings-rows { padding: 2px 20px; }
+	& :is(.settings-rows, .room-skills-rows, .skill-table) > * + *, & .ai-profile-row-group + .ai-profile-row-group { border-top-color: var(--exx-settings-hair); }
+	& :is(.ai-profile-card, .room-skills-rows, .skill-table) { padding-inline: 20px; }
+	& .settings-row { min-height: 64px; padding: 13px 0; }
+	& .settings-row-label { font-weight: 500; }
+	/* A refused change keeps its red. */
+	& .settings-row-sub { margin-top: 1px; &:not(.also-allowed-failed) { color: var(--exx-text-muted); } }
+
+	/* The switch here: a little larger, and it widens toward the middle while pressed. */
+	& .workspaces-tool-switch { width: 38px; height: 22px; }
+	& .workspaces-tool-switch::before { width: 18px; height: 18px; }
+	& .workspaces-tool-switch:checked::before { transform: translateX(16px); }
+	& .workspaces-tool-switch:active:not(:disabled)::before { width: 20px; }
+	& .workspaces-tool-switch:checked:active:not(:disabled)::before { transform: translateX(14px); }
+}
+/* On a desktop: the list at the side, and each page's name at its top. */
+@media (min-width: 761px) {
+	:root:root .settings-dialog.settings-look-next {
+		/* The list stands on its own ground. Its heading, the page's name and the close button share one line, 32px from the top. */
+		& .settings-dialog-side { border-right: 1px solid var(--exx-settings-line); background: var(--exx-surface-side); }
+		& .settings-dialog-head { display: flex; align-items: center; box-sizing: border-box; min-height: 64px; padding: 12px 12px 12px 26px; border: 0; }
+		& .settings-dialog-head .settings-dialog-title { margin: 0; font-size: 15px; line-height: 20px; color: var(--exx-text); }
+		& .settings-dialog-nav { gap: 1px; padding: 4px 14px 14px; }
+		& .settings-dialog-nav-item { gap: 11px; height: 34px; padding: 0 12px; border-radius: 10px; font-size: 13.5px; color: var(--exx-text-muted); text-align: start; }
+		& .settings-dialog-nav-item svg { flex: none; opacity: .8; }
+		& .settings-dialog-nav-item.active { background: var(--exx-nav-on); color: var(--exx-text); font-weight: 500; }
+		& .settings-dialog-nav-item.danger { margin-top: 0; }
+
+		/* The close button sits beside the column, never over it. */
+		& .settings-dialog-bar { top: 16px; right: 12px; height: 32px; }
+
+		/* A page: its name, what it's for, then its cards. */
+		& .settings-dialog-pane { padding-top: 0; scroll-padding-top: 28px; }
+		& .pane-head { position: static; height: auto; min-height: 32px; margin: 0; padding: 0; background: none; box-shadow: none; }
+		& .pane-head h2 { font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: -.005em; }
+		& .pane-head-beside { font-size: 13px; }
+		& .pane-top > .pane-lead, & .room-model-section > .pane-top > .pane-lead { margin: 2px 0 0; font-size: 13.5px; line-height: 20px; color: var(--exx-text-muted); }
+		& .pane-top { display: block; margin: 0; }
+		& .pane-top + * { margin-top: 16px; }
+		& .settings-dialog-pane::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--exx-text) 14%, transparent); }
+
+		& .settings-dialog-pane { padding-top: 15px; }
+		/* A pane under a skill review's pinned foot keeps the room that foot reserves (49-settings-look-skill-pages.css). */
+		& .settings-dialog-pane:not(:has(.skill-review-actions)) { padding-bottom: 40px; }
+		& .pane-head { min-height: 34px; }
+		& .pane-head h2 { font-size: 21px; line-height: 34px; letter-spacing: -.01em; }
+		& .pane-head:has(> .pane-head-back) h2 { font-size: 19px; line-height: 34px; }
+		& .pane-top + * { margin-top: 10px; }
+		& .settings-part .pane-head { min-height: 24px; }
+		/* A page's own button is one size everywhere. */
+		& :is(.pane-head-actions, .settings-nothing) .rs-btn { gap: 6px; --btn-h: 32px; --btn-pad: 14px; --btn-font: 13px; }
+	}
+}
+:root:root .settings-dialog.settings-look-next {
+	/* Rows from two places in one card. */
+	& .settings-joined { padding: 2px 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	/* With no row it is no card: an empty list's line in it stands alone, as on every page, and with nothing in it, it goes. */
+	& .settings-joined:not(:has(.settings-row)) { padding: 0; border: 0; border-radius: 0; background: none; }
+	& .settings-joined:not(:has(.settings-row, .settings-empty)) { display: none; }
+	& .settings-joined :is(.settings-rows, .room-danger-zone) { display: block; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+	& .settings-joined .settings-row { margin: 0; padding: 13px 0; border: 0; border-radius: 0; background: none; }
+	& .settings-joined .settings-row + .settings-row, & .settings-joined > *:has(.settings-row) ~ * .settings-row:first-child { border-top: 1px solid var(--exx-settings-hair); }
+
+	/* Room settings' list starts with the room it is about. */
+	@media (min-width: 761px) { & .settings-side-line { display: none; } }
+	& .settings-side-line { margin: 0 0 2px; color: var(--exx-text-muted); font-size: 12.5px; line-height: 18px; }
+	& .settings-dialog-heading, & .settings-dialog-title-row { min-width: 0; }
+	& .settings-dialog-side .settings-dialog-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	/* Nothing here yet: the line and the first step, in the middle of the page. */
+	& .settings-nothing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; box-sizing: border-box; min-height: min(540px, calc(100vh - 212px)); padding-bottom: 90px; text-align: center; }
+	& .settings-nothing-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 18px; background: color-mix(in srgb, var(--exx-plan-shape) 16%, transparent); color: var(--exx-plan-shape); }
+	& .settings-nothing-icon svg { width: 26px; height: 26px; }
+	& .settings-nothing p { max-width: 36ch; margin: 0; color: var(--exx-text-muted); font-size: 14px; line-height: 21px; }
+	& .settings-nothing .rs-btn { margin-top: 4px; }
+
+	& .landing { margin: 0; padding: 0; }
+
+	/* ONE DISTANCE: 22 from the page's name, 36 above a heading, 12 under it, 16 between anything else. Most pages are laid out with a gap of 12, which counts. */
+	& .pane-top + * { margin-top: 10px; }
+	& .settings-general > .settings-part { margin-top: 36px; }
+	& .settings-general > .pane-top + .settings-part { margin-top: 22px; }
+	& .settings-part { margin-top: 24px; }
+	& .settings-part .pane-top + * { margin-top: 0; }
+	& .settings-group { margin-top: 24px; }
+	& .pane-top + .settings-group { margin-top: 10px; }
+	& .settings-part .settings-group { margin-top: 0; }
+	& :is(.group-head, .settings-group > .settings-group-kicker) { margin-bottom: 12px; }
+	& .ai-setup-section.settings-group > .group-head { margin-bottom: 0; }
+	& .also-allowed { margin-top: 28px; }
+	& .room-connector-group + .room-connector-group { margin-top: 36px; }
+	& :is(.settings-group-kicker, .room-connector-group-title) { font: 600 16px/24px var(--exx-font-sans); color: var(--exx-text); }
+	& .room-connector-group-title { margin: 0 0 12px; }
+	& .group-head-line { margin-top: 2px; font-size: 13.5px; line-height: 20px; }
+	& .settings-part .pane-head h2 { font-size: 16px; line-height: 24px; letter-spacing: 0; }
+
+	/* An empty page: what the thing is good for, and the first step. */
+	& .first-step-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 520px; margin-top: 16px; }
+	& .first-step-ways > button {
+		display: grid; gap: 2px; padding: 14px 16px; border: 1px solid var(--exx-settings-line); border-radius: 13px; background: var(--exx-settings-card); color: var(--exx-text); font: inherit; text-align: start; cursor: pointer;
+		&:hover { background: var(--exx-settings-hover); }
+		&:focus-visible { outline: 2px solid var(--exx-focus); outline-offset: 2px; }
+		align-content: start;
+		& strong { font-size: 14px; line-height: 20px; font-weight: 500; }
+		& span { color: var(--exx-text-muted); font-size: 13px; line-height: 18px; }
+	}
+
+	& .settings-segment:has(> :focus-visible) { outline: 2px solid var(--exx-focus); outline-offset: 1px; }
+	& .settings-segment:has(> input) { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+}
+:root:root:root .settings-dialog.settings-look-next {
+	/* ONE LINE FOR WHAT WENT WRONG, or went well: a card, a dot, the words, and the way on at its end. */
+	& .settings-dialog-pane :is(.workspaces-error, .workspaces-success, .checkpoint-proposal-error, .room-maintenance-error, .room-model-error, .archived-rooms-note, .skill-message):not(.settings-row *, .settings-joined *, .model-pick-list *, form *, .skill-row *, .configure-profile-overlay *) {
+		display: flex; align-items: flex-start; gap: 12px; box-sizing: border-box; width: 100%; max-width: none; min-height: 54px; margin: 0; padding: 16px 20px;
+		border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); color: var(--exx-text); font-size: 13.5px; font-weight: 400; line-height: 20px; text-align: start; overflow-wrap: anywhere;
+		&::before { content: ""; flex: none; width: 8px; height: 8px; margin: 6px 0 0; border-radius: 50%; background: var(--exx-danger); }
+		&:is(.workspaces-success, .skill-message-done, .archived-rooms-note:not(.workspaces-error))::before { background: var(--success); }
+		&.skill-message:not(.skill-message-done, .skill-message-failed)::before { background: var(--exx-text-muted); }
+		& > .rs-btn { flex: none; width: auto; min-width: 0; max-width: none; overflow: visible; white-space: nowrap; --btn-h: 30px; --btn-pad: 12px; --btn-radius: 8px; --btn-font: 13px; margin: -5px -6px -5px auto; }
+	}
+	/* Right under a page's name it stands where a card would. */
+	& .settings-dialog-pane .pane-top + :is(.workspaces-error, .checkpoint-proposal-error, .room-maintenance-error):not(.settings-part *, .configure-profile-overlay *) { margin-top: 10px; }
+	/* Loading says the same everywhere. */
+	& .loads-late:not(.configure-profile-overlay *) { margin: 0; color: var(--exx-text-muted); font-size: 13.5px; line-height: 20px; }
+	/* ONE TEXT FIELD: a thin edge, and one line when in use. Its ground stays the light order's field colour (lighter than the page). */
+	& .settings-dialog-pane :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea):not(.instructions-box textarea, .sched-dialog *, .configure-profile-overlay *) {
+		border: 1px solid color-mix(in srgb, var(--exx-text) 12%, transparent); border-radius: 10px; background-color: var(--exx-surface-card); box-shadow: none; outline: 0;
+		&:is(:focus, :focus-visible) { border-color: color-mix(in srgb, var(--exx-text) 45%, transparent); box-shadow: none; outline: 0; }
+		&[aria-invalid="true"] { border-color: var(--exx-danger); }
+	}
+}
+@media (max-width: 879px) {
+	:root:root .settings-dialog.settings-look-next { --settings-pad: 28px; --settings-side-w: 200px; }
+}
+@media (max-width: 760px) {
+	:root:root .settings-dialog.settings-look-next {
+		--settings-pad: 16px;
+		width: 100%; height: 100%; border: 0; border-radius: 0;
+		& .settings-dialog-side, & .settings-dialog-bar { background: none; }
+		& .settings-dialog-bar { border-bottom: 0; }
+		& .settings-dialog-head { border-bottom: 0; padding: calc(16px + env(safe-area-inset-top, 0px)) 60px 16px 20px; text-align: start; }
+		& .settings-dialog-title-row { justify-content: flex-start; }
+		& .settings-dialog-head .settings-dialog-title { margin: 0; font-size: 24px; line-height: 32px; }
+		/* The pages, in one card. */
+		& .settings-dialog-nav { flex: none; margin: 4px 16px 24px; padding: 0 18px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+		& .settings-dialog-nav-item { justify-content: flex-start; gap: 14px; height: 54px; border-radius: 0; border-bottom-color: var(--exx-settings-hair); font-size: 16px; }
+		& .settings-dialog-nav-item svg { flex: none; width: 18px; height: 18px; color: var(--exx-text-muted); }
+		& .settings-dialog-nav-item::after { margin-inline-start: auto; }
+
+		& .settings-dialog-pane { padding-top: 8px; }
+		/* A part of a page keeps its name; only the page's own is in the bar. */
+		& .settings-part .pane-head:not(:has(> .pane-head-back)) { display: flex; }
+		& .settings-part .pane-head:not(:has(> .pane-head-back)) > .pane-head-text { display: block; }
+		& .settings-part .pane-head h2 { font-size: 16px; line-height: 24px; }
+		& .settings-part:first-of-type, & .pane-top + .settings-part { margin-top: 0; }
+		& .pane-top + .settings-nothing { min-height: 70vh; }
+
+		& .settings-joined .settings-row:has(> .rs-btn) { flex-flow: row nowrap; align-items: center; }
+		/* A button keeps its words' width up to half its row; past that its label ends in "…" inside the row. */
+		& .settings-joined .settings-row > .rs-btn { margin: 0; flex: 0 1 auto; min-width: 0; max-width: 50%; }
+		& .pane-head-actions .rs-btn { display: inline-flex; align-items: center; gap: 6px; }
+		& .first-step-ways { grid-template-columns: minmax(0, 1fr); }
+		& .settings-segments > .settings-segment { flex: 1 1 auto; justify-content: center; text-align: center; }
+		& .settings-joined .settings-row:has(> .rs-btn) > .settings-row-main { flex: 1 1 0; min-width: 0; }
+		/* Delete conversation is longer than half a phone's row: its label stays whole, and it goes under the words where they would be too narrow beside it. */
+		& .room-session-section .settings-row:has(> .rs-btn) { flex-wrap: wrap; }
+		& .room-session-section .settings-row:has(> .rs-btn) > .settings-row-main { flex: 1 1 120px; }
+		& .room-session-section .settings-row > .rs-btn { flex: none; max-width: 100%; }
 	}
 }

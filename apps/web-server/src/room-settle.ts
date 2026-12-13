@@ -11,13 +11,15 @@ import path from "node:path";
 
 import { sweepForgotten } from "./forget-erase.js";
 import { landKilledTurnLines } from "./killed-turn-line.js";
+import type { ResentMessage } from "./turn-pieces-store.js";
 import { commitIntentPath, settleCommits } from "./memory-commit.js";
 import { createPersistentAgentInstance } from "./persistent-agent-store.js";
 
 /** One file call: the commit folder outlives its intents, so finding the folder says nothing about a save. */
 function savePending(roomDir: string): boolean {
 	try {
-		return fs.readdirSync(path.dirname(commitIntentPath(roomDir, "memory"))).some((name) => name.endsWith(".json"));
+		// An intent, or the temporary file a kill left before its rename, which the settle takes away.
+		return fs.readdirSync(path.dirname(commitIntentPath(roomDir, "memory"))).some((name) => name.endsWith(".json") || name.includes(".json.tmp-"));
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code !== "ENOENT";
 	}
@@ -33,9 +35,9 @@ function savePending(roomDir: string): boolean {
  * (`createPersistentAgentInstance`, `getPersistentAgentThread`, the boot
  * context): it would finish or drop that very save (memory-commit.ts).
  */
-export function settleRoom(agentIdRaw: string): void {
+export function settleRoom(agentIdRaw: string, resent?: ResentMessage): void {
 	const { agentId, rootDir } = createPersistentAgentInstance(agentIdRaw);
 	if (savePending(rootDir)) settleCommits(agentId, rootDir);
 	sweepForgotten(agentId, rootDir);
-	landKilledTurnLines(agentId, rootDir);
+	landKilledTurnLines(agentId, rootDir, resent);
 }

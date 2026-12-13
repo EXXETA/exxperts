@@ -369,8 +369,8 @@ async function runRoomTurnChecks(): Promise<void> {
  * changed because the session was rebuilt before the turn.
  */
 async function runLiveRoomFlip(roomId: string): Promise<void> {
-	const { spawn } = await import("node:child_process");
-	const { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort } = await import("./smoke-server-process.js");
+	const { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort } = await import("./smoke-server-process.js");
+	const { startSmokeServer } = await import("./smoke-server-start.js");
 	const WebSocketImpl: any = (await import("ws")).default;
 	const port = await freePort();
 	const baseUrl = `http://127.0.0.1:${port}`;
@@ -382,10 +382,7 @@ async function runLiveRoomFlip(roomId: string): Promise<void> {
 	// Widens the bind window on demand, so the first-message race below can be
 	// held still instead of raced for.
 	env.EXXPERTS_TEST_INTROSPECTION = "1";
-	const server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: path.resolve(scriptDir, ".."),
+	const server = startSmokeServer({
 		env,
 	});
 	const serverOutput: string[] = [];

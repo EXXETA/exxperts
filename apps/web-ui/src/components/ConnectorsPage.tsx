@@ -41,8 +41,9 @@ import { fetchRemoteClientContext, SHARED_SERVER_ADMIN_LINE, useRemoteClientCont
 import { AiProfileRowMenu } from "./ai-profile-switcher";
 import { confirmDialog } from "./confirm-dialog";
 import { ConnectorAvatar, ConnectorPage, connectorTag, FixButton, menuKeys, refusedAs, type ConnectorButton, type ConnectorEdit, type ConnectorFailure, type ConnectorWork } from "./connector-page";
-import { ChevronDownIcon, CloseIcon } from "./icons";
+import { CloseIcon, PlusIcon } from "./icons";
 import { useEscapeKey } from "./use-escape-key";
+import { useUnsavedForm } from "./unsaved-form";
 import { GroupHeader, PaneBack, PaneHeader } from "./pane-header";
 import { isServiceUnreachableLine } from "../api";
 import { useSettingsLookNext } from "../settings-look";
@@ -367,14 +368,13 @@ const waitsInFoot = (state: RowState) => state.kind === "signing-in" || state.ki
 /**
  * The settings look's second line of a row, its one line under the name: what
  * a press failed with; else a broken row's reason in its status's place;
- * else a connected row's tool count after its status; else the status. How
+ * else the status. How
  * many rooms have it on ends the line, but never a press's failure.
  */
 function lookLine(look: ReturnType<typeof rowLook>, state: RowState, failure: string | null, reason: string | null, rooms: number | null): { text: string; dot: DotLook; broken: boolean } {
 	if (failure) return { text: failure, dot: "err", broken: true };
 	const withRooms = (text: string) => (rooms === null ? text : `${text.replace(/\.$/, "")} · ${WORDS.roomsInLine(rooms)}`);
 	if (look.broken && reason) return { text: withRooms(reason), dot: look.dot, broken: true };
-	if (state.kind === "connected" && reason) return { text: withRooms(`${look.status} · ${reason}`), dot: look.dot, broken: false };
 	return { text: withRooms(look.status), dot: look.dot, broken: look.broken };
 }
 
@@ -387,9 +387,9 @@ function lookLine(look: ReturnType<typeof rowLook>, state: RowState, failure: st
 export function ConnectorRow({ server, work, readOnly, onOpen }: { server: McpConnectorStatus; work: ConnectorWork; readOnly: boolean; onOpen: (edit?: ConnectorEdit) => void }) {
 	const next = useSettingsLookNext();
 	const state = work.state(server);
-	const look = rowLook(state, readOnly);
+	const look = rowLook(state);
 	const name = shownName(server);
-	const tag = connectorTag(server);
+	const tag = next && connectorTag(server) === WORDS.tagCustom ? null : connectorTag(server);
 	const failure = work.failure(server.name);
 	const reason = rowNote(server, state, readOnly);
 	const note = failure?.text ?? reason;
@@ -441,6 +441,21 @@ export function ConnectorRow({ server, work, readOnly, onOpen }: { server: McpCo
 	);
 }
 
+/** An app's card in two or three words; the whole sentence is its tip. */
+const APP_IS_FOR: Record<string, string> = {
+	github: "Code and issues",
+	notion: "Pages and databases",
+	atlassian: "Jira and Confluence",
+	linear: "Issues and projects",
+	context7: "Guides for code",
+	huggingface: "AI models and papers",
+	deepwiki: "Public GitHub projects",
+	canva: "Designs",
+	sentry: "Errors in your software",
+	stripe: "Customers and payments",
+	"cloudflare-docs": "Cloudflare's guides",
+};
+
 type AddWay = keyof typeof WORDS.addWays;
 const ADD_WAYS: AddWay[] = ["directory", "web", "program"];
 
@@ -466,8 +481,8 @@ function AddConnectorMenu({ onChoose }: { onChoose: (way: AddWay) => void }) {
 	return (
 		<span className="ai-profile-menu-anchor">
 			<button type="button" ref={buttonRef} className={`rs-btn${next ? " rs-btn-sm" : ""} connector-add-btn`} aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
+				{next && <PlusIcon size={14} />}
 				{WORDS.addConnector}
-				{next && <span className="connector-add-caret" aria-hidden="true"><ChevronDownIcon size={12} /></span>}
 			</button>
 			{open && (
 				<span onKeyDown={(e) => menuKeys(e, () => close())}>
@@ -476,7 +491,7 @@ function AddConnectorMenu({ onChoose }: { onChoose: (way: AddWay) => void }) {
 							<button key={way} type="button" role="menuitem" ref={index === 0 ? firstRef : undefined} className="ai-profile-menu-item connector-menu-item" onClick={() => {
 								close(false);
 								onChoose(way);
-							}}>{WORDS.addWays[way]}</button>
+							}}>{next && way === "directory" ? WORDS.appsToAdd : WORDS.addWays[way]}</button>
 						))}
 					</AiProfileRowMenu>
 				</span>
@@ -575,6 +590,7 @@ function AddConnectorForm({ kind, onAdded, onCancel }: { kind: "web" | "program"
 	const [settingRows, setSettingRows] = useState<NameValueRow[]>([{ name: "", value: "" }]);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	useUnsavedForm("connector", [name, url, bearerToken, command, oauthClientId, oauthClientSecret, oauthScope, ...[...headerRows, ...settingRows].flatMap((row) => [row.name, row.value])].some((value) => value.trim() !== ""));
 	const blockRef = useRef<HTMLDivElement | null>(null);
 	const nameRef = useRef<HTMLInputElement | null>(null);
 	const urlRef = useRef<HTMLInputElement | null>(null);
@@ -737,8 +753,8 @@ function DirectoryCard({ entry, installed, onAdd, tokenOpen, onTokenOpen }: { en
 			<div className="settings-row connector-dir-row">
 				<ConnectorAvatar id={entry.id} name={entry.name} size={32} />
 				<div className="settings-row-main">
-					<span className="settings-row-label">{entry.name}<span className="connector-dir-kind">{WORDS.directoryTags[entry.kind]}</span></span>
-					<span className="settings-row-sub settings-row-clamp" title={entry.description}>{entry.description}</span>
+					<span className="settings-row-label">{entry.name}{(!next || entry.kind === "token") && <span className="connector-dir-kind">{WORDS.directoryTags[entry.kind]}</span>}</span>
+					<span className="settings-row-sub settings-row-clamp" title={entry.description}>{next ? APP_IS_FOR[entry.id] ?? entry.description : entry.description}</span>
 				</div>
 				{installed ? (
 					<span className="settings-row-value" aria-label={`${entry.name} is added`}>Added</span>
@@ -785,7 +801,7 @@ function DirectoryCard({ entry, installed, onAdd, tokenOpen, onTokenOpen }: { en
 }
 
 // One form open at a time: a key row opened under its entry closes an add form.
-function ConnectorDirectory({ status, onAdd, onCloseForm, searchRef }: { status: McpConnectorsStatusResponse | null; onAdd: (entry: ConnectorDirectoryEntry, token?: string) => Promise<void>; onCloseForm: () => void; searchRef: RefObject<HTMLInputElement> }) {
+function ConnectorDirectory({ status, onAdd, onCloseForm, searchRef, onOtherWay }: { /** While the page has no Add connector: the ways to add what the list hasn't got. */ onOtherWay?: (way: "web" | "program") => void; status: McpConnectorsStatusResponse | null; onAdd: (entry: ConnectorDirectoryEntry, token?: string) => Promise<void>; onCloseForm: () => void; searchRef: RefObject<HTMLInputElement> }) {
 	const next = useSettingsLookNext();
 	const [query, setQuery] = useState("");
 	const [tokenOpenId, setTokenOpenId] = useState<string | null>(null);
@@ -802,8 +818,8 @@ function ConnectorDirectory({ status, onAdd, onCloseForm, searchRef }: { status:
 	return (
 		<section className={`ai-setup-section settings-group${next ? " connector-directory" : ""}`} aria-label="Connector directory">
 			<GroupHeader
-				kicker="Directory"
-				line="Apps you can add. Each one says what it needs to connect."
+				kicker={next ? WORDS.appsToAdd : "Directory"}
+				line={next ? undefined : "Apps you can add. Each one says what it needs to connect."}
 				actions={(
 					<input
 						ref={searchRef}
@@ -816,6 +832,11 @@ function ConnectorDirectory({ status, onAdd, onCloseForm, searchRef }: { status:
 					/>
 				)}
 			/>
+			{onOtherWay && (
+				<p className="connector-other-ways">
+					Not in the list? Add it <button type="button" className="connector-text-btn" onClick={() => onOtherWay("web")}>by web address</button> or as a <button type="button" className="connector-text-btn" onClick={() => onOtherWay("program")}>program on this computer</button>.
+				</p>
+			)}
 			{entries.length > 0 && (
 				<div className="settings-rows">
 					{entries.map((entry) => (
@@ -833,7 +854,7 @@ function ConnectorDirectory({ status, onAdd, onCloseForm, searchRef }: { status:
 					))}
 				</div>
 			)}
-			{entries.length === 0 && <p className="cli-note">{WORDS.directoryNoMatch}</p>}
+			{entries.length === 0 && <p className="cli-note">{onOtherWay ? "No matches." : WORDS.directoryNoMatch}</p>}
 		</section>
 	);
 }
@@ -1137,13 +1158,15 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 	);
 	// The settings look opens an add form as a page of its own, in the list's place.
 	if (next && formAt) return formFor(formAt);
+	// With none yet, the page itself offers every way to add one.
+	const firstOne = next && !readOnly && !error && status !== null && servers.length === 0;
 
 	return (
 		<>
 			<PaneHeader
 				title={WORDS.title}
 				line={lineText(WORDS.subtitle, readOnly)}
-				actions={readOnly ? undefined : (
+				actions={readOnly || firstOne ? undefined : (
 					<AddConnectorMenu onChoose={(way) => {
 						if (way === "directory") {
 							setFormAt(null);
@@ -1153,7 +1176,7 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 				)}
 			/>
 			<section className="ai-setup-section settings-group connector-list-section" aria-label={WORDS.listTitle}>
-				<GroupHeader kicker={WORDS.listTitle} />
+				{(!next || readOnly || servers.length > 0) && <GroupHeader kicker={WORDS.listTitle} />}
 				{notice && <p className="cli-note connector-notice" role="status">{notice}</p>}
 				{error && (
 					<div className="checkpoint-proposal-error connector-load-error">
@@ -1165,7 +1188,7 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 					</div>
 				)}
 				{formAt && formFor(formAt)}
-				{!error && loading && !status && <p className="ai-setup-copy">Loading connectors…</p>}
+				{!error && loading && !status && <p className="ai-setup-copy loads-late">Loading connectors…</p>}
 				{servers.length > 0 && (
 					<div className="connector-list" ref={listRef}>
 						{servers.map((server) => (
@@ -1173,7 +1196,7 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 						))}
 					</div>
 				)}
-				{!error && status && servers.length === 0 && (
+				{!error && status && servers.length === 0 && (!next || readOnly) && (
 					readOnly ? (
 						<p className="cli-note">{WORDS.setUpOnComputer}</p>
 					) : (
@@ -1192,6 +1215,7 @@ export function ConnectorsPage({ serviceBack, focus, onOpenRoom }: { /** Counts 
 					onAdd={addFromDirectory}
 					searchRef={searchRef}
 					onCloseForm={closeForm}
+					onOtherWay={firstOne ? (way) => setFormAt({ at: way }) : undefined}
 				/>
 			)}
 			{status && (

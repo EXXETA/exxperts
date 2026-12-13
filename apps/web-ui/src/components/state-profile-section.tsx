@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { useKeptState, waitingWhile, withinOpeningLimit } from "./kept-state";
+import { useEffect, useState, type ReactNode } from "react";
 import { apiFetch, fetchJson } from "../api";
 import { chooseSystemFolder } from "../persistent-room-workspace-api";
 import { useSettingsLookNext } from "../settings-look";
+import { PaneHeader } from "./pane-header";
+import { ProfilesList } from "./profiles-list";
 
 /**
  * Data profiles: which ~/.exxperts state tree this computer runs: rooms,
@@ -67,9 +70,21 @@ function DataFolderPath({ dir }: { dir: string }) {
 	);
 }
 
+/** The Profiles page. The old look names it over every state; the new one's name comes with each state. */
 export function StateProfileSection() {
 	const lookNext = useSettingsLookNext();
-	const [payload, setPayload] = useState<StateProfilePayload | null>(null);
+	if (lookNext) return <ProfilesPage />;
+	return (
+		<>
+			<PaneHeader title="Profiles" line="A profile is everything exxperts holds: rooms, history, usage, memory. One is loaded at a time; switching reloads the app." />
+			<ProfilesPage />
+		</>
+	);
+}
+
+function ProfilesPage() {
+	const lookNext = useSettingsLookNext();
+	const [payload, setPayload] = useKeptState<StateProfilePayload | null>("state-profile-section.tsx", null);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [armed, setArmed] = useState<Armed>(null);
@@ -92,17 +107,21 @@ export function StateProfileSection() {
 		try {
 			// Status-checked by hand: an older server 404s here with a body
 			// whose error text ("Not Found") says nothing useful.
-			const res = await apiFetch("/api/settings/state-profile");
-			if (res.status === 404) {
-				setLoadError("This server does not offer profiles yet. Update it to switch profiles from here.");
+			// What the list showed last time stands while it is read again; nothing on it can be used until this answers.
+			const read = await withinOpeningLimit((async (): Promise<{ error: string } | { payload: StateProfilePayload }> => {
+				const res = await apiFetch("/api/settings/state-profile");
+				if (res.status === 404) return { error: "This server does not offer profiles yet. Update it to switch profiles from here." };
+				if (!res.ok) {
+					const body = (await res.json().catch(() => null)) as { error?: string } | null;
+					return { error: body?.error ?? `Request failed (${res.status})` };
+				}
+				return { payload: await res.json() as StateProfilePayload };
+			})());
+			if ("error" in read) {
+				setLoadError(read.error);
 				return;
 			}
-			if (!res.ok) {
-				const body = (await res.json().catch(() => null)) as { error?: string } | null;
-				setLoadError(body?.error ?? `Request failed (${res.status})`);
-				return;
-			}
-			setPayload(await res.json() as StateProfilePayload);
+			setPayload(read.payload);
 		} catch (e) {
 			setLoadError((e as Error).message);
 		} finally {
@@ -156,7 +175,7 @@ export function StateProfileSection() {
 		return () => window.clearInterval(timer);
 	}, [restarting]);
 
-	async function create() {
+	async function create(): Promise<boolean> {
 		setCreating(true);
 		setCreateError(null);
 		try {
@@ -166,8 +185,10 @@ export function StateProfileSection() {
 				body: JSON.stringify({ name: draft.trim() }),
 			}));
 			setDraft("");
+			return true;
 		} catch (e) {
 			setCreateError((e as Error).message);
+			return false;
 		} finally {
 			setCreating(false);
 		}
@@ -245,8 +266,8 @@ export function StateProfileSection() {
 		return false;
 	}
 
-	async function switchTo(name: string | null) {
-		if (!arm("switch", name)) return;
+	async function switchTo(name: string | null, sure = false) {
+		if (!sure && !arm("switch", name)) return;
 		setBusy(true);
 		setListError(null);
 		try {
@@ -270,8 +291,8 @@ export function StateProfileSection() {
 		}
 	}
 
-	async function deleteProfile(name: string) {
-		if (!arm("delete", name)) return;
+	async function deleteProfile(name: string, sure = false) {
+		if (!sure && !arm("delete", name)) return;
 		setBusy(true);
 		setListError(null);
 		try {
@@ -291,10 +312,11 @@ export function StateProfileSection() {
 	if (restarting) {
 		return (
 			<section className="ai-setup-section state-profiles" aria-label="Profiles">
+				{lookNext && <PaneHeader title="Profiles" />}
 				<p className="ai-setup-copy" role="status">
 					{restarting.kind === "home"
 						? `Moving the exxperts data to “${restarting.dir}”… This page reloads and signs in by itself in a few seconds.`
-						: `Switching to profile “${restarting.name ?? ".exxperts"}”… This page reloads and signs in by itself in a few seconds.`}
+						: `Switching to ${lookNext ? restarting.name ?? "Standard profile" : `profile “${restarting.name ?? ".exxperts"}”`}… This page reloads and signs in by itself in a few seconds.`}
 				</p>
 				{restarting.signInPath && (
 					<p className="ai-setup-copy">
@@ -305,10 +327,11 @@ export function StateProfileSection() {
 		);
 	}
 
-	if (loading) {
+	if (loading && !payload) {
 		return (
 			<section className="ai-setup-section state-profiles" aria-label="Profiles">
-				<p className="ai-setup-copy" role="status">Reading the loaded profile…</p>
+				{lookNext && <PaneHeader title="Profiles" />}
+				<p className="ai-setup-copy loads-late" role="status">Loading…</p>
 			</section>
 		);
 	}
@@ -319,6 +342,7 @@ export function StateProfileSection() {
 		if (lookNext) {
 			return (
 				<section className="ai-setup-section state-profiles" aria-label="Profiles">
+					<PaneHeader title="Profiles" />
 					<div className="workspaces-error archived-rooms-note" role="alert">
 						{failed}
 						<button className="rs-btn rs-btn-sm" type="button" onClick={() => void load()}>Try again</button>
@@ -334,10 +358,33 @@ export function StateProfileSection() {
 		);
 	}
 
+	// The list kept from last time, while it is read again: shown, and nothing on it can be used.
+	const waitingFor = (page: ReactNode) => loading ? <div className="kept-reading-wrap" {...waitingWhile(true)}>{page}</div> : page;
+
 	// The new look says it under the field, the old one under the row's words.
 	const createErrorLine = createError && <span className="settings-row-sub workspaces-error" role="alert">{createError}</span>;
 
-	return (
+	if (lookNext) {
+		return waitingFor(
+			<ProfilesList
+				active={payload.active}
+				profiles={payload.profiles}
+				home={payload.home}
+				busy={busy}
+				problem={listError}
+				onSwitch={(name) => void switchTo(name, true)}
+				onDelete={(name) => void deleteProfile(name, true)}
+				draft={draft}
+				onDraft={(name) => { setDraft(name); setCreateError(null); }}
+				creating={creating}
+				createProblem={createError}
+				onCreate={create}
+				move={{ plan: movePlan, busy: moveBusy, problem: moveError, typing: manualVisible, typed: manualDir, onTyped: setManualDir, onCheck: () => void requestMovePlan(manualDir.trim()), onPick: () => void pickMoveTarget(), onApply: () => void applyMove(), onDrop: () => { setMovePlan(null); setMoveError(null); } }}
+			/>,
+		);
+	}
+
+	return waitingFor(
 		<>
 			<section className="ai-setup-section state-profiles" aria-label="Profiles on this computer">
 				<div className="settings-rows">
@@ -350,7 +397,7 @@ export function StateProfileSection() {
 							<span className="settings-row-sub">
 								{payload.active === null
 									? "Always on this computer; it cannot be deleted."
-									: "Everything you see in the app right now lives here."}
+									: "Everything you see in the app right now lives here"}
 							</span>
 						</div>
 						<span className="settings-row-value">Loaded</span>
@@ -359,7 +406,7 @@ export function StateProfileSection() {
 						<div className="settings-row">
 							<div className="settings-row-main">
 								<span className="settings-row-label">Standard profile</span>
-								<span className="settings-row-sub">Always on this computer; it cannot be deleted.</span>
+								<span className="settings-row-sub">Always on this computer; it cannot be deleted</span>
 								{armed?.kind === "switch" && armed.name === null && (
 									<span className="settings-row-sub state-profile-asking" role="status">Switch back to “.exxperts” and reload now?</span>
 								)}
@@ -500,6 +547,6 @@ export function StateProfileSection() {
 					{moveError && <div className="workspaces-error archived-rooms-note" role="alert">{moveError}</div>}
 				</section>
 			)}
-		</>
+		</>,
 	);
 }

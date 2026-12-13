@@ -1,10 +1,10 @@
-// The room's top bar lines up with the chat column, in the page against a real
-// server: the room name starts where the answers' text starts, the last
-// action's glyph ends on the workspace banner's right edge, and no "Talking
-// to" label sits in the bar. Checked at 1280 and 1600 wide, with the sidebar
+// The room's top bar, in the page against a real server: the room name starts at
+// the bar's left edge, or right after the buttons of a hidden sidebar, the last
+// action's glyph ends at its right edge, and no "Talking to" label sits in the
+// bar. Checked at 1280 and 1600 wide, with the sidebar
 // open and collapsed, the file viewer closed and open beside the chat, in the
 // browser and in the mac app's look. In the mac app's look the window buttons'
-// row (centre y 25 in window points) holds the room name, its trash and gear,
+// row (centre y 25 in window points) holds the room name, its ⋯ and gear,
 // the open file's name and its three icons, and the approval preview's head:
 // each one's ink centres on it, at 1x, 2x and 125% window zoom, with the
 // sidebar open and hidden, and a long name stays on one line ending in "…".
@@ -31,7 +31,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Locator, type Page } from "playwright";
 import { agentsRoot, assert, baseUrl, openRoom, rename, requestJson, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
-import { SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { sendFromBox } from "./smoke-wait.js";
 
@@ -57,20 +57,21 @@ const TRANSPARENT = "rgba(0, 0, 0, 0)";
 // the two arrows, all 28 wide and 2 apart.
 const MAC_BUTTON = { left: 87, size: 28, gap: 2 };
 const MAC_ROW_END = MAC_BUTTON.left + 3 * MAC_BUTTON.size + 2 * MAC_BUTTON.gap;
-// In fullscreen the button's 16-point glyph, 6 points inside its box, starts on the sidebar's text line, 27px in.
-const macFullscreenLeft = (zoom: number) => 27 * zoom - 6;
-// With the sidebar collapsed the bar keeps clear of the floating sidebar
-// button (and in the mac app of the traffic lights and the arrows): a floor
-// under the room name's edge, for a column so narrow its answers start under
-// the buttons. In the mac app the floor is 12px past the row's buttons, in the
-// Windows app 14px past the arrows. Kept with the clearances in
-// 35-sidebar-remote.css and 34-desktop-app.css.
-// The Windows app's top line, in CSS px at every zoom: the sidebar button 10px in
-// and 8px down, the arrows 2px apart and as wide, and with the sidebar open they
-// end 10px inside its right edge. The logo starts 41px in.
-const WINDOWS = { button: { left: 10, top: 8, size: 28 }, gap: 2, inset: 10, logoLeft: 41 };
-const WINDOWS_ROW_END = WINDOWS.button.left + 3 * WINDOWS.button.size + 2 * WINDOWS.gap;
-const COLLAPSED_CLEARANCE = { browser: () => 52, mac: (zoom: number) => MAC_ROW_END / zoom + 12, windows: () => WINDOWS_ROW_END + 14 };
+// In fullscreen the button's 16-point glyph, 6 points inside its box, starts on the sidebar's text line, 24px in.
+const macFullscreenLeft = (zoom: number) => 24 * zoom - 6;
+// With the sidebar collapsed the room name starts right after the floating sidebar
+// button (and in the mac app after the traffic lights and the arrows): 12px past
+// the row's buttons, in the Windows app 14px past the arrows. Kept with the
+// clearances in 35-sidebar-remote.css and 34-desktop-app.css.
+// The Windows app's top line, in CSS px at every zoom: the sidebar button 18px in
+// and 10px down, the arrows 2px apart and as wide, and with the sidebar open they
+// end 18px inside its right edge. The logo starts 52px in. In a window as narrow
+// as a phone, where the sidebar is a drawer, all of it sits closer to the corner.
+const WINDOWS_WIDE = { button: { left: 18, top: 10, size: 28 }, gap: 2, inset: 18, logoLeft: 52 };
+const WINDOWS_NARROW = { button: { left: 10, top: 8, size: 28 }, gap: 2, inset: 10, logoLeft: 50 };
+const windowsLine = (page: Page) => ((page.viewportSize()?.width ?? 0) <= 760 ? WINDOWS_NARROW : WINDOWS_WIDE);
+const windowsRowEnd = (at: typeof WINDOWS_WIDE) => at.button.left + 3 * at.button.size + 2 * at.gap;
+const COLLAPSED_CLEARANCE = { browser: () => 58, mac: (zoom: number) => MAC_ROW_END / zoom + 12, windows: () => windowsRowEnd(WINDOWS_WIDE) + 14 };
 // The shell's user agent turns the arrows on; a page in a browser has no title bar overlay, so one that is showing stands in for it.
 const MAC_APP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 ExxpertsDesktop/0.14.3";
 const WINDOWS_APP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 ExxpertsDesktop/0.14.3";
@@ -82,8 +83,8 @@ const ON_ROW = 0.5;
 // The sidebar wordmark's ink centre in the mac app, in CSS px: the header's 62px and half of the logo's 22.
 const MAC_WORDMARK_CENTRE = 73;
 // What sits on the mac row, by place.
-const TOPBAR_PARTS = { "the room name": ROOM_NAME, "the trash": '.topbar-actions button[aria-label="Forget"] svg', "the gear": '.topbar-actions button[aria-label="Room settings"] svg' };
-const FILE_ICONS = { "open in a new tab": ".artifact-viewer-actions > :nth-child(1)", "maximize": ".artifact-viewer-actions > :nth-child(2)", "close": ".artifact-viewer-actions > :nth-child(3) svg" };
+const TOPBAR_PARTS = { "the room name": ROOM_NAME, "the ⋯": ".topbar-actions .room-menu-button svg", "the gear": '.topbar-actions button[aria-label="Room settings"] svg' };
+const FILE_ICONS = { "the file's ⋯": ".artifact-viewer-actions .room-menu-button svg", "maximize": ".artifact-viewer-actions .artifact-viewer-icon svg", "close": ".artifact-viewer-close svg" };
 const FILE_PARTS = { "the file's name": ".artifact-viewer-template", ...FILE_ICONS };
 const PREVIEW_PARTS = { "the preview's kicker and title": ".preview-head > div", "the preview's close": ".preview-close" };
 // The preview's card, sent on the page's end of the room's socket, as the room's own write approval sends it.
@@ -94,9 +95,8 @@ const FIRST_LETTER = 0.11;
 
 interface Layout {
 	titleLeft: number;
-	answerLeft: number;
 	lastGlyphRight: number;
-	bannerRight: number;
+	bar: { left: number; right: number };
 	barText: string;
 }
 
@@ -105,12 +105,12 @@ interface Ink { top: number; bottom: number; centre: number }
 // The page's boxes, read in one evaluate. No named function inside it: tsx
 // wraps those in a helper the page does not have.
 async function layout(page: Page): Promise<Layout | string> {
-	const parts = { "the room name": ".topbar .title", "the last action's glyph": ".topbar-actions > :last-child svg", "the workspace banner": ".room-workspace-nudge", "the answer": ".messages .bubble-row:not(.user) .assistant-markdown" };
+	const parts = { "the room name": ".topbar .title", "the last action's glyph": ".topbar-actions > :last-child svg", "the bar": ".topbar" };
 	const boxes = await page.evaluate((selectors) => selectors.map((selector) => document.querySelector(selector)?.getBoundingClientRect().toJSON() ?? null), Object.values(parts));
 	const missing = Object.keys(parts).filter((_, at) => !boxes[at]);
 	if (missing.length > 0) return `not on screen: ${missing.join(", ")}`;
-	const [title, lastGlyph, banner, answer] = boxes as DOMRect[];
-	return { titleLeft: title.left, answerLeft: answer.left, lastGlyphRight: lastGlyph.right, bannerRight: banner.right, barText: await page.locator(".topbar").first().innerText() };
+	const [title, lastGlyph, bar] = boxes as DOMRect[];
+	return { titleLeft: title.left, lastGlyphRight: lastGlyph.right, bar: { left: bar.left, right: bar.right }, barText: await page.locator(".topbar").first().innerText() };
 }
 
 // Where the ink of a region runs top to bottom, in CSS px: the page is
@@ -156,9 +156,10 @@ async function inkOf(page: Page, decoder: Page, selector: string, { pad = 0, wid
 function layoutProblems(measured: Layout | string, clearance: number): string[] {
 	if (typeof measured === "string") return [measured];
 	const problems: string[] = [];
-	const nameEdge = Math.max(measured.answerLeft, clearance);
-	if (Math.abs(measured.titleLeft - nameEdge) > 1) problems.push(`the room name starts at ${measured.titleLeft.toFixed(1)}, the answer's text at ${measured.answerLeft.toFixed(1)}${clearance > 0 ? `, the collapsed sidebar's clearance at ${clearance}` : ""}`);
-	if (Math.abs(measured.lastGlyphRight - measured.bannerRight) > 1) problems.push(`the last action's glyph ends at ${measured.lastGlyphRight.toFixed(1)}, the workspace banner at ${measured.bannerRight.toFixed(1)}`);
+	// The bar's words start 24px in, as the sidebar's do; its last icon's 32px box ends 12px in, its 16px glyph 8px inside that.
+	const nameEdge = Math.max(measured.bar.left + 24, clearance);
+	if (Math.abs(measured.titleLeft - nameEdge) > 1) problems.push(`the room name starts at ${measured.titleLeft.toFixed(1)}, not ${nameEdge.toFixed(1)}`);
+	if (Math.abs(measured.lastGlyphRight - (measured.bar.right - 20)) > 1) problems.push(`the last action's glyph ends at ${measured.lastGlyphRight.toFixed(1)}, the bar at ${measured.bar.right.toFixed(1)}`);
 	if (measured.barText.includes("Talking to")) problems.push(`the bar says "Talking to": ${JSON.stringify(measured.barText)}`);
 	return problems;
 }
@@ -182,11 +183,8 @@ try {
 	browser = await chromium.launch();
 	const decoder = await browser.newPage();
 	const page = await (await browser.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await page.waitForLoadState("networkidle");
-	const dismiss = page.locator(".whats-new-close");
-	if (await dismiss.count()) await dismiss.click();
-	await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await openAppHome(page, baseUrl);
+	await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 	const composer = page.locator("textarea").first();
 	await composer.waitFor({ timeout: 15_000 });
 	await composer.fill(MESSAGE);
@@ -323,53 +321,36 @@ try {
 	// The Windows app's top line: the sidebar button and the logo where the browser has them, the arrows on the button's
 	// line, 2px apart, at the open sidebar's end or right after the button, and each of them the top thing at its centre.
 	const checkWindowsLine = async (on: Page, label: string, place: "the sidebar's end" | "after the button") => {
+		// While the page slides over the sidebar, the sidebar's own button still stands under the floating one.
+		await on.waitForFunction(() => !document.documentElement.classList.contains("sidebar-slides"));
 		const [button, logo, sidebar, back, forward] = await on.evaluate((selectors) => selectors.map((selector) => {
 			const el = [...document.querySelectorAll(selector)].find((candidate) => candidate.getBoundingClientRect().width > 0);
 			if (!el) return null;
 			const box = el.getBoundingClientRect();
 			return { left: box.left, top: box.top, right: box.right, width: box.width, height: box.height, onTop: el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) };
-		}), [".sidebar-toggle", ".brand img.logo", ".app > .sidebar, .product-sidebar", '.history-arrow[aria-label="Back"]', '.history-arrow[aria-label="Forward"]']);
+		}), [".sidebar-toggle", ".brand img.logo", ".rooms-sidebar", '.history-arrow[aria-label="Back"]', '.history-arrow[aria-label="Forward"]']);
 		if (!button || !back || !forward) {
 			failures.push(`${label}: not on screen: ${[!button && "the sidebar button", !back && "Back", !forward && "Forward"].filter(Boolean).join(", ")}`);
 			return;
 		}
 		const open = place === "the sidebar's end";
+		const at = windowsLine(on);
 		const problems = [
-			// A sharp screen lifts the button by half a pixel.
-			...(Math.abs(button.left - WINDOWS.button.left) > 0.5 || Math.abs(button.top - WINDOWS.button.top) > 0.5 ? [`the sidebar button moved to ${button.left.toFixed(1)}, ${button.top.toFixed(1)}`] : []),
-			...[back, forward].flatMap((arrow, at) => [
-				...(Math.abs(arrow.width - WINDOWS.button.size) > 0.5 || Math.abs(arrow.height - WINDOWS.button.size) > 0.5 ? [`${at ? "Forward" : "Back"}'s box is ${arrow.width.toFixed(1)} by ${arrow.height.toFixed(1)}`] : []),
-				...(Math.abs(arrow.top - button.top) > 0.25 ? [`${at ? "Forward" : "Back"}'s top is ${arrow.top.toFixed(2)}, the sidebar button's ${button.top.toFixed(2)}`] : []),
+			...(Math.abs(button.left - at.button.left) > 0.5 || Math.abs(button.top - at.button.top) > 0.5 ? [`the sidebar button moved to ${button.left.toFixed(1)}, ${button.top.toFixed(1)}`] : []),
+			...[back, forward].flatMap((arrow, which) => [
+				...(Math.abs(arrow.width - at.button.size) > 0.5 || Math.abs(arrow.height - at.button.size) > 0.5 ? [`${which ? "Forward" : "Back"}'s box is ${arrow.width.toFixed(1)} by ${arrow.height.toFixed(1)}`] : []),
+				...(Math.abs(arrow.top - button.top) > 0.25 ? [`${which ? "Forward" : "Back"}'s top is ${arrow.top.toFixed(2)}, the sidebar button's ${button.top.toFixed(2)}`] : []),
 			]),
-			...(Math.abs(forward.left - back.right - WINDOWS.gap) > 0.5 ? [`the arrows are ${(forward.left - back.right).toFixed(1)}px apart, not ${WINDOWS.gap}`] : []),
+			...(Math.abs(forward.left - back.right - at.gap) > 0.5 ? [`the arrows are ${(forward.left - back.right).toFixed(1)}px apart, not ${at.gap}`] : []),
 			...(open && !sidebar ? ["no open sidebar"] : []),
-			...(open && sidebar && Math.abs(sidebar.right - WINDOWS.inset - forward.right) > 0.5 ? [`Forward ends ${(sidebar.right - forward.right).toFixed(1)}px inside the sidebar's edge, not ${WINDOWS.inset}`] : []),
-			...(!open && Math.abs(back.left - button.right - WINDOWS.gap) > 0.5 ? [`Back starts ${(back.left - button.right).toFixed(1)}px past the sidebar button, not ${WINDOWS.gap}`] : []),
+			...(open && sidebar && Math.abs(sidebar.right - at.inset - forward.right) > 0.5 ? [`Forward ends ${(sidebar.right - forward.right).toFixed(1)}px inside the sidebar's edge, not ${at.inset}`] : []),
+			...(!open && Math.abs(back.left - button.right - at.gap) > 0.5 ? [`Back starts ${(back.left - button.right).toFixed(1)}px past the sidebar button, not ${at.gap}`] : []),
 			...(open && !logo ? ["no logo"] : []),
-			...(open && logo && Math.abs(logo.left - WINDOWS.logoLeft) > 0.5 ? [`the logo moved to ${logo.left.toFixed(1)}`] : []),
+			...(open && logo && Math.abs(logo.left - at.logoLeft) > 0.5 ? [`the logo moved to ${logo.left.toFixed(1)}`] : []),
 			...(open && logo && logo.right > back.left ? [`the logo ends at ${logo.right.toFixed(1)}, under Back from ${back.left.toFixed(1)}`] : []),
 			...([["the sidebar button", button], ["Back", back], ["Forward", forward], ...(open && logo ? [["the logo", logo] as const] : [])] as const).filter(([, part]) => !part.onTop).map(([name]) => `something covers ${name}`),
 		];
 		if (problems.length > 0) failures.push(`${label}: the top line: ${problems.join("; ")}`);
-		else passes += 1;
-	};
-	// Home's top bar in a narrow window, as in the mac app: the arrows keep their place after the sidebar button's spot,
-	// which this bar does not show, and the bar starts under them.
-	const checkWindowsHomeBar = async (on: Page, label: string) => {
-		const homeBar = await on.evaluate(() => [".history-arrow", '.history-arrow[aria-label="Forward"]', ".brand img.logo"].map((selector) => {
-			const el = document.querySelector(selector);
-			if (!el) return null;
-			const box = el.getBoundingClientRect();
-			return { left: box.left, top: box.top, bottom: box.bottom, onTop: el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) };
-		}));
-		const [homeBack, homeForward, homeLogo] = homeBar;
-		const homeProblems = !homeBack || !homeForward || !homeLogo ? [`not on screen: ${JSON.stringify(homeBar)}`] : [
-			...(Math.abs(homeBack.left - (WINDOWS.button.left + WINDOWS.button.size + WINDOWS.gap)) > 0.5 || Math.abs(homeBack.top - WINDOWS.button.top) > 0.5 ? [`Back sits at ${homeBack.left.toFixed(1)}, ${homeBack.top.toFixed(1)}`] : []),
-			...(!homeBack.onTop || !homeForward.onTop ? ["something covers the arrows"] : []),
-			...(!homeLogo.onTop ? ["something covers the logo"] : []),
-			...(homeLogo.top < homeForward.bottom ? [`the logo starts at ${homeLogo.top.toFixed(1)}, beside the arrows that end at ${homeForward.bottom.toFixed(1)}`] : []),
-		];
-		if (homeProblems.length > 0) failures.push(`${label}: ${homeProblems.join("; ")}`);
 		else passes += 1;
 	};
 	// A dialog's backdrop takes the place of the floating button: the button comes later in the page, so only its lower
@@ -379,12 +360,13 @@ try {
 			const box = el.getBoundingClientRect();
 			return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
 		});
-		const dialog = page.getByRole("dialog", { name: "Remember this conversation" });
+		// Room settings, from the bar's gear: a dialog every room has, on the desktop and at phone width.
+		const dialog = page.locator(".settings-dialog-backdrop [role=dialog]");
 		const shownAlone = await buttonOnTop();
-		await page.getByRole("button", { name: "Choose what to keep", exact: true }).click();
+		await page.locator('.topbar-actions button[aria-label="Room settings"]').click();
 		await dialog.waitFor({ timeout: 10_000 });
 		const shownOverDialog = await buttonOnTop();
-		await dialog.getByRole("button", { name: "Close", exact: true }).click();
+		await page.keyboard.press("Escape");
 		await dialog.waitFor({ state: "detached", timeout: 5_000 });
 		if (!shownAlone) failures.push(`${label}: something covers the floating button with no dialog open`);
 		else if (shownOverDialog) failures.push(`${label}: the floating button shows above a dialog's backdrop`);
@@ -423,9 +405,9 @@ try {
 			await page.setViewportSize({ width: 1600, height: 900 });
 			await setSidebar(false);
 			await page.locator(".attachments-entry").click();
-			const fileCard = page.locator(".att-card").filter({ hasText: FILE.replace(/\.md$/, "") }).first();
+			const fileCard = page.locator(".attachments-panel").getByTitle(`Open ${FILE}`, { exact: true });
 			await fileCard.waitFor({ timeout: 10_000 }).catch(async () => { throw new Error(`the Attachments show no ${FILE} to open; the sidebar shows ${JSON.stringify(await page.locator(".sidebar").first().innerText().catch(() => ""))}`); });
-			await fileCard.locator(".att-open").click();
+			await fileCard.click();
 			await page.locator(".workbench.with-right-pane aside.artifact-viewer").waitFor({ timeout: 10_000 });
 		}
 		for (const collapsed of [false, true]) {
@@ -464,7 +446,7 @@ try {
 	else if (name.right > first.left || last.right > phoneWidth) failures.push(`at phone width the bar overlaps: the room name ends at ${name.right}, the first action starts at ${first.left}, the last ends at ${last.right} on a ${phoneWidth} wide screen`);
 	else passes += 1;
 
-	// The open file covers the composer on a phone, and Remember's arrow with it.
+	// The open file covers the room on a phone: it closes, so the dialog's backdrop covers the room.
 	await page.locator(".artifact-viewer-close").click();
 	await page.locator("aside.artifact-viewer").waitFor({ state: "detached", timeout: 5_000 });
 	await checkDialogCovers("at phone width");
@@ -472,10 +454,8 @@ try {
 	// A sharp screen (2x): the sidebar button's glyph centred on the wordmark's small letters in the browser, the room name on the wordmark in the mac app's look. One place at a time: the 1x page leaves the room first.
 	await closeContext(page.context());
 	const sharp = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 })).newPage();
-	await sharp.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-	await sharp.waitForLoadState("networkidle");
-	if (await sharp.locator(".whats-new-close").count()) await sharp.locator(".whats-new-close").click();
-	await sharp.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await openAppHome(sharp, baseUrl);
+	await sharp.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 	await sharp.locator(".room-workspace-nudge").waitFor({ timeout: 15_000 });
 	await sharp.mouse.move(800, 600);
 	const [button, letter] = [await inkOf(sharp, decoder, SIDEBAR_BUTTON), await inkOf(sharp, decoder, WORDMARK, { widthShare: FIRST_LETTER })];
@@ -500,12 +480,10 @@ try {
 		const macLook = () => mac.evaluate((windowZoom) => document.documentElement.style.setProperty("--window-zoom", String(windowZoom)), zoom);
 		const openFile = async () => {
 			await mac.locator(".attachments-entry").click();
-			await mac.locator(".att-card").filter({ hasText: FILE.replace(/\.md$/, "") }).first().locator(".att-open").click();
+			await mac.locator(".attachments-panel").getByTitle(`Open ${FILE}`, { exact: true }).click();
 			await mac.locator(".workbench.with-right-pane aside.artifact-viewer").waitFor({ timeout: 10_000 });
 		};
-		await mac.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await mac.waitForLoadState("networkidle");
-		if (await mac.locator(".whats-new-close").count()) await mac.locator(".whats-new-close").click();
+		await openAppHome(mac, baseUrl);
 		await macLook();
 		// Home: its content starts under the drag strip, where a click clicks.
 		const home = await mac.evaluate(() => {
@@ -514,7 +492,7 @@ try {
 		});
 		if (home.contentTop < home.strip - 0.01) failures.push(`${at}, Home: its content starts at ${home.contentTop.toFixed(1)}, under the drag strip that ends at ${home.strip.toFixed(1)}`);
 		else passes += 1;
-		await mac.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await mac.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		await mac.locator(".room-workspace-nudge").waitFor({ timeout: 15_000 });
 		await macLook();
 		await checkMacRow(mac, `${at}, sidebar open`, zoom, TOPBAR_PARTS);
@@ -577,9 +555,9 @@ try {
 		await mac.locator(".preview-close").click();
 		// The deck: two lines, kicker and name, no taller than the row, its icons on the row.
 		await mac.locator(".attachments-entry").click();
-		await mac.locator(".att-card").filter({ hasText: "offsite deck" }).first().locator(".att-open").click();
+		await mac.locator(".attachments-panel").getByTitle(`Open ${DECK}`, { exact: true }).click();
 		await mac.locator(".artifact-viewer-kicker:not(.artifact-viewer-kicker-noun)").filter({ hasText: "Deck" }).waitFor({ timeout: 10_000 });
-		await mac.locator(".artifact-viewer-open-tab:enabled").waitFor({ timeout: 10_000 });
+		await mac.locator(".artifact-viewer-actions .room-menu-button").waitFor({ timeout: 10_000 });
 		const deckHead = await mac.evaluate(() => ({ height: document.querySelector(".artifact-viewer-head")?.getBoundingClientRect().height ?? 0, origin: document.querySelectorAll(".artifact-viewer-origin").length }));
 		if (deckHead.origin > 0 || Math.abs(deckHead.height * zoom - 2 * MAC_ROW_CENTRE) > 0.5) failures.push(`${at}, a deck's head: ${(deckHead.height * zoom).toFixed(1)} window points tall${deckHead.origin > 0 ? ", with an origin line" : ""}, the row ${2 * MAC_ROW_CENTRE}`);
 		else passes += 1;
@@ -591,7 +569,7 @@ try {
 		else passes += 1;
 		await mac.locator(".artifact-viewer-close").click();
 		await mac.locator("aside.artifact-viewer").waitFor({ state: "detached", timeout: 5_000 });
-		// A long name in the narrowest chat column, beside the file pane: one line ending in "…", the trash and gear still on the row.
+		// A long name in the narrowest chat column, beside the file pane: one line ending in "…", the ⋯ and gear still on the row.
 		await rename(roomId, LONG_ROOM);
 		await mac.reload();
 		await mac.locator(".topbar .title").filter({ hasText: LONG_ROOM }).waitFor({ timeout: 15_000 });
@@ -635,8 +613,11 @@ try {
 			await mac.getByRole("button", { name: "Show sidebar" }).first().click();
 			await mac.locator(".sidebar-drawer-backdrop").waitFor({ timeout: 5_000 });
 			// A file fills the window at this width: the arrows stay on top of it, and its head starts past them.
+			// The entry is in the room's top bar, under the open drawer's dim: the drawer closes first, as a person closes it.
+			await mac.keyboard.press("Escape");
+			await mac.locator(".sidebar-drawer-backdrop").waitFor({ state: "detached", timeout: 5_000 });
 			await mac.locator(".attachments-entry").click();
-			await mac.locator(".att-card").filter({ hasText: FILE.replace(/\.md$/, "") }).first().locator(".att-open").click();
+			await mac.locator(".attachments-panel").getByTitle(`Open ${FILE}`, { exact: true }).click();
 			await mac.locator(".workbench.with-file-pane aside.artifact-viewer").waitFor({ timeout: 10_000 });
 			await checkMacArrows(mac, `${at}, at phone width, file open`, zoom, MAC_BUTTON.left);
 			const fileHead = await mac.evaluate(() => {
@@ -674,26 +655,24 @@ try {
 	for (const zoom of [0.8, 1, 1.25]) {
 		const at = `Windows app at ${zoom * 100}% zoom`;
 		const win = await (await browser.newContext({ viewport: { width: Math.round(1280 / zoom), height: Math.round(860 / zoom) }, deviceScaleFactor: 2 * zoom, userAgent: WINDOWS_APP_UA })).newPage();
-		await win.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await win.waitForLoadState("networkidle");
-		if (await win.locator(".whats-new-close").count()) await win.locator(".whats-new-close").click();
+		await openAppHome(win, baseUrl);
 		await win.locator(".persistent-agent-card").first().waitFor({ timeout: 15_000 });
 		await win.mouse.move(800, 600);
 		await checkWindowsLine(win, `${at}, Home, sidebar open`, "the sidebar's end");
-		await win.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await win.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").click();
 		await win.locator(".room-workspace-nudge").waitFor({ timeout: 15_000 });
 		await win.mouse.move(800, 600);
 		await checkWindowsLine(win, `${at}, sidebar open`, "the sidebar's end");
 		await checkPlace(`${at}, sidebar open`, 0, win);
 		await win.locator(".attachments-entry").click();
-		await win.locator(".att-card").filter({ hasText: FILE.replace(/\.md$/, "") }).first().locator(".att-open").click();
+		await win.locator(".attachments-panel").getByTitle(`Open ${FILE}`, { exact: true }).click();
 		await win.locator(".workbench.with-right-pane aside.artifact-viewer").waitFor({ timeout: 10_000 });
 		await win.getByRole("button", { name: "Hide sidebar" }).first().click();
 		await win.locator(".sidebar-toggle-floating").waitFor({ timeout: 5_000 });
 		await win.getByRole("button", { name: "Maximize panel" }).click();
 		await win.locator(".workbench.artifact-pane-maximized").waitFor({ timeout: 5_000 });
 		const maximizedHead = await win.locator(".artifact-viewer-head").evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft) + head.getBoundingClientRect().left);
-		if (maximizedHead < WINDOWS_ROW_END + 14 - 0.5) failures.push(`${at}, a maximized file: its head's text starts at ${maximizedHead.toFixed(1)}, not 14px past the arrows at ${WINDOWS_ROW_END}`);
+		if (maximizedHead < windowsRowEnd(windowsLine(win)) + 14 - 0.5) failures.push(`${at}, a maximized file: its head's text starts at ${maximizedHead.toFixed(1)}, not 14px past the arrows at ${windowsRowEnd(windowsLine(win))}`);
 		else passes += 1;
 		await checkWindowsLine(win, `${at}, a maximized file`, "after the button");
 		await win.getByRole("button", { name: "Restore panel size" }).click();
@@ -708,11 +687,11 @@ try {
 		await win.locator(".home-page").waitFor({ timeout: 10_000 });
 		await checkWindowsLine(win, `${at}, 800 wide, Home, sidebar hidden`, "after the button");
 		const homeStart = await win.locator(".home-page .landing-hero").evaluate((hero) => hero.getBoundingClientRect().left);
-		if (homeStart < WINDOWS_ROW_END + 18 - 0.5) failures.push(`${at}, 800 wide, Home, sidebar hidden: its content starts at ${homeStart.toFixed(1)}, not 18px past the arrows at ${WINDOWS_ROW_END}`);
+		if (homeStart < windowsRowEnd(windowsLine(win)) + 18 - 0.5) failures.push(`${at}, 800 wide, Home, sidebar hidden: its content starts at ${homeStart.toFixed(1)}, not 18px past the arrows at ${windowsRowEnd(windowsLine(win))}`);
 		else passes += 1;
-		// A narrow window: Home's top bar has no sidebar button and keeps its logo clear; in the room the drawer.
+		// A narrow window: the sidebar is a drawer on Home as in the room, its button and the arrows on the top line.
 		await win.setViewportSize({ width: 700, height: 600 });
-		await checkWindowsHomeBar(win, `${at}, narrow, Home`);
+		await checkWindowsLine(win, `${at}, narrow, Home`, "after the button");
 		await win.goForward();
 		await win.locator(".topbar-home-btn").waitFor({ timeout: 10_000 });
 		await checkWindowsLine(win, `${at}, narrow, drawer closed`, "after the button");
@@ -723,7 +702,7 @@ try {
 		});
 		const barProblems = [
 			...(Math.abs(bar.left - bar.forward - 8) > 0.5 ? [`the home button sits ${(bar.left - bar.forward).toFixed(1)}px from the arrows, not 8`] : []),
-			...(Math.abs(bar.top - WINDOWS.button.top) > 0.5 ? [`the home button's top is ${bar.top.toFixed(1)}, not ${WINDOWS.button.top}`] : []),
+			...(Math.abs(bar.top - windowsLine(win).button.top) > 0.5 ? [`the home button's top is ${bar.top.toFixed(1)}, not ${windowsLine(win).button.top}`] : []),
 			...(!bar.onTop ? ["something covers the home button"] : []),
 			...(Math.abs(bar.padding - bar.right - 12) > 0.5 ? [`the bar starts ${(bar.padding - bar.right).toFixed(1)}px past the home button, not 12`] : []),
 		];
@@ -734,12 +713,15 @@ try {
 		await checkWindowsLine(win, `${at}, narrow, drawer open`, "the sidebar's end");
 		// A file fills the window at this width: as in the mac app, the sidebar button and the arrows stay on top of it,
 		// its head starts past them, and the drawer opens over it with the arrows on its line.
+		// The entry is in the room's top bar, under the open drawer's dim: the drawer closes first, as a person closes it.
+		await win.keyboard.press("Escape");
+		await win.locator(".sidebar-drawer-backdrop").waitFor({ state: "detached", timeout: 5_000 });
 		await win.locator(".attachments-entry").click();
-		await win.locator(".att-card").filter({ hasText: FILE.replace(/\.md$/, "") }).first().locator(".att-open").click();
+		await win.locator(".attachments-panel").getByTitle(`Open ${FILE}`, { exact: true }).click();
 		await win.locator(".workbench.with-file-pane aside.artifact-viewer").waitFor({ timeout: 10_000 });
 		await checkWindowsLine(win, `${at}, narrow, file open`, "after the button");
 		const narrowHead = await win.locator(".artifact-viewer-head").evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft) + head.getBoundingClientRect().left);
-		if (narrowHead < WINDOWS_ROW_END + 14 - 0.5) failures.push(`${at}, narrow, file open: its head's text starts at ${narrowHead.toFixed(1)}, not 14px past the arrows at ${WINDOWS_ROW_END}`);
+		if (narrowHead < windowsRowEnd(windowsLine(win)) + 14 - 0.5) failures.push(`${at}, narrow, file open: its head's text starts at ${narrowHead.toFixed(1)}, not 14px past the arrows at ${windowsRowEnd(windowsLine(win))}`);
 		else passes += 1;
 		// One line with them, as the mac's head is one with its row: the file's name and its close centre on the sidebar button's glyph.
 		await win.mouse.move(350, 500);
@@ -752,16 +734,17 @@ try {
 		await win.locator(".sidebar-toggle-floating").click();
 		await win.locator(".sidebar-drawer-backdrop").waitFor({ timeout: 5_000 });
 		await checkWindowsLine(win, `${at}, narrow, file and drawer open`, "the sidebar's end");
-		// Home from the drawer leaves the sidebar open in name: the arrows still keep the bar's place.
+		// All rooms from the drawer closes it: Home's top line is the button's and the arrows'.
 		await win.locator(".sidebar-home-btn").click();
 		await win.locator(".home-page").waitFor({ timeout: 10_000 });
-		await checkWindowsHomeBar(win, `${at}, narrow, Home from the drawer`);
+		await win.locator(".sidebar-drawer-backdrop").waitFor({ state: "detached", timeout: 5_000 });
+		await checkWindowsLine(win, `${at}, narrow, Home from the drawer`, "after the button");
 		await closeContext(win.context());
 	}
 
 	assert(failures.length === 0, `the room's top bar:\n  ${failures.join("\n  ")}`);
-	console.log(`  ok the room name starts where the answers do and the last action's glyph ends on the workspace banner's edge, with no "Talking to", at 1280 and 1600 wide, sidebar open and collapsed, viewer closed and open, browser and mac look`);
-	console.log("  ok in the mac app's look the room name, trash, gear, the file's name and icons, and the approval preview's head centre on the window buttons' row, at 1x, 2x and 125% zoom, sidebar open and hidden; a long name beside the file pane is one line ending in \"…\"; the row drags, its buttons click, and the sidebar's wordmark stays");
+	console.log(`  ok the room name starts at the bar's left edge, or after a hidden sidebar's buttons, and the last action's glyph ends at its right edge, with no "Talking to", at 1280 and 1600 wide, sidebar open and collapsed, viewer closed and open, browser and mac look`);
+	console.log("  ok in the mac app's look the room name, ⋯, gear, the file's name and icons, and the approval preview's head centre on the window buttons' row, at 1x, 2x and 125% zoom, sidebar open and hidden; a long name beside the file pane is one line ending in \"…\"; the row drags, its buttons click, and the sidebar's wordmark stays");
 	console.log("  ok the arrows keep one size and place beside the sidebar button at each zoom, sidebar open and hidden, in fullscreen and at phone width; they stay out of the drag area and the row clears them, a maximized file's head included; in fullscreen the sidebar button's glyph starts on the sidebar's text line");
 	console.log("  ok in the Windows app, at 80%, 100% and 125% zoom, the arrows end the open sidebar's top line and follow the sidebar button with it hidden, at Home and in a room, and end the open drawer's line in a narrow window, with the button, the logo, the home button and the room's name clear of them; in a narrow window they stay over Home's top bar and over an open file, as in the mac app");
 	console.log(`  ok at 2x the sidebar button's glyph centres on the wordmark's small letters`);

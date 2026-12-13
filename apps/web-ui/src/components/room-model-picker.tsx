@@ -101,7 +101,7 @@ export function offeredModelGroups(providers: RoomModelProviderView[], task: Roo
 
 /** What a model list with nothing to offer says, by who may add a model here. */
 export function noModelsLine(aiSetupRole: ReturnType<typeof sharedServerRole>): string {
-	return aiSetupRole === "member" ? "No models yet. Ask your admin to add one in Settings, AI setup." : aiSetupRole === "admin" ? "No models yet. Add an API key or a gateway in Settings, AI setup." : "Sign in to an AI provider in Settings, AI setup, to choose a model.";
+	return aiSetupRole === "member" ? "No models yet. Ask your admin to add one in Settings, AI models." : aiSetupRole === "admin" ? "No models yet. Add an API key or a gateway in Settings, AI models." : "Sign in to an AI provider in Settings, AI models, to choose a model.";
 }
 
 /** The line above a model list whose models carry where they run: a member's only, since the admin made the statement. */

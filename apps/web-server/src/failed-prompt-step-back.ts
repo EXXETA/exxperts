@@ -3,20 +3,22 @@
 // "edit and resend"), so the next answer does not answer it too.
 
 import { isSignInFailure } from "../../web-ui/src/sign-in-failure.js";
-import { answerStarted, failedTurnKey, failureCodesOf, quotaWayOf, turnFailureOf } from "./model-call-causes.js";
+import { answerStarted, contentRefused, failedTurnKey, failureCodesOf, quotaWayOf, turnFailureOf } from "./model-call-causes.js";
 import type { GatewayFind, QuotaWay } from "../../web-ui/src/turn-failure-line.js";
 import { gatewayModelFind } from "./gateway-model-find.js";
 import { anthropicKeyNeedsWorkspace, type CredentialKey } from "./model-not-offered.js";
-import { SUMMARY_ENTRY_TYPES, typedMessageText } from "./edit-last-message.js";
+import { sentMessageText, SUMMARY_ENTRY_TYPES, typedMessageText } from "./edit-last-message.js";
 import { emptyAnswer } from "./usage-log.js";
 
 /** What the step back needs of a room's session. */
+interface SteppingManager {
+	getLeafEntry(): StepEntry | undefined;
+	getEntry(id: string): StepEntry | undefined;
+	appendCustomEntry(customType: string, data?: unknown): string;
+}
+
 interface SteppingSession {
-	sessionManager: {
-		getLeafEntry(): StepEntry | undefined;
-		getEntry(id: string): StepEntry | undefined;
-		appendCustomEntry(customType: string, data?: unknown): string;
-	};
+	sessionManager: SteppingManager;
 	navigateTree(targetId: string): Promise<{ cancelled: boolean }>;
 }
 
@@ -59,6 +61,8 @@ export interface ReturnedPrompt {
 	key?: CredentialKey;
 	/** Stop ended the turn while the runtime waited to try again. */
 	stopped?: true;
+	/** The files the message named, by their names in the room's Attachments: its held copy names them too. */
+	files?: string[];
 }
 
 const RETURNED_PROMPT = "failed-prompt-returned";
@@ -84,14 +88,16 @@ function markOrMessageFrom(manager: SteppingSession["sessionManager"], entry: St
  * as it is, so the model never loses sight of work it did, and so is an answer
  * cut off part way, whose text the person has read: the page keeps both above,
  * and its Try again continues the turn. So is a message that carries more than
- * the person typed (a file note, a transfer, an image), since only typed text
- * can go back into the box. The note the room puts in front of a message
+ * the person typed and its files (a transfer, an image). A message with files
+ * (`withFiles`: its words as typed, the wire text its page sent, the files'
+ * names) goes back when the session holds that wire text: its words and the
+ * files' names, which its held copy keeps. The note the room puts in front of a message
  * after a cut, a Stop or an edit is the room's, not the person's: the message
  * goes back without it. `stopped`: Stop ended a retry wait. `shown`: the text the room
  * shows for the message; one the model was sent otherwise (an older room's
  * restored context before it) stays where it is.
  */
-export async function stepBackFromFailedPrompt(session: SteppingSession, options: { stopped?: boolean; shown?: string } = {}): Promise<ReturnedPrompt | undefined> {
+export async function stepBackFromFailedPrompt(session: SteppingSession, options: { stopped?: boolean; shown?: string; withFiles?: { typed: string; wire: string; files: string[] } } = {}): Promise<ReturnedPrompt | undefined> {
 	// Read from the session file: while the runtime waits to try again, its own list has already let the failed attempt go.
 	const manager = session.sessionManager;
 	const from = markOrMessageFrom(manager, manager.getLeafEntry());
@@ -102,8 +108,9 @@ export async function stepBackFromFailedPrompt(session: SteppingSession, options
 		entry = markOrMessageFrom(manager, entry.parentId ? manager.getEntry(entry.parentId) : undefined);
 	}
 	if (!from || attempts.length === 0 || !entry || entry.type !== "message" || entry.message?.role !== "user") return undefined;
-	const sent = typedMessageText(entry.message.content);
-	if (sent === undefined || sent !== (options.shown ?? "").trim()) return undefined;
+	const withFiles = options.withFiles?.files.length ? options.withFiles : undefined;
+	const sent = withFiles ? (sentMessageText(entry.message.content)?.trim() === withFiles.wire.trim() ? withFiles.typed.trim() : undefined) : typedMessageText(entry.message.content);
+	if (sent === undefined || (!withFiles && sent !== (options.shown ?? "").trim())) return undefined;
 	if (attempts.some((attempt) => answerStarted(attempt.content))) return undefined;
 	const failed = attempts[0]!;
 	const words = String(failed.errorMessage ?? "");
@@ -115,6 +122,7 @@ export async function stepBackFromFailedPrompt(session: SteppingSession, options
 	const gatewayFind = failure === "gateway-not-found" ? await gatewayModelFind(provider, String(failed.model ?? "")) : undefined;
 	const returned: ReturnedPrompt = {
 		text: sent,
+		...(withFiles ? { files: withFiles.files } : {}),
 		...(options.stopped ? { stopped: true as const } : { failure }),
 		...(failure === "quota" ? { quotaWay: quotaWayOf(provider, words) } : {}),
 		...(gatewayFind ? { gatewayFind } : {}),
@@ -157,7 +165,103 @@ export function returnedPromptOf(session: Pick<SteppingSession, "sessionManager"
 	const entry = manager ? markOrMessageFrom(manager, manager.getLeafEntry()) : undefined;
 	if (entry?.type !== "custom" || entry.customType !== RETURNED_PROMPT) return undefined;
 	const { from: _from, ...returned } = (entry.data ?? {}) as ReturnedPrompt & { from?: unknown };
-	return typeof returned.text === "string" && returned.text.trim() ? { ...returned, id: entry.id } : undefined;
+	// A message of files alone has no words: its files' names are what it holds.
+	const files = Array.isArray(returned.files) ? returned.files.filter((name): name is string => typeof name === "string" && name.length > 0) : [];
+	if (typeof returned.text !== "string" || (!returned.text.trim() && files.length === 0)) return undefined;
+	const { files: _files, ...rest } = returned;
+	return { ...rest, ...(files.length ? { files } : {}), id: entry.id };
+}
+
+/** Where the conversation was before it stepped back from the message it still offers: that message is read from there. */
+export function returnedPromptFrom(session: Pick<SteppingSession, "sessionManager"> | null | undefined): string | undefined {
+	const manager = session?.sessionManager;
+	const entry = manager ? markOrMessageFrom(manager, manager.getLeafEntry()) : undefined;
+	if (entry?.type !== "custom" || entry.customType !== RETURNED_PROMPT) return undefined;
+	const from = (entry.data as { from?: unknown } | undefined)?.from;
+	return typeof from === "string" && manager?.getEntry(from) ? from : undefined;
+}
+
+/** What the erase needs of a conversation's record: its own writer, so memory and disk change together. */
+export interface ErasingManager extends SteppingManager {
+	getEntries(): StepEntry[];
+	getBranch(): StepEntry[];
+	rewriteEntries(change: (entry: StepEntry) => StepEntry | undefined): number;
+}
+
+/**
+ * Which step back may be erased: one the page handed back (`handed`, it has a handed mark below it), or one whose offer
+ * was withdrawn when its writer's words were deleted (`withdrawn`, never settled: the caller holds the landing that says so).
+ */
+export type EraseWay = "handed" | "withdrawn";
+
+/** What an erase found: done now, done before, no such step back, or one it may not touch (not handed, or back on the conversation's path). */
+export type StepBackErase = "erased" | "already" | "missing" | "kept";
+
+// An erased attempt keeps what the usage import and the failure's kind read, never the provider's words: a field added later goes too.
+// A declined attempt's error type is the safety check that declined it, which sums up what the person asked: it goes too.
+const ATTEMPT_KEPT = ["role", "api", "provider", "model", "responseModel", "responseId", "usage", "stopReason", "errorStatus", "errorType", "timestamp"] as const;
+const DECLINED_ATTEMPT_KEPT = ATTEMPT_KEPT.filter((field) => field !== "errorType");
+/** The fields an erased attempt keeps. */
+export const attemptKept = (message: unknown): readonly string[] => contentRefused(String((message as { errorMessage?: unknown } | undefined)?.errorMessage ?? "")) ? DECLINED_ATTEMPT_KEPT : ATTEMPT_KEPT;
+// An erased step back keeps its failure's kind, never the message's words, files, or the attempt's words.
+const STEP_BACK_KEPT = ["from", "failure", "model", "quotaWay", "gatewayFind", "notice", "key", "stopped"] as const;
+
+export const picked = (value: unknown, fields: readonly string[]): Record<string, unknown> => {
+	const source = (value ?? {}) as Record<string, unknown>;
+	return Object.fromEntries(fields.filter((field) => source[field] !== undefined).map((field) => [field, source[field]]));
+};
+
+/** Whether this step back was handed back: a handed mark stands below it. */
+function handedBelow(manager: ErasingManager, stepBack: StepEntry): boolean {
+	return manager.getEntries().some((entry) => entry.type === "custom" && entry.customType === RETURNED_PROMPT_HANDED && !!entry.parentId && markOrMessageFrom(manager, manager.getEntry(entry.parentId))?.id === stepBack.id);
+}
+
+/**
+ * Blanks the record's copy of a message handed back: the person's message U (now off the conversation's path), the
+ * failed attempts below it and the step back's own words. Nothing is removed, so ids, parents and the tree stay, and
+ * each changed entry carries `erased: true` beside its id, never inside the message a provider is sent. U and the
+ * attempts are never changed while they are on the conversation's path (a message kept above, never handed). Safe to
+ * run twice. The caller passes the conversation's own writer and has checked the conversation is not forgotten.
+ */
+export function eraseStepBack(manager: ErasingManager, stepBackId: string, way: EraseWay): StepBackErase {
+	const stepBack = manager.getEntry(stepBackId);
+	if (stepBack?.type !== "custom" || stepBack.customType !== RETURNED_PROMPT) return "missing";
+	const data = (stepBack.data ?? {}) as { from?: unknown; erased?: unknown };
+	if (data.erased === true) return "already";
+	if (way === "handed" && !handedBelow(manager, stepBack)) return "kept";
+	// From where the conversation was up to the person's message: the step back stands beside it, under the same parent.
+	const between: StepEntry[] = [];
+	let entry = typeof data.from === "string" ? manager.getEntry(data.from) : undefined;
+	while (entry && entry.parentId !== stepBack.parentId) {
+		between.push(entry);
+		entry = entry.parentId ? manager.getEntry(entry.parentId) : undefined;
+	}
+	const message = entry;
+	if (!message || message.type !== "message" || message.message?.role !== "user") return "missing";
+	const attempts = new Set(between.filter((each) => each.type === "message" && each.message?.role === "assistant").map((each) => each.id));
+	const onPath = new Set(manager.getBranch().map((each) => each.id));
+	if (onPath.has(message.id) || [...attempts].some((id) => onPath.has(id))) return "kept";
+	manager.rewriteEntries((each) => {
+		if (each.id === stepBack.id) return { ...each, data: { ...picked(each.data, STEP_BACK_KEPT), erased: true } };
+		if (each.id === message.id) return { ...each, message: { role: "user", content: [{ type: "text", text: "" }], ...picked(each.message, ["timestamp"]) }, erased: true } as StepEntry;
+		if (attempts.has(each.id)) return { ...each, message: { ...picked(each.message, attemptKept(each.message)), content: [] }, erased: true } as StepEntry;
+		return undefined;
+	});
+	return "erased";
+}
+
+/** A step back still holding words, for a held copy with no link (one held before links were kept): its text, files and the message's entry. */
+export interface HandedStepBack { id: string; text: string; files: string[]; from: string }
+
+/** Every handed step back of the record not yet erased: what an older held copy is matched against by its text, files and writer. */
+export function handedStepBacks(manager: ErasingManager): HandedStepBack[] {
+	return manager.getEntries().flatMap((entry) => {
+		if (entry.type !== "custom" || entry.customType !== RETURNED_PROMPT) return [];
+		const data = (entry.data ?? {}) as { text?: unknown; files?: unknown; from?: unknown; erased?: unknown };
+		if (data.erased === true || typeof data.text !== "string" || typeof data.from !== "string" || !handedBelow(manager, entry)) return [];
+		const files = Array.isArray(data.files) ? data.files.filter((name): name is string => typeof name === "string") : [];
+		return [{ id: entry.id, text: data.text, files, from: data.from }];
+	});
 }
 
 /**

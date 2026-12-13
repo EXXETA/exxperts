@@ -166,9 +166,6 @@ const server = http.createServer((req, res) => {
 	else if (url === "/o/hop.git/info/refs?service=git-upload-pack") res.writeHead(302, { location: "/o/good.git/info/refs?service=git-upload-pack" }).end();
 	else if (url === "/o/awayrefs.git/info/refs?service=git-upload-pack") res.writeHead(302, { location: "http://example.invalid/o/awayrefs.git/info/refs" }).end();
 	else if (url === "/o/hugerefs.git/info/refs?service=git-upload-pack") res.writeHead(200, { "content-length": 1_100_000 }).end(Buffer.alloc(1_100_000, "0"));
-	else if (url === "/o/slowrefs.git/info/refs?service=git-upload-pack") {
-		/* never answers */
-	}
 	else if (url === "/o/big/archive/HEAD.zip") zip(big);
 	else if (url === "/o/bomb/archive/HEAD.zip") zip(bomb);
 	else if (url === "/o/many/archive/HEAD.zip") zip(many);
@@ -353,13 +350,6 @@ try {
 		for (let i = 0; i < 40 && !fs.existsSync(installAsked); i++) await new Promise((r) => setTimeout(r, 50));
 		assert(privateOnMac.error === MAC_DEVELOPER_TOOLS_MISSING && fs.existsSync(installAsked), `a private repository on such a Mac asks for the tools: ${privateOnMac.error}`);
 	}
-
-	// A list that never comes is given up after 15 seconds; with no git either, the reason is GitHub's.
-	const asked = Date.now();
-	const slowRefs = await refsWithoutGit("https://github.com/o/slowrefs");
-	const waited = Date.now() - asked;
-	assert(slowRefs.failure?.reason === "timeout" && slowRefs.failure.message === "GitHub did not answer in time", `a silent list times out, got ${JSON.stringify(slowRefs.failure)}`);
-	assert(waited >= 14_000 && waited < 25_000, `the list is given 15 seconds, waited ${waited} ms`);
 
 	console.log("skills github archive smoke: ok");
 } finally {

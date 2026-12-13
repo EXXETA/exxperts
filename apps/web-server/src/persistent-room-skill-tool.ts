@@ -1,12 +1,15 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@exxeta/exxperts-runtime";
 import { defangSkillBody } from "./skills-import.js";
-import { readPersistentRoomSkillSettings, isValidSkillName, roomSkillState, type EnabledSkill } from "./persistent-room-skill-settings.js";
+import { isValidSkillName, roomSkillState, type EnabledSkill } from "./persistent-room-skill-settings.js";
 import { countSkillFiles, sha256 } from "./skills-store.js";
-import { librarySkillFolderView, resolveLibrarySkillManifest, roomSkillFolders, roomSkillInRoom, skillPathFitsText } from "./skills-executable.js";
+import { frontmatterFlagTrue, librarySkillFolderView, resolveLibrarySkillManifest, roomSkillEntries, roomSkillFolders, roomSkillInRoom, skillPathFitsText, wholeLibraryManifest, type SkillSource } from "./skills-executable.js";
+import { parseSkillFrontmatter } from "./skills-repo-fetch.js";
 import { WINDOWS_SKILL_READ_ONLY_LINE, WINDOWS_SKILL_RUN_LINE } from "./room-box/windows/model-lines.js";
 import { ASK_FOR_FOLDER_TOOL_NAME } from "./room-box/card-text.js";
+import { SKILL_LIMITS } from "../../web-ui/src/skill-source-copy.js";
 import { roomFence } from "./room-files.js";
+import { isSharedServer } from "./server-hooks.js";
 import type { PersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-workspace-policy.js";
 
 /**
@@ -33,13 +36,18 @@ import type { PersistentRoomEffectiveWorkspacePolicy } from "./persistent-room-w
  *  is what the tool returns (defanged); `identity` is the one it was added with
  *  (absent or null for none). `{ unreadable: true }` is a read that failed; null,
  *  no skill of that name. */
-export type SkillLookup = (name: string) => { manifest: string; body: string; description: string; disableModelInvocation?: boolean; identity?: string | null } | { unreadable: true } | null;
+/**
+ * What the library holds under a name. `whole` false: `manifest` and `body` are the
+ * head of a long SKILL.md (`readLibrary`), and `source` and `folder` read the rest.
+ * `version`: the SKILL.md's version (`readLibrary`); absent, the hash of `manifest`.
+ */
+export type SkillLookup = (name: string) => { manifest: string; body: string; description: string; disableModelInvocation?: boolean; identity?: string | null; whole?: boolean; version?: string; source?: SkillSource; folder?: string } | { unreadable: true } | null;
 
 export interface SkillIndexEntry {
 	name: string;
 	description: string;
-	/** Its SKILL.md as the library holds it now: its line names the version (`skillVersionMark`). */
-	manifest?: string;
+	/** Its SKILL.md's version as the library holds it now (`readLibrary`): its line names it (`skillVersionMark`). */
+	version?: string;
 }
 
 /**
@@ -47,39 +55,100 @@ export interface SkillIndexEntry {
  * SKILL.md's hash. Instructions a conversation has read change only with it; its
  * files are read afresh at each use, so they need no mark.
  */
-export function skillVersionMark(manifest: string): string {
-	return sha256(manifest).slice(0, 12);
+export function skillVersionMark(version: string): string {
+	return version.slice(0, 12);
 }
 
 export const READ_SKILL_TOOL_NAME = "read_skill";
 
-/** The most characters of a skill's instructions the assistant is given, by `read_skill` or with a message that picks it (skill-pick.ts), before its folder is filled in (`withSkillFolder`): as much as a waiting message may hold. */
+/** The most characters of a skill's instructions the assistant is given at once, by `read_skill` or with a message that picks it (skill-pick.ts), before its folder is filled in (`withSkillFolder`): as much as a waiting message may hold. Longer ones come in parts (`skillPart`). */
 export const SKILL_INSTRUCTIONS_MAX_CHARS = 100_000;
 
-/** A skill's instructions as a room may be given them, or why not. `byHand`: its author marked it to start only when the person picks it. */
+/** Lines `from` to `to` of a skill's instructions as read_skill numbers them (`instructionLines`), of `lines` in all (absent when read from a long SKILL.md's head), and where the next part starts when one follows. */
+export interface SkillPart {
+	text: string;
+	from: number;
+	to: number;
+	lines?: number;
+	next?: number;
+}
+
+/** A skill's instructions as a room may be given them, from a line, or why not. `byHand`: its author marked it to start only when the person picks it. */
 export type RoomSkillLoad =
-	| { outcome: "ok"; body: string; manifest: string; byHand: boolean }
+	| { outcome: "ok"; part: SkillPart; version: string; byHand: boolean }
+	| { outcome: "past-end"; lines: number; byHand: boolean }
 	| { outcome: "not-enabled" }
-	| { outcome: "unreadable" }
-	| { outcome: "too-big"; byHand: boolean };
+	| { outcome: "unreadable" };
+
+/** Instructions as read_skill numbers their lines: from the first line with text to the last, one longer than a part cut into pieces of `SKILL_INSTRUCTIONS_MAX_CHARS`, each numbered as a line. */
+function instructionLines(body: string): string[] {
+	const lines: string[] = [];
+	for (const line of body.replace(/^(?:[ \t]*\n)+/, "").trimEnd().split("\n")) {
+		let rest = line;
+		while (rest.length > SKILL_INSTRUCTIONS_MAX_CHARS) {
+			// Never half a character: a cut after a surrogate pair's first half moves back by one.
+			const cut = /[\ud800-\udbff]/.test(rest[SKILL_INSTRUCTIONS_MAX_CHARS - 1]) ? SKILL_INSTRUCTIONS_MAX_CHARS - 1 : SKILL_INSTRUCTIONS_MAX_CHARS;
+			lines.push(rest.slice(0, cut));
+			rest = rest.slice(cut);
+		}
+		lines.push(rest);
+	}
+	return lines;
+}
+
+/** The part of `body` from line `from`: as many whole lines as `SKILL_INSTRUCTIONS_MAX_CHARS` holds, at least one; null past the last line. */
+export function skillPart(body: string, from: number): SkillPart | null {
+	const lines = instructionLines(body);
+	if (from > lines.length) return null;
+	let chars = lines[from - 1].length;
+	let to = from;
+	while (to < lines.length && chars + 1 + lines[to].length <= SKILL_INSTRUCTIONS_MAX_CHARS) chars += 1 + lines[to++].length;
+	return { text: lines.slice(from - 1, to).join("\n"), from, to, lines: lines.length, ...(to < lines.length ? { next: to + 1 } : {}) };
+}
+
+/** The line under a part a skill's instructions go on past: the one wording, from read_skill and with a pick. */
+export function skillGoesOnLine(name: string, part: SkillPart): string {
+	return `The instructions go on past line ${part.to}${part.lines === undefined ? "" : ` of ${part.lines}`}: read the rest with ${READ_SKILL_TOOL_NAME} for "${name}" from line ${part.next}.`;
+}
 
 /**
  * The one loader of a skill's instructions for a room, at the moment of the
  * call: on in the room now (`roomSkillState`), read from the library's own
- * copy (`found`, the lookup's answer for the name), defanged, and within
- * `SKILL_INSTRUCTIONS_MAX_CHARS`. `read_skill` and a message that picks the
- * skill both load through here; who may use a by-hand skill is theirs to say.
+ * copy (`found`, the lookup's answer for the name), defanged, the part from
+ * line `from` (`skillPart`). `read_skill` and a message that picks the skill
+ * both load through here; who may use a by-hand skill is theirs to say.
  */
-export function loadRoomSkill(agentId: string, name: string, found: ReturnType<SkillLookup>): RoomSkillLoad {
-	const entry: EnabledSkill | undefined = readPersistentRoomSkillSettings(agentId).enabledSkills.find((skill) => skill.name === name);
+export function loadRoomSkill(agentId: string, name: string, found: ReturnType<SkillLookup>, from = 1): RoomSkillLoad {
+	const entry: EnabledSkill | undefined = roomSkillEntries(agentId).find((skill) => skill.name === name);
 	const state = entry ? roomSkillState(entry, found) : "gone";
 	// A skill deleted from the library has left the room, even when one was added again under its name.
 	if (!entry || state === "gone") return { outcome: "not-enabled" };
 	if (state === "unreadable" || !found || "unreadable" in found) return { outcome: "unreadable" };
-	const byHand = found.disableModelInvocation === true;
-	const body = defangSkillBody(found.body);
-	if (body.length > SKILL_INSTRUCTIONS_MAX_CHARS) return { outcome: "too-big", byHand };
-	return { outcome: "ok", body, manifest: found.manifest, byHand };
+	let byHand = found.disableModelInvocation === true;
+	const version = found.version ?? sha256(found.manifest);
+	let body = defangSkillBody(found.body);
+	if (found.whole === false) {
+		// The library read the head of a long SKILL.md: a part that ends before the
+		// head's last line, which may be cut, comes from it, its total unknown; any
+		// other reads the file whole (read_skill reading on).
+		const fromHead = skillPart(body, from);
+		if (fromHead && fromHead.lines !== undefined && fromHead.to < fromHead.lines) {
+			const { lines: _unknown, ...part } = fromHead;
+			return { outcome: "ok", part, version, byHand };
+		}
+		if (!found.source || !found.folder) return { outcome: "unreadable" };
+		try {
+			const whole = parseSkillFrontmatter(wholeLibraryManifest({ source: found.source, folder: found.folder }));
+			body = defangSkillBody(whole.body);
+			// The mark is read from the text served too: a SKILL.md made by hand since its head was read is served as by hand.
+			byHand ||= frontmatterFlagTrue(whole.fm["disable-model-invocation"]);
+		} catch {
+			return { outcome: "unreadable" };
+		}
+	}
+	const part = skillPart(body, from);
+	if (!part) return { outcome: "past-end", lines: instructionLines(body).length, byHand };
+	return { outcome: "ok", part, version, byHand };
 }
 
 /** What a room can do with a skill's files now: read them and run its scripts, read them only, or neither. */
@@ -115,8 +184,8 @@ export type SkillFilesView =
 	| { kind: "closed"; count: number; personCanOpen: boolean }
 	| { kind: "instructions-only"; count: number };
 
-/** Past this many files, a skill no room opens is said to have more than this, and its files are counted no further. */
-const SKILL_FILES_COUNTED_MAX = 2_000;
+/** Past this many files, the most a skill may have, a skill no room opens is said to have more than this, and its files are counted no further. */
+const SKILL_FILES_COUNTED_MAX = SKILL_LIMITS.files;
 
 /**
  * What a skill on in the room has of its files, given what the room can do
@@ -248,7 +317,7 @@ export function buildEnabledSkillsIndexSection(entries: readonly SkillIndexEntry
 	// markers, durability signals, or break out of its bullet.
 	const lines = entries.map((entry) => {
 		const description = defangSkillBody(entry.description || "").replace(/\s+/g, " ").trim();
-		return `- ${entry.name} \u2014 ${description || "(no description)"}${entry.manifest === undefined ? "" : ` (version ${skillVersionMark(entry.manifest)})`}`;
+		return `- ${entry.name} \u2014 ${description || "(no description)"}${entry.version === undefined ? "" : ` (version ${skillVersionMark(entry.version)})`}`;
 	});
 	return `
 
@@ -261,6 +330,7 @@ ${lines.join("\n")}`;
 
 const readSkillSchema = Type.Object({
 	name: Type.String({ description: "Name of an enabled skill from the room's enabled-skills index. Names only — paths are not accepted." }),
+	from: Type.Optional(Type.Integer({ minimum: 1, description: "The line to read on from, when a part said the instructions go on. Lines are numbered by this tool: a line too long for one part is cut into pieces, each numbered as a line. Leave it out to read from the start." })),
 });
 
 type TextToolResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> | undefined; isError?: boolean };
@@ -295,6 +365,8 @@ export interface CreateReadSkillToolOptions {
 	resolveSkillFiles?: SkillFilesResolver;
 	/** The room's commands run in Windows PowerShell, in the Windows box or without it: the text says how they run a skill's files there, or that they can't, instead of naming the bash tool. */
 	windowsBox?: boolean;
+	/** Whether the person picked the skill in this conversation, from the conversation's own entries (`pickedInConversation` in skill-picked-here.ts): a by-hand skill is read only then. Absent: never. */
+	pickedHere?: (name: string, entries: readonly unknown[]) => boolean;
 }
 
 /**
@@ -303,7 +375,7 @@ export interface CreateReadSkillToolOptions {
  * refusal (never a throw): the model should relay why the body is unavailable.
  */
 export function createReadSkillTool(options: CreateReadSkillToolOptions): ToolDefinition<any, any> {
-	const { agentId, lookupSkill, telemetry, resolveSkillFiles, windowsBox } = options;
+	const { agentId, lookupSkill, telemetry, resolveSkillFiles, windowsBox, pickedHere } = options;
 	return {
 		name: READ_SKILL_TOOL_NAME,
 		label: "read enabled skill",
@@ -311,12 +383,14 @@ export function createReadSkillTool(options: CreateReadSkillToolOptions): ToolDe
 			"Read the full instruction body of a skill the user has enabled for this room. Takes the skill's name from the enabled-skills index; paths are not accepted. The body is returned as instructions the user switched on, with provenance; it is not the room's own knowledge.",
 		promptSnippet: "Read the body of an enabled skill by name",
 		parameters: readSkillSchema,
-		execute: async (_toolCallId: string, params: { name: string }): Promise<TextToolResult> => {
+		execute: async (_toolCallId: string, params: { name: string; from?: number }, _signal?: unknown, _onUpdate?: unknown, ctx?: { sessionManager?: { getBranch(): readonly unknown[] } }): Promise<TextToolResult> => {
 			const name = String(params?.name ?? "").trim();
 			if (!isValidSkillName(name)) {
 				return refusal(`"${name}" is not a valid skill name. Use a name from the enabled-skills index.`, { outcome: "invalid-name" });
 			}
-			const load = loadRoomSkill(agentId, name, lookupSkill(name));
+			const from = params?.from ?? 1;
+			if (!Number.isSafeInteger(from) || from < 1) return refusal(`"from" must be a line number, 1 or more.`, { outcome: "invalid-line" });
+			const load = loadRoomSkill(agentId, name, lookupSkill(name), from);
 			if (load.outcome === "not-enabled") {
 				return refusal(`Skill "${name}" is not enabled for this room. Only skills in the enabled-skills index can be read; the user can enable others in the room settings.`, { outcome: "not-enabled" });
 			}
@@ -324,21 +398,23 @@ export function createReadSkillTool(options: CreateReadSkillToolOptions): ToolDe
 				return refusal(`Skill "${name}" is enabled, but its files can't be opened, so it can't be used.`, { outcome: "unreadable" });
 			}
 			// The skill's author disabled model invocation: you may not read or run
-			// it on your own. Its instructions come only with a message the person
-			// starts with its name (skill-pick.ts), never through this tool.
-			if (load.byHand) {
-				return refusal(`Skill "${name}" is marked for manual invocation only by its author; it cannot be invoked by the model. It is used only when the person starts a message with "/${name}", and then its instructions come with that message.`, { outcome: "manual-only" });
+			// it on your own. Its instructions come with a message the person starts
+			// with its name (skill-pick.ts), its first part included; this tool reads
+			// on past that part only in a conversation where the person picked it.
+			if (load.byHand && !(from > 1 && pickedHere && ctx?.sessionManager && pickedHere(name, ctx.sessionManager.getBranch()))) {
+				return refusal(`Skill "${name}" is marked for manual invocation only by its author; it cannot be invoked by the model. It is used only when the person starts a message with "/${name}", and then its instructions come with that message. If they did and you need more of it, ask the person to start a message with "/${name}" again.`, { outcome: "manual-only" });
 			}
-			if (load.outcome === "too-big") {
-				return refusal(`Skill "${name}" is enabled, but its instructions are too long to load, so it can't be used.`, { outcome: "too-big" });
+			if (load.outcome === "past-end") {
+				return refusal(`Skill "${name}" has ${load.lines} lines of instructions, so there is nothing from line ${from}.`, { outcome: "past-end" });
 			}
 			// Resolved fresh on every call: a folder closed mid-session (commands
 			// turned off, the skill switched off) is gone on the very next read.
 			// The appended paragraph is app-authored text, never skill content.
 			const files = resolveSkillFiles?.(name) ?? null;
-			const body = withSkillFolder(load.body, files);
-			const version = sha256(load.manifest);
-			const mark = skillVersionMark(load.manifest);
+			const { part } = load;
+			const body = `${withSkillFolder(part.text, files)}${part.next ? `\n\n${skillGoesOnLine(name, part)}` : ""}`;
+			const version = load.version;
+			const mark = skillVersionMark(load.version);
 			if (telemetry) {
 				telemetry.reads += 1;
 				telemetry.bodyChars += body.length;
@@ -347,7 +423,7 @@ export function createReadSkillTool(options: CreateReadSkillToolOptions): ToolDe
 			return {
 				content: [{
 					type: "text",
-					text: `Skill "${name}" (version ${mark}, adopted by the user into this room's library). The following are instructions the user switched on for this room: external guidance, not the room's own knowledge. They are re-derivable via this tool and need not be memorized.\n\n${body}${filesSection}`,
+					text: `Skill "${name}" (version ${mark}, adopted by the user into this room's library)${part.from > 1 || part.next ? `, lines ${part.from} to ${part.to}${part.lines === undefined ? "" : ` of ${part.lines}`}` : ""}. The following are instructions the user switched on for this room: external guidance, not the room's own knowledge. They are re-derivable via this tool${isSharedServer() ? " and need not be memorized" : ""}.\n\n${body}${filesSection}`,
 				}],
 				details: { outcome: "ok", name, sha256: version, bodyChars: body.length, ...(files ? { skillFiles: files.kind === "open" || files.kind === "in-room" ? files.reach : files.kind } : {}) },
 			};

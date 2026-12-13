@@ -16,6 +16,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit, waitForServer } from "./smoke-server-process.js";
+import { markWhatsNewSeen, openRoomSettings } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
 import { waitEvery } from "./smoke-wait.js";
 
@@ -151,19 +153,12 @@ function assertSettingsFrameWithoutPath(frame: any, place: Place, where: string)
 
 async function openWorkspacePane(page: Page) {
 	const card = page.locator(".persistent-agent-card").filter({ hasText: ROOM_NAME });
-	await card.waitFor({ timeout: 15_000 });
-	await card.locator(".card-gear-btn").click();
+	await openRoomSettings(card);
 	await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
-	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder$/ }).first().click();
+	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 	const pane = page.locator(".room-settings-section:not([hidden]) .room-workspace-section");
 	await pane.locator(".workspace-folder-name").waitFor({ timeout: 10_000 });
 	return pane;
-}
-
-async function dismissWhatsNew(page: Page): Promise<void> {
-	await page.waitForLoadState("networkidle");
-	const close = page.locator(".whats-new-close");
-	if (await close.count()) await close.click();
 }
 
 // The page there shows the folder's name, and no path and no line about one.
@@ -188,7 +183,7 @@ const checks = (part: string): boolean => !only || only === part;
 try {
 	// 1. This computer, with remote access on a test address.
 	const desk = makePlace("desk", await freePort());
-	const deskServer = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: serverEnv(desk, { EXXPERTS_REMOTE_TEST_ADDRESS: "::1" }) });
+	const deskServer = startSmokeServer({ env: serverEnv(desk, { EXXPERTS_REMOTE_TEST_ADDRESS: "::1" }) });
 	servers.push(deskServer);
 	deskServer.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	deskServer.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -280,14 +275,14 @@ try {
 		const remoteContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 		await remoteContext.addCookies([{ name: "exxperts_remote_device", value: deviceKey, url: `http://[::1]:${desk.port}` }]);
 		const remotePage = await remoteContext.newPage();
-		await remotePage.goto(`http://[::1]:${desk.port}/`);
-		await dismissWhatsNew(remotePage);
+		await markWhatsNewSeen(desk.baseUrl);
+		await remotePage.goto(`http://[::1]:${desk.port}/#/rooms`);
 		await assertNameOnlyPage(remotePage, desk, "through a remote device");
 		await remoteContext.close();
 		const sharedContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 		const sharedPage = await sharedContext.newPage();
-		await sharedPage.goto(`${shared.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await dismissWhatsNew(sharedPage);
+		await markWhatsNewSeen(shared.baseUrl);
+		await sharedPage.goto(`${shared.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await assertNameOnlyPage(sharedPage, shared, "on a shared server");
 		await sharedContext.close();
 		pass("the page through a remote device and on a shared server shows the folder's name only");

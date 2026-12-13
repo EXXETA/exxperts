@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
+import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import { readPersistentRoomGlobalInstructionsEnabled } from "./persistent-room-global-instructions-setting.js";
 import { normalizePersistentRoomInstructionsText, parsePersistentRoomInstructionsMarker, persistentRoomInstructionsLayerHeading, persistentRoomInstructionsMarkerLine, validatePersistentRoomInstructionsText } from "./persistent-room-instructions-text.js";
@@ -77,8 +78,9 @@ function safeAgentId(raw: string): string {
 	return id;
 }
 
+/** The room's instructions file; a linked room reads the one of the room whose content it reads (room-content-source.ts). */
 export function persistentRoomInstructionsPath(agentIdRaw: string, options: PersistentRoomInstructionsStorageOptions = {}): string {
-	const agentId = safeAgentId(agentIdRaw);
+	const agentId = safeAgentId(contentRoomOf(String(agentIdRaw ?? "").trim()));
 	return path.join(persistentAgentRootPath(agentId, options.persistentAgentsRoot ?? DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT), ROOM_INSTRUCTIONS_FILENAME);
 }
 
@@ -184,6 +186,7 @@ function assertWritableInstructionsTarget(file: string, whose: string): void {
  * that temp file rather than leaving it in the room folder.
  */
 export function writePersistentRoomInstructions(agentIdRaw: string, raw: unknown, options: PersistentRoomInstructionsStorageOptions = {}, now = new Date()): PersistentRoomInstructions {
+	refuseContentWriteOf(String(agentIdRaw ?? "").trim());
 	return writeInstructionsFile(persistentRoomInstructionsPath(agentIdRaw, options), raw, "this room's instructions file", now);
 }
 

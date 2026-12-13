@@ -38,7 +38,8 @@ fs.writeFileSync(path.join(appDir, "openai-compatible-ai-profile.json"), JSON.st
 fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }));
 
 const { archivePersistentAgent, createPersistentAgentFromScaffoldInput, createPersistentAgentInstance, listArchivedPersistentAgents, listPersistentAgents, writePersistentAgentThread } = await import("../src/persistent-agents.js");
-const { buildMemoryAskContext, buildMemoryDigest, buildMemoryOverview, searchMemory } = await import("../src/memory-api.js");
+const { buildMemoryAskContext } = await import("../src/memory-ask.js");
+const { buildMemoryDigest, buildMemoryOverview, searchMemory } = await import("../src/memory-api.js");
 const { aiDefaultsPayload } = await import("../src/ai-models.js");
 const { writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
 

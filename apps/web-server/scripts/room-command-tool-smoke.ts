@@ -187,7 +187,7 @@ async function createBashRoom(server: SmokeServer, folder: string): Promise<stri
 const WebSocketImpl: any = (await import("ws")).default;
 
 type Result = { text: string; isError: boolean };
-/** A message's calls as the chat received them: each result in the model's order, and each step's start and end as `start call_0`, `end call_0`. */
+/** A message's calls as the chat received them: each result in the model's order, and each step's start and end by its call's place in the message, as `start 0`, `end 0`, since a call's id may be one the app made. */
 type Batch = { results: Result[]; steps: string[] };
 type Conversation = {
 	run: (call: { command: string; timeout?: number }) => Promise<Result>;
@@ -234,7 +234,9 @@ async function openConversation(server: SmokeServer, agentId: string, conversati
 				const events = turnFrames.filter((frame) => frame?.type === "event").map((frame) => frame.event);
 				const results = events.filter((event) => event?.type === "message_end" && event?.message?.role === "toolResult").map((event) => ({ text: (event.message.content ?? []).filter((part: any) => part?.type === "text").map((part: any) => part.text).join("\n"), isError: event.message.isError === true }));
 				assert(results.length === calls.length, `the chat must receive each call's result, got ${results.length} of ${calls.length}`);
-				const steps = events.filter((event) => event?.type === "tool_execution_start" || event?.type === "tool_execution_end").map((event) => `${event.type === "tool_execution_start" ? "start" : "end"} ${event.toolCallId}`);
+				const callIds = events.filter((event) => event?.type === "message_end" && event?.message?.role === "assistant").flatMap((event) => (event.message.content ?? []).filter((part: any) => part?.type === "toolCall").map((part: any) => part.id));
+				assert(callIds.length === calls.length && new Set(callIds).size === calls.length, `the model's message must carry each call under an id of its own, got ${JSON.stringify(callIds)}`);
+				const steps = events.filter((event) => event?.type === "tool_execution_start" || event?.type === "tool_execution_end").map((event) => `${event.type === "tool_execution_start" ? "start" : "end"} ${callIds.indexOf(event.toolCallId)}`);
 				return { results, steps };
 			}
 			const errors = turnFrames.filter((frame) => String(frame?.type ?? "").includes("error"));
@@ -340,7 +342,7 @@ try {
 	const ordered = await openConversation(server, room, "conv-order");
 	const read = (file: string): Call => ({ name: "read", args: { path: file } });
 	const command = (line: string): Call => ({ name: "bash", args: { command: line } });
-	const oneAfterAnother = (steps: string[], count: number) => steps.join(", ") === Array.from({ length: count }, (_, at) => `start call_${at}, end call_${at}`).join(", ");
+	const oneAfterAnother = (steps: string[], count: number) => steps.join(", ") === Array.from({ length: count }, (_, at) => `start ${at}, end ${at}`).join(", ");
 	const made = await ordered.batch([command("sleep 0.5; printf made-by-command > made.txt"), read("made.txt")]);
 	assert(!made.results[1].isError && made.results[1].text.includes("made-by-command"), `a read beside the command that makes its file must find it, got ${JSON.stringify(made.results[1])}`);
 	assert(oneAfterAnother(made.steps, 2), `a message with a command runs its calls one after another, got ${made.steps.join(", ")}`);
@@ -350,7 +352,7 @@ try {
 	fs.writeFileSync(path.join(folder, "second.txt"), "second file");
 	const reads = await ordered.batch([read("first.txt"), read("second.txt")]);
 	assert(reads.results[0].text.includes("first file") && reads.results[1].text.includes("second file"), `both reads, got ${JSON.stringify(reads.results)}`);
-	assert(reads.steps.slice(0, 2).join(", ") === "start call_0, start call_1", `a message of reads only starts them together, got ${reads.steps.join(", ")}`);
+	assert(reads.steps.slice(0, 2).join(", ") === "start 0, start 1", `a message of reads only starts them together, got ${reads.steps.join(", ")}`);
 	console.log("ok: a message of reads only runs them at the same time");
 
 	const wrote = await ordered.batch([{ name: "write", args: { path: "written.txt", content: "made-by-write" } }, read("written.txt")]);
@@ -367,7 +369,7 @@ try {
 	let stopSent = false;
 	const stoppedAt = Date.now();
 	const cut = await ordered.batch([command("sleep 30"), command("printf after-stop > after-stop.txt"), read("first.txt")], (frames, send) => {
-		if (stopSent || !frames.some((frame) => frame?.type === "event" && frame?.event?.type === "tool_execution_start" && frame.event.toolCallId === "call_0")) return;
+		if (stopSent || !frames.some((frame) => frame?.type === "event" && frame?.event?.type === "tool_execution_start")) return;
 		stopSent = true;
 		send({ type: "abort", shown: 0 });
 	});
@@ -385,7 +387,7 @@ try {
 	const asked = await asking.batch([command("printf asked-first > asked.txt"), read("asked.txt")], (frames, send) => {
 		const card = frames.find((frame) => frame?.type === "ui_request" && frame.kind === "run");
 		if (!card || readBeforeAnswer !== undefined) return;
-		readBeforeAnswer = frames.some((frame) => frame?.type === "event" && frame?.event?.type === "tool_execution_start" && frame.event.toolCallId === "call_1");
+		readBeforeAnswer = frames.some((frame) => frame?.type === "event" && frame?.event?.type === "tool_execution_start" && frame.event.toolName === "read");
 		setTimeout(() => send({ type: "ui_response", id: card.id, value: true }), ANSWER_FLOOR_MS + 50);
 	});
 	asking.close();
@@ -442,7 +444,7 @@ try {
 	// Section 5 runs the plain one live, room-box-live-files-smoke the Mac's; no Windows box starts on this machine, so a stand-in holds its place.
 	const { createRoomCommandTools } = await import("../src/room-command-tool.js");
 	const standIn = (kind?: "windows") => ({ kind, operations: () => ({ exec: async () => ({ exitCode: 0 }) }), privateTemp: async () => tempRoot, readsSpills: () => false, noteSpill: () => {} });
-	const offered = { plain: createRoomCommandTools(folder), mac: createRoomCommandTools(folder, { box: standIn(), outside: { questions: { watcher: () => "none" } as any, setOffered: () => {} } }), windows: createRoomCommandTools(folder, { box: standIn("windows"), outside: { questions: { watcher: () => "none" } as any, setOffered: () => {} } }) };
+	const offered = { plain: createRoomCommandTools(folder), mac: createRoomCommandTools(folder, { box: standIn(), outside: { questions: { canAsk: () => false } as any, setOffered: () => {} } }), windows: createRoomCommandTools(folder, { box: standIn("windows"), outside: { questions: { canAsk: () => false } as any, setOffered: () => {} } }) };
 	for (const [where, commands] of Object.entries(offered)) {
 		const modes = commands.tools.map((tool) => `${tool.name} ${tool.executionMode}`);
 		assert(modes.includes("bash sequential") && modes.every((mode) => mode.endsWith(" sequential")), `${where}: every command tool runs its message's calls in order, got ${modes.join(", ")}`);

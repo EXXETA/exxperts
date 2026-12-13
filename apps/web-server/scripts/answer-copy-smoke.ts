@@ -8,7 +8,7 @@
 //
 // Offline: the room's model is a synthetic OpenAI-compatible server in this
 // process that answers at once.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -17,7 +17,9 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -59,6 +61,10 @@ const EXTRAS = [
 	"Extras last.",
 ].join("\n\n");
 const FIGURES_PROMPT = "Show every figure.";
+// An answer in two parts with a step between them: its Copy sits under the last part.
+const STEPS_PROMPT = "Look it up, then answer.";
+const STEPS_FIRST = "Looking it up first.";
+const STEPS_LAST = "Found it, here it is.";
 // The answer's own use of the words the tools show: these stay, on any copy.
 const OWN_WORDS = "Copy, Code, Picture, Chart, Table and Diagram are our own words.";
 const FIGURES = [
@@ -104,7 +110,15 @@ const provider = http.createServer((req, res) => {
 		const base = { id: "cmpl_answer_copy", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: body.model };
 		// What the person asked last decides the answer: the history repeats the earlier questions.
 		const asked = JSON.stringify([...(body.messages ?? [])].reverse().find((message: { role?: string; content?: unknown }) => message.role === "user" && !JSON.stringify(message.content ?? "").includes(ROOM_STATE_HEADING)) ?? "");
-		const said = asked.includes(FIGURES_PROMPT) ? FIGURES : asked.includes(EXTRAS_PROMPT) ? EXTRAS : asked.includes(ANSWER_PROMPT) ? ANSWER : "Noted.";
+		if (asked.includes(STEPS_PROMPT) && body.messages?.at(-1)?.role !== "tool") {
+			const call = { index: 0, id: `call_read_${Date.now()}`, type: "function", function: { name: "read", arguments: JSON.stringify({ path: "notes.md" }) } };
+			sse(res, { ...base, choices: [{ index: 0, delta: { role: "assistant", content: STEPS_FIRST, tool_calls: [call] }, finish_reason: null }] });
+			sse(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } });
+			res.write("data: [DONE]\n\n");
+			res.end();
+			return;
+		}
+		const said = asked.includes(STEPS_PROMPT) ? STEPS_LAST : asked.includes(FIGURES_PROMPT) ? FIGURES : asked.includes(EXTRAS_PROMPT) ? EXTRAS : asked.includes(ANSWER_PROMPT) ? ANSWER : "Noted.";
 		sse(res, { ...base, choices: [{ index: 0, delta: { role: "assistant", content: said }, finish_reason: null }] });
 		sse(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } });
 		res.write("data: [DONE]\n\n");
@@ -198,10 +212,7 @@ try {
 	const agentId = agents.createPersistentAgentFromScaffoldInput({ displayName: "Copy Room", userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
 	roomModels.writeRoomModels(agentId, { conversation: { provider: "fake-gpt", model: "gpt-fake" } });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -218,14 +229,11 @@ try {
 		const page = await ctx.newPage();
 		const pageErrors: string[] = [];
 		page.on("pageerror", (error) => pageErrors.push(String(error)));
-		const enterRoom = async (on: Page, origin: string, action: "Enter" | "Resume") => {
-			await on.goto(`${origin}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await on.waitForLoadState("networkidle");
-			const dismiss = on.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await on.locator(".persistent-agent-card").filter({ hasText: "Copy Room" }).getByRole("button", { name: action }).click();
+		const enterRoom = async (on: Page, origin: string) => {
+			await openAppHome(on, origin);
+			await on.locator(".persistent-agent-card").filter({ hasText: "Copy Room" }).getByRole("link").click();
 		};
-		await enterRoom(page, baseUrl, "Enter");
+		await enterRoom(page, baseUrl);
 		const composer = page.locator("textarea").first();
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		const ask = async (prompt: string, firstWords: string) => {
@@ -261,6 +269,43 @@ try {
 				assertWholeAnswer(got.html, `${theme} button`);
 			});
 		}
+
+		await check("the answer's Copy shows only while the pointer is over its answer or the keyboard is in it", async () => {
+			const shown = () => answerButton.evaluate((button) => Number(getComputedStyle(button).opacity));
+			const row = page.locator(".bubble-row").filter({ has: answerButton });
+			await page.mouse.move(2, 2);
+			await composer.focus();
+			await waitUntil(async () => (await shown()) === 0, "the button is hidden at rest");
+			await row.locator(".assistant-markdown").hover();
+			await waitUntil(async () => (await shown()) > 0, "the pointer over the answer shows the button");
+			await answerButton.hover();
+			await waitUntil(async () => (await shown()) === 1, "the pointer on the button shows it at full strength");
+			await page.mouse.move(2, 2);
+			await waitUntil(async () => (await shown()) === 0, "the pointer leaving hides it again");
+			// From the composer, Shift+Tab walks back through the page to the button: it shows while it has the keyboard.
+			for (let step = 0; step < 40 && !(await answerButton.evaluate((button) => button === document.activeElement)); step++) await page.keyboard.press("Shift+Tab");
+			assert(await answerButton.evaluate((button) => button === document.activeElement), "the keyboard reaches the answer's Copy");
+			await waitUntil(async () => (await shown()) > 0, "the button shows while it has the keyboard");
+		});
+
+		await check("on a touch screen the answer's Copy stays shown at rest", async () => {
+			// One window holds a room at a time: this one steps out while the touch screen has it, and comes back.
+			await page.goto(`${baseUrl}/healthz`);
+			const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+			try {
+				const phone = await touch.newPage();
+				await enterRoom(phone, baseUrl);
+				const button = phone.locator(".message-copy-assistant").first();
+				await button.waitFor();
+				assert(await phone.evaluate(() => matchMedia("(hover: none)").matches), "the touch page has no hover");
+				const opacity = await button.evaluate((element) => Number(getComputedStyle(element).opacity));
+				assert(opacity > 0, `the button shows at rest, its opacity is ${opacity}`);
+			} finally {
+				await touch.close();
+			}
+			await enterRoom(page, baseUrl);
+			await answerButton.waitFor();
+		});
 
 		await check("the code block's Copy stays plain text", async () => {
 			await answer.locator(".code-block").hover();
@@ -398,6 +443,22 @@ try {
 			}
 		});
 
+		await check("an answer in parts shows its Copy while the pointer is over any part of it, not over the question", async () => {
+			const last = await ask(STEPS_PROMPT, STEPS_LAST);
+			const first = page.locator(".assistant-markdown").filter({ hasText: STEPS_FIRST });
+			const button = page.locator(".bubble-row").filter({ has: last }).locator(".message-copy-assistant");
+			await button.waitFor();
+			assert((await page.locator(".bubble-row").filter({ has: first }).locator(".message-copy-assistant").count()) === 0, "the answer's first part has no Copy of its own");
+			const shown = () => button.evaluate((node) => Number(getComputedStyle(node).opacity));
+			await page.mouse.move(2, 2);
+			await composer.focus();
+			await waitUntil(async () => (await shown()) === 0, "the button is hidden at rest");
+			await first.hover();
+			await waitUntil(async () => (await shown()) > 0, "the pointer over the answer's first part shows its Copy");
+			await page.locator(".bubble-row.user").filter({ hasText: STEPS_PROMPT }).locator(".bubble").hover();
+			await waitUntil(async () => (await shown()) === 0, "the pointer over the question leaves it hidden");
+		});
+
 		await check("over plain http the page has no clipboard API, and the button still copies the markdown", async () => {
 			// The server answers only its own address, so the origin itself shows what plain http takes away and a room page is then built the same way.
 			const lan = await ctx.newPage();
@@ -412,7 +473,7 @@ try {
 				Object.defineProperty(Navigator.prototype, "clipboard", { value: undefined });
 				delete (window as { ClipboardItem?: unknown }).ClipboardItem;
 			});
-			await enterRoom(plain, baseUrl, "Resume");
+			await enterRoom(plain, baseUrl);
 			assert(await plain.evaluate(() => navigator.clipboard === undefined && !("ClipboardItem" in window)), "the room page has no clipboard API");
 			const button = plain.locator(".message-copy-assistant").first();
 			await button.waitFor();

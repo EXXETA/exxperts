@@ -323,7 +323,14 @@ function pruneMaintenanceDiagnostics(dir: string): void {
 export function writeMaintenanceDiagnosticsRecord(roomRootDir: string, record: MaintenanceDiagnosticsRecord, file?: string): string | null {
 	try {
 		const dir = maintenanceDiagnosticsDir(roomRootDir);
-		fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+		// Only inside the room's own folder: a late record of a room deleted meanwhile makes no folder again.
+		for (const folder of [path.dirname(dir), dir]) {
+			try {
+				fs.mkdirSync(folder, { mode: 0o700 });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			}
+		}
 		const target = file ?? recordFilePath(dir, new Date(record.at), record.process);
 		fs.writeFileSync(target, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
 		if (!file) pruneMaintenanceDiagnostics(dir);
@@ -394,6 +401,11 @@ export interface MaintenanceDiagnosticsInput {
 	 * it. It is never written and never leaves this module.
 	 */
 	roomText?: string;
+	/**
+	 * False when the prompt carried the person's words: a provider's error sentence may then name a short piece of them
+	 * that no comparison can tell from other text, so a failed call keeps only its kind (errorClass, stopReason).
+	 */
+	errorSentence?: boolean;
 	now?: () => Date;
 }
 
@@ -487,7 +499,7 @@ export function recordMaintenanceWorkerCalls<TModel extends { provider: string; 
 					parseSignature: maintenanceDiagnosticsParseSignature("", markers),
 					outcome: "error",
 					errorClass: (error as Error)?.name || "Error",
-					...((error as Error)?.message?.trim() ? { errorSentence: redactMaintenanceDiagnosticsSentence((error as Error).message, undefined, normalizedRoomText) } : {}),
+					...(input.errorSentence !== false && (error as Error)?.message?.trim() ? { errorSentence: redactMaintenanceDiagnosticsSentence((error as Error).message, undefined, normalizedRoomText) } : {}),
 				});
 				throw error;
 			}

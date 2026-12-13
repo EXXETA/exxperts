@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { classifyRemoteRoute } from "../src/remote-route-policy.js";
 import { recordedAddress, resolveRepoSource, shownRepositoryAddress } from "../src/skills-repo-fetch.js";
-import { skillUpdatesFailedLine } from "../../web-ui/src/skill-source-copy.js";
+import { SKILL_LIMITS, SKILL_NAME_MAX_LENGTH, SKILL_UPLOAD_CONTENT_TYPE, SKILL_UPLOAD_NAME_HEADER, skillSizeText, skillUpdatesFailedLine, skillUpdateTooBigLine } from "../../web-ui/src/skill-source-copy.js";
 import { pairDevice, remoteRequest } from "./smoke-pairing.js";
 import { git, gitServesHttp, startStandInGitServer, writeSkill } from "./stand-in-git-server.js";
 import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, type AuthedFetchInit } from "./smoke-server-process.js";
@@ -380,7 +380,7 @@ try {
 		fs.rmSync(libWork("skills/eta"), { recursive: true });
 		writeSkill(lib.work, "skills/theta", "theta", "The theta instructions,\u200b second.");
 		for (const name of ["iota", "mu", "nu", "xi", "omicron"]) writeSkill(lib.work, `skills/${name}`, name, `The ${name} instructions, second.`);
-		fs.writeFileSync(libWork("skills/kappa/big.bin"), Buffer.alloc(9 * 1024 * 1024, 0x61));
+		fs.writeFileSync(libWork("skills/kappa/big.bin"), Buffer.alloc(SKILL_LIMITS.bytes + 1024 * 1024, 0x61));
 		libSecond = lib.commit("second");
 		lib.push();
 		// iota is changed on this computer.
@@ -615,7 +615,7 @@ try {
 
 	await row("22 a skill replaced by an upload between the check and Update is not overwritten", async () => {
 		const found = libChecked.get("nu");
-		const uploaded = await post("/api/skills/upload", { filename: "SKILL.md", contentBase64: Buffer.from("---\nname: nu\ndescription: The uploaded nu.\n---\n\nUploaded.\n").toString("base64") });
+		const uploaded = await json("/api/skills/upload", { method: "POST", headers: { "content-type": SKILL_UPLOAD_CONTENT_TYPE, [SKILL_UPLOAD_NAME_HEADER]: "SKILL.md" }, body: Buffer.from("---\nname: nu\ndescription: The uploaded nu.\n---\n\nUploaded.\n") });
 		assert(uploaded.status === 200 && uploaded.body?.replaces === true, `the upload asks to replace nu, got ${uploaded.status} ${JSON.stringify(uploaded.body)}`);
 		const accepted = await post("/api/skills/accept", { id: "nu", displayName: uploaded.body.name, description: uploaded.body.description, instructions: uploaded.body.body, source: "upload", replace: true });
 		assert(accepted.status < 300, `the Replace works, got ${accepted.status} ${JSON.stringify(accepted.body)}`);
@@ -849,10 +849,10 @@ try {
 		assert(JSON.stringify(snapshot("rebound")) === JSON.stringify(was), "the skill added again is as it was");
 	});
 
-	await row("37 a rename to a name of 48 characters gives it, and so does one of 49, which the add takes cut to 48", async () => {
+	await row("37 a rename to a name as long as a name may be gives it, and so does one a character longer, which the add takes cut", async () => {
 		const lengths = makeRepo("lengths");
-		const name48 = `renamed-${"x".repeat(40)}`;
-		const name49 = `renamed-${"y".repeat(41)}`;
+		const name48 = `renamed-${"x".repeat(SKILL_NAME_MAX_LENGTH - 8)}`;
+		const name49 = `renamed-${"y".repeat(SKILL_NAME_MAX_LENGTH - 7)}`;
 		writeSkill(lengths.work, "skills/fits", "fits", "Fits.");
 		writeSkill(lengths.work, "skills/overlong", "overlong", "Overlong.");
 		lengths.commit("first");
@@ -864,13 +864,13 @@ try {
 		lengths.push();
 		const checked = await checkUpdates(["fits", "overlong"]);
 		const fits = checked.get("fits");
-		assert(fits?.state === "renamed" && fits.renamedTo === name48, `a 48-character new name is given, got ${JSON.stringify(fits)}`);
+		assert(fits?.state === "renamed" && fits.renamedTo === name48, `a ${SKILL_NAME_MAX_LENGTH}-character new name is given, got ${JSON.stringify(fits)}`);
 		const overlong = checked.get("overlong");
-		assert(overlong?.state === "renamed" && overlong.renamedTo === name49, `a 49-character new name is given, got ${JSON.stringify(overlong)}`);
+		assert(overlong?.state === "renamed" && overlong.renamedTo === name49, `a ${SKILL_NAME_MAX_LENGTH + 1}-character new name is given, got ${JSON.stringify(overlong)}`);
 		const { added } = await addFromRepository(lengths.url, "skills/fits");
-		assert(added.status === 201 && fs.existsSync(path.join(store, name48, "SKILL.md")), `the 48-character name the line gives is added, got ${added.status} ${JSON.stringify(added.body)}`);
+		assert(added.status === 201 && fs.existsSync(path.join(store, name48, "SKILL.md")), `the ${SKILL_NAME_MAX_LENGTH}-character name the line gives is added, got ${added.status} ${JSON.stringify(added.body)}`);
 		const cut = await addFromRepository(lengths.url, "skills/overlong");
-		assert(cut.added.status === 201 && fs.existsSync(path.join(store, name49.slice(0, 48), "SKILL.md")), `the 49-character name is added cut to 48, got ${cut.added.status} ${JSON.stringify(cut.added.body)}`);
+		assert(cut.added.status === 201 && fs.existsSync(path.join(store, name49.slice(0, SKILL_NAME_MAX_LENGTH), "SKILL.md")), `the ${SKILL_NAME_MAX_LENGTH + 1}-character name is added cut to ${SKILL_NAME_MAX_LENGTH}, got ${cut.added.status} ${JSON.stringify(cut.added.body)}`);
 	});
 
 	await row("38 a skill at a repository's root comes in whole, and its update brings the whole checkout, a file added runnable and one that only gains the mark listed with the scripts", async () => {
@@ -903,6 +903,49 @@ try {
 			const mode = (file: string) => fs.statSync(path.join(store, "rooted", file)).mode & 0o777;
 			assert(mode("bin/run") === 0o700 && mode("tool") === 0o700 && mode("README.md") === 0o600, `runnable files are runnable after the update, the others 0600, got ${mode("bin/run").toString(8)} ${mode("tool").toString(8)} ${mode("README.md").toString(8)}`);
 		}
+	});
+
+	await row("38b a new version 10 MB under the limit updates the skill, and one 1 MB past it is refused with its size and the limit", async () => {
+		const MB = 1024 * 1024;
+		const LIMIT_BYTES = SKILL_LIMITS.bytes;
+		const sized = makeRepo("sized");
+		writeSkill(sized.work, "", "sized", "Sized, first.");
+		sized.commit("first");
+		sized.push();
+		await addMany(sized.url, [""]);
+		const dataTo = (total: number) => fs.writeFileSync(path.join(sized.work, "data.bin"), Buffer.alloc(total - fs.statSync(path.join(sized.work, "SKILL.md")).size, 0x61));
+		dataTo(LIMIT_BYTES - 10 * MB);
+		sized.commit("under the limit");
+		sized.push();
+		const near = await updateOf("sized", askFor((await checkUpdates(["sized"])).get("sized")));
+		assert(near.status === 200 && fs.statSync(path.join(store, "sized", "data.bin")).size === fs.statSync(path.join(sized.work, "data.bin")).size, `a new version 10 MB under the limit updates the skill, got ${near.status}: ${JSON.stringify(near.body)}`);
+		dataTo(LIMIT_BYTES + MB);
+		sized.commit("past the limit");
+		sized.push();
+		const was = snapshot("sized");
+		const over = await updateOf("sized", askFor((await checkUpdates(["sized"])).get("sized")));
+		assert(over.status === 413 && over.body?.details?.bytes === LIMIT_BYTES + MB && skillUpdateTooBigLine(over.body.details) === skillUpdateTooBigLine({ bytes: LIMIT_BYTES + MB }) && skillUpdateTooBigLine(over.body.details).includes(` ${skillSizeText(LIMIT_BYTES)} a skill can have`), `a new version 1 MB past the limit is refused with its size and the limit, got ${over.status}: ${JSON.stringify(over.body)}`);
+		assert(JSON.stringify(snapshot("sized")) === JSON.stringify(was), "the version under the limit is as it was");
+	});
+
+	await row("38c a name of 64 characters is kept whole, and a skill kept under a name cut at 48 still updates", async () => {
+		const long = `long-${"n".repeat(SKILL_NAME_MAX_LENGTH - 9)}`;
+		const old = long.slice(0, 48).replace(/-$/, "");
+		const named = makeRepo("long-named");
+		writeSkill(named.work, "", long, "Long named, first.");
+		named.commit("first");
+		named.push();
+		await addMany(named.url, [""]);
+		assert(fs.existsSync(path.join(store, long, "SKILL.md")) && !fs.existsSync(path.join(store, old)), `a skill named with ${long.length} characters is kept under its whole name, got ${fs.readdirSync(store).filter((name) => name.startsWith("long-")).join(",")}`);
+		// As a library from before keeps it: under its name cut at 48, its record with it.
+		fs.renameSync(path.join(store, long), path.join(store, old));
+		writeSkill(named.work, "", long, "Long named, second.");
+		named.commit("second");
+		named.push();
+		const found = (await checkUpdates([old])).get(old);
+		assert(found?.state === "available", `the skill kept under ${old} finds its new version, got ${JSON.stringify(found)}`);
+		const updated = await updateOf(old, askFor(found));
+		assert(updated.status === 200 && fs.readFileSync(path.join(store, old, "SKILL.md"), "utf-8").includes("Long named, second.") && !fs.existsSync(path.join(store, long)), `the update lands in the skill kept under ${old}, got ${updated.status}: ${JSON.stringify(updated.body)}`);
 	});
 
 	await row("39 a skill under a dot folder, and one added from inside another skill's folder, update from where they were added", async () => {

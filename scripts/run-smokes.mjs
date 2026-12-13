@@ -2,7 +2,9 @@
 // Runs the web-server smoke suite: every apps/web-server/scripts/*-smoke.ts.
 // Usage: npm run smokes [-- [--jobs N] [--group I/N] [--list] <filter>...].
 // Filters are substrings of the smoke file name; any match includes the
-// smoke. N smokes run at once, the slowest of the last run first; N defaults
+// smoke. N smokes run at once, the slowest of the last run first (of those
+// that run several servers inside them, at most one for every four lanes, so
+// a run of only those runs them one after another below eight); N defaults
 // to half the machine's cores, at most 6, and --jobs 1 runs them one after
 // another in name order. --group I/N keeps, of the matching smokes in name
 // order, every N-th one starting at the I-th (I from 1), so N runs with I
@@ -130,12 +132,16 @@ const bundledToolsDir = process.env.EXXETA_BUNDLED_TOOLS_DIR || (fs.existsSync(r
 
 // A smoke that sets no home, or HOME without USERPROFILE (the home on
 // Windows), still never writes into the real one. The data-folder settings
-// that win over the home go too, as in smokeHomeEnv
-// (apps/web-server/scripts/smoke-server-process.ts). A smoke that reads the
+// that win over the home go too, and the folder a server moves the data out of
+// (EXXPERTS_REAL_HOME), as in smokeHomeEnv
+// (apps/web-server/scripts/smoke-server-process.ts), and the temp home is the
+// login home too, where a server it starts writes a data folder move: unnamed,
+// that is the account's own home, whatever HOME says. A smoke that reads the
 // real rooms, read-only, finds them under SMOKE_LOGIN_HOME. The drive flush
 // is skipped but for a few smokes (smoke-no-flush-preload.mjs says why).
 function smokeEnv(home, name) {
 	const env = { ...process.env, HOME: home, USERPROFILE: home, SMOKE_LOGIN_HOME: os.homedir() };
+	env.EXXPERTS_LOGIN_HOME = home;
 	const nodeOptions = noFlushNodeOptions(process.env.NODE_OPTIONS, name, os.tmpdir());
 	if (nodeOptions) env.NODE_OPTIONS = nodeOptions;
 	if (browsersPath) env.PLAYWRIGHT_BROWSERS_PATH = browsersPath;
@@ -143,6 +149,7 @@ function smokeEnv(home, name) {
 	delete env.EXXPERTS_DATA_DIR;
 	delete env.EXXPERTS_STATE_HOME;
 	delete env.EXXPERTS_CODING_AGENT_DIR;
+	delete env.EXXPERTS_REAL_HOME;
 	return env;
 }
 
@@ -282,13 +289,39 @@ async function runAndReport(name) {
 	return result;
 }
 
+// A smoke that runs the kill harness's servers side by side inside it (its
+// pool, KILL_LANES of them at once: apps/web-server/scripts/kill-at-write-harness.ts)
+// loads the machine like several smokes. Being slow, these all lead the
+// slowest-first order, and started together they slowed each other and every
+// smoke beside them; so at most one runs for every four lanes, and a lane that
+// would take another runs the next smoke in the order instead.
+const HARNESS_IMPORT = /from "\.\/kill-at-write-harness\.js"|import\("\.\/kill-at-write-harness\.js"\)/;
+const HARNESS_LANES = /\b(?:pool|runKillMatrix|lockParts)\(/;
+function runsServersSideBySide(name) {
+	const text = fs.readFileSync(path.join(smokeDir, name), "utf8");
+	return HARNESS_IMPORT.test(text) && HARNESS_LANES.test(text);
+}
+const sideBySide = new Set(smokes.filter(runsServersSideBySide));
+const sideBySideAtOnce = Math.max(1, Math.floor(jobs / 4));
+let sideBySideRunning = 0;
+function nextSmoke() {
+	const at = queue.findIndex((name) => !sideBySide.has(name) || sideBySideRunning < sideBySideAtOnce);
+	return at === -1 ? undefined : queue.splice(at, 1)[0];
+}
+
 const timings = readTimings();
 const queue = jobs === 1 ? [...smokes] : [...smokes].sort((a, b) => (timings[b] ?? 0) - (timings[a] ?? 0));
 const results = [];
 const startedAt = Date.now();
 console.log(`Running ${smokes.length} smoke${smokes.length === 1 ? "" : "s"}${jobs > 1 ? `, ${jobs} at a time` : ""}…\n`);
+// A lane that finds only such smokes left, with their share running, ends: the lanes running them take the rest.
 await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async () => {
-	for (let name = queue.shift(); name !== undefined; name = queue.shift()) results.push(await runAndReport(name));
+	for (let name = nextSmoke(); name !== undefined; name = nextSmoke()) {
+		const heavy = sideBySide.has(name);
+		if (heavy) sideBySideRunning += 1;
+		results.push(await runAndReport(name));
+		if (heavy) sideBySideRunning -= 1;
+	}
 }));
 results.sort((a, b) => a.name.localeCompare(b.name));
 saveTimings(timings, results);

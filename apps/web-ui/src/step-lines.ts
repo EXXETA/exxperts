@@ -11,6 +11,7 @@ import { connectorApprovalTitle, connectorBlockedLine } from "../../web-server/s
 import { connectorAwayNote, declinedQuestionNoteText } from "../../web-server/src/thread-items-by-id";
 import { connectorCallEnd, connectorCallEndLine } from "../../web-server/src/connector-call-ends";
 import { connectorCallFailure, connectorFailureLine, unknownToolLine } from "../../web-server/src/connector-call-failures";
+import { onlyEditorsCan } from "./room-read-only";
 
 /** The step a refusal came from: its tool, what it was asked, and the details the tool sent back. */
 type Step = { name?: string; args?: any; details?: any };
@@ -20,7 +21,8 @@ type Step = { name?: string; args?: any; details?: any };
 const CONNECTOR_DECLINED = /^(You declined this, so nothing changed in .+?\.)(?: |$)/;
 const CONNECTOR_UNANSWERED = / Nothing was sent to (.+?)\. Leave this undone and say so\.$/;
 
-type Line = string | ((match: RegExpExecArray, step: Step) => string | null);
+/** `settingsReadOnly`: the person reading can only chat in this room, so can't change its settings (room-read-only.ts). */
+type Line = string | ((match: RegExpExecArray, step: Step, settingsReadOnly: boolean) => string | null);
 
 /** Whether a step ran a command, in the room's box or outside it: both read and fold the same way. */
 export function isCommandStep(name: string | undefined): boolean {
@@ -48,7 +50,10 @@ const STOPPED_BEFORE_ASKING = /^exxperts is stopping, so questions cannot be ans
 // The answer the person's Stop gives a turn's open question.
 const STOPPED_BEFORE_ANSWER = new RegExp(`^${STOPPED_BEFORE_ANSWER_SENTENCE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 
-const CONNECTOR_OFF = "This connector is not on for this room. You can turn it on in Room settings, Connectors.";
+// Something off in this room, and the way to turn it on: its pane in Room settings, or, for someone who can only chat, who can.
+const offInRoom = (off: string, turnOn: string, pane: string): Line => (_match, _step, settingsReadOnly) => `${off} ${settingsReadOnly ? onlyEditorsCan(turnOn) : `You can ${turnOn} in Room settings, ${pane}.`}`;
+
+const CONNECTOR_OFF = offInRoom("This connector is not on for this room.", "turn it on", "Connectors");
 
 /** The skills folder's line while the room's commands are off. */
 export const SKILLS_FOLDER_COMMANDS_OFF_LINE = "Opens to this room only while Commands is on (Room settings, Folder).";
@@ -75,15 +80,15 @@ const REFUSED_LINES: Array<[RegExp, Line]> = [
 	[/^Path is outside the selected workspace\./, "That is outside this room's folder."],
 	[/^Connector ".*" is not enabled for this room\./, CONNECTOR_OFF],
 	[/^That answer involves a connector that is not enabled for this room\./, CONNECTOR_OFF],
-	[/^No MCP connectors are enabled for this room\./, "No connector is on for this room. You can turn one on in Room settings, Connectors."],
+	[/^No MCP connectors are enabled for this room\./, offInRoom("No connector is on for this room.", "turn one on", "Connectors")],
 	[/^Tool "[^"]*" (?:belongs to a connector that is not enabled for|is not available in) this room\./, CONNECTOR_OFF],
-	[/^Skill "[^"]*" is not enabled for this room\./, "This skill is not on for this room. You can turn it on in Room settings, Skills."],
+	[/^Skill "[^"]*" is not enabled for this room\./, offInRoom("This skill is not on for this room.", "turn it on", "Skills")],
 	[/^The user declined this command\./, "You declined this command."],
 	[STOPPED_BEFORE_ASKING, "exxperts was stopping, so it could not ask you."],
 	[STOPPED_BEFORE_ANSWER, "You pressed Stop before answering."],
 	[/^File already exists in selected workspace\./, "That file is already there; the room did not overwrite it."],
-	// Switched off in AI setup, or off on a shared server: the tool's own sentence already says who turns it back on, and where.
-	[/^(Web search is switched off in AI setup under Web search\. Turn it back on there to use it\.|Web search is off on this server\. Your admin can turn it on under Web search\.)/, (match) => match[1]],
+	// Switched off in Settings (in AI setup, in older conversations), or off on a shared server: the tool's own sentence already says who turns it back on, and where.
+	[/^(Web search is switched off in (?:Settings|AI setup under Web search)\. Turn it back on there to use it\.|Web search is off on this server\. Your admin can turn it on under Web search\.)/, (match) => match[1]],
 	// A room runs one specialist at a time (room-socket.ts), so the count is usually 1.
 	[/^The specialist limit \((\d+) at a time\) is reached\./, (match) => (match[1] === "1" ? "1 specialist is already working. Try again when it finishes." : `${match[1]} specialists are already working. Try again when one finishes.`)],
 ];
@@ -175,8 +180,8 @@ export function connectorFailedLine(step: Step, sharedServer = false, remote = f
 	return { line: said.line, refused: connectorCallRefused(step), ...(said.opensSettings && typeof id === "string" && id ? { opensConnector: id } : {}) };
 }
 
-/** What a failed step's card says: its plain line, whether the step was refused rather than failed, and a connector whose page its line opens. Null when the result has no known cause. `sharedServer`: the page is on a server many people share; `remote`: a device reaching the computer remotely. */
-export function stepOutcome(result: string, step: Step = {}, sharedServer = false, remote = false): { line: string; refused: boolean; opensConnector?: string } | null {
+/** What a failed step's card says: its plain line, whether the step was refused rather than failed, and a connector whose page its line opens. Null when the result has no known cause. `sharedServer`: the page is on a server many people share; `remote`: a device reaching the computer remotely; `settingsReadOnly`: the person reading can only chat in this room. */
+export function stepOutcome(result: string, step: Step = {}, sharedServer = false, remote = false, settingsReadOnly = false): { line: string; refused: boolean; opensConnector?: string } | null {
 	const policy = contentPolicyPlainLine(result);
 	if (policy) return { line: policy, refused: true };
 	const connectorNotRun = connectorNotRunLine({ ...step, result });
@@ -197,7 +202,7 @@ export function stepOutcome(result: string, step: Step = {}, sharedServer = fals
 		for (const [pattern, line] of lines) {
 			const match = pattern.exec(result);
 			if (!match) continue;
-			const said = typeof line === "string" ? line : line(match, step);
+			const said = typeof line === "string" ? line : line(match, step, settingsReadOnly);
 			return said ? { line: said, refused } : null;
 		}
 	}

@@ -5,6 +5,8 @@ import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./
 import { shownRoomName } from "./room-name.js";
 import { isValidMcpConnectorName } from "./connector-form.js";
 import { serverHooks } from "./server-hooks.js";
+import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
+import { answerAskerOf, type AnswerAsker } from "./room-answer-asker.js";
 
 /**
  * Per-room MCP connector grants (per-room MCP v1). Clones the
@@ -147,8 +149,9 @@ function settingsFromText(text: string): PersistentRoomMcpSettings | null {
 	};
 }
 
+/** The room's grants; a linked room reads those of the room whose content it reads (room-content-source.ts). The sweeps read each room's own file. */
 export function readPersistentRoomMcpSettings(agentIdRaw: string, options: PersistentRoomMcpSettingsStorageOptions = {}): PersistentRoomMcpSettings {
-	const settingsPath = persistentRoomMcpSettingsPath(agentIdRaw, options);
+	const settingsPath = persistentRoomMcpSettingsPath(contentRoomOf(String(agentIdRaw ?? "").trim()), options);
 	try {
 		if (!fs.existsSync(settingsPath)) return emptySettings();
 		return settingsFromText(fs.readFileSync(settingsPath, "utf-8")) ?? emptySettings();
@@ -169,6 +172,7 @@ function isMissing(error: unknown): boolean {
  * the yeses of a connector it switches off and keeps the others.
  */
 export function writePersistentRoomMcpSettings(agentIdRaw: string, grantedConnectors: string[], options: PersistentRoomMcpSettingsStorageOptions = {}, now = new Date(), allowedTools?: AllowedConnectorTools): PersistentRoomMcpSettings {
+	refuseContentWriteOf(String(agentIdRaw ?? "").trim());
 	const settingsPath = persistentRoomMcpSettingsPath(agentIdRaw, options);
 	const granted = sanitizeGrantedConnectors(grantedConnectors);
 	const allowed = sanitizeAllowedTools(allowedTools ?? readPersistentRoomMcpSettings(agentIdRaw, options).allowedTools);
@@ -195,12 +199,14 @@ function writeSettingsText(settingsPath: string, text: string): void {
 /**
  * Of these connector names, those the room may use, in their order: on a
  * shared server the ones its owner may use (server-hooks.ts, roomConnectors),
- * elsewhere all. Every door that hands a room its connectors asks here.
+ * or, given the asker of an answer (room-answer-asker.ts), the ones that person
+ * may use; elsewhere all. Every door that hands a room its connectors asks here.
  */
-export function roomUsableMcpConnectors(agentId: string, names: readonly string[]): string[] {
+export function roomUsableMcpConnectors(agentId: string, names: readonly string[], asker?: AnswerAsker): string[] {
 	const usable = serverHooks().roomConnectors;
 	if (!usable) return [...names];
-	const allowed = new Set(usable(agentId, names));
+	if (asker === "nobody") return [];
+	const allowed = new Set(asker === undefined ? usable(agentId, names) : usable(agentId, names, asker));
 	return names.filter((name) => allowed.has(name));
 }
 
@@ -281,15 +287,16 @@ export function effectiveGrantedMcpConnectors(grantedConnectors: readonly string
  * matches the live grants from the next turn onward. (Call gating never
  * depends on it - the wrapper re-reads grants per call.) The list-taking form
  * exists so the description builder can fingerprint the very read it used.
- * Both take the stored grants the room may use, so a change to who may use a
- * connector rebinds the room too.
+ * Both take the stored grants the room may use, for the asker of the answer
+ * being prepared (room-answer-asker.ts), so a change to who may use a
+ * connector, or an answer for a person who may use others, rebinds the room too.
  */
 export function mcpGrantsFingerprint(grantedConnectors: readonly string[]): string {
 	return JSON.stringify(grantedConnectors);
 }
 
 export function persistentRoomMcpGrantsFingerprint(agentIdRaw: string, options: PersistentRoomMcpSettingsStorageOptions = {}): string {
-	return mcpGrantsFingerprint(roomUsableMcpConnectors(agentIdRaw, readPersistentRoomMcpSettings(agentIdRaw, options).grantedConnectors));
+	return mcpGrantsFingerprint(roomUsableMcpConnectors(agentIdRaw, readPersistentRoomMcpSettings(agentIdRaw, options).grantedConnectors, answerAskerOf(agentIdRaw)));
 }
 
 /** Per-grant configured/missing view for the room settings panel. */

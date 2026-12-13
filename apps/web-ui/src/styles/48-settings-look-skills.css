@@ -29,15 +29,6 @@
 .settings-dialog.settings-look-next .skill-add-menu-wrap {
 	margin-left: 0;
 }
-.settings-dialog.settings-look-next .skill-add-caret {
-	display: inline-flex;
-	margin-left: 6px;
-	vertical-align: middle;
-	opacity: 0.7;
-}
-.settings-dialog.settings-look-next .skill-add-caret > svg {
-	display: block;
-}
 
 /* The add menu: 6 px under its button, right edges aligned, the card's fill
    and edge, radius 12, 200 to 280 wide; items 32 tall. */
@@ -162,7 +153,6 @@
    chevron, or Update in its place while the skill has one. A skill whose
    files can't be opened keeps its whole reason under that line. */
 .settings-dialog.settings-look-next .skill-table {
-	margin-top: 0;
 	padding: 0 16px;
 }
 .settings-dialog.settings-look-next .skill-table-head {
@@ -251,10 +241,6 @@
 .settings-dialog.settings-look-next .skill-table-facts > .skill-table-cell:empty {
 	display: none;
 }
-/* Where the line is short, only where it came from gives way. */
-.settings-dialog.settings-look-next .skill-table-facts > .skill-table-cell:not(.skill-table-from) {
-	flex-shrink: 0;
-}
 .settings-dialog.settings-look-next .skill-table-facts > .skill-table-cell + .skill-table-cell::before {
 	content: "· ";
 }
@@ -327,7 +313,8 @@
 /* A room's Skills: the search on the page's title line, 240 by 32, ending
    where a page's actions end (12 before the close), and staying put with the
    header while the page scrolls; the lead follows the header as on every
-   page. */
+   page. Where the title line has a button of its own, the search takes the
+   line under the header, so neither covers the other. */
 .settings-dialog.settings-look-next .room-skills-section:not(.room-connectors-section) > .room-skills-search {
 	margin-top: 0;
 }
@@ -340,7 +327,7 @@
 	.settings-dialog.settings-look-next .room-skills-section:not(.room-connectors-section) > .pane-top > .pane-head {
 		order: -2;
 	}
-	.settings-dialog.settings-look-next .room-skills-section:not(.room-connectors-section) > .room-skills-search {
+	.settings-dialog.settings-look-next .room-skills-section:not(.room-connectors-section):not(:has(> .pane-top .pane-head-actions)) > .room-skills-search {
 		order: -1;
 		position: sticky;
 		z-index: 6;
@@ -474,5 +461,19 @@
 	.settings-dialog.settings-look-next .room-skill-open-link {
 		display: block;
 		margin-left: 0;
+	}
+}
+
+:root:root .settings-dialog.settings-look-next {
+	/* A skill's row says what it is for. */
+	& .skill-table-facts { overflow: hidden; }
+	& .skill-table-for.skill-table-cell { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+:root:root:root .settings-dialog.settings-look-next {
+	/* SKILLS: what updated by itself is a card with its Close at the end. */
+	& .skill-auto-notice {
+		display: flex; align-items: flex-start; gap: 12px; max-width: none; margin: 0; padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); color: var(--exx-text); font-size: 13.5px; line-height: 20px;
+		& > p { flex: 1; margin: 0; font: inherit; color: inherit; }
+		& > .rs-btn { flex: none; --btn-h: 30px; --btn-pad: 12px; --btn-radius: 8px; --btn-font: 13px; margin: -5px -10px -5px auto; color: var(--exx-text-muted); }
 	}
 }

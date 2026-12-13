@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
+import { contentRoomOf } from "./room-content-source.js";
 import { isRoomModelOffered } from "./room-models.js";
 import { maintenanceDiagnosticsDir } from "./maintenance-diagnostics.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
@@ -134,19 +135,19 @@ export class PersistentAgentInstance {
 	}
 
 	l1aPath(meta?: Partial<AgentJson> | null): string {
-		return this.objectPath(meta?.l1aPath, "L1a.md", "L1a path");
+		return this.contentPath("l1aPath", meta, "L1a.md", "L1a path");
 	}
 
 	l1bCurrentPath(meta?: Partial<AgentJson> | null): string {
-		return this.objectPath(meta?.l1bCurrentPath, path.join("L1b", "current.md"), "L1b current path");
+		return this.contentPath("l1bCurrentPath", meta, path.join("L1b", "current.md"), "L1b current path");
 	}
 
 	l1bArchiveDir(meta?: Partial<AgentJson> | null): string {
-		return this.objectPath(meta?.l1bArchiveDir, path.join("L1b", "archive"), "L1b archive dir");
+		return this.contentPath("l1bArchiveDir", meta, path.join("L1b", "archive"), "L1b archive dir");
 	}
 
 	sectionRegistryPath(meta?: Partial<AgentJson> | null): string {
-		return this.objectPath(meta?.sectionRegistryPath, "section_registry.json", "section registry path");
+		return this.contentPath("sectionRegistryPath", meta, "section_registry.json", "section registry path");
 	}
 
 	runtimeDir(): string {
@@ -216,6 +217,11 @@ export class PersistentAgentInstance {
 
 	absorbEventDir(): string {
 		return path.join(this.rootDir, "events", "absorb");
+	}
+
+	/** A learn's saves (memory-learn.ts): "absorb" holds Memorize's, which History calls "learn". */
+	chatLearnEventDir(): string {
+		return path.join(this.rootDir, "events", "chat-learn");
 	}
 
 	absorbEventRecordPath(absorbIdRaw: string): string {
@@ -290,6 +296,20 @@ export class PersistentAgentInstance {
 
 	readSectionRegistry(meta: Partial<AgentJson> | null = this.readAgentJson()): unknown {
 		return readJson(this.sectionRegistryPath(meta));
+	}
+
+	/**
+	 * A memory file's path: in this room, or for a linked room in the room whose
+	 * content it reads (room-content-source.ts), by that room's own agent.json.
+	 * Its writers refuse a linked room first (the memory store's write gate,
+	 * memory-entries-store.ts), and the door refuses a linked room every route
+	 * that writes memory, so only reads follow the link.
+	 */
+	private contentPath(key: "l1aPath" | "l1bCurrentPath" | "l1bArchiveDir" | "sectionRegistryPath", meta: Partial<AgentJson> | null | undefined, fallback: string, label: string): string {
+		const source = contentRoomOf(this.agentId);
+		if (source === this.agentId) return this.objectPath(meta?.[key], fallback, label);
+		const room = new PersistentAgentInstance(source);
+		return room.objectPath(room.readAgentJson()?.[key], fallback, label);
 	}
 
 	private objectPath(rawPath: unknown, fallback: string, label: string): string {

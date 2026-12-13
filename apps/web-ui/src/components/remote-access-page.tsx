@@ -1,3 +1,5 @@
+import { useKeptState, waitingWhile, withinOpeningLimit } from "./kept-state";
+import { Choices } from "./choices";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	approvePairing,
@@ -20,8 +22,9 @@ import {
 	type RemotePendingPairing,
 	type RemoteRoomRow,
 } from "../remote-access-api";
-import { fetchRemoteClientContext, useRemoteClientContext } from "../remote-client-context";
+import { fetchRemoteClientContext, REMOVE_PHONE_LINE, useRemoteClientContext } from "../remote-client-context";
 import { shownRoomName } from "../../../web-server/src/room-name";
+import { confirmDialog } from "./confirm-dialog";
 import { GroupHeader } from "./pane-header";
 import { useSettingsLookNext } from "../settings-look";
 
@@ -93,7 +96,7 @@ function pairedLabel(iso: string): string | null {
 function deviceHint(device: RemoteDeviceRow): string {
 	const paired = pairedLabel(device.createdAt);
 	const seen = lastSeenLabel(device.lastSeenAt);
-	const parts = [paired ? `paired ${paired}` : null, seen === "never" ? "not seen yet" : `last seen ${seen}`];
+	const parts = [paired ? `Paired ${paired}` : null, seen === "never" ? "not seen yet" : `last seen ${seen}`];
 	return parts.filter(Boolean).join(" · ");
 }
 
@@ -162,11 +165,12 @@ export function RemoteAccessPage() {
 	const remoteClient = useRemoteClientContext();
 	// In the new look, getting the tunnel is the step this page waits for, so it is the page's main button.
 	const lookNext = useSettingsLookNext();
-	const [status, setStatus] = useState<RemoteAccessStatus | null>(null);
+	// What the page showed last time stands, all of it, while it reads again; nothing on it can be used until that read answers.
+	const [status, setStatus] = useKeptState<RemoteAccessStatus | null>("remote-access-page.tsx:status", null);
+	const [devices, setDevices] = useKeptState<RemoteDeviceRow[] | null>("remote-access-page.tsx:devices", null);
+	const [rooms, setRooms] = useKeptState<RemoteRoomRow[] | null>("remote-access-page.tsx:rooms", null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
-	const [devices, setDevices] = useState<RemoteDeviceRow[] | null>(null);
-	const [rooms, setRooms] = useState<RemoteRoomRow[] | null>(null);
 	const [roomBusy, setRoomBusy] = useState<string | null>(null);
 	const [switching, setSwitching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -186,6 +190,7 @@ export function RemoteAccessPage() {
 	const [deviceBusy, setDeviceBusy] = useState<string | null>(null);
 	/** Revoke armed on this device id, so removal takes a second click. */
 	const [revokeArmed, setRevokeArmed] = useState<string | null>(null);
+	const [choosing, setChoosing] = useState(false);
 	/** The keep-awake row mid-save. */
 	const [keepAwakeBusy, setKeepAwakeBusy] = useState(false);
 
@@ -198,7 +203,7 @@ export function RemoteAccessPage() {
 		setLoading(true);
 		setLoadError(null);
 		try {
-			const [nextStatus, nextDevices, nextRooms] = await Promise.all([fetchRemoteStatus(), fetchRemoteDevices(), fetchRemoteRooms()]);
+			const [nextStatus, nextDevices, nextRooms] = await withinOpeningLimit(Promise.all([fetchRemoteStatus(), fetchRemoteDevices(), fetchRemoteRooms()]));
 			adoptStatus(nextStatus);
 			setDevices(nextDevices);
 			setRooms(nextRooms);
@@ -239,7 +244,7 @@ export function RemoteAccessPage() {
 		setNote(null);
 		try {
 			adoptStatus(await enableRemote());
-			setNote("Remote access is on. Scan the code below to pair a device.");
+			setNote("Phone access is on. Scan the code below to pair a device.");
 		} catch (e) {
 			setError((e as Error).message);
 		} finally {
@@ -255,7 +260,7 @@ export function RemoteAccessPage() {
 			adoptStatus(await disableRemote());
 			setCode(null);
 			setPending([]);
-			setNote("Remote access is off. Paired devices are blocked until you turn it back on.");
+			setNote("Phone access is off. Paired devices are blocked until you turn it back on.");
 		} catch (e) {
 			setError((e as Error).message);
 		} finally {
@@ -286,7 +291,8 @@ export function RemoteAccessPage() {
 	// otherwise watches for the phone's pairing request. A failed mint
 	// shows one quiet line and is retried on the next tick at most; the
 	// in-flight ref keeps it to a single mint at a time.
-	const remoteOn = status?.enabled === true;
+	// Only once a read has answered that remote is on: a kept copy, or one whose read failed, never mints a code.
+	const remoteOn = !loading && loadError === null && status?.enabled === true;
 	useEffect(() => {
 		if (!remoteOn) return;
 		let stopped = false;
@@ -389,7 +395,7 @@ export function RemoteAccessPage() {
 		setNote(null);
 		try {
 			setDevices(await revokeRemoteDevice(device.id));
-			setNote(`"${device.name}" is revoked. It is signed out and its key no longer works.`);
+			setNote(lookNext ? `${device.name} is signed out.` : `"${device.name}" is revoked. It is signed out and its key no longer works.`);
 		} catch (e) {
 			setError((e as Error).message);
 		} finally {
@@ -398,14 +404,18 @@ export function RemoteAccessPage() {
 		}
 	}
 
+	async function askRemove(device: RemoteDeviceRow) {
+		if (await confirmDialog({ title: `Remove ${device.name}?`, body: REMOVE_PHONE_LINE, confirmLabel: "Remove", danger: true })) await revoke(device);
+	}
+
 	// Viewed from a remote device, this tab is read-only by design: the route
 	// policy on the server refuses every remote admin call, including the
 	// status reads, so there is nothing live to show and nothing to operate.
 	// One honest line instead, and none of the local-only fetches ever fire.
 	if (remoteClient.remote) {
 		return (
-			<section className="ai-setup-section" aria-label="Remote access">
-				<p className="cli-note">Remote access is managed on the computer itself.</p>
+			<section className="ai-setup-section" aria-label="Phone access">
+				<p className="cli-note">Phone access is managed on the computer itself.</p>
 			</section>
 		);
 	}
@@ -413,19 +423,18 @@ export function RemoteAccessPage() {
 	// Rendering below never invents a state: unknown says unknown.
 	// The page hero (in the shell) already says what this is; the section
 	// starts straight at the state.
-	if (loading) {
+	if (loading && !status) {
 		return (
-			<section className="ai-setup-section" aria-label="Remote access">
-				<p className="ai-setup-copy" role="status">Reading the current state…</p>
+			<section className="ai-setup-section" aria-label="Phone access">
+				<p className="ai-setup-copy loads-late" role="status">Loading…</p>
 			</section>
 		);
 	}
 
 	if (loadError || !status) {
 		return (
-			<section className="ai-setup-section" aria-label="Remote access">
-				<div className="workspaces-error archived-rooms-note" role="alert">{loadError ?? "Could not read the remote access state."}</div>
-				<p><button className="rs-btn" type="button" onClick={() => void load()}>Try again</button></p>
+			<section className="ai-setup-section" aria-label="Phone access">
+				<div className="workspaces-error archived-rooms-note" role="alert"><span>{loadError ?? "Could not read the remote access state."}</span><button className="rs-btn" type="button" onClick={() => void load()}>Try again</button></div>
 			</section>
 		);
 	}
@@ -442,17 +451,53 @@ export function RemoteAccessPage() {
 	const host = status.scheme === "https" && status.dnsName ? status.dnsName : status.address && status.address.includes(":") ? `[${status.address}]` : status.address;
 	const servingUrl = `${status.scheme ?? "http"}://${host}:${status.port}`;
 
+	const roomName = (room: { id: string; displayName: string }) => shownRoomName(room.displayName) || room.id;
+	const onPhone = (rooms ?? []).filter((room) => room.exposed).length;
+	// Which rooms the phone shows: one row, and the rooms under it once asked for.
+	const roomsRow = lookNext && (rooms ?? []).length > 0 && (
+		<>
+			<div className="settings-row">
+				<div className="settings-row-main"><span className="settings-row-label">Rooms on your phone</span></div>
+				<span className="remote-rooms-count">{onPhone === rooms!.length ? "All" : `${onPhone} of ${rooms!.length}`}</span>
+				<button type="button" className="rs-btn" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>{choosing ? "Done" : "Choose"}</button>
+			</div>
+			{choosing && rooms!.map((room) => (
+				<label key={room.id} className="settings-row remote-room-row">
+					<span className="settings-row-main">
+						<span className="settings-row-label">{roomName(room)}</span>
+						{(room.bashEnabled || room.writeEnabled) && <span className="settings-row-sub">{room.bashEnabled ? "Can run commands on this computer" : "Can change files in its folder"}</span>}
+					</span>
+					<input className="workspaces-tool-switch" type="checkbox" checked={room.exposed} disabled={roomBusy === room.id} onChange={(e) => void changeExposure(room, e.target.checked)} aria-label={`${roomName(room)} on your phone`} />
+				</label>
+			))}
+		</>
+	);
+	const tunnelRow = (
+				<div className="settings-row">
+					<div className="settings-row-main">
+						<span className="settings-row-label">{lookNext ? "Tailscale" : "Tunnel"}</span>
+						<span className="settings-row-sub">
+							{tunnelReady
+								? lookNext ? "Ready. Your phone needs it too, with the same account." : "Found. Your phone needs Tailscale on too, signed in to the same account as this computer."
+								: lookNext ? "Install it here and on your phone, with the same account" : "Not found yet. Install Tailscale here and on your phone, signed in to the same account; this screen notices it by itself, and any other compatible tunnel too."}
+						</span>
+					</div>
+					{!tunnelReady && <a className={lookNext ? "rs-btn rs-btn-sm" : "rs-btn"} href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Get Tailscale</a>}
+				</div>
+	);
+
 	return (
-		<section className="ai-setup-section" aria-label="Remote access">
+		<section className="ai-setup-section" aria-label="Phone access" {...waitingWhile(loading)}>
 			<div className="settings-rows">
+				{lookNext && !tunnelReady && tunnelRow}
 				<label className="settings-row">
 					<div className="settings-row-main">
-						<span className="settings-row-label">Remote access{switching ? " (switching…)" : ""}</span>
-						<span className="settings-row-sub">Turning it off blocks every device until you turn it back on. If this is a company-managed computer, check your company's policy before enabling remote access.</span>
+						<span className="settings-row-label">Phone access{switching ? " (switching…)" : ""}</span>
+						<span className="settings-row-sub">{lookNext ? (on || degraded ? "Switch it off to keep every other device out" : "On a company computer, first check that your company allows it") : "Turning it off blocks every device until you turn it back on. If this is a company-managed computer, check your company's policy before enabling remote access."}</span>
 						{degraded && (
 							<span className="settings-row-sub remote-hint-degraded" role="status">
-								On, but not serving right now: {status.degradedReason || "waiting for the tunnel address"}. Local
-								use is unaffected; remote is available again when your VPN is back on.
+								{lookNext ? `Your phone can't reach exxperts right now. ${tunnelReady ? "It keeps trying by itself." : "Switch Tailscale on here."}` :<>On, but not serving right now: {status.degradedReason || "waiting for the tunnel address"}. Local
+								use is unaffected; remote is available again when your VPN is back on.</>}
 							</span>
 						)}
 					</div>
@@ -462,25 +507,15 @@ export function RemoteAccessPage() {
 						checked={on || degraded}
 						disabled={switching || (!on && !degraded && !tunnelReady)}
 						onChange={() => void (on || degraded ? turnOff() : turnOn())}
-						aria-label="Remote access"
+						aria-label="Phone access"
 					/>
 				</label>
-				<div className="settings-row">
-					<div className="settings-row-main">
-						<span className="settings-row-label">Tunnel</span>
-						<span className="settings-row-sub">
-							{tunnelReady
-								? "Found. Your phone needs Tailscale on too, signed in to the same account as this computer."
-								: "Not found yet. Install Tailscale here and on your phone, signed in to the same account; this screen notices it by itself, and any other compatible tunnel too."}
-						</span>
-					</div>
-					{!tunnelReady && <a className={lookNext ? "rs-btn rs-btn-sm" : "rs-btn"} href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Get Tailscale</a>}
-				</div>
+				{(!lookNext || tunnelReady) && tunnelRow}
 				{on && (
 					<label className="settings-row">
 						<div className="settings-row-main">
 							<span className="settings-row-label">Keep this computer awake{keepAwakeBusy ? " (saving…)" : ""}</span>
-							<span className="settings-row-sub">Works best plugged in with the lid open.</span>
+							<span className="settings-row-sub">Works best plugged in with the lid open</span>
 						</div>
 						<input
 							className="workspaces-tool-switch"
@@ -492,13 +527,14 @@ export function RemoteAccessPage() {
 						/>
 					</label>
 				)}
+				{roomsRow}
 			</div>
 			{/* Status lines live right under the switch they most often describe
 			    (the off-state note especially), not below the rooms list. */}
 			{noteText && <p className="archived-rooms-note" role="status">{noteText}</p>}
 			{error && <div className="workspaces-error archived-rooms-note" role="alert">{error}</div>}
 
-			<div className="remote-devices settings-group">
+			{(!lookNext || on || (devices ?? []).length > 0) && <div className="remote-devices settings-group">
 				<p className="settings-group-kicker">Devices</p>
 				{on && (
 					<div className="remote-pairing-panel">
@@ -563,7 +599,7 @@ export function RemoteAccessPage() {
 						</div>
 					</div>
 				)}
-				{(devices ?? []).length === 0 && <p className="settings-empty">No devices are paired yet.</p>}
+				{devices?.length === 0 && <p className="settings-empty">No devices are paired yet.</p>}
 				{(devices ?? []).length > 0 && <div className="settings-rows">{(devices ?? []).map((device) => (
 					<div key={device.id} className="settings-row remote-device-row">
 						<div className="settings-row-main">
@@ -585,14 +621,14 @@ export function RemoteAccessPage() {
 									</button>
 								</>
 							) : (
-								<button className="rs-btn rs-btn-danger rs-btn-sm rs-quiet" type="button" disabled={deviceBusy === device.id} onClick={() => setRevokeArmed(device.id)}>Revoke</button>
+								<button className="rs-btn rs-btn-danger rs-btn-sm rs-quiet" type="button" disabled={deviceBusy === device.id} onClick={() => lookNext ? void askRemove(device) : setRevokeArmed(device.id)}>{lookNext ? "Remove" : "Revoke"}</button>
 							)}
 						</div>
 					</div>
 				))}</div>}
-			</div>
+			</div>}
 
-			{(rooms ?? []).length > 0 && (
+			{!lookNext && (rooms ?? []).length > 0 && (
 				<div className={`remote-devices remote-rooms settings-group${on ? "" : " remote-rooms-off"}`}>
 					<GroupHeader kicker="Rooms" line={roomsReach.line} />
 					<div className="settings-rows">{(rooms ?? []).map((room) => (
@@ -603,10 +639,10 @@ export function RemoteAccessPage() {
 								{!room.bashEnabled && room.writeEnabled && <span className="settings-row-sub">Can change files in its workspace</span>}
 							</div>
 							<div className="remote-device-actions">
-								<div className="settings-segments" role="group" aria-label="Remote reachability">
+								<Choices className="settings-segments" role="group" aria-label="Remote reachability">
 									<button type="button" className={`settings-segment${room.exposed ? " active" : ""}`} aria-pressed={room.exposed} disabled={roomBusy === room.id} onClick={() => !room.exposed && void changeExposure(room, true)}>{roomsReach.allowed}</button>
 									<button type="button" className={`settings-segment${room.exposed ? "" : " active"}`} aria-pressed={!room.exposed} disabled={roomBusy === room.id} onClick={() => room.exposed && void changeExposure(room, false)}>Hidden</button>
-								</div>
+								</Choices>
 							</div>
 						</div>
 					))}</div>

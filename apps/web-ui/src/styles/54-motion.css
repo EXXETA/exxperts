@@ -1,0 +1,37 @@
+/* MOTION: one set of timings (--move-*, 01-base.css). Only transform and opacity move; what moves in code is in open-close.ts. */
+
+/* A window that closes is already closed: only its picture fades. What the page animates as it appears must not play again in it. */
+.is-closing { pointer-events: none !important; }
+.is-closing, .is-closing * { animation: none !important; transition: none !important; }
+
+/* THE MARK of the picked one of a few (components/choices.tsx): drawn apart from its button, so it can glide to the next. */
+.choices {
+	--picked: color-mix(in srgb, var(--exx-text) 12%, transparent);
+	--picked-shadow: none;
+	isolation: isolate;
+}
+.choices > :is(button, label) { position: relative; }
+.choices > :is([aria-pressed="true"], .active) { background: none !important; box-shadow: none !important; }
+.choices > :is([aria-pressed="true"], .active)::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--picked); box-shadow: var(--picked-shadow); transform-origin: left; }
+
+/* THE SIDEBAR stays in place, and the page is a sheet that slides over it. */
+html.sidebar-slides :is(.app, .landing-shell.with-product-sidebar) {
+	isolation: isolate;
+	&::after { content: ""; position: fixed; inset: 0; z-index: -1; border-left: 1px solid var(--exx-divider); background: var(--bg); pointer-events: none; }
+	& > .sidebar { display: flex; z-index: -1; }
+}
+html.sidebar-slides.sidebar-collapsed .sidebar { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-width); box-sizing: border-box; }
+/* a room's bar: its line belongs to the sheet, and its title may start left of it */
+html.sidebar-slides .app.app::after { background: linear-gradient(var(--exx-divider), var(--exx-divider)) 0 47px / 100% 1px no-repeat var(--bg); }
+:root:root.sidebar-slides .app .topbar.topbar { border-bottom-color: transparent; }
+html.sidebar-slides .workbench { overflow: visible; }
+:root:root.sidebar-slides .landing.landing { background: none; }
+
+/* Where the person wants no movement, only colours ease, a thing shows or goes at once, and a spinner breathes.
+   Opacity is left out: in the list, it would give a fade to every element that eases only its colour. */
+@media (prefers-reduced-motion: reduce) {
+	:root:root :is(.spinner:not(.is-answering), .wk-spin, .spin, .ui-spinner) { opacity: 1; animation: spinner-breathes 1.2s ease-in-out infinite alternate; }
+	:root:root .thinking-dot, :root:root .connector-dot-busy::before { animation: spinner-breathes 1.2s ease-in-out infinite alternate; }
+	*, ::before, ::after { transition-property: color, background-color, border-color, fill, stroke !important; scroll-behavior: auto !important; }
+}
+@keyframes spinner-breathes { to { opacity: .35; } }

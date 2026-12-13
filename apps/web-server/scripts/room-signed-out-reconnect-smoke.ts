@@ -12,8 +12,9 @@
 // 401): the next turn fails on it, and the room shows the same one notice
 // instead of the raw error, and once the person signs in again the next send
 // runs on the new sign-in, in the same room,
-// with the message back in the composer to send again after signing in, and
-// the failed message no longer in what the model reads, so it is asked once.
+// with the message shown once below, not sent (never put back in the box),
+// its Try again sending it after signing in, and the failed message no longer
+// in what the model reads, so it is asked once.
 // A page whose every read of the sign-in status fails still names the key and
 // offers its button, Add key or Replace key, both when the room is refused at
 // opening and when a turn fails on the key: the server's own frames say it is
@@ -146,7 +147,7 @@ try {
 	const conversationId = "c_signed_out_0001";
 	const threadCwd = path.join(tempRoot, "cwd");
 	fs.mkdirSync(threadCwd, { recursive: true });
-	const created = agents.writePersistentAgentThread(agentId, conversationId, { state: "standby", origin: "home", model: GPT, items: [{ kind: "user", id: "u1", text: "Earlier question." }, { kind: "assistant", id: "a1", text: "Earlier answer." }, { kind: "system", id: "s1", level: "error", text: "Fake GPT is signed out, so this conversation cannot continue on GPT Fake. Sign in again in Settings, AI setup, or continue it on another model in Room settings, Model." }] }, {
+	const created = agents.writePersistentAgentThread(agentId, conversationId, { state: "standby", origin: "home", model: GPT, items: [{ kind: "user", id: "u1", text: "Earlier question." }, { kind: "assistant", id: "a1", text: "Earlier answer." }, { kind: "system", id: "s1", level: "error", text: "Fake GPT is signed out, so this conversation cannot continue on GPT Fake. Sign in again in Settings, AI models, or continue it on another model in Room settings, Model." }] }, {
 		createRuntime: ({ model }) => agents.createPersistentAgentPiSessionJsonlThreadRuntime({ agentId, threadId: conversationId, model, cwd: threadCwd }),
 	});
 	const seed = agents.openPersistentAgentPiSessionManager(agentId, created.thread.runtime as any, threadCwd);
@@ -170,11 +171,11 @@ try {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		await context.route((url) => url.pathname === "/api/auth/status", (route) => route.fulfill({ status: 500, json: { error: "synthetic failure of the sign-in status" } }));
 		const page = await context.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
-		await page.locator(".persistent-agent-card").filter({ hasText: "Signed Out Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Signed Out Room" }).getByRole("link").click();
 		return { context, page, banner: page.locator(".room-model-notice") };
 	};
 	try {
@@ -198,12 +199,12 @@ try {
 		const connectedAgain = () => page.evaluate(() => (window as any).__connectedAgain as number);
 		const roomDials: string[] = [];
 		page.on("websocket", (ws) => { if (ws.url().includes("persistentAgentId=")) roomDials.push(ws.url()); });
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const dismiss = page.locator(".whats-new-close");
 		if (await dismiss.count()) await dismiss.click();
 
-		await page.locator(".persistent-agent-card").filter({ hasText: "Signed Out Room" }).getByRole("button", { name: "Resume" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Signed Out Room" }).getByRole("link").click();
 		const banner = page.locator(".room-model-notice");
 		await banner.waitFor({ timeout: 15000 });
 		assert((await banner.innerText()).includes("Fake GPT has no key saved. Add the key again to continue this conversation."), `the notice names the provider whose key is gone, got ${JSON.stringify(await banner.innerText())}`);
@@ -223,7 +224,7 @@ try {
 		await page.locator("[data-provider-id=\"fake-gpt\"]").waitFor({ timeout: 10000 });
 		await page.keyboard.press("Escape");
 		await page.locator("[data-provider-id=\"fake-gpt\"]").waitFor({ state: "detached", timeout: 10000 });
-		console.log("  ok  Choose another model opens the conversation's model panel, and Add key opens AI setup at the provider's row");
+		console.log("  ok  Choose another model opens the conversation's model panel, and Add key opens AI models at the provider's row");
 
 		// Signed in again elsewhere; the room notices when the window is back.
 		fs.writeFileSync(authFile, JSON.stringify({ "fake-claude": { type: "api_key", key: "synthetic-claude" }, "fake-gpt": { type: "api_key", key: "synthetic-gpt" } }, null, 2), { mode: 0o600 });
@@ -252,9 +253,12 @@ try {
 		assert((await page.getByText(/could not respond|Incorrect API key/).count()) === 0, "no raw error on the face");
 		assert(warnings.some((text) => /the turn failed on the provider's sign-in:.*401/.test(text)), `the raw error goes to the log, got ${JSON.stringify(warnings)}`);
 		assert(requests.length === requestsBefore, "the provider refused the key, and nothing answered");
-		assert((await composer.inputValue()) === "Still there?", `the message is back in the composer, to send after signing in, got ${JSON.stringify(await composer.inputValue())}`);
+		// The message shows once below, not sent, its bubble gone; the box holds only what the person types.
+		const notSent = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: "Still there?" }) });
+		await waitUntil(async () => (await notSent.count()) === 1 && (await page.locator(".bubble-row.user:not(.queued)", { hasText: "Still there?" }).count()) === 0, `the message shows once below, not sent, its bubble gone, got ${await notSent.count()}`);
+		assert((await composer.inputValue()) === "", `the message is never put back in the box, got ${JSON.stringify(await composer.inputValue())}`);
 		assert((await page.getByRole("button", { name: "Reconnect" }).count()) === 0 && (await page.locator(".composer-connection").count()) === 0, "no Reconnect and no offline chip");
-		console.log("  ok  a turn that fails on a refused key shows the one notice with Replace key, logs the raw error, and keeps the message");
+		console.log("  ok  a turn that fails on a refused key shows the one notice with Replace key, logs the raw error, and keeps the message below, not sent");
 
 		// The person signs in again (the new key lands in the sign-in store):
 		// the next send runs on it, without leaving the room, and the notice goes.
@@ -262,13 +266,14 @@ try {
 		// The failed turn has settled on the server before the person sends
 		// again (signing in takes a person longer than that).
 		await waitUntil(async () => (await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/status`)).json())?.activeThread?.inFlight === false, "the failed turn settled");
-		await sendFromBox(page);
+		await notSent.getByRole("button", { name: "Try again" }).click();
 		await page.getByText("Answer from gpt-fake.").nth(1).waitFor({ timeout: 20000 });
+		await waitUntil(async () => (await notSent.count()) === 0, "the message sent again no longer shows not sent");
 		assert(requests.length === requestsBefore + 1, "the message was answered on the new sign-in");
 		const askedAgain = requests[requests.length - 1]!.userTexts.filter((text) => text.includes("Still there?")).length;
 		assert(askedAgain === 1, `the failed message left the conversation, so the model is asked it once, got ${askedAgain} times`);
 		await banner.waitFor({ state: "detached", timeout: 10000 });
-		console.log("  ok  after the sign-in the next send answers on it, in the same room, and the notice is gone");
+		console.log("  ok  after the sign-in the message's Try again answers on it, in the same room, and the notice is gone");
 		await ctx.close();
 
 		{

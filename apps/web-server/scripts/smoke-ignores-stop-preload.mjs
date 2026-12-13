@@ -4,7 +4,9 @@
 // the kills of a Stop do nothing, so a command runs on. Only for a while after
 // the first one: what ends with the turn is ended, and nothing is left running.
 // While the file SMOKE_PARSER_HELD_FILE names exists, a document's parser has
-// answered and nobody has heard it yet.
+// answered and nobody has heard it yet. Its end (`exit`, `close`) is held with
+// its answer (`message`), and all are heard in the order they came, as without
+// the hold: a reader that heard the end first would fail the read.
 import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -37,10 +39,18 @@ if (parserHeld) {
 		const child = realFork(script, ...rest);
 		if (!String(script).includes("shelf-parse-worker")) return child;
 		const realOnce = child.once.bind(child);
-		const heard = (call) => (fs.existsSync(parserHeld) ? setTimeout(() => heard(call), 20) : call());
+		const held = [];
+		const release = () => {
+			if (fs.existsSync(parserHeld)) setTimeout(release, 20);
+			else while (held.length) held.shift()();
+		};
+		const heard = (call) => {
+			held.push(call);
+			if (held.length === 1) release();
+		};
 		child.once = (event, listener) => realOnce(event, (...args) => {
 			if (event === "message") fs.writeFileSync(`${parserHeld}.answered`, "");
-			if (event === "message" || event === "exit") heard(() => listener(...args));
+			if (event === "message" || event === "exit" || event === "close") heard(() => listener(...args));
 			else listener(...args);
 		});
 		return child;

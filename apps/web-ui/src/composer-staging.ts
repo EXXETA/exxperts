@@ -11,6 +11,8 @@ type StagedAttachment = {
 	bytes: number;
 	extension: string;
 	status: "uploading" | "ready" | "failed";
+	/** A file the room already had, put in the box by a drag from the Files panel or by a held message's Edit: its ✕ takes it out of the message and leaves the file. */
+	kept?: true;
 	/** "34 pages" · "image · stored…" · a parse-failure reason. */
 	parseNote: string;
 	pages?: number;
@@ -19,7 +21,7 @@ type StagedAttachment = {
 	 * shows a staged picture AS a picture, before the upload has even landed.
 	 * Owned by the entry — every path that drops the entry revokes it
 	 * (releaseStaged), or the blob stays pinned in memory for the page's life.
-	 * A picture back in the box after a refusal shows the room's own copy.
+	 * A picture put back in the box by Edit shows the room's own copy.
 	 */
 	previewUrl?: string;
 };

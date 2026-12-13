@@ -36,6 +36,7 @@ import { chromium } from "playwright";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { COMMANDS } from "../src/room-box/card-text.js";
+import { openRoomSettings } from "./smoke-open-app.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -248,13 +249,13 @@ type PaneLines = { count: number; underCommands: number; text: string };
 
 /** Opens Room settings on Folder and reads the line, and where it sits: under the Commands switch. Each open asks the server again. */
 async function readPane(page: any, server: SmokeServer, roomName: string): Promise<PaneLines> {
-	await page.goto(`${server.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await page.goto(`${server.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.waitForLoadState("networkidle");
 	const dismiss = page.locator(".whats-new-close");
 	if (await dismiss.count()) await dismiss.click();
-	await page.locator(".persistent-agent-card").filter({ hasText: roomName }).locator(".card-gear-btn").click();
+	await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: roomName }));
 	await page.waitForSelector(".settings-dialog", { timeout: 10000 });
-	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder$/ }).first().click();
+	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 	const pane = page.locator(".room-settings-section:not([hidden]) .room-workspace-section");
 	const commands = pane.getByRole("switch", { name: COMMANDS, exact: true });
 	await commands.waitFor({ timeout: 10000 });

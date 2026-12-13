@@ -74,7 +74,6 @@
 }
 .settings-dialog-title {
 	margin: 0;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 24px;
 	font-weight: 700;
 	line-height: 1.2;
@@ -125,23 +124,6 @@
 	overflow: auto;
 	padding: 6px 24px 24px;
 }
-.settings-dialog-pane::-webkit-scrollbar,
-.room-instructions-textarea::-webkit-scrollbar {
-	width: 8px;
-}
-.settings-dialog-pane::-webkit-scrollbar-thumb,
-.room-instructions-textarea::-webkit-scrollbar-thumb {
-	background: var(--border);
-	border-radius: 4px;
-}
-.room-instructions-textarea::-webkit-scrollbar-track,
-.room-instructions-textarea::-webkit-scrollbar-corner {
-	background: transparent;
-}
-.settings-dialog-pane::-webkit-scrollbar-track {
-	background: transparent;
-	margin-bottom: 16px;
-}
 .settings-dialog-back {
 	display: none;
 }
@@ -173,7 +155,6 @@
 }
 .pane-head h2 {
 	margin: 0 0 2px;
-	font-family: "Bandeins Strange", "Sen", sans-serif;
 	font-size: 20px;
 	font-weight: 700;
 	line-height: 1.25;

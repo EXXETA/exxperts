@@ -2,6 +2,7 @@ import { ANTHROPIC_API_KEY_PROVIDER, ModelRegistry, clampThinkingLevel, getLastA
 import { createPersistentAgentInstance, isPersistentAgentArchived, listPersistentAgents, type RoomViewer } from "./persistent-agents.js";
 import { listPersistentAgentIds } from "./persistent-agent-status.js";
 import { readPersistentRoomMaintenanceSettings } from "./persistent-room-maintenance-settings.js";
+import { isLinkedRoomId } from "./room-content-source.js";
 import { rememberSentenceModelName } from "./checkpoint-compression.js";
 import { type RoomModelResolution, type RoomModelCatalog, type RoomModelNames, type RoomModelTask, type RoomModelUnavailableError, roomModelUnavailableError, providerSignsIn, memoryModelHoldsBudget, createRoomModelCatalog, resolveAiDefault, resolveAiDefaults, resolveRoomModel, readRoomModels, ROOM_MODEL_TASKS, parseModelLock } from "./room-models.js";
 import { providerCredentialClause, credentialGoneWords, sharedCredentialState } from "./model-not-offered.js";
@@ -58,6 +59,14 @@ const WEB_CHAT_MODEL_LABELS: Record<string, Record<string, string>> = {
 
 // The key provider serves the Anthropic list, so it shows the same names.
 WEB_CHAT_MODEL_LABELS[ANTHROPIC_API_KEY_PROVIDER] = WEB_CHAT_MODEL_LABELS.anthropic;
+
+// Models Anthropic's API refuses though the runtime's list still names them. AI setup and the Model pickers leave them
+// out for the sign-in and the key; a room already set to one is untouched and keeps its refusal.
+const ANTHROPIC_REFUSED_MODELS = new Set(["claude-opus-4-5", "claude-opus-4-5-20251101", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929"]);
+
+function modelOffered(provider: string, modelId: string): boolean {
+	return !((provider === "anthropic" || provider === ANTHROPIC_API_KEY_PROVIDER) && ANTHROPIC_REFUSED_MODELS.has(modelId));
+}
 
 const DEFAULT_AGENT_SESSION_MAX_TOKENS_CAP = 32000;
 
@@ -279,11 +288,12 @@ function roomModelsPayload(agentId: string, catalog = createRoomModelCatalog(), 
  * hold them all, whoever asks. A room is named only when the viewer sees it, and
  * those come first, so a blocking room the viewer sees is the one named. A room
  * the viewer does not see is read from its agent.json, models file and settings
- * only, never its status, since a status read writes.
+ * only, never its status, since a status read writes. A linked room is left
+ * out: its memory and model are the room it reads, which is counted itself.
  */
 function memoryBudgetsOnDefault(viewer: RoomViewer): Array<{ budgetTokens: number; room?: string }> {
 	const seen = new Map(listPersistentAgents(viewer).map((room) => [room.id, room.displayName || room.id]));
-	const unseen = listPersistentAgentIds().filter((id) => !seen.has(id) && !isPersistentAgentArchived(createPersistentAgentInstance(id).readAgentJson()));
+	const unseen = listPersistentAgentIds().filter((id) => !seen.has(id) && !isLinkedRoomId(id) && !isPersistentAgentArchived(createPersistentAgentInstance(id).readAgentJson()));
 	const budget = (id: string) => readPersistentRoomMaintenanceSettings(id).memoryBudgetTokens;
 	return [
 		...[...seen].filter(([id]) => !readRoomModels(id)?.memory).map(([id, room]) => ({ budgetTokens: budget(id), room })),
@@ -318,7 +328,7 @@ function parseRoomModelPatch(body: any, catalog: RoomModelCatalog, options: { al
 			const message = available.reason === "signed-out"
 				? isSharedServer()
 					? `${webChatProviderLabel(lock.provider)} ${sharedCredentialState(gone)}; choose another model, or tell your admin.`
-					: `${providerCredentialClause(webChatProviderLabel(lock.provider), gone)}; ${credentialGoneWords(gone).again.toLowerCase()} in Settings, AI setup, then choose this model.`
+					: `${providerCredentialClause(webChatProviderLabel(lock.provider), gone)}; ${credentialGoneWords(gone).again.toLowerCase()} in Settings, AI models, then choose this model.`
 				: `${lock.model} is not offered for ${task === "memory" ? "memory work" : "rooms"} by ${webChatProviderLabel(lock.provider)}.`;
 			throw Object.assign(new Error(message), { statusCode: 400 });
 		}
@@ -504,5 +514,5 @@ function memoryModelWindow(lock: PersistentAgentModelLock, registry: ModelRegist
 	}
 }
 
-export { aiDefaultsPayload, memoryBudgetsOnDefault, applyRoomEffortToSession, contextHealthForSession, effectiveDefaultMaxTokens, getWebChatModelRegistry, initialContextHealthForSession, memoryModelWindow, modelContextWindow, modelStatusPayload, parseRoomModelPatch, persistentAgentRoomCuratedModels, providerDisplayNameCache, recordConversationEffortChoice, effortOnModel, roomEffortStatusPayload, roomModelLockPayload, roomModelNames, roomModelRefusal, roomModelsPayload, webChatModelLabel, webChatProviderLabel };
+export { aiDefaultsPayload, memoryBudgetsOnDefault, applyRoomEffortToSession, contextHealthForSession, effectiveDefaultMaxTokens, getWebChatModelRegistry, initialContextHealthForSession, memoryModelWindow, modelContextWindow, modelOffered, modelStatusPayload, parseRoomModelPatch, persistentAgentRoomCuratedModels, providerDisplayNameCache, recordConversationEffortChoice, effortOnModel, roomEffortStatusPayload, roomModelLockPayload, roomModelNames, roomModelRefusal, roomModelsPayload, webChatModelLabel, webChatProviderLabel };
 export type { PersistentAgentAiProfileDiagnostic, PersistentAgentAiProfileSelectionStatus, ProfileModelDiagnostic, RegistryModel, WebChatModelOption };

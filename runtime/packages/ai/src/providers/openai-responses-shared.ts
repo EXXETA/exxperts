@@ -31,9 +31,11 @@ import type {
 } from "../types.js";
 import { CitationMarkerStreamFilter, stripCitationMarkers } from "../utils/citation-markers.js";
 import { placeCitations, type SentCitation, webLink } from "../utils/citation-offsets.js";
+import { CONNECTION_LOST } from "../utils/connection-lost.js";
 import type { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { shortHash } from "../utils/hash.js";
 import { parseStreamingJson } from "../utils/json-parse.js";
+import { endArguments, endOpenCalls, readArgumentsPiece } from "../utils/streamed-arguments.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { transformMessages } from "./transform-messages.js";
 
@@ -68,6 +70,8 @@ function parseTextSignature(
 }
 
 export interface OpenAIResponsesStreamOptions {
+	/** A Stop ends the stream early too, and is no lost connection. */
+	signal?: AbortSignal;
 	serviceTier?: ResponseCreateParamsStreaming["service_tier"];
 	resolveServiceTier?: (
 		responseServiceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
@@ -349,6 +353,7 @@ async function readResponsesStream<TApi extends Api>(
 	const blocks = output.content;
 	const blockIndex = () => blocks.length - 1;
 
+	let ended = false;
 	for await (const event of openaiStream) {
 		if (event.type === "response.created") {
 			output.responseId = event.response.id;
@@ -376,6 +381,7 @@ async function readResponsesStream<TApi extends Api>(
 					arguments: {},
 					partialJson: item.arguments || "",
 				};
+				if (item.arguments) readArgumentsPiece(currentBlock, item.arguments);
 				output.content.push(currentBlock);
 				stream.push({ type: "toolcall_start", contentIndex: blockIndex(), partial: output });
 			} else if (item.type === "web_search_call") {
@@ -483,7 +489,7 @@ async function readResponsesStream<TApi extends Api>(
 		} else if (event.type === "response.function_call_arguments.delta") {
 			if (currentItem?.type === "function_call" && currentBlock?.type === "toolCall") {
 				currentBlock.partialJson += event.delta;
-				currentBlock.arguments = parseStreamingJson(currentBlock.partialJson);
+				readArgumentsPiece(currentBlock, event.delta);
 				stream.push({
 					type: "toolcall_delta",
 					contentIndex: blockIndex(),
@@ -563,16 +569,13 @@ async function readResponsesStream<TApi extends Api>(
 				});
 				currentBlock = null;
 			} else if (item.type === "function_call") {
-				const args =
-					currentBlock?.type === "toolCall" && currentBlock.partialJson
-						? parseStreamingJson(currentBlock.partialJson)
-						: parseStreamingJson(item.arguments || "{}");
+				const text = (currentBlock?.type === "toolCall" && currentBlock.partialJson) || item.arguments || "{}";
 
 				let toolCall: ToolCall;
 				if (currentBlock?.type === "toolCall") {
 					// Finalize in-place and strip the scratch buffer so replay only
 					// carries parsed arguments.
-					currentBlock.arguments = args;
+					endArguments(currentBlock, text);
 					delete (currentBlock as { partialJson?: string }).partialJson;
 					toolCall = currentBlock;
 				} else {
@@ -580,14 +583,15 @@ async function readResponsesStream<TApi extends Api>(
 						type: "toolCall",
 						id: `${item.call_id}|${item.id}`,
 						name: item.name,
-						arguments: args,
+						arguments: parseStreamingJson(text),
 					};
 				}
 
 				currentBlock = null;
 				stream.push({ type: "toolcall_end", contentIndex: blockIndex(), toolCall, partial: output });
 			}
-		} else if (event.type === "response.completed") {
+		} else if (event.type === "response.completed" || event.type === "response.incomplete") {
+			ended = true;
 			const response = event.response;
 			if (response?.id) {
 				output.responseId = response.id;
@@ -629,6 +633,8 @@ async function readResponsesStream<TApi extends Api>(
 			throw new Error(msg);
 		}
 	}
+	if (!ended && !options?.signal?.aborted) throw new Error(CONNECTION_LOST);
+	endOpenCalls(blocks);
 }
 
 function mapStopReason(status: OpenAI.Responses.ResponseStatus | undefined): StopReason {

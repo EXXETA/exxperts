@@ -16,11 +16,24 @@ import { listConfiguredMcpConnectorDisplayNames, listConfiguredMcpConnectorNames
 import { allowedToolsOf, readPersistentRoomMcpSettings, computeGrantedConnectorStatuses, forgetPersistentRoomMcpTool, grantPersistentRoomMcpConnector, type PersistentRoomMcpSettings, revokePersistentRoomMcpConnector, roomUsableMcpConnectors } from "./persistent-room-mcp-settings.js";
 import { connectorToolWords } from "../../../pi-package/extensions/mcp/room-scope.js";
 import { readConnectorToolChoices, toolChoiceIn } from "./connector-tool-choices.js";
-import { buildRoomMemoryHistory } from "./memory-api.js";
+import { buildRoomMemoryHistoryPage } from "./memory-api.js";
 import { registerMemoryEntryRoutes } from "./memory-entries-api.js";
 import { undoMemorySave } from "./memory-undo.js";
+import { answerHeldChange } from "./memory-apply.js";
+import { tellMemoryChanged } from "./memory-changed-frame.js";
 import { withRoomSaveLock } from "./memory-commit.js";
 import { isSharedServer } from "./server-hooks.js";
+import { memoryOn, setMemoryOn } from "./memory-switch.js";
+import { memorySwitchView } from "./message-box-row.js";
+import { learnModelOf } from "./memory-learn-model.js";
+import { noteMemorySwitched } from "./persistent-agent-conversation-model.js";
+import { MEMORY_OFF_LINE, MEMORY_ON_AGAIN_LINE, MEMORY_ON_LINE, MEMORY_SWITCH_WHILE_ANSWERING } from "../../web-ui/src/memory-surface-copy.js";
+import { openConversation } from "./room-change-line.js";
+import { writePersistentAgentThread } from "./persistent-agent-threads.js";
+import { getPersistentAgentActiveTurnState } from "./persistent-agent-store.js";
+import { rememberRemovedIds } from "./persistent-agent-turns.js";
+import { isMemorySwitchLine } from "./thread-items-by-id.js";
+import { randomBytes } from "node:crypto";
 import { skillFilesReach } from "./persistent-room-skill-tool.js";
 import { activeRoomLock, REPO_ROOT, roomLockBusyStatus } from "./server-install-root.js";
 import { app } from "./server-app.js";
@@ -28,6 +41,7 @@ import { getUsablePersistentAgentStatusForNormalUse, persistentAgentNormalUseErr
 import { parseRoomModelPatch, roomModelsPayload } from "./ai-models.js";
 import { memoryBudgetRaiseRefusal, refuseMemoryBudgetRaise, refuseMemoryModelTooSmall } from "./ai-profile-models.js";
 import { resolveLibrarySkillManifest, skillLibraryFingerprint, withSkillDisplayNames } from "./skills-library.js";
+import { readLibrary, roomSkillEntries } from "./skills-executable.js";
 import { addAlsoAllowedFolder, type AlsoAllowedEntry, readAlsoAllowed, removeAlsoAllowedEntry, removedAlsoAllowedEntry, restoreAlsoAllowedEntry } from "./room-box/also-allowed.js";
 import { CHANGE_SAVE_FAILED, FOLDER_ALREADY_USED, FOLDER_PICK_REFUSED, folderRefusedLine, NO_FOLDER_WINDOW, pathHoldsHidden, PROTECTION_UNAVAILABLE, PROTECTION_UNAVAILABLE_COMPUTER, PROTECTION_UNAVAILABLE_FOLDER } from "./room-box/card-text.js";
 import { folderGrantable, roomFolderRefusal, soundFolders, writeEntries } from "./room-box/folder-offer.js";
@@ -178,17 +192,84 @@ app.put("/api/persistent-agents/:id/maintenance-settings", async (req, reply) =>
 	}
 });
 
+// The Memory switch: whether the room learns from its chat. Desktop only: on a
+// shared server the route is off (hosted/route-classes.ts) and refuses here too.
+// A flip writes one line in the open chat; flipping back before anything was
+// said takes that line away instead, so the chat never reads off and on for nothing.
+
+type MemorySwitchParams = { id: string };
+type MemorySwitchBody = { on?: unknown } | null | undefined;
+type SwitchLine = { kind: "system"; id: string; text: string; level: "info"; ts: number };
+
+/** The open chat's line for a flip: added, or the last flip's line taken away when nothing was said since. */
+function memorySwitchLine(agentId: string, on: boolean, at = Date.now()): { added?: SwitchLine; removed?: string } {
+	const thread = openConversation(agentId);
+	if (!thread) return {};
+	const items = thread.items as Array<{ kind?: string; id?: string; text?: string }>;
+	const last = items[items.length - 1];
+	const write = (next: unknown[]) => writePersistentAgentThread(agentId, thread.threadId, { state: thread.state, origin: thread.origin, model: thread.model, items: next }, { allowInactiveProfileModel: true });
+	if (isMemorySwitchLine(last)) {
+		// A page's save from before this flip would bring it back.
+		rememberRemovedIds(agentId, thread.threadId, [String(last.id)]);
+		write(items.slice(0, -1));
+		noteMemorySwitched(agentId, thread.threadId, on);
+		return { removed: String(last.id) };
+	}
+	// Any switch line but an on line went off: one an older version wrote has older words.
+	const offBefore = items.some((item) => isMemorySwitchLine(item) && item.text !== MEMORY_ON_LINE && item.text !== MEMORY_ON_AGAIN_LINE);
+	const line: SwitchLine = { kind: "system", id: `memory_switch_${at.toString(36)}_${randomBytes(4).toString("hex")}`, text: on ? (offBefore ? MEMORY_ON_AGAIN_LINE : MEMORY_ON_LINE) : MEMORY_OFF_LINE, level: "info", ts: at };
+	write([...items, line]);
+	// The chat's model is told with the next message, as the start text's rules move with it; so is a flip whose line
+	// went above, where the model was told of the one before.
+	noteMemorySwitched(agentId, thread.threadId, on);
+	return { added: line };
+}
+
+app.get("/api/persistent-agents/:id/memory-switch", async (req, reply) => {
+	const idRaw = String((req.params as MemorySwitchParams).id ?? "").trim();
+	try {
+		if (isSharedServer()) return reply.code(404).send({ error: "Not found" });
+		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
+		// Where the chat's model can't make notes now (memory-learn-model.ts), what fixes it.
+		const open = openConversation(status.id);
+		const learn = open ? learnModelOf(status.id, open.threadId) : null;
+		return { agentId: status.id, ...memorySwitchView(status.id, learn) };
+	} catch (e) {
+		return persistentAgentNormalUseErrorReply(reply, e);
+	}
+});
+
+app.put("/api/persistent-agents/:id/memory-switch", async (req, reply) => {
+	const idRaw = String((req.params as MemorySwitchParams).id ?? "").trim();
+	try {
+		if (isSharedServer()) return reply.code(404).send({ error: "Not found" });
+		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
+		const on = (req.body as MemorySwitchBody)?.on;
+		if (typeof on !== "boolean") return reply.code(400).send({ error: "on must be true or false" });
+		if (memoryOn(status.id) === on) return { agentId: status.id, on };
+		const open = openConversation(status.id);
+		if (open && getPersistentAgentActiveTurnState(status.id, open.threadId).state !== "idle") return reply.code(409).send({ error: MEMORY_SWITCH_WHILE_ANSWERING, code: "memory_switch_answering" });
+		setMemoryOn(status.id, on);
+		// An open Memory tab reads again: a room whose memory update waits says so by the switch.
+		tellMemoryChanged(status.id);
+		const line = memorySwitchLine(status.id, on);
+		return { agentId: status.id, on, ...line };
+	} catch (e) {
+		return persistentAgentNormalUseErrorReply(reply, e);
+	}
+});
+
 // The room's memory, entry by entry: list, add, edit, pin, move, close,
 // delete to the archive, restore, and the room's own memory history.
 registerMemoryEntryRoutes(app, {
 	usableRoom: (idRaw) => getUsablePersistentAgentStatusForNormalUse(idRaw),
 	errorReply: (reply, error) => persistentAgentNormalUseErrorReply(reply, error),
-	history: (idRaw) => buildRoomMemoryHistory(idRaw),
+	history: (idRaw, before, changes, save) => buildRoomMemoryHistoryPage(idRaw, before, changes, save),
 });
 
-// Taking back the room's latest memory save: the file from before it, put back
-// byte for byte. Every other refusal lives in the undo itself; the room lock is
-// checked here, where it is read, exactly as Memento checks it.
+// Undo on a memory change: one note's row (`note`), or a whole Memorize or Review
+// save. Every other refusal lives in the undo itself; the room lock is checked
+// here, where it is read, exactly as Memento checks it.
 app.post("/api/persistent-agents/:id/memory/undo", async (req, reply) => {
 	const idRaw = String((req.params as any).id ?? "").trim();
 	try {
@@ -204,7 +285,34 @@ app.post("/api/persistent-agents/:id/memory/undo", async (req, reply) => {
 			(error as any).code = "memory_undo_room_busy";
 			throw error;
 		}
-		return await withRoomSaveLock(status.id, () => saveWithOpenConversationCheck(status.id, () => undoMemorySave(status.id, (req.body as any)?.saveId)));
+		const body = (req.body ?? {}) as { saveId?: unknown; note?: unknown; requestId?: unknown };
+		const undone = await withRoomSaveLock(status.id, () => saveWithOpenConversationCheck(status.id, () => undoMemorySave(status.id, body.saveId, new Date(), { note: body.note, requestId: body.requestId })));
+		// Another window or device shows the notes Undo just changed.
+		tellMemoryChanged(status.id);
+		return undone;
+	} catch (e) {
+		return persistentAgentNormalUseErrorReply(reply, e);
+	}
+});
+
+// A run's change that met a note she changed: her pick between her version and
+// the run's. Off on a shared server, where nothing is held.
+interface HeldPickAddress {
+	id?: string;
+	heldId?: string;
+}
+interface HeldPickBody {
+	pick?: unknown;
+}
+app.post("/api/persistent-agents/:id/memory/held/:heldId", async (req, reply) => {
+	const address = req.params as HeldPickAddress;
+	const idRaw = String(address.id ?? "").trim();
+	const heldId = String(address.heldId ?? "").trim();
+	const pick = (req.body as HeldPickBody | undefined)?.pick;
+	try {
+		const status = getUsablePersistentAgentStatusForNormalUse(idRaw);
+		if (pick !== "hers" && pick !== "run") throw Object.assign(new Error("Choose your version or the run's."), { statusCode: 400, code: "memory_held_pick" });
+		return { agentId: status.id, ...(await answerHeldChange(status.id, heldId, pick)) };
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
 	}
@@ -331,7 +439,7 @@ app.get("/api/persistent-agents/:id/skill-settings", async (req, reply) => {
 		// `skills` is the view the settings panel renders: ok | unreadable per
 		// enabled skill still in the room (a deleted one has no row), and whether
 		// its author marked it for picking by hand only.
-		const skills = withSkillDisplayNames(computeSkillStatuses(settings.enabledSkills, skillLibraryFingerprint));
+		const skills = withSkillDisplayNames(computeSkillStatuses(roomSkillEntries(status.id), skillLibraryFingerprint));
 		return {
 			agentId: status.id,
 			settings,
@@ -356,11 +464,11 @@ app.put("/api/persistent-agents/:id/skill-settings", async (req, reply) => {
 		}
 		// Enable reads the skill's identity server-side through the resolver; the
 		// client never supplies it. An unknown skill is a 4xx.
-		const result = action === "enable" ? enablePersistentRoomSkill(status.id, name, skillLibraryFingerprint) : disablePersistentRoomSkill(status.id, name);
+		const result = action === "enable" ? enablePersistentRoomSkill(status.id, name, skillLibraryFingerprint) : disablePersistentRoomSkill(status.id, name, {}, new Date(), readLibrary().nameNow);
 		if (!result.ok) {
 			return reply.code(400).send({ error: result.reason === "unknown-skill" ? `unknown skill: ${name}` : "invalid skill name" });
 		}
-		return { agentId: status.id, settings: result.settings, skills: withSkillDisplayNames(computeSkillStatuses(result.settings.enabledSkills, skillLibraryFingerprint)) };
+		return { agentId: status.id, settings: result.settings, skills: withSkillDisplayNames(computeSkillStatuses(roomSkillEntries(status.id), skillLibraryFingerprint)) };
 	} catch (e) {
 		return persistentAgentNormalUseErrorReply(reply, e);
 	}
@@ -598,8 +706,8 @@ app.post("/api/persistent-agents/:id/also-allowed/restore", async (req, reply) =
 	}
 });
 
-/** A room's own folder is judged as a folder on its list is: one no room may use is refused before it is saved. */
-function refuseUnusableRoomFolder(policy: PersistentRoomCapabilityPolicy): void {
+/** A room's own folder is judged as a folder on its list is: one no room may use is refused before it is saved. A new room's folder is judged so too (room-from-room.ts). */
+export function refuseUnusableRoomFolder(policy: PersistentRoomCapabilityPolicy): void {
 	const root = policy.roots[0];
 	const refusal = root ? roomFolderRefusal(root.realpath) : null;
 	if (!root || !refusal) return;

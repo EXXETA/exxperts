@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -7,6 +8,7 @@ import {
 	getAgentDir,
 	ModelRegistry,
 	SessionManager,
+	type AgentSession,
 	type CreateAgentSessionOptions,
 	type ExtensionUIContext,
 } from "@exxeta/exxperts-runtime";
@@ -32,10 +34,12 @@ import { buildPersistentRoomRestoredLiveThreadContext } from "./persistent-room-
 import { createTurnStepLog, landedTextAfter } from "./persistent-room-turn-steps.js";
 import { readPersistentRoomInstructionsNow } from "./persistent-room-instructions.js";
 import { nextRoomStateMessage } from "./room-state-message.js";
+import { kernelRulesNowInForceSection } from "./persistent-agent-constitution.js";
 import { READ_SKILL_TOOL_NAME } from "./persistent-room-skill-tool.js";
 import {
 	getPersistentRoomToolPolicy,
 	PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME,
+	PERSISTENT_ROOM_FORGET_TOOL_NAME,
 	PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME,
 	PERSISTENT_ROOM_BASH_TOOL_NAME,
 	PERSISTENT_ROOM_MEMORY_TOOL_NAMES,
@@ -54,29 +58,42 @@ import contentPolicyExt from "../../../pi-package/extensions/content-policy/inde
 import permissionsExt from "../../../pi-package/extensions/permissions/index.js";
 import artifactsExt from "../../../pi-package/extensions/artifacts/index.js";
 import { createRoomScopedMcpExtension } from "../../../pi-package/extensions/mcp/index.js";
-import { endCutSession, endRoomSession, endUnderWay } from "./room-session-end.js";
+import { endCutSession, endRoomSession, endUnderWay, followAsks, followRuns } from "./room-session-end.js";
 import { createStopLimit, TurnEndForced } from "./turn-forced-end.js";
 import webSearchExt from "../../../pi-package/extensions/web-search/index.js";
 import { createNativeProviderSearchExtension, resolveNativeProviderSearchDecision, shouldRegisterClientWebSearch } from "../../../pi-package/extensions/web-search/native-provider-search.js";
 import fetchUrlExt from "../../../pi-package/extensions/fetch_url/index.js";
 import { createRoomWebReaderExtension } from "./room-web-reader.js";
-import type { ConnectorCard } from "./web-ui-context.js";
 import { roomReachesFreely, unprotectedRoomOnAuto } from "./persistent-room-bash-settings.js";
 import { protectionJudgesFolder } from "./persistent-room-protection.js";
 import { conversationFolder } from "./room-box/windows/windows-engine.js";
 import { FREE_READER_LINE } from "./room-box/card-text.js";
 import toolResultAgingExt from "../../../pi-package/extensions/tool-result-aging/index.js";
+import declinedTurnsExt from "./declined-turns.js";
 import { keepAppTurnFailure } from "./failed-prompt-step-back.js";
 import { SERVER_STOPPED_REASON, STOP_SCHEDULED_RUN_SENTENCE, answerAlreadyEnded, trackRunningWork } from "./server-stop.js";
 import { callCacheRetention } from "./memory-call-cache.js";
 import { roomLoaderSettings } from "./room-loader-settings.js";
-import { serverHooks } from "./server-hooks.js";
+import { oneChatOn } from "./one-chat-switch.js";
+import { roomSessionSettings } from "./room-session-settings.js";
+import { withRoomSaveLock } from "./memory-commit.js";
+import { closeOwedLocked, finishCutCloseLocked, startTextNow } from "./room-segment-close.js";
+import { roomShorteningExtension, shorteningDueForSession } from "./room-shortening.js";
+import { chatAtPause } from "./memory-pause.js";
+import { letTurnIn, markScheduledPrompt, markTurnSentWhileOff, noteTurnAtSend, turnAtSend, type TurnAtSend } from "./memory-off-marks.js";
+import { isSharedServer, serverHooks } from "./server-hooks.js";
+import { createPersistentAgentInstance } from "./persistent-agent-store.js";
+import { answerAskerOf } from "./room-answer-asker.js";
+import { appendFewerNotesLine, connectorLinesFor } from "./room-change-line.js";
+import { refreshPersistentAgentThreadForMemorySwitch } from "./persistent-agent-conversation-model.js";
 import { answerlessCallMovedNothing, appendUsage, modelCallMetadata, resolveUsageAuthType, type UsageCall } from "./usage-log.js";
 import { settleConversationEffortChoice } from "./persistent-room-effort-settings.js";
 import { settleRoom } from "./room-settle.js";
 import { RoomBox } from "./room-box/box-session.js";
 import { roomBoxComputer, roomBoxSettled } from "./room-box/box-available.js";
 import { fileToolsWait } from "./room-box/windows/folder-wait.js";
+import { messageWithoutMark, nothingNewIn, pathAsksOnlyNew, stepBackBeforeRun, TELL_EVERY_TIME_REQUEST, TELL_ONLY_NEW_REQUEST } from "./scheduled-run-nothing-new.js";
+import { openScheduledRunQuestions, type ScheduledRunAsks, type ScheduledRunQuestions } from "./scheduled-run-questions.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -101,6 +118,12 @@ export interface PersistentRoomBackgroundExecutionInput {
 	signal?: AbortSignal;
 	/** Takes what a cut run spent, when it is cut or when the process exits under it, so possibly twice. */
 	onCut?: (spent: PersistentRoomBackgroundSpend) => void;
+	/** How the run's questions wait for an answer (scheduled-run-questions.ts); without it, nobody can answer them. */
+	questions?: ScheduledRunAsks;
+	/** An answer with nothing new leaves nothing in the chat (scheduled-run-nothing-new.ts). */
+	tellOnlyNew?: boolean;
+	/** The room learns nothing from this run, whatever its own Memory says. */
+	memoryOff?: boolean;
 }
 
 /** What a run spent: its model and the tokens of all its messages. */
@@ -125,8 +148,12 @@ export interface PersistentRoomBackgroundExecutionResult {
 		userItemId: string;
 		assistantItemId: string;
 	};
-	/** Titles of the dialogs the headless context answered for the user, deduplicated, in the order they came up. */
+	/** Titles of the dialogs the run's questions declined for want of an answer, deduplicated, in the order they came up. */
 	declinedQuestions?: string[];
+	/** The run had nothing new to tell: assistantText is what it checked, and the chat holds nothing of it. */
+	nothingNew?: true;
+	/** The run's conversation was made for it alone and holds nothing now: the caller deletes it once the answer is kept with the run. */
+	dropThread?: true;
 	thread: PersistentAgentThreadRecord;
 }
 
@@ -138,6 +165,8 @@ interface PreparedPersistentRoomBackgroundExecution {
 	thread: PersistentAgentThreadRecord;
 	sessionManager: SessionManager;
 	rawSystemPrompt?: string;
+	/** Set when the run's prompt reads a start text in place of the conversation's own: the one the close writes after a shortening before the prompt, or memory as it stands now (startTextWithNotesNow). */
+	startTextAfterShortening?: { text?: string };
 	promptPrefix?: string;
 	runtimeCwd: string;
 	workspaceCapability?: {
@@ -252,41 +281,19 @@ function usageFromMessage(message: any): PersistentRoomBackgroundExecutionResult
 	};
 }
 
-/** A dialog that was answered for the user because the run had nobody watching it. */
-export interface HeadlessUiAutoDeclinedQuestion {
-	kind: "confirm" | "select" | "input" | "connector";
-	title: string;
-	/** A connector question: whether Allow for this room would have been offered, so the note can name that way on. */
-	lasting?: boolean;
-}
+export { SCHEDULED_QUESTION_DECLINED } from "./scheduled-run-questions.js";
 
-/** What a scheduled run's question is answered with when nobody answers it: words for the model. */
-export const SCHEDULED_QUESTION_DECLINED = "scheduled background room work cannot answer interactive UI requests.";
-
-export function createHeadlessUiContext(
-	rejectMessage = SCHEDULED_QUESTION_DECLINED,
-	onAutoDecline?: (question: HeadlessUiAutoDeclinedQuestion) => void,
-): ExtensionUIContext {
-	// Every dialog kind takes the question title first. Report it before the
-	// rejection so the run can write the note into the thread; bookkeeping must
-	// never change what the asking tool sees, so a throwing listener is swallowed.
-	const rejectInteractive = (kind: HeadlessUiAutoDeclinedQuestion["kind"]) => async (title?: string) => {
-		if (onAutoDecline) {
-			try { onAutoDecline({ kind, title: String(title ?? "") }); } catch {}
-		}
+/** A UI for a session nobody watches: every question it asks is refused with `rejectMessage`. */
+export function createHeadlessUiContext(rejectMessage: string): ExtensionUIContext {
+	const reject = async () => {
 		throw new Error(rejectMessage);
 	};
 	return {
-		select: rejectInteractive("select"),
-		confirm: rejectInteractive("confirm"),
-		input: rejectInteractive("input"),
+		select: reject,
+		confirm: reject,
+		input: reject,
 		// The connector gate's question (mcp/room-scope.ts): a tool the room allowed never asks, so it runs before this.
-		async askConnector({ title, lasting }: Pick<ConnectorCard, "title" | "lasting">) {
-			if (onAutoDecline) {
-				try { onAutoDecline({ kind: "connector", title, lasting }); } catch {}
-			}
-			throw new Error(rejectMessage);
-		},
+		askConnector: reject,
 		notify() {},
 		setStatus() {},
 		// The connector adapter colours its status line right after it connects; without this, that connect reads as failed.
@@ -311,9 +318,9 @@ function upsertItem(items: unknown[], item: Record<string, unknown>): unknown[] 
 	return replaced ? next : [...next, item];
 }
 
-// A background run has nobody to answer a dialog, so the headless context
-// declines it and the asking tool fails. The run itself must say so in the
-// transcript, deterministically, instead of hoping the answer mentions it.
+// A question a run's bridge declined for want of an answer fails its tool. The
+// run itself must say so in the transcript, deterministically, instead of
+// hoping the answer mentions it.
 export function scheduledPromptBackgroundDeclinedQuestionItemIdPrefix(executionId: string): string {
 	return `scheduled-declined-${safeExecutionId(executionId)}`;
 }
@@ -396,6 +403,7 @@ export function preparePersistentRoomBackgroundExecution(input: PersistentRoomBa
 			runtimeCwd,
 			sessionManager: openPersistentAgentPiSessionManager(roomId, write.thread.runtime, runtimeCwd),
 			rawSystemPrompt: readPersistentAgentBootPromptSnapshot(roomId, write.thread.runtime),
+			startTextAfterShortening: {},
 			...(promptPrefix ? { promptPrefix } : {}),
 			...(workspaceCapability ? { workspaceCapability } : {}),
 		};
@@ -427,6 +435,7 @@ export function preparePersistentRoomBackgroundExecution(input: PersistentRoomBa
 			// message (createRoomStateExtension), so a scheduled turn follows the
 			// current text too.
 			rawSystemPrompt: readPersistentAgentBootPromptSnapshot(roomId, thread.runtime),
+			startTextAfterShortening: {},
 			...(promptPrefix ? { promptPrefix } : {}),
 			...(workspaceCapability ? { workspaceCapability } : {}),
 		};
@@ -505,10 +514,10 @@ export function persistentRoomBackgroundSessionToolNames(allowedToolNames: reado
 /**
  * A scheduled answer's tools out of a live session's: a scheduled run's own,
  * the file tools and research, never a command, a question for a person at the
- * computer, or a tool a scheduled run never has (the shelf, memory, skills).
+ * computer, or a tool a scheduled run never has (the shelf, memory, skills), or the person's forget.
  */
 export function scheduledAnswerToolNames(activeToolNames: readonly string[]): string[] {
-	const notScheduled = new Set<string>([PERSISTENT_ROOM_BASH_TOOL_NAME, PERSISTENT_ROOM_OUTSIDE_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME, READ_SKILL_TOOL_NAME]);
+	const notScheduled = new Set<string>([PERSISTENT_ROOM_BASH_TOOL_NAME, PERSISTENT_ROOM_OUTSIDE_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_FOLDER_TOOL_NAME, PERSISTENT_ROOM_ASK_FOR_COMMANDS_TOOL_NAME, READ_SKILL_TOOL_NAME, PERSISTENT_ROOM_FORGET_TOOL_NAME]);
 	return persistentRoomBackgroundSessionToolNames(activeToolNames).filter((toolName) => !notScheduled.has(toolName));
 }
 
@@ -520,7 +529,7 @@ export function scheduledAnswerToolNames(activeToolNames: readonly string[]): st
  * whole. The run's copy is saved to the thread, so a live turn after it reads
  * the latest state from the session as it does after its own turns.
  */
-function createRoomStateExtension(roomId: string, thread: PersistentAgentThreadRecord, workspacePolicy: Parameters<typeof buildPersistentRoomCurrentWorkspaceSection>[0], free: boolean) {
+function createRoomStateExtension(roomId: string, thread: PersistentAgentThreadRecord, workspacePolicy: Parameters<typeof buildPersistentRoomCurrentWorkspaceSection>[0], free: boolean, startTextAfterShortening?: { text?: string }) {
 	const bootedFingerprint = thread.runtime.kind === "pi-session-jsonl" ? thread.runtime.instructionsFingerprint : undefined;
 	return (pi: any) => {
 		pi.on("before_agent_start", async (event: { systemPrompt: string }, ctx: { sessionManager: SessionManager }) => {
@@ -531,11 +540,15 @@ function createRoomStateExtension(roomId: string, thread: PersistentAgentThreadR
 				console.warn(`scheduled run: current workspace section build failed: ${(error as Error)?.message ?? error}`);
 			}
 			const message = nextRoomStateMessage({
+				run: "scheduled",
 				identity: buildPersistentAgentCurrentIdentitySection(roomId),
+				rules: kernelRulesNowInForceSection(event.systemPrompt),
 				instructions: readPersistentRoomInstructionsNow(roomId, event.systemPrompt, bootedFingerprint !== undefined ? { bootedFingerprint } : {}),
 				workspace,
 			}, ctx.sessionManager);
-			return message ? { message } : undefined;
+			// The start text as memory stands now: after a shortening before the prompt, or once the notes were saved since the conversation's start text was written (startTextWithNotesNow).
+			const systemPrompt = startTextAfterShortening?.text;
+			return message || systemPrompt ? { ...(message ? { message } : {}), ...(systemPrompt ? { systemPrompt } : {}) } : undefined;
 		});
 	};
 }
@@ -548,7 +561,7 @@ async function createPersistentRoomBackgroundSession(input: {
 	cwd: string;
 	agentDir: string;
 	modelRegistry: ModelRegistry;
-	onAutoDecline?: (question: HeadlessUiAutoDeclinedQuestion) => void;
+	questions: ScheduledRunQuestions;
 	box: RoomBox | null;
 }) {
 	const effectiveWorkspacePolicy = resolvePersistentRoomEffectiveWorkspacePolicy(input.roomId, input.threadId);
@@ -574,6 +587,7 @@ async function createPersistentRoomBackgroundSession(input: {
 	// One read for the whole run, which is also the whole binding: a background
 	// run is a single turn and finishes under the rule it started with.
 	const nativeSearchDecision = resolveNativeProviderSearchDecision(input.model.provider);
+	const oneChat = oneChatOn(input.roomId);
 	const extensionFactories = [
 		contentPolicyExt as any,
 		createPersistentRoomPermissionsExtension(input.roomId, workspaceToolNames, workspaceToolsEnabled, effectiveWorkspacePolicy.workspaceAccessMode) as any,
@@ -587,15 +601,18 @@ async function createPersistentRoomBackgroundSession(input: {
 		// it for the whole run.
 		...(shouldRegisterClientWebSearch(nativeSearchDecision) ? [webSearchExt as any] : []),
 		createNativeProviderSearchExtension(nativeSearchDecision) as any,
-		// Nobody to ask: the person's own addresses, search results and the room's sites open, the rest are refused; in a room on Auto, every address the tool itself allows.
-		createRoomWebReaderExtension({ roomId: input.roomId, questions: null, free: pagesOpenFreely }) as any,
+		// The person's own addresses, search results and the room's sites open, the rest ask the run's questions; in a room on Auto, every address the tool itself allows.
+		createRoomWebReaderExtension({ roomId: input.roomId, questions: input.questions.bridge, free: pagesOpenFreely }) as any,
 		fetchUrlExt as any,
-		// A scheduled or detached run replays the same room history a live turn
-		// does, so it ages that history by the same rule. Registering it in only
-		// one of the two factories would make the two kinds of run send
-		// different context for the same room.
+		// A run replays the room's history as a live turn does, and its old tool
+		// results are swapped as they age. It sends other tools than the chat, so
+		// it has no part in the chat's cache, where a live turn's results wait
+		// for a cold cache (chat-cache.ts).
 		toolResultAgingExt as any,
-		createRoomStateExtension(input.roomId, input.prepared.thread, { ...effectiveWorkspacePolicy, capability: backgroundWorkspaceCapability(effectiveWorkspacePolicy) }, free),
+		declinedTurnsExt as any,
+		// A one-chat room's cut where it is learned, and never an empty summary sent (room-shortening.ts).
+		...(oneChat ? [roomShorteningExtension(input.roomId, input.threadId) as any] : []),
+		createRoomStateExtension(input.roomId, input.prepared.thread, { ...effectiveWorkspacePolicy, capability: backgroundWorkspaceCapability(effectiveWorkspacePolicy) }, free, input.prepared.startTextAfterShortening),
 	];
 	const loader = new DefaultResourceLoader({
 		cwd: input.cwd,
@@ -616,9 +633,12 @@ async function createPersistentRoomBackgroundSession(input: {
 	// The session clamps it to the model; with no level anywhere it resolves its
 	// own, and the conversation keeps that one.
 	const thinkingLevel = settleConversationEffortChoice(input.roomId, input.threadId);
+	// A one-chat room's run reads the room's kept tail, as its chat does; every other room's builds its own settings, as today.
+	const roomSettings = oneChat ? roomSessionSettings(input.cwd, getAgentDir()) : null;
 	const created = await createAgentSession({
 		cwd: input.cwd,
 		resourceLoader: loader,
+		...(roomSettings ? { settingsManager: roomSettings.settingsManager } : {}),
 		sessionManager: input.prepared.sessionManager,
 		modelRegistry: input.modelRegistry,
 		model: input.model,
@@ -630,11 +650,69 @@ async function createPersistentRoomBackgroundSession(input: {
 		tools: backgroundToolNames,
 		...(customTools.length > 0 ? { customTools } : {}),
 	});
+	roomSettings?.attach(created.session as any);
 	if (!thinkingLevel) settleConversationEffortChoice(input.roomId, input.threadId, created.session.thinkingLevel);
-	await created.session.bindExtensions({ uiContext: createHeadlessUiContext(undefined, input.onAutoDecline) });
+	await created.session.bindExtensions({ uiContext: input.questions.ui });
 	return created.session;
 }
 
+/**
+ * A one-chat room's run past the net, or after a pause once the cut is learned, shortens first, in its own session, by
+ * the same rules as her message; a failure sends the prompt unshortened, and the run's calls never move the pause clock.
+ * Its prompt then reads the start text the close will write, so the notes that took the cut chat's place come with it, as
+ * a live message's rebind does. It reads memory as it stands when the run starts, as any message does; the close after the run writes its own, and the
+ * next live message binds on that one.
+ */
+async function shortenRunBeforePrompt(session: AgentSession, prepared: PreparedPersistentRoomBackgroundExecution): Promise<void> {
+	try {
+		const file = session.sessionManager.getSessionFile();
+		if (!file || !shorteningDueForSession(session as any, file, { atPause: chatAtPause(prepared.roomId, prepared.threadId) }).due) return;
+		await session.compact();
+		if (prepared.startTextAfterShortening) prepared.startTextAfterShortening.text = startTextNow(prepared.roomId, prepared.threadId, prepared.thread.model).systemPrompt;
+	} catch (error) {
+		console.warn(`[scheduled] a one-chat room's shortening before the run failed; the prompt goes unshortened (${prepared.roomId}): ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+/**
+ * A resumed conversation's start text holds the notes as they were when it began, and a run can't look up the ones learned
+ * since (persistentRoomBackgroundSessionToolNames): on the desktop, once the notes were saved after that text was written,
+ * it reads the start text as it stands now, as a new conversation does. Every save of the notes rewrites the notes file
+ * (memory-entries-store.ts writeMemoryDocument), as a hand edit does, and Forget writes it after it scrubs the start texts,
+ * so the two files' times say whether the notes moved, whatever the model's window or the instructions do to the fitted
+ * text. Otherwise, or on failure, it reads the text it had.
+ */
+function startTextWithNotesNow(prepared: PreparedPersistentRoomBackgroundExecution): void {
+	const now = prepared.startTextAfterShortening;
+	const runtime = prepared.thread.runtime;
+	if (isSharedServer() || prepared.targetKind !== "resume-thread" || runtime.kind !== "pi-session-jsonl" || !now || now.text !== undefined) return;
+	try {
+		const instance = createPersistentAgentInstance(prepared.roomId);
+		const notesSavedAt = fs.statSync(instance.l1bCurrentPath(instance.readAgentJson())).mtimeMs;
+		const startWrittenAt = fs.statSync(instance.resolveRootRelativePath(runtime.bootPromptSnapshotRelPath, "persistent-agent boot prompt snapshot path")).mtimeMs;
+		if (notesSavedAt > startWrittenAt) now.text = startTextNow(prepared.roomId, prepared.threadId, prepared.thread.model).systemPrompt;
+	} catch (error) {
+		console.warn(`[scheduled] the start text could not be read as memory stands now (${prepared.roomId}): ${error instanceof Error ? error.name : "Error"}`);
+	}
+}
+
+/**
+ * After a one-chat room's run, its session ended (so any summary settled): the close its file owes, for a shortening or
+ * for storage. An open page moves to the new file at its next message.
+ */
+async function closeRunSegment(roomId: string, threadId: string): Promise<void> {
+	if (!oneChatOn(roomId)) return;
+	try {
+		await withRoomSaveLock(roomId, () => closeOwedLocked(roomId, threadId, { storage: true }));
+	} catch (error) {
+		console.warn(`[scheduled] a one-chat room's segment could not close after the run (${roomId}): ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+/**
+ * Runs a scheduled prompt in a room no page has open. On a shared server its caller holds the room's
+ * reservation for whoever set up the schedule (room-answer-asker.ts), whose connectors the run may use.
+ */
 export async function executePersistentRoomBackgroundPrompt(input: PersistentRoomBackgroundExecutionInput): Promise<PersistentRoomBackgroundExecutionResult> {
 	const executionId = safeExecutionId(input.executionId);
 	const prompt = String(input.prompt ?? "").trim();
@@ -646,12 +724,45 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 	const modelRegistry = input.modelRegistry ?? ModelRegistry.create(AuthStorage.create());
 	const resolvedModel = resolveRuntimeModel(modelRegistry, targetModel);
 	const modelLock = runtimeModelLock(targetModel, resolvedModel);
+	// A one-chat room's close a cut left half done, or a shortening owes, is made before the run opens the conversation's
+	// file, so the run reads, shortens and writes the file the conversation goes on in.
+	const resumed = input.target.kind === "resume-thread" ? String(input.target.threadId ?? "").trim() : "";
+	const roomOfRun = String(input.roomId ?? "").trim();
+	if (resumed && roomOfRun && oneChatOn(roomOfRun)) {
+		// A page that just left may still be ending, a summary of its session landing in this file: the run waits for that
+		// end before it reads the file, then makes the close the file owes.
+		const runtime = getPersistentAgentThread(roomOfRun, resumed)?.runtime;
+		const earlierEnd = endUnderWay(runtime?.kind === "pi-session-jsonl" ? runtime.sessionId : undefined);
+		if (earlierEnd) await earlierEnd;
+		// A close that fails leaves the run on the file the record names, as a failed close before her message does.
+		try {
+			await withRoomSaveLock(roomOfRun, () => finishCutCloseLocked(roomOfRun, resumed) ?? closeOwedLocked(roomOfRun, resumed, { storage: false }));
+		} catch (error) {
+			console.warn(`[scheduled] a one-chat room's segment could not close before the run (${roomOfRun}): ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	// A start text written before the Memory switch last moved is rebuilt first, as a live message's is, so the run's rules
+	// say what the switch says as it is sent. Best effort: on failure the run reads the text it had, its turn marked as ever.
+	if (resumed && roomOfRun) {
+		try {
+			const fit = { window: { contextWindow: resolvedModel.contextWindow, maxOutputTokens: resolvedModel.maxTokens } };
+			const refresh = await withRoomSaveLock(roomOfRun, () => refreshPersistentAgentThreadForMemorySwitch(roomOfRun, resumed, fit));
+			if (refresh?.rebuilt && refresh.rebuilt.notesCut > 0) appendFewerNotesLine(roomOfRun, resumed, refresh.thread.model);
+		} catch (error) {
+			console.warn(`[scheduled] the start text could not be rebuilt for the Memory switch before the run (${roomOfRun}): ${error instanceof Error ? error.name : "Error"}`);
+		}
+	}
 	const prepared = preparePersistentRoomBackgroundExecution(input, modelLock);
 	const userItemId = scheduledPromptBackgroundUserItemId(executionId);
 	const assistantItemId = scheduledPromptBackgroundAssistantItemId(executionId);
 	let thread = prepared.thread;
 	let userItemPersisted = false;
+	let sentForMarks: TurnAtSend | null = null;
+	let offForGood = false;
+	let leafBeforeRun: string | null = null;
 	let assistantText = "";
+	let lastMessage = "";
+	let nothingNew: string | undefined;
 	// The text before a failed attempt the runtime asks again: the retry's text takes the place of the attempt's.
 	let retryFrom: string | undefined;
 	let providerRefusal = "";
@@ -673,12 +784,13 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 			return items;
 		}
 	};
-	// On a person's Mac the run's file tools read and write in a box of its own, with nobody to ask, ended with the run. Never on Windows, whose box serves commands alone.
+	const questions = openScheduledRunQuestions({ roomId: prepared.roomId, runId: executionId, asks: input.questions, onAutoDecline: (question) => autoDeclinedQuestions.note(question) });
+	// On a person's Mac the run's file tools read and write in a box of its own, asking through the run's questions, ended with the run. Never on Windows, whose box serves commands alone.
 	await roomBoxSettled();
 	const box = roomBoxComputer() === "mac" ? new RoomBox({
 		roomId: prepared.roomId,
 		conversationId: () => prepared.threadId,
-		questions: { watcher: () => "none", askSite: () => Promise.reject(new Error("nobody is there")), closeSiteCards: () => {} },
+		questions: questions.bridge,
 		rights: () => ({ canChangeFiles: false, skillFolders: [] }),
 		warn: (detail, message) => console.warn(message, detail),
 	}) : null;
@@ -690,7 +802,7 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		cwd: prepared.runtimeCwd,
 		agentDir,
 		modelRegistry,
-		onAutoDecline: (question) => autoDeclinedQuestions.note(question),
+		questions,
 		box,
 	});
 	const turnId = input.turnId ?? `scheduled_${executionId}`.slice(0, 120);
@@ -708,6 +820,8 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		// An answer that already ended is left to finish while the runtime's post-turn work runs: the run completed.
 		if (endedBy || (answeredThisTurn && answerAlreadyEnded(session.agent.state.messages))) return;
 		endedBy = reason;
+		// A question still waiting has nobody to wait for now: its tool ends at once, with the run's line.
+		questions.endAll(reason.message);
 		stopLimit.stopBegan();
 		// The compaction a resumed conversation may run before the prompt is cut too.
 		session.abortCompaction();
@@ -721,7 +835,7 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		const writing = session.agent.state.streamingMessage;
 		if (writing?.role === "assistant") {
 			steps.note({ ...writing, stopReason: "aborted" });
-			({ text: assistantText, retryFrom } = landedTextAfter({ text: assistantText, retryFrom }, textFromMessageParts(writing.content), false));
+			({ text: assistantText, retryFrom } = landedTextAfter({ text: assistantText, retryFrom }, messageWithoutMark(textFromMessageParts(writing.content)), false));
 		}
 		endCutSession(session as any, {
 			// What it spent after its run's row was written gets a row of its own.
@@ -740,7 +854,8 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 			state: thread.state === "active" ? "active" : "standby",
 			origin: thread.origin,
 			model: prepared.modelLock,
-			items: upsertItem(thread.items ?? [], { kind: "user", id: userItemId, text: prompt, ts: Date.now() }),
+			// The room's connectors this run can't use, as whoever set up the schedule may not: a line each, after the prompt.
+			items: [{ kind: "user", id: userItemId, text: prompt, ts: Date.now() }, ...(isSharedServer() ? connectorLinesFor(prepared.roomId, answerAskerOf(prepared.roomId), true, userItemId) : [])].reduce(upsertItem, thread.items ?? []),
 		}).thread;
 		userItemPersisted = true;
 		const startedTurn = beginPersistentAgentTurn(prepared.roomId, prepared.threadId, { turnId, connectionId });
@@ -749,7 +864,16 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		input.signal?.addEventListener("abort", endBySignal, { once: true });
 		// A signal that fired while the session was being made ends the turn before it asks the model.
 		if (input.signal?.aborted) endedBy = input.signal.reason;
+		followAsks(session);
+		// A one-chat room's end waits for a summary the runtime begins as it handles the run's agent_end (settleSummary).
+		if (oneChatOn(prepared.roomId)) followRuns(session as any, { agentId: prepared.roomId, conversationId: prepared.threadId });
 		session.subscribe((event: any) => {
+			// The run's shortening, like a chat's: each summary call its own usage row. usage-recording.ts loads the server's own
+			// module (server-app.ts), which loading this module must not start, so it loads here, at a summary.
+			if (event?.type === "compaction_usage") {
+				void import("./usage-recording.js").then(({ recordSummaryUsage }) => recordSummaryUsage(prepared.roomId, event)).catch((error) => console.warn(`a scheduled run's summary usage row was not written: ${(error as Error).message}`));
+				return;
+			}
 			// A turn ended before the model was asked stops as soon as the runtime starts asking it.
 			if (event?.type === "agent_start" && endedBy) void Promise.resolve(session.abort()).catch(() => {});
 			steps.frame(event);
@@ -758,19 +882,53 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 			answeredThisTurn = true;
 			if (event.message.stopReason === "error") providerRefusal = String(event.message.errorMessage ?? "");
 			const text = textFromMessageParts(event.message.content);
-			({ text: assistantText, retryFrom } = landedTextAfter({ text: assistantText, retryFrom }, text, event.message.stopReason === "error" && session.retriesAfter(event.message)));
+			// Only words that ended well can say there is nothing new: what a failure cut off is told, whatever it says.
+			if (event.message.stopReason === "error") lastMessage = "";
+			else if (text) lastMessage = text;
+			({ text: assistantText, retryFrom } = landedTextAfter({ text: assistantText, retryFrom }, messageWithoutMark(text), event.message.stopReason === "error" && session.retriesAfter(event.message)));
 			usage = addMessageUsage(usage, event.message);
 		});
 		// The conversation's last session may still be ending (its window just closed), and its end closes what the model's
 		// provider keeps under the conversation's id, which this run's session shares: the run asks the model after it.
 		const earlierEnd = endUnderWay(session.sessionId);
 		if (earlierEnd) await earlierEnd;
-		const promptText = prepared.promptPrefix ? [prepared.promptPrefix, "", prompt].join("\n") : prompt;
+		// A task told every time hears it only where an only-new run's request is still in the conversation.
+		const request = input.tellOnlyNew ? TELL_ONLY_NEW_REQUEST : pathAsksOnlyNew(session.sessionManager.getBranch()) ? TELL_EVERY_TIME_REQUEST : undefined;
+		const promptText = [...(prepared.promptPrefix ? [prepared.promptPrefix, ""] : []), prompt, ...(request ? ["", request] : [])].join("\n");
+		// A one-chat room's run past the net shortens first, in its own session; its segment closes once the answer is written.
+		if (!endedBy && oneChatOn(prepared.roomId)) await shortenRunBeforePrompt(session, prepared);
+		if (!endedBy) startTextWithNotesNow(prepared);
+		leafBeforeRun = session.sessionManager.getLeafId();
+		// The run's prompt and steps are the app's, never learned as hers (memory-off-marks.ts).
+		if (!endedBy) markScheduledPrompt(session.sessionManager);
+		// Sent with Memory off: what the run adds is kept out of learning (memory-off-marks.ts). A run that may have nothing
+		// new is kept out too until that is known, so a learn let go while it ends reads none of it.
+		const sent = turnAtSend(prepared.roomId, session.sessionManager.getLeafId(), input.memoryOff);
+		offForGood = sent.memoryOff;
+		sentForMarks = { ...sent, memoryOff: sent.memoryOff || (Boolean(input.tellOnlyNew) && !endedBy) };
+		if (!endedBy) await noteTurnAtSend(prepared.roomId, session.sessionManager.getSessionFile(), sentForMarks, session.sessionManager.getBranch());
 		if (!endedBy) await stopLimit.race(session.prompt(promptText, serverHooks().promptOptions?.()));
 		if (endedBy) throw endedBy;
 		if (!assistantText.trim() && modelNotOnAccount(providerRefusal)) throw new ScheduledModelNotOnAccountError(modelLock);
 		if (!assistantText.trim()) throw new Error("scheduled persistent-room execution produced no assistant text");
 		terminalReason = "completed";
+		// A question nobody answered is something to tell.
+		if (input.tellOnlyNew && autoDeclinedQuestions.titles().length === 0) nothingNew = nothingNewIn(lastMessage);
+		// The answer is in the conversation before the turn ends: a line written once the room is idle comes below it.
+		// Best effort: the paid answer is written again below, once the turn ended, so a failed write here loses nothing.
+		try {
+			const answered = getPersistentAgentThread(prepared.roomId, prepared.threadId) ?? thread;
+			if (answered.state !== "closed" && nothingNew === undefined) {
+				thread = writePersistentAgentThread(prepared.roomId, prepared.threadId, {
+					state: answered.state,
+					origin: answered.origin,
+					model: answered.model,
+					items: noteItemsOrJustTheItems(upsertItem(withSteps(answered.items ?? []), { kind: "assistant", id: assistantItemId, text: assistantText.trim(), streaming: false, ts: Date.now() })),
+				}, { allowInactiveProfileModel: true }).thread;
+			}
+		} catch (error) {
+			console.warn(`[scheduled] the answer could not be written before the turn ended: ${error instanceof Error ? error.message : String(error)}`);
+		}
 	} catch (error) {
 		if (error instanceof TurnEndForced) cutTurn();
 		if (userItemPersisted) {
@@ -793,20 +951,63 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		throw endedBy ?? error;
 	} finally {
 		process.off("exit", reportCut);
+		questions.close();
 		releaseStopWork?.();
 		input.signal?.removeEventListener("abort", endBySignal);
 		// Before the turn ends: a room opened the moment it does must not hand this prompt back.
 		try { keepAppTurnFailure(session as any); } catch {}
 		if (activeTurnId) {
 			try { finishPersistentAgentTurn(prepared.roomId, prepared.threadId, { turnId: activeTurnId, terminalReason }); } catch {}
+			// A failed run's line is written above; a completed one's answer is written below, and the hook follows it there.
+			if (terminalReason !== "completed") serverHooks().answerLanded?.(prepared.roomId);
+		}
+		// A run with nothing new stays out until its step back, below, a summary its end writes included; one with
+		// something to tell is learned as any other, unless it was sent with Memory off. Marked once its turn has ended,
+		// as a message's turn is: a save holding the room's Memory waits for that end. Its note keeps it out meanwhile.
+		if (sentForMarks?.memoryOff && nothingNew === undefined) {
+			try {
+				if (offForGood) await markTurnSentWhileOff(prepared.roomId, session.sessionManager.getSessionFile(), sentForMarks, session.sessionManager.getBranch());
+				else await letTurnIn(prepared.roomId, session.sessionManager.getSessionFile());
+			} catch (error) {
+				console.warn(`[scheduled] a run sent with Memory off could not be marked (${prepared.roomId}): ${error instanceof Error ? error.name : "Error"}`);
+			}
 		}
 		stopLimit.turnEnded();
 		if (!cut) await endRoomSession(session as any);
 		// Its file programs are stopped at once; its private temp empties after.
 		await box?.endTurn().catch(() => {});
+		// A failed run's shortening, or storage, closes its segment too, its failure line written above; a completed run closes below.
+		if (terminalReason !== "completed") await closeRunSegment(prepared.roomId, prepared.threadId);
 	}
 
 	const current = getPersistentAgentThread(prepared.roomId, prepared.threadId) ?? thread;
+	const ended = {
+		roomId: prepared.roomId,
+		threadId: prepared.threadId,
+		targetKind: prepared.targetKind,
+		model: cloneModelLock(prepared.modelLock),
+		...(usage ? { usage } : {}),
+		items: { userItemId, assistantItemId },
+	};
+	if (nothingNew !== undefined) {
+		const runBranch = session.sessionManager.getBranch();
+		stepBackBeforeRun(session.sessionManager, leafBeforeRun);
+		// Off the path now, and kept out of learning for good all the same.
+		try {
+			if (sentForMarks) await markTurnSentWhileOff(prepared.roomId, session.sessionManager.getSessionFile(), sentForMarks, runBranch);
+		} catch (error) {
+			// Its note stays, so it is still kept out: the next turn's send marks it.
+			console.warn(`[scheduled] a run with nothing new could not be marked (${prepared.roomId}): ${error instanceof Error ? error.name : "Error"}`);
+		}
+		// Read again after the marking, which may have waited behind saves: a line one wrote meanwhile stays.
+		const latest = getPersistentAgentThread(prepared.roomId, prepared.threadId) ?? current;
+		const items = (latest.items ?? []).filter((item) => (item as { id?: unknown } | null)?.id !== userItemId);
+		thread = writePersistentAgentThread(prepared.roomId, prepared.threadId, { state: "standby", origin: latest.origin, model: latest.model, items }, { allowInactiveProfileModel: true }).thread;
+		// A conversation made for this run alone goes with it, but only once the answer is kept with the run: the caller deletes it then.
+		const dropThread = prepared.targetKind === "fresh-thread" && items.length === 0;
+		if (!dropThread) await closeRunSegment(prepared.roomId, prepared.threadId);
+		return { ...ended, assistantText: nothingNew, nothingNew: true, ...(dropThread ? { dropThread: true } : {}), thread };
+	}
 	thread = writePersistentAgentThread(prepared.roomId, prepared.threadId, {
 		state: "standby",
 		origin: current.origin,
@@ -818,14 +1019,11 @@ export async function executePersistentRoomBackgroundPrompt(input: PersistentRoo
 		// it into a failed run with the answer discarded. Prompting/resume keep full enforcement.
 		allowInactiveProfileModel: true,
 	}).thread;
+	serverHooks().answerLanded?.(prepared.roomId);
+	await closeRunSegment(prepared.roomId, prepared.threadId);
 	return {
-		roomId: prepared.roomId,
-		threadId: prepared.threadId,
-		targetKind: prepared.targetKind,
-		model: cloneModelLock(prepared.modelLock),
+		...ended,
 		assistantText: assistantText.trim(),
-		...(usage ? { usage } : {}),
-		items: { userItemId, assistantItemId },
 		...(autoDeclinedQuestions.titles().length > 0 ? { declinedQuestions: autoDeclinedQuestions.titles() } : {}),
 		thread,
 	};

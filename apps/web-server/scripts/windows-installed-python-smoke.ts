@@ -3,7 +3,8 @@
 // computer: the made-up PC's drive Q: lies in a temp folder, and every disk
 // call under Q:\ is led there, so the product's own calls read real files,
 // folders and links. Rows: which Python counts and which wins; where it goes on
-// PATH and when PATH stays as it is; the check's own reading of the PC
+// PATH and when PATH stays as it is; where the app's own Python stand-ins go
+// on PATH; the check's own reading of the PC
 // (readMachine); and a command's request, with its folder read and on PATH,
 // never the folder above, and dropped where a room shuts what holds it.
 import fs from "node:fs";
@@ -11,8 +12,9 @@ import os from "node:os";
 import path from "node:path";
 
 import { commandRequest, type WindowsRoomRules } from "../src/room-box/windows/box-request.js";
-import { withInstalledPython } from "../src/room-box/windows/installed-python.js";
+import { beforeStandIns, withInstalledPython } from "../src/room-box/windows/installed-python.js";
 import { readMachine } from "../src/room-box/windows/start-check.js";
+import { standInFiles } from "../src/room-python/room-python.js";
 
 let failed = 0;
 async function row(name: string, body: () => Promise<void> | void): Promise<void> {
@@ -122,6 +124,42 @@ try {
 		python(`${MANAGER}\\pythoncore-3.9-64`);
 		const manager = python(`${MANAGER}\\pythoncore-3.15-64`);
 		same(got(PATH), [SYSTEM, manager, STORE, NPM], "3.9 and 3.15 of the manager");
+	});
+	await row("a Python older than 3.10 is passed over: alone, of either installer, it adds nothing, and a 3.10 beside it is taken", () => {
+		python(`${OLDER}\\Python39`);
+		python(`${MANAGER}\\pythoncore-3.8-64`);
+		same(got(PATH), PATH, "3.9 and 3.8 alone");
+		const floor = python(`${PROGRAM_FILES}\\Python310`);
+		same(got(PATH), [SYSTEM, floor, STORE, NPM], "3.10 beside them");
+	});
+	await row("the app's own stand-ins go just before Windows' stand-ins, in other letters too, or last when PATH has none", () => {
+		const ours = String.raw`Q:\Users\Ana Müller\AppData\Roaming\exxperts\python\stand-ins\offline`;
+		same(beforeStandIns(PATH, ours), [SYSTEM, ours, STORE, NPM], "before the Store's");
+		same(beforeStandIns([SYSTEM, ALIASES.toLowerCase(), STORE], ours), [SYSTEM, ours, ALIASES.toLowerCase(), STORE], "before the manager's commands");
+		same(beforeStandIns([SYSTEM, NPM], ours), [SYSTEM, NPM, ours], "last with none");
+	});
+	await row("after a failed download, an installed Python found off PATH answers pip too, though its Scripts come last; with none, pip says why", () => {
+		const ours = String.raw`Q:\Users\Ana Müller\AppData\Roaming\exxperts\python\stand-ins\offline`;
+		for (const [name, text] of Object.entries(standInFiles("offline", true))) file(`${ours}\\${name}`, text);
+		// The program a name runs, as Windows looks it up: each PATH folder in turn, a program before a command file.
+		const runs = (name: string, folders: readonly string[]) => folders.flatMap((at) => [".exe", ".cmd"].map((kind) => `${at}\\${name}${kind}`)).find((place) => fs.statSync(place, { throwIfNoEntry: false })?.isFile());
+		/** Where `pip` ends up: its program, or the first python's when it is ours and hands over. */
+		const pipRuns = (folders: readonly string[]) => {
+			const pip = runs("pip", folders);
+			const text = pip?.endsWith(".cmd") ? fs.readFileSync(onDisk(pip), "utf8") : "";
+			return /^python -m pip %\*\r$/m.test(text) ? `${runs("python", folders)} -m pip` : pip;
+		};
+		const older = python(`${OLDER}\\Python314`, true);
+		file(`${older}\\Scripts\\pip.exe`);
+		const theirs = beforeStandIns(got(PATH), ours);
+		same(theirs, [SYSTEM, older, ours, STORE, NPM, `${older}\\Scripts`], "the PATH");
+		assert(runs("python", theirs) === `${older}\\python.exe`, `python runs ${runs("python", theirs)}`);
+		assert(pipRuns(theirs) === `${older}\\python.exe -m pip`, `pip runs ${pipRuns(theirs)}`);
+		freshPc();
+		for (const [name, text] of Object.entries(standInFiles("offline", true))) file(`${ours}\\${name}`, text);
+		const none = beforeStandIns(got(PATH), ours);
+		assert(runs("python", none) === `${ours}\\python.cmd` && pipRuns(none) === `${ours}\\python.cmd -m pip`, `with no Python of theirs: ${runs("python", none)}, ${pipRuns(none)}`);
+		assert(fs.readFileSync(onDisk(`${ours}\\python.cmd`), "utf8").includes("exit /b 1"), "the python stand-in doesn't fail");
 	});
 	await row("a PATH that leads to a Python stays as it is, letter for letter", () => {
 		python(`${MANAGER}\\pythoncore-3.15-64`);

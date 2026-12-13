@@ -114,7 +114,7 @@ fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ anthropic: {
 const agents = await import("../src/persistent-agents.js");
 const { settleRoom } = await import("../src/room-settle.js");
 const { resetForgetSweepForTests } = await import("../src/forget-erase.js");
-const { commitIntentPath, withRoomSaveLock } = await import("../src/memory-commit.js");
+const { clearCommitIntent, commitIntentPath, registerCommitSettler, withRoomSaveLock, writeCommitIntent } = await import("../src/memory-commit.js");
 const { loadRoomCorpus } = await import("../src/memory-search-sources.js");
 const { preparePersistentRoomBackgroundExecution } = await import("../src/persistent-room-background-execution.js");
 const { assessTaskStoreGc } = await import("../src/specialist-task-store-gc.js");
@@ -304,6 +304,24 @@ if (runs("step")) {
 		const calls = fileCallsOf(pending.agentId);
 		assert(calls > 1, `${calls} file calls`);
 		assert(!intentOf(pending.instance.rootDir, "forget"), "the intent is gone");
+	});
+
+	// Last in this group: the delete's settler is replaced for this process, and no later row settles a delete.
+	await row("what follows a settled save runs once with what it returned, a throw there leaves the settle done, and none follows a settler that threw", () => {
+		const room = roomWithConversation("After Settled");
+		const roomDir = room.instance.rootDir;
+		const followed: unknown[] = [];
+		registerCommitSettler("forget-messages", (_agentId, dir) => { clearCommitIntent(dir, "forget-messages"); return "settled"; }, (_agentId, settled) => { followed.push(settled); throw new Error("what follows fails"); });
+		writeCommitIntent(roomDir, "forget-messages", { test: true });
+		settleRoom(room.agentId);
+		assert(JSON.stringify(followed) === JSON.stringify(["settled"]), `what followed: ${JSON.stringify(followed)}`);
+		assert(!fs.existsSync(commitIntentPath(roomDir, "forget-messages")), "the settled save's intent is gone, though what followed it threw");
+		registerCommitSettler("forget-messages", () => { throw new Error("not yet"); }, (_agentId, settled) => { followed.push(settled); });
+		writeCommitIntent(roomDir, "forget-messages", { test: true });
+		settleRoom(room.agentId);
+		assert(followed.length === 1, `nothing follows a settler that threw: ${JSON.stringify(followed)}`);
+		assert(fs.existsSync(commitIntentPath(roomDir, "forget-messages")), "the settler that threw keeps its intent, for the next settle");
+		clearCommitIntent(roomDir, "forget-messages");
 	});
 }
 
@@ -590,6 +608,26 @@ if (runs("readers")) {
 		assert(upper.status === 404, `${upper.status}: ${upper.body.slice(0, 120)}`);
 		const own = await get(`/api/persistent-agents/${room.agentId}/files`);
 		assert(own.status === 200, `its own address: ${own.status}`);
+	});
+
+	await row("a room whose folder is not there is settled with nothing written and nothing logged; a room that is there is swept", () => {
+		const gone = roomWithConversation("Folder Gone");
+		const there = roomWithConversation("Folder There");
+		fs.rmSync(gone.instance.rootDir, { recursive: true, force: true });
+		resetForgetSweepForTests();
+		const logged: string[] = [];
+		const realError = console.error;
+		console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
+		try {
+			settleRoom(gone.agentId);
+			settleRoom(gone.agentId);
+			settleRoom(there.agentId);
+		} finally {
+			console.error = realError;
+		}
+		assert(logged.length === 0, `nothing is logged, got ${JSON.stringify(logged)}`);
+		assert(!fs.existsSync(gone.instance.rootDir), "no folder is made for the room that is not there");
+		assert(fs.existsSync(path.join(there.instance.rootDir, "runtime", "forget-sweep.json")), "the room that is there is swept");
 	});
 }
 

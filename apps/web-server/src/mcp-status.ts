@@ -13,7 +13,6 @@ import os from "node:os";
 import path from "node:path";
 import { stateHome } from "../../../pi-package/product-state-paths.js";
 import { commandLineOf } from "./connector-command.js";
-import type { ConnectorStartRefusal, StartRefusalLookup } from "./connector-start-check.js";
 import { mcpConnectorRoomUse, type McpConnectorRoomUse } from "./persistent-room-mcp-settings.js";
 import { isSharedServer } from "./server-hooks.js";
 import { connectorAddressGone, openedConnectorEntry } from "./stored-values.js";
@@ -35,7 +34,6 @@ export function savedToolReadOnly(tool: SavedTool): boolean {
 const ADAPTER_CONFIG = "pi-mcp-adapter/config.ts" as string;
 const ADAPTER_AUTH = "pi-mcp-adapter/mcp-auth.ts" as string;
 const ADAPTER_CACHE = "pi-mcp-adapter/metadata-cache.ts" as string;
-const ADAPTER_UTILS = "pi-mcp-adapter/utils.ts" as string;
 const ADAPTER_TYPES = "pi-mcp-adapter/types.ts" as string;
 
 export interface McpConnectorAuthStatus {
@@ -211,8 +209,6 @@ export interface McpConnectorStatus {
 	/** The rooms that may use it; null where this server does not say (a shared server, whose rooms are other people's). */
 	usedIn: McpConnectorRoomUse[] | null;
 	lastCheck: McpConnectorCheck | null;
-	/** A program that would not start now, because this room can change files where it runs from. */
-	startRefused?: ConnectorStartRefusal;
 	/** A program that fetches what it runs at its first start, so its first check can take minutes. */
 	downloadsAtFirstStart?: true;
 	/** Where it is, hashed (connector-tool-choices.ts): a save of Always allow names the connector it was made for by this. Not on a shared server. */
@@ -448,19 +444,12 @@ export async function listConfiguredMcpConnectorDisplayNames(): Promise<Record<s
 	return Object.fromEntries(Object.entries(servers).flatMap(([name, entry]) => (typeof entry?.displayName === "string" && entry.displayName ? [[name, entry.displayName]] : [])));
 }
 
-/**
- * startCheck says which program would not start; without it no row carries
- * `startRefused`. It comes in from the caller, so this file never imports the
- * room folders' modules: a program that takes only isCredentialHeaderName from
- * here is built into one file that must not carry them.
- */
-export async function getMcpConnectorsStatus(startCheck?: StartRefusalLookup): Promise<McpConnectorsStatusResponse> {
+export async function getMcpConnectorsStatus(): Promise<McpConnectorsStatusResponse> {
 	ensureAgentDirEnv();
-	const [configMod, authMod, cacheMod, utilsMod, typesMod] = await Promise.all([
+	const [configMod, authMod, cacheMod, typesMod] = await Promise.all([
 		import(ADAPTER_CONFIG),
 		import(ADAPTER_AUTH),
 		import(ADAPTER_CACHE),
-		import(ADAPTER_UTILS),
 		import(ADAPTER_TYPES),
 	]);
 
@@ -479,12 +468,10 @@ export async function getMcpConnectorsStatus(startCheck?: StartRefusalLookup): P
 	// A shared server's rooms belong to other people, so their names stay out of
 	// the admin's answer; each room still shows its own connectors.
 	const roomUse = isSharedServer() ? null : await mcpConnectorRoomUse();
-	// The start check as a start would make it now, before the npx lookup, which can download.
 	// The person's tool choices, and what a room can call beyond the saved tools: none on a shared server, which keeps no choice.
 	const shared = isSharedServer();
 	const choices = shared ? null : readConnectorToolChoices();
 	const prefixMode = config.settings?.toolPrefix ?? "server";
-	const writePlaces = startCheck && Object.values(config.mcpServers ?? {}).some((entry) => typeof (entry as { command?: unknown } | null)?.command === "string") ? await startCheck.roomWritePlaces() : [];
 
 	const servers: McpConnectorStatus[] = Object.entries(config.mcpServers ?? {}).map(([name, rawEntry]) => {
 		const entry = rawEntry as {
@@ -508,8 +495,6 @@ export async function getMcpConnectorsStatus(startCheck?: StartRefusalLookup): P
 		const offered = cacheValid ? toolsOfferedToModel(cacheMod, name, cacheEntry, prefixMode, entry) : [];
 		const documents = offered.filter((tool) => tool.resourceUri);
 		const resourceTools = shared ? [] : documents;
-		// Looked up as the start looks it up: on the connector's own PATH when it declares one.
-		const startRefused = startCheck && typeof entry.command === "string" ? startCheck.connectorStartRefusal({ command: entry.command, args: Array.isArray(entry.args) ? entry.args : [], cwd: utilsMod.resolveConfigPath(entry.cwd), environment: utilsMod.interpolateEnvRecord(entry.env) }, writePlaces) : null;
 		return {
 			name,
 			transport: entry.url || addressNeeded ? "http" : "stdio",
@@ -550,7 +535,6 @@ export async function getMcpConnectorsStatus(startCheck?: StartRefusalLookup): P
 			...(inSharedFiles.has(name) ? { inSharedFile: true as const } : {}),
 			usedIn: roomUse ? (roomUse.get(name) ?? []) : null,
 			lastCheck: lastCheckShown(checks[name]),
-			...(startRefused ? { startRefused } : {}),
 			...(typeof entry.command === "string" && downloadsAtFirstStart(entry.command) ? { downloadsAtFirstStart: true as const } : {}),
 			...(choices ? { identity: connectorPin(rawEntry as Record<string, unknown>), ...(choices.readable ? { choices: toolChoicesShown(connectorChoicesIn(choices, name)) } : { choicesUnreadable: choices.why }) } : {}),
 		};

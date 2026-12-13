@@ -374,19 +374,6 @@ export function artifactBasename(relativePath: string): string {
 	return segments.length ? segments[segments.length - 1] : relativePath;
 }
 
-/**
- * The typed-chip kind label (DECK / HTML / SVG / …), per extension and template,
- * exactly as the mockup shows: an HTML artifact from the deck template reads
- * DECK; other HTML reads HTML; an SVG reads SVG; anything else is its bare,
- * upper-cased extension. `extension` may or may not carry the leading dot.
- */
-export function artifactKindLabel(extension: string, template: string | null): string {
-	const ext = extension.replace(/^\./, "").toLowerCase();
-	if (ext === "svg") return "SVG";
-	if (ext === "html" || ext === "htm") return template === "deck" ? "DECK" : "HTML";
-	return ext ? ext.toUpperCase() : "FILE";
-}
-
 /** True when the extension is an SVG — the one artifact the card renders inline via <img>. */
 export function isSvgArtifact(extension: string): boolean {
 	return extension.replace(/^\./, "").toLowerCase() === "svg";

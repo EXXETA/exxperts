@@ -1,10 +1,10 @@
 // A connector's call ends when the answer is stopped, when the connector sends
 // no sign of life for too long and when it runs too long in all, and the
 // connector is asked to stop each time; a call that keeps reporting progress
-// runs on. In a real room: a real server, a gateway that plays the model, a
-// real window and a connector program of the smoke's own
-// (connector-call-stand-in.mjs), reached through the mcp tool (Asana) and as
-// a tool of its own (Linear). The limits are shortened by a preload only a
+// runs on; a form the connector asked during a call closes when that call
+// ends, and a Send after that reaches nothing. In a real room: a real server,
+// a gateway that plays the model, a real window and a connector program of the smoke's own
+// (connector-call-stand-in.mjs), reached through the mcp tool. The limits are shortened by a preload only a
 // smoke loads (smoke-connector-call-limits-preload.mjs). Each end shows its
 // line on the step, marked as failed; an edit of the last message keeps the
 // warning; a connector's own error, and a scheduled run's call, read as before.
@@ -27,11 +27,12 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
-import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
+import { askForget, authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer, type AuthedFetchInit } from "./smoke-server-process.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { CONNECTOR_CALL_END_RESULTS, connectorCallEndLine, type ConnectorCallEnd } from "../src/connector-call-ends.js";
 import { SMOKE_CALL_LIMITS } from "./smoke-connector-call-limits-preload.mjs";
+import { clickSidebarGear, openRoomSettings } from "./smoke-open-app.js";
 
 if (os.platform() === "win32") {
 	console.log("SKIPPED: not yet on a real Windows PC: the stand-in's program start there is not checked yet");
@@ -67,7 +68,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 // --- The connector program: what reached it, from its log.
 const standInLog = path.join(tempRoot, "stand-in.log");
-type Logged = { event: "start" | "child" | "exit" | "call" | "cancel" | "answer" | "sigterm"; name: string; pid: number; child?: number; tool?: string; id?: number; label?: string; at: number; progress?: boolean };
+type Logged = { event: "start" | "child" | "exit" | "call" | "cancel" | "answer" | "sigterm" | "form"; name: string; pid: number; child?: number; tool?: string; id?: number; label?: string; at: number; progress?: boolean; action?: string };
 const logged = (): Logged[] => (fs.existsSync(standInLog) ? fs.readFileSync(standInLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
 const eventsOf = (label: string, event: Logged["event"]) => logged().filter((entry) => entry.label === label && entry.event === event);
 /**
@@ -78,7 +79,7 @@ async function cancelOf(label: string, deadline: number): Promise<Logged | undef
 	while (eventsOf(label, "cancel").length === 0 && Date.now() < deadline) await pause(25);
 	return eventsOf(label, "cancel")[0];
 }
-const standInEntry = (name: string, directTools: boolean, env: Record<string, string> = {}) => ({ command: process.execPath, args: [standIn], env: { STAND_IN_LOG: standInLog, STAND_IN_NAME: name, ...env }, ...(directTools ? { directTools: true } : {}) });
+const standInEntry = (name: string, env: Record<string, string> = {}) => ({ command: process.execPath, args: [standIn], env: { STAND_IN_LOG: standInLog, STAND_IN_NAME: name, ...env } });
 const alive = (pid: number) => {
 	try {
 		process.kill(pid, 0);
@@ -141,12 +142,11 @@ const gateway = http.createServer((req, res) => {
 
 /** A call of the stand-in's `work` through the mcp tool, as Asana's. */
 const work = (args: Record<string, unknown>): Call => ({ name: "mcp", arguments: { tool: "asana_work", server: "asana", args: JSON.stringify(args) } });
+/** A call of the stand-in's `ask`, a form to the person that the connector never withdraws, through the mcp tool, as Asana's. */
+const ask = (label: string): Call => ({ name: "mcp", arguments: { tool: "asana_ask", server: "asana", args: JSON.stringify({ label }) } });
 /** A call of Toy space's tool `tool` through the mcp tool. */
 const toy = (tool: string, args: Record<string, unknown> = {}): Call => ({ name: "mcp", arguments: { tool: `toy_${tool}`, server: "toy", args: JSON.stringify(args) } });
 const sticky = (tool: string, args: Record<string, unknown> = {}): Call => ({ name: "mcp", arguments: { tool: `sticky_${tool}`, server: "sticky", args: JSON.stringify(args) } });
-/** The two ways a room reaches a connector's tool: the mcp tool (Asana here) and the connector's own tool (Linear). */
-type Path = "proxy" | "direct";
-const CONNECTOR: Record<Path, string> = { proxy: "Asana", direct: "Linear" };
 
 const WebSocketImpl: any = (await import("ws")).default;
 let serverProcess: ChildProcessWithoutNullStreams | undefined;
@@ -160,17 +160,17 @@ async function json(pathname: string, init: AuthedFetchInit = {}): Promise<{ sta
 }
 const threadPath = (conversation: string) => `/api/persistent-agents/${encodeURIComponent(room)}/threads/${conversation}`;
 const threadItems = async (conversation: string): Promise<any[]> => (await json(threadPath(conversation))).body?.thread?.items ?? [];
-const stepsOf = (items: any[]) => items.filter((item) => item.kind === "tool" && (item.name === "mcp" || item.name === "linear_work"));
+const stepsOf = (items: any[]) => items.filter((item) => item.kind === "tool" && item.name === "mcp");
 
 // The saved step as the room's card reads it: failed, and the line under it.
 const look: any = await import(new URL("../../web-ui/src/work-look.ts", import.meta.url).href);
 const stepLines: any = await import(new URL("../../web-ui/src/step-lines.ts", import.meta.url).href);
-function readsEnded(step: any, end: ConnectorCallEnd, via: Path | "toy", label: string): void {
+function readsEnded(step: any, end: ConnectorCallEnd, via: "proxy" | "toy", label: string): void {
 	assert(step, `${label}: the step was saved`);
 	assert(step.status === "error" && look.stepState(step, undefined) === "failed", `${label}: the step reads failed, not Done, got ${step.status} / ${look.stepState(step, undefined)}`);
 	assert(step.details?.error === end && step.result === CONNECTOR_CALL_END_RESULTS[end], `${label}: the model is told how the call ended, got ${JSON.stringify(step.details)} / ${step.result}`);
 	const outcome = stepLines.stepOutcome(step.result, step);
-	assert(outcome?.line === connectorCallEndLine(end, via === "toy" ? "Toy space" : CONNECTOR[via]) && outcome.refused === false, `${label}: the line under the step, got ${JSON.stringify(outcome)}`);
+	assert(outcome?.line === connectorCallEndLine(end, via === "toy" ? "Toy space" : "Asana") && outcome.refused === false, `${label}: the line under the step, got ${JSON.stringify(outcome)}`);
 }
 
 async function openWindow(conversation: string) {
@@ -246,19 +246,15 @@ try {
 	writeSetting(path.join(agentDir, "auth.json"), { "openai-compatible": { type: "api_key", key: "synthetic-connector-stop" } });
 	writeSetting(path.join(appRoot, "openai-compatible-ai-profile.json"), { profileId: "openai-compatible", providerId: "openai-compatible", label: "Synthetic Gateway", roomModels: [{ modelId: "room-model", label: "Room Model" }, { modelId: "room-model-2", label: "Room Model 2" }], maintenanceModel: "room-model" });
 	writeSetting(path.join(appRoot, "persistent-agent-ai-profile.json"), { profileId: "openai-compatible" });
-	const asana = standInEntry("asana", false);
-	const linear = standInEntry("linear", true);
+	const asana = standInEntry("asana");
+	const linear = standInEntry("linear");
 	// Toy space starts a program of its own, as a browser-driving connector does, and gives the assistant its own words.
-	const toySpace = { ...standInEntry("toy", false, { STAND_IN_CHILD: "1", STAND_IN_INSTRUCTIONS: TOY_INSTRUCTIONS }), displayName: "Toy space" };
+	const toySpace = { ...standInEntry("toy", { STAND_IN_CHILD: "1", STAND_IN_INSTRUCTIONS: TOY_INSTRUCTIONS }), displayName: "Toy space" };
 	// Sticky keeps running when told to end, until it is killed: on only in case 11.
-	const stickyEntry = standInEntry("sticky", false, { STAND_IN_STAYS: "1" });
+	const stickyEntry = standInEntry("sticky", { STAND_IN_STAYS: "1" });
 	// Keeper starts with each conversation and runs while it is open: on only in case 16.
-	const keeperEntry = { ...standInEntry("keeper", false), lifecycle: "keep-alive" };
+	const keeperEntry = { ...standInEntry("keeper"), lifecycle: "keep-alive" };
 	writeSetting(path.join(agentDir, "mcp.json"), { mcpServers: { asana, linear, toy: toySpace, sticky: stickyEntry, keeper: keeperEntry } });
-	// Linear's tools as a first connection leaves them, so the room registers its direct tool at once.
-	const { computeServerHash } = await import("pi-mcp-adapter/metadata-cache.ts" as string);
-	const cachedTools = [{ name: "work", description: "Works for as long as it is told.", inputSchema: { type: "object" } }, { name: "fail", description: "Answers with its own error.", inputSchema: { type: "object" } }];
-	writeSetting(path.join(agentDir, "mcp-cache.json"), { version: 1, servers: { linear: { configHash: computeServerHash(linear), cachedAt: Date.now(), resources: [], tools: cachedTools } } });
 
 	port = await freePort();
 	const env = { ...process.env, ...smokeHomeEnv(home) } as NodeJS.ProcessEnv;
@@ -380,6 +376,25 @@ try {
 		console.log(`ok 3 progress keeps a call alive past the silence limit; silence and progress forever each end theirs, with a cancel`);
 	}
 
+	// --- 3b. A form closes with the call that asked it: the call ends at its silence limit while the form waits, the card closes before the answer goes on, and a Send after that reaches nothing.
+	{
+		const label = "asked-call-ends";
+		const window = await startCalls("conv-form-call-ends", [ask(label)], [label]);
+		const formCard = (frame: any) => frame.type === "ui_request" && frame.kind === "form";
+		await waitUntil(() => window.frames.some((entry) => formCard(entry.frame)), "the form's card came");
+		const card = window.frames.find((entry) => formCard(entry.frame))!;
+		const ended = await window.ended(TOTAL_MS * 2);
+		assert(window.steps()[0]?.details?.error === "no_answer", `the call ended at its silence limit, got ${JSON.stringify(window.steps()[0]?.details)}`);
+		const closed = window.frames.find((entry) => entry.frame.type === "ui_request_closed" && entry.frame.id === card.frame.id);
+		assert(closed !== undefined && closed.at <= ended.at, `the form's card closed with its call, before the answer went on, got ${JSON.stringify(closed?.frame ?? "still open")}`);
+		window.ws.send(JSON.stringify({ type: "ui_response", id: card.frame.id, value: { values: { city: "Lisbon" } } }));
+		await waitForTurnSettled(json, room, "the form's turn landed");
+		await waitUntil(() => eventsOf(label, "form").length > 0, "the connector heard how its form ended");
+		assert(eventsOf(label, "form").length === 1 && eventsOf(label, "form")[0]!.action === "cancel", `a Send after the call ended reaches nothing, got ${JSON.stringify(eventsOf(label, "form"))}`);
+		window.ws.close();
+		console.log("ok 3b a form closes with the call that asked it, and a Send after that reaches nothing");
+	}
+
 	// --- 4. Two calls at once to one connector: stopping the answer cancels both.
 	{
 		const window = await startCalls("conv-two-stop", [work({ label: "two-a", ms: 40_000, progressEvery: 300 }), work({ label: "two-b", ms: 40_000, progressEvery: 300 })], ["two-a", "two-b"]);
@@ -474,27 +489,34 @@ try {
 		if (!browser) console.log("  the two-window row skipped (Chromium not installed)");
 		// What's new, shown once, would cover the windows.
 		if (browser) assert((await json("/api/whats-new/seen", { method: "POST", body: "{}" })).status === 200, "what's new was marked seen");
-		const toyCountIn = async (page: Page) => Number(/Toy space[\s\S]*?(\d+) tools/.exec(await page.locator(".settings-overlay, .rs-shell").first().innerText())?.[1] ?? Number.NaN);
-		const windowAt = async (open: (page: Page) => Promise<void>) => {
+		// Settings lists a connector's tools on its own page. A room's Connectors names their count in the settings' old look only, so its window shows that one.
+		const toyCountIn = async (page: Page) => {
+			const own = page.locator(".connector-page .connector-tool");
+			const listed = await own.count();
+			return listed > 0 ? listed : Number(/Toy space[\s\S]*?(\d+) tools/.exec(await page.locator(".settings-overlay, .rs-shell").first().innerText())?.[1] ?? Number.NaN);
+		};
+		const windowAt = async (open: (page: Page) => Promise<void>, oldLook = false) => {
 			const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } });
-			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			if (oldLook) await page.addInitScript(() => localStorage.setItem("exxperts.settingsLook", "classic"));
+			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
 			await open(page);
 			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
+			if (await page.locator(".settings-overlay").count()) await page.locator(".connector-item", { hasText: "Toy space" }).locator(".connector-item-hit").click();
 			await waitUntil(async () => Number.isFinite(await toyCountIn(page)), "the window shows Toy space's tool count", 15_000);
 			return page;
 		};
 		const views = browser
 			? {
 					settings: await windowAt(async (page) => {
-						await page.locator("button.sidebar-config-gear, .product-sidebar-footer button, .home-gear, button[aria-label='Settings']").filter({ visible: true }).first().click();
+						await clickSidebarGear(page);
 						await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 						await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 					}),
 					pane: await windowAt(async (page) => {
-						await page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }).locator(".card-gear-btn").click();
+						await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }));
 						await page.waitForSelector(".rs-shell", { timeout: 10_000 });
-					}),
+					}, true),
 				}
 			: null;
 		const countsBefore = views ? { settings: await toyCountIn(views.settings), pane: await toyCountIn(views.pane) } : null;
@@ -562,10 +584,11 @@ try {
 		await window.ended();
 		await waitForTurnSettled(json, room, "the sticky turn landed");
 		await waitUntil(() => runningPrograms("sticky").length === 1, `one sticky program runs, got ${JSON.stringify(runningPrograms("sticky"))}`, 20_000);
+		const forget = await askForget(`http://127.0.0.1:${port}/api/persistent-agents/${encodeURIComponent(room)}/memento`, conversation);
 		const forgetAt = Date.now();
-		const forgot = await json(`/api/persistent-agents/${encodeURIComponent(room)}/memento`, { method: "POST", body: JSON.stringify({ conversationId: conversation }) });
+		const forgot = await forget();
 		const tookMs = Date.now() - forgetAt;
-		assert(forgot.status === 200, `the conversation was forgotten, got ${forgot.status} ${JSON.stringify(forgot.body)}`);
+		assert(forgot.status === 200, `the conversation was forgotten, got ${forgot.status} ${await forgot.text()}`);
 		assert(tookMs < 2_000, `forgetting doesn't wait for the slow program, took ${tookMs} ms`);
 		await waitUntil(() => runningPrograms("sticky").length === 0, `the slow program has ended, got ${JSON.stringify(runningPrograms("sticky"))}`, 15_000);
 		console.log(`ok 11 forgetting took ${tookMs} ms with a program slow to exit, and the program ended`);
@@ -579,8 +602,8 @@ try {
 		if (!browser) console.log("  case 12 skipped (Chromium not installed)");
 		if (browser) {
 			const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }).locator(".card-gear-btn").click();
+			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }));
 			await page.waitForSelector(".rs-shell", { timeout: 10_000 });
 			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 			const asanaOn = inPane(page, "asana", true);
@@ -643,7 +666,7 @@ try {
 			const release = new Promise<void>((resolve) => { releaseRead = resolve; });
 			try {
 				const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-				await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+				await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 				// Settings mounts every pane as it opens, so the pane's first read starts with the dialog.
 				await page.route("**/api/persistent-agents/*/mcp-connectors", async (route) => {
 					if (route.request().method() === "GET" && holdRead) {
@@ -655,7 +678,7 @@ try {
 						readAnswered = true;
 					} else await route.continue();
 				});
-				await page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }).locator(".card-gear-btn").click();
+				await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }));
 				await page.waitForSelector(".rs-shell", { timeout: 10_000 });
 				await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 				await waitUntil(() => readFetched, "the pane's first read was fetched", 15_000);
@@ -692,7 +715,7 @@ try {
 			let failRead = true;
 			try {
 				const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-				await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+				await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 				// Settings mounts every pane as it opens, so the pane's first read starts with the dialog.
 				await page.route("**/api/persistent-agents/*/mcp-connectors", async (route) => {
 					if (route.request().method() === "GET" && failRead) {
@@ -700,7 +723,7 @@ try {
 						await route.abort();
 					} else await route.continue();
 				});
-				await page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }).locator(".card-gear-btn").click();
+				await openRoomSettings(page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }));
 				await page.waitForSelector(".rs-shell", { timeout: 10_000 });
 				await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
 				const failure = page.locator(".connector-load-error");
@@ -874,9 +897,9 @@ try {
 		if (!browser) console.log("  case 14 skipped (Chromium not installed)");
 		if (browser) {
 			const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
-			await page.locator("button.sidebar-config-gear, .product-sidebar-footer button, .home-gear, button[aria-label='Settings']").filter({ visible: true }).first().click();
+			await clickSidebarGear(page);
 			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 			await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Connectors$/ }).first().click();
@@ -923,9 +946,9 @@ try {
 		if (!browser) console.log("  case 15 skipped (Chromium not installed)");
 		if (browser) {
 			const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
-			await page.locator("button.sidebar-config-gear, .product-sidebar-footer button, .home-gear, button[aria-label='Settings']").filter({ visible: true }).first().click();
+			await clickSidebarGear(page);
 			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 			await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 			const held: Array<() => Promise<void>> = [];
@@ -963,9 +986,9 @@ try {
 			const release = new Promise<void>((resolve) => { releaseRead = resolve; });
 			try {
 				const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-				await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+				await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 				await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
-				await page.locator("button.sidebar-config-gear, .product-sidebar-footer button, .home-gear, button[aria-label='Settings']").filter({ visible: true }).first().click();
+				await clickSidebarGear(page);
 				await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 				await page.waitForSelector(".settings-overlay", { timeout: 10_000 });
 				await page.route("**/api/mcp/status*", async (route) => {
@@ -987,9 +1010,9 @@ try {
 				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 				await waitUntil(() => reads === 2, "coming back in front asked for the list again", 15_000);
 				await page.locator(".settings-overlay .connector-load-error").waitFor({ state: "detached", timeout: 10_000 });
-				const overlay = await page.locator(".settings-overlay").innerText();
-				assert(!overlay.includes("No connectors yet."), "while the read on coming back is under way the page doesn't say there are no connectors");
-				assert(overlay.includes("Loading connectors"), "while the read on coming back is under way the page says it is loading");
+				// The loading line shows after a short wait (loads-late, 01-base.css), so a quick read never flashes it; the read is held, so it comes.
+				await waitUntil(async () => (await page.locator(".settings-overlay").innerText()).includes("Loading connectors"), "while the read on coming back is under way the page says it is loading", 5_000);
+				assert(!(await page.locator(".settings-overlay").innerText()).includes("No connectors yet."), "while the read on coming back is under way the page doesn't say there are no connectors");
 				releaseRead();
 				await page.locator(".connector-list .connector-item").first().waitFor({ timeout: 15_000 });
 			} finally {
@@ -1043,55 +1066,6 @@ try {
 		// It was ready before: it asked as soon as the end was done, not after a start of its own as long.
 		assert(askedAt - disposedAt < 1_000, `the scheduled run asked within a second of the end, got ${askedAt - disposedAt} ms`);
 		console.log(`ok 21 a scheduled run on a conversation still ending asks the model ${askedAt - disposedAt} ms after that end`);
-	}
-
-	// --- 8. Linear's own tool, as the room registers it (mcp/room-scope.ts), with the signal the runtime hands a tool: the same
-	// ends. A room's turns offer the mcp tool alone (persistent-room-tool-policy.ts), so this path is driven at the registered tool.
-	{
-		const registered: any[] = [];
-		const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
-		const pi = {
-			registerTool: (tool: any) => registered.push(tool),
-			registerCommand() {},
-			registerFlag() {},
-			getFlag: () => undefined,
-			getAllTools: () => registered.map((tool) => ({ name: tool.name })),
-			sendMessage() {},
-			on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
-		};
-		const { createRoomScopedMcpExtension } = await import("../../../pi-package/extensions/mcp/index.js");
-		await createRoomScopedMcpExtension(room, { onBoundGrants: () => {} })(pi as any);
-		const ctx = { cwd: tempRoot, hasUI: false, ui: undefined, modelRegistry: undefined, model: undefined, signal: undefined };
-		for (const handler of handlers.get("session_start") ?? []) await handler({}, ctx);
-		const tool = registered.find((candidate) => candidate.name === "linear_work");
-		assert(tool, `the room registers Linear's own tool, got ${registered.map((candidate) => candidate.name).join(", ")}`);
-		const run = async (args: Record<string, unknown>, stopAfterMs?: number) => {
-			const turn = new AbortController();
-			let stoppedAt = 0;
-			if (stopAfterMs !== undefined) setTimeout(() => { stoppedAt = Date.now(); turn.abort(); }, stopAfterMs);
-			const result = await tool.execute(`direct-${args.label}`, args, turn.signal, undefined, ctx);
-			// As the runtime reads a tool's own failure (agent-loop.ts) and the page then saves the step.
-			return { stoppedAt, endedAt: Date.now(), step: { name: "linear_work", args, status: result.isError === true ? "error" : "done", result: textOf(result.content), details: result.details } };
-		};
-		const stopped = await run({ label: "stop-direct", ms: 40_000, progressEvery: 300 }, 2_000);
-		const cancel = await cancelOf("stop-direct", stopped.stoppedAt + 1_000);
-		assert(cancel && cancel.at - stopped.stoppedAt <= 1_000 && stopped.endedAt - stopped.stoppedAt <= 2_000, `direct: the cancel came ${cancel ? cancel.at - stopped.stoppedAt : "never"} ms after the stop, the call ended ${stopped.endedAt - stopped.stoppedAt} ms after it, with ${JSON.stringify(stopped.step)}`);
-		readsEnded(stopped.step, "stopped", "direct", "direct: Stop");
-		const startedAt = Date.now();
-		const [alive, silent, forever] = await Promise.all([
-			run({ label: "alive-direct", ms: SILENCE_MS * 2.5, progressEvery: 300 }),
-			run({ label: "silent-direct", ms: TOTAL_MS * 3 }),
-			run({ label: "forever-direct", ms: TOTAL_MS * 3, progressEvery: 300 }),
-		]);
-		assert(alive.step.status === "done" && eventsOf("alive-direct", "answer").length === 1 && eventsOf("alive-direct", "cancel").length === 0, `direct: a call that reports progress runs past the silence limit and returns, got ${JSON.stringify(alive.step)}`);
-		const silentCancel = await cancelOf("silent-direct", silent.endedAt + 1_000);
-		const foreverCancel = await cancelOf("forever-direct", forever.endedAt + 1_000);
-		assert(silentCancel && silentCancel.at - startedAt >= SILENCE_MS && silentCancel.at - startedAt < TOTAL_MS, `direct: a silent call is stopped at the silence limit, with a cancel, got ${silentCancel ? silentCancel.at - startedAt : "no cancel"}`);
-		assert(foreverCancel && foreverCancel.at - startedAt >= TOTAL_MS, `direct: progress forever is stopped at the total limit, with a cancel, got ${foreverCancel ? foreverCancel.at - startedAt : "no cancel"}`);
-		readsEnded(silent.step, "no_answer", "direct", "direct: silence");
-		readsEnded(forever.step, "too_long", "direct", "direct: progress forever");
-		for (const handler of handlers.get("session_shutdown") ?? []) await handler({}, ctx);
-		console.log("ok 8 Linear's own tool: Stop, silence and progress forever end its call with a cancel, and progress keeps one alive");
 	}
 
 	console.log("connector-call-stop-smoke: OK");

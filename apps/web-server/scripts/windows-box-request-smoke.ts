@@ -7,15 +7,16 @@
 // cases: the room in Documents, Documents shut above its room refused, each
 // subfolder of AppData\Local\Programs and never a drive, the personal folders
 // read from Windows' answer, the paths no request may carry, a file call's
-// request against a command's, the environment, the command line and the
-// wrapper's proxy line, a skill in the folder shared with other tools, and
-// its callers.
+// request against a command's, the environment, the room's cache folders made
+// before a turn's first command, the command line and the wrapper's proxy
+// line, a skill in the folder shared with other tools, and its callers.
 import { isDeepStrictEqual } from "node:util";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { atOrInside, COMMAND_VARIABLE, commandRequest, fileRequest, TEMP_VARIABLE, type RequestResult, type WindowsBoxRequest, type WindowsRoomRules } from "../src/room-box/windows/box-request.js";
+import { makeTurnPlaces, openBoxRoot } from "../src/room-box/windows/box-root.js";
 import { COMMAND_WRAPPER, encodedCommand, joinCommandLine } from "../src/room-box/windows/command-line.js";
 import { FOLDERS_SCRIPT, readPersonalFolders, type ResolveFolder } from "../src/room-box/windows/personal-folders.js";
 import { shutAppData } from "../src/room-box/windows/windows-engine.js";
@@ -506,6 +507,10 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 	assert(request.environment.POWERSHELL_TELEMETRY_OPTOUT === "1" && request.environment.GIT_TERMINAL_PROMPT === "0" && request.environment.GIT_CONFIG_VALUE_0 === "", "the quiet names");
 	// Python prints UTF-8 when piped, so a skill's script that prints a character outside the code page doesn't stop.
 	assert(request.environment.PYTHONUTF8 === "1", `PYTHONUTF8: ${request.environment.PYTHONUTF8}`);
+	// Each program's cache in the room's caches, under the same names as on the Mac, and charts drawn to files.
+	const cacheNames = { XDG_CACHE_HOME: "xdg", npm_config_cache: "npm", npm_config_store_dir: "pnpm", YARN_CACHE_FOLDER: "yarn", PIP_CACHE_DIR: "pip", UV_CACHE_DIR: "uv", GOCACHE: "go-build", GOMODCACHE: "go-mod", CARGO_HOME: "cargo", MPLCONFIGDIR: "matplotlib" };
+	for (const [name, folder] of Object.entries(cacheNames)) assert(request.environment[name] === `${ROOM_C}\\.npm-cache\\${folder}`, `${name}: ${request.environment[name]}`);
+	assert(request.environment.MPLBACKEND === "Agg", `MPLBACKEND: ${request.environment.MPLBACKEND}`);
 	const plain = built(commandRequest(v4Rules(ROOM_C), call()), "no proxy");
 	assert(plain.environment.HTTP_PROXY === undefined, "a command with no network gets proxy names");
 	// curl's settings: named in CURL_HOME and only read, with or without a proxy; a share there builds nothing.
@@ -590,7 +595,39 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 		[["a.exe", "C:\\no\\space\\", "tab\there"], String.raw`a.exe C:\no\space\ "tab	here"`],
 	];
 	for (const [argv, line] of LINES) assert(joinCommandLine(argv) === line, `quoting: ${show(argv)} gave ${joinCommandLine(argv)}`);
-	console.log("ok: the environment keeps no secret and no MXC_ name, the wrapper decodes and names the proxy only from a request's own, the C runtime's quoting holds");
+	console.log("ok: the environment keeps no secret and no MXC_ name, names each cache in the room's caches, the wrapper decodes and names the proxy only from a request's own, the C runtime's quoting holds");
+}
+
+// ---- 8b. The room's cache folders, made before a turn's first command ------------------
+// pip turns its cache off when its folder is missing and the folder above can't be written. A link a command
+// put at one of those names is left as it is: the turn's places are still made, and what it leads to is untouched.
+{
+	const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "box-caches-")));
+	try {
+		const root = openBoxRoot(path.join(scratch, ".exxperts.box"));
+		const roomData = path.join(scratch, "room-data");
+		const first = makeTurnPlaces(root, roomData);
+		for (const folder of ["xdg", "npm", "pnpm", "yarn", "pip", "uv", "go-build", "go-mod", "cargo", "matplotlib"]) {
+			assert(fs.lstatSync(path.join(first.caches, folder)).isDirectory(), `${folder} is not made in the room's caches`);
+		}
+		const pip = path.join(first.caches, "pip");
+		const kept = path.join(first.caches, "npm", "kept");
+		fs.writeFileSync(kept, "kept");
+		// A folder of the person's, which nothing of the room's may change.
+		const target = path.join(scratch, "elsewhere");
+		fs.mkdirSync(target);
+		fs.writeFileSync(path.join(target, "theirs.txt"), "theirs");
+		fs.rmdirSync(pip);
+		fs.symlinkSync(target, pip, "junction");
+		const next = makeTurnPlaces(root, roomData);
+		assert(next.caches === first.caches && fs.existsSync(next.temp), "the next turn's places were not made");
+		assert(fs.lstatSync(pip).isSymbolicLink() && fs.readdirSync(target).join() === "theirs.txt", "the link at pip was followed, changed or replaced");
+		// Allowed neighbour: a cache that was there keeps what is in it.
+		assert(fs.readFileSync(kept, "utf8") === "kept", "a cache folder's contents went");
+	} finally {
+		fs.rmSync(scratch, { recursive: true, force: true });
+	}
+	console.log("ok: each cache folder is made in the room's caches before a turn's first command, and a link at one is left as it is");
 }
 
 // ---- 9. A skill in the folder shared with other tools ---------------------------------------
@@ -759,6 +796,7 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 		"room-command-tool.ts: ./room-box/windows/command-line.js",
 		"room-command-tool.ts: ./room-box/windows/model-lines.js",
 		"room-command-tool.ts: ./room-box/windows/windows-places.js",
+		"room-python/room-python.ts: ../room-box/windows/installed-python.js",
 		"room-socket.ts: ./room-box/windows/folder-wait.js",
 		"room-socket.ts: ./room-box/windows/model-lines.js",
 		"room-socket.ts: ./room-box/windows/site-decision.js",
@@ -839,6 +877,34 @@ const withoutEnvironment = ({ environment: _environment, ...rest }: WindowsBoxRe
 		assert(JSON.stringify(shut) === JSON.stringify(plain), `the ordinary set-up's request changed in ${room}: ${show(shut)}`);
 	}
 	console.log("ok: an agent folder inside a folder every command reads is shut by name and its library's skills unopened; ProgramData stays read, a PATH folder around it leaves PATH, and the ordinary set-up's request is main's");
+}
+
+// ---- The app's own Python store, inside the app's data ------------------------------------
+// Its build and its stand-ins are read and run, never written. Such a grant
+// lies inside the app's data and never reaches it, so it shuts nothing, and the
+// rest of the app's data stays ungranted. Where another grant reaches the app's
+// data that holds the store, the data is shut by name and the store goes
+// unopened, like a skill of its library.
+{
+	const shutAround = (rules: WindowsRoomRules, appData: readonly string[]) => shutAppData(rules, (each) => commandRequest(each, call()), appData);
+	const data = String.raw`C:\Users\Ana Lopez\.exxperts`;
+	const store = `${data}\\app\\python`;
+	const appPrograms = [`${store}\\builds\\python-3.14.10`, `${store}\\stand-ins\\preparing`];
+	const request = built(shutAround({ ...v4Rules(ROOM_C), appPrograms }, [data, String.raw`C:\Users\Ana Lopez\.exxperts.box`]), "the store in the app's data");
+	const grants = [...request.filesystem.readwritePaths, ...request.filesystem.readonlyPaths];
+	assert(appPrograms.every((place) => has(request.filesystem.readonlyPaths, place)), `the store isn't read: ${show(request.filesystem.readonlyPaths)}`);
+	assert(!request.filesystem.readwritePaths.some((grant) => inside(grant, data) || inside(data, grant)), `a write reaches the app's data: ${show(request.filesystem.readwritePaths)}`);
+	assert(isDeepStrictEqual(grants.filter((grant) => inside(grant, data)), appPrograms), `granted in the app's data beyond the store: ${show(grants)}`);
+	assert(!has(request.filesystem.deniedPaths, data), `the store's grant shut the app's data: ${show(request.filesystem.deniedPaths)}`);
+	// Without the store, the request is the one with no Python at all.
+	assert(isDeepStrictEqual(built(shutAround({ ...v4Rules(ROOM_C), appPrograms: [] }, [data]), "no store").filesystem, built(commandRequest(v4Rules(ROOM_C), call()), "as built").filesystem), "an empty store list changed the request");
+	// The app's data in ProgramData, which every command reads: shut by name, the store unopened.
+	const shared = String.raw`C:\ProgramData\exxperts`;
+	const sharedPrograms = [`${shared}\\python\\builds\\python-3.14.10`];
+	const reached = built(shutAround({ ...v4Rules(ROOM_C), appPrograms: sharedPrograms }, [shared]), "the store in ProgramData");
+	assert(has(reached.filesystem.deniedPaths, shared), `the app's data in ProgramData isn't shut: ${show(reached.filesystem)}`);
+	assert(![...reached.filesystem.readwritePaths, ...reached.filesystem.readonlyPaths].some((grant) => inside(grant, shared)), `granted in the shut app's data: ${show(reached.filesystem)}`);
+	console.log("ok: the app's Python store in the app's data is read and run, never written, and shuts nothing; the rest of the app's data stays ungranted; where a grant reaches the data that holds it, the data is shut and the store unopened");
 }
 
 console.log("windows-box-request-smoke: ok");

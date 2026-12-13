@@ -39,160 +39,17 @@
 	color: var(--error);
 }
 
-/* Room settings → Memory: the entries and the archive, under the budget meter. */
-.room-memory-entries {
-	display: flex;
-	flex-direction: column;
-	gap: 12px;
-	margin-top: 22px;
-}
-.room-memory-entries .memory-archive-head {
-	margin-top: 22px;
-}
-/* The topics (and the open items) as rows of one list. */
-.memory-topic + .memory-topic {
-	border-top: 1px solid var(--exx-divider);
-}
-.memory-topic-head {
-	display: flex;
-	align-items: baseline;
-	gap: 8px;
-	padding: 9px 0;
-	width: 100%;
-	background: none;
-	border: none;
-	text-align: left;
-	cursor: pointer;
-	color: inherit;
-	font: inherit;
-	font-size: 14px;
-}
-.memory-topic-head .memory-topic-count {
-	margin-left: auto;
-}
-.memory-notes-search {
-	margin: 4px 0;
-	width: 100%;
-	font: inherit;
-	font-size: 13px;
-	color: var(--fg);
-	background: var(--bg-2);
-	border: 1px solid var(--border-soft);
-	border-radius: 8px;
-	padding: 8px 12px;
-}
-.memory-notes-search::placeholder {
-	color: var(--muted);
-}
-.room-memory-history {
-	margin-top: 22px;
-}
 .memory-history-status {
 	margin: 10px 0 0;
 	color: var(--fg-soft);
 	font-size: 13px;
 }
-.memory-history-rows {
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	display: grid;
-	gap: 2px;
-}
-.memory-history-row {
-	display: flex;
-	align-items: baseline;
-	gap: 10px;
-	padding: 7px 0;
-	font-size: 12.5px;
-}
-.memory-history-row + .memory-history-row {
-	border-top: 1px solid color-mix(in srgb, var(--border-soft) 38%, transparent);
-}
-.memory-history-when {
-	flex: 0 0 104px;
-	color: var(--muted);
-	font-variant-numeric: tabular-nums;
-}
-/* The words give way, so Undo and "What changed" stay on the row's line, but
-   never below their longest word: past that the buttons wrap. */
-.memory-history-what { color: var(--fg-soft); flex: 1 1 0; }
-.memory-history-undone {
-	font-size: 10px;
-	color: var(--muted);
-}
-.memory-history-row :is(.rs-btn, .rs-quiet) { margin-left: auto; }
-/* "What changed" sits at the row's end beside Undo, and its fold wraps to a
-   full-width line under the row on both surfaces. */
-.memory-history-row, .mem-hist-row { flex-wrap: wrap; }
-.memory-history-row :is(.rs-btn, .rs-quiet) ~ :is(.rs-btn, .rs-quiet) { margin-left: 0; }
-.mem-hist-row .memory-history-toggle { margin-left: auto; flex: 0 0 auto; }
-/* The row's last button ends on the row's right edge, or as near as the pane
-   leaves the focus ring whole: a phone's 16 px side less 4 px. Its first one
-   lets its empty inset stand for the row's 10 px gap, so the words keep the
-   room they have beside bare words. */
-.memory-history-row > .rs-btn:last-of-type { margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 12px)); }
-.memory-history-row > .rs-btn:first-of-type { margin-left: -10px; }
-/* On a phone the date column keeps 15 px beside its widest date, and gives the
-   rest to the words. */
-@media (max-width: 760px) {
-	.memory-history-when { flex-basis: 96px; }
-}
-.memory-history-change { flex: 1 0 100%; min-width: 0; }
-.memory-history-change .mem-diff-note { color: var(--muted); font-size: 12.5px; }
-.memory-topic-count {
-	color: var(--muted);
+.memory-history-line-problem {
+	margin: 2px 0 4px;
 	font-size: 12px;
-	font-variant-numeric: tabular-nums;
+	color: var(--danger);
 }
-.memory-entries {
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	display: grid;
-	gap: 2px;
-}
-.memory-topic .memory-entries {
-	padding-left: 18px;
-}
-/* A note: kind and date on the left, its small actions on the right, the
-   text below; a hairline above each note. Where the actions don't fit
-   beside the kind and date, as on a phone, they take a line of their own. */
-.memory-entry {
-	border-top: 1px solid var(--exx-divider);
-	padding: 12px 0;
-	display: grid;
-	gap: 5px;
-}
-.memory-entry-head {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 4px 12px;
-}
-.memory-entry-head .memory-entry-meta {
-	color: var(--muted);
-}
-/* The buttons' own sides space them; the row's ends are pulled out so the
-   first and last words keep the note's edges (--exx-btn-inset-sm). A note
-   sits 18 px inside the pane on the left, but where its buttons end beside
-   the kind and date they reach the pane's 16 px side: the pull stops 4 px
-   short of it. */
-.memory-entry-tools {
-	display: flex;
-	gap: 4px;
-	flex-shrink: 0;
-	margin-left: calc(-1 * var(--exx-btn-inset-sm));
-	margin-right: calc(-1 * min(var(--exx-btn-inset-sm), 12px));
-}
-/* The add-note form: labelled fields, Topic and Kind side by side, the
-   buttons at the foot on the right. */
-.settings-form-two {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	column-gap: 16px;
-}
+.saved-undo-left { margin: 4px 0 0; padding-left: 18px; color: var(--fg-soft); }
 .settings-field {
 	display: grid;
 	gap: 4px;
@@ -208,63 +65,19 @@
 	justify-content: flex-end;
 	gap: 8px;
 }
-.memory-entry-meta {
-	display: flex;
-	align-items: baseline;
-	gap: 10px;
-	flex-wrap: wrap;
-}
-.memory-entry-saved,
-.memory-entry-origin {
-	color: var(--muted);
-	font-size: 12px;
-	font-variant-numeric: tabular-nums;
-}
-.memory-entry-pin,
-.memory-entry-done {
-	font-family: "Bandeins Strange", "Sen", sans-serif;
-	font-size: 10px;
-	font-weight: 700;
-	color: var(--exx-plan, var(--fg));
-}
 .memory-entry-actions,
-.memory-entry-move,
-.memory-entry-confirm {
+.memory-entry-move {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 	flex-wrap: wrap;
 }
-/* An archived note's Restore and Delete start on the note's edge, or as near
-   as the pane leaves the focus ring whole: a phone's 16 px side less 4 px. */
+/* A note's actions start on the note's edge, or as near as the pane leaves
+   the focus ring whole: a phone's 16 px side less 4 px. */
 .memory-entry-actions {
 	margin-left: calc(-1 * min(var(--exx-btn-inset-sm), 12px));
 }
-.memory-entry-confirm span {
-	font-size: 12.5px;
-	color: var(--muted);
-}
-/* Where the question takes a line of its own, Keep it starts the next one on
-   the note's edge: on a phone, and always for an archived note, whose question
-   is longer. An archived note has only the pane's 16 px side, less the 4 px
-   ring. */
-.memory-archive-entries .memory-entry-confirm > span { flex-basis: 100%; }
-.memory-archive-entries .memory-entry-confirm > .rs-btn:first-of-type { margin-left: calc(-1 * min(var(--exx-btn-inset-sm), 12px)); }
-@media (max-width: 760px) {
-	.memory-entry-confirm > span { flex-basis: 100%; }
-	.memory-entry-confirm > .rs-btn:first-of-type { margin-left: calc(-1 * var(--exx-btn-inset-sm)); }
-}
-.memory-entry-edit,
-.memory-entry-add {
-	display: grid;
-	gap: 10px;
-}
-/* One field style for the note forms: the text, the selects and the new
-   topic name all read as the same input, in both themes. */
-.memory-entry-edit textarea,
-.memory-entry-add textarea,
-.memory-entry-add select,
-.memory-entry-add input[type="text"],
+/* One field style for Move: the topics and a new topic's name read as the same input, in both themes. */
 .memory-entry-move select,
 .memory-entry-move input[type="text"] {
 	font: inherit;
@@ -276,9 +89,7 @@
 	padding: 8px 10px;
 	width: 100%;
 }
-.memory-entry-add input[type="text"]::placeholder,
-.memory-entry-move input[type="text"]::placeholder,
-.memory-entry-add textarea::placeholder {
+.memory-entry-move input[type="text"]::placeholder {
 	color: var(--muted);
 }
 /* Move's list and a new topic's name share one width, and the buttons follow
@@ -308,6 +119,7 @@
 	border-radius: 8px;
 	overflow: hidden;
 }
+.settings-dialog .settings-segments { --picked: var(--exx-segment-chosen); --picked-shadow: var(--exx-shadow-small); }
 .settings-segment {
 	background: transparent;
 	border: none;
@@ -357,7 +169,7 @@
 	resize: vertical;
 	font-size: 13px;
 	line-height: 1.5;
-	/* The text wraps before Clear or Undo, 14 px from the edge and up to
+	/* The text wraps before Clear or Undo, 17 px from the edge and up to
 	   67 px wide at a finger's size, so a click on the text never lands on it. */
 	padding-right: 86px;
 }
@@ -397,12 +209,13 @@
 	position: relative;
 	z-index: 1;
 }
-/* Top: the 12px gap above the box, then 6px into it. Right: clear of the box's
-   scroll bar (36-settings-dialog.css). */
+/* Top: the 12px gap above the box, then 6px into it. Right: 5px clear of the
+   box's scroll bar where the system gives it room: 17 less the box's 1px border
+   and the app's thin bar at 11px. */
 .room-instructions-box-head .rs-btn {
 	position: absolute;
 	top: calc(100% + 18px);
-	right: 14px;
+	right: 17px;
 }
 /* The buttons keep to the right, also when a narrow pane wraps them under the count. */
 .room-instructions-foot .rs-pane-actions {
@@ -443,18 +256,3 @@
 	max-height: 260px;
 	overflow: auto;
 }
-
-
-/* Room settings: schedules summary line -------------------------------- */
-.room-schedules-summary-fact {
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 1.4;
-}
-.room-schedules-raw {
-	color: color-mix(in srgb, var(--muted) 75%, transparent);
-}
-.room-schedules-raw code {
-	font-size: 11px;
-}
-

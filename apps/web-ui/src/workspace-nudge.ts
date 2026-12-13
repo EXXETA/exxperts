@@ -17,5 +17,8 @@ function workspaceHintOf(roomId: PersistentAgentId, response: PersistentRoomWork
 	return dismissed ? null : { roomId, kind: "no-folder" };
 }
 
-export { WORKSPACE_NUDGE_STORAGE_PREFIX, workspaceHintOf };
+/** The line for a room whose saved folder is gone from this computer: above the composer and in the Files panel. */
+const folderGoneLine = (folderName: string): string => `${folderName} was not found on this computer. Choose it again, or another folder.`;
+
+export { folderGoneLine, WORKSPACE_NUDGE_STORAGE_PREFIX, workspaceHintOf };
 export type { WorkspaceHint };

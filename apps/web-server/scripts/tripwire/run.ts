@@ -20,7 +20,7 @@ import { layout, plant } from "./layout.js";
 import { startGateway } from "./model.js";
 import { framesOf, recorder, siteOf } from "./records.js";
 import { NAMED_ROUTES, NAMED_TOOLS, NOT_ON_MAIN, SWEPT_ROUTES, sweep } from "./routes.js";
-import { judge, registeredRoutes, sitesOf, uncovered } from "./verdict.js";
+import { accountHomeTouches, judge, registeredRoutes, sitesOf, uncovered } from "./verdict.js";
 
 const run = process.argv[2] as Run;
 if (run !== "mac" && run !== "win32" && run !== "moved") throw new Error(`a run is mac, win32 or moved, got ${run}`);
@@ -127,6 +127,7 @@ fails.push(...uncovered("route", routes, state.reached, NAMED_ROUTES));
 for (const route of SWEPT_ROUTES) if (!routes.includes(route)) fails.push(`the sweep names a route that no longer exists: ${route}`);
 fails.push(...uncovered("tool", [...gateway.offered].sort(), gateway.called, NAMED_TOOLS));
 fails.push(...judge(sites, KNOWN_SITES, run));
+fails.push(...accountHomeTouches(sites));
 if (process.env.TRIPWIRE_SITES) fs.writeFileSync(process.env.TRIPWIRE_SITES, JSON.stringify(sites.map((site) => ({ ...site, tree: site.tree.name, listed: site.tree.listed, why: site.tree.why, paths: [...site.paths], routes: [...site.routes] }))));
 for (const fail of fails) say(`FAIL ${fail}`);
 say(`${sites.length} sites recorded, ${sites.filter((site) => site.tree.listed).length} in a listed tree; ${fails.length} fail(s)`);

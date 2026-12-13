@@ -7,6 +7,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ANSWER_FLOOR_MS } from "../src/room-box/card-text.js";
+import { holdMessages } from "../src/held-messages-store.js";
 import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
 
 if (os.platform() === "win32") {
@@ -31,16 +32,19 @@ if (os.platform() === "win32") {
 // - a question open before the person typed is declined once, their
 //   message first; one that opened after they started typing stays, and
 //   the message waits for it;
-// - Stop hands back what the runtime has not taken (steer_returned), and
+// - Stop holds what the runtime has not taken (steer_returned, held), and
 //   the next message carries Stop's note; a Stop or a reveal stop lands
 //   only the words shown;
 // - a turn that lands while nobody watches lands the messages it took,
 //   once, before its answer; a window that stepped back in steers the
 //   turn it adopted;
 // - messages no answer took are held on disk (held-messages-store.ts): a
-//   page's `hold` keeps each once, a new connection's ready lists them,
+//   page's `hold` keeps each once (over an unreadable file, none, named
+//   back to the page by id), a new connection's ready lists them,
 //   `held_drop` or sending one takes it off; a message waiting when the
-//   server stops is held over the restart, and nothing sends it by itself.
+//   server stops is held over the restart, and nothing sends it by itself;
+//   at fifty held, a new message is refused by its id as it enters and
+//   reaches no model.
 // A real server with a synthetic gateway that plays the model. Throwaway HOME.
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -195,6 +199,17 @@ try {
 	await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
 	const gatewayPort = (gateway.address() as AddressInfo).port;
 	for (const dir of [agentsRoot, agentDir, appRoot]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+	// The same message held twice is held once, and counts as held both times, also one that names no writer, as
+	// every desktop message: a repeat told as refused would be left with its page as well as held.
+	fs.mkdirSync(path.join(agentsRoot, "repeat-room"), { recursive: true });
+	assert(JSON.stringify(holdMessages("repeat-room", "conv-repeat", [{ id: "h-repeat", text: "Held twice.", memoryOff: false }], agentsRoot)) === "[]", "a message is refused the first time it is held");
+	assert(JSON.stringify(holdMessages("repeat-room", "conv-repeat", [{ id: "h-repeat", text: "Held twice.", memoryOff: false }], agentsRoot)) === "[]", "the same message held again is refused, as if it were another under its id");
+	assert(JSON.stringify(holdMessages("repeat-room", "conv-repeat", [{ id: "h-repeat", text: "Other words.", memoryOff: false }], agentsRoot)) === '["h-repeat"]', "other words under a held id are counted as held");
+	fs.rmSync(path.join(agentsRoot, "repeat-room"), { recursive: true, force: true });
+	// A hold that comes after a wait, into a room deleted meanwhile, keeps nothing and never makes its folder again: every
+	// message counts as refused [control: the same hold into the room above, which is there, keeps it].
+	assert(JSON.stringify(holdMessages("repeat-room", "conv-repeat", [{ id: "h-gone", text: "Held after the room went.", memoryOff: false }], agentsRoot)) === '["h-gone"]', "a hold into a deleted room is not refused");
+	assert(!fs.existsSync(path.join(agentsRoot, "repeat-room")), "a hold into a deleted room makes its folder again");
 	fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { "openai-compatible": { name: "Synthetic Gateway", baseUrl: `http://127.0.0.1:${gatewayPort}/v1`, api: "openai-completions", models: [{ id: "room-model", name: "Room Model", contextWindow: 128000, maxTokens: 16384 }] }, [SEARCH.provider]: { baseUrl: `http://127.0.0.1:${gatewayPort}` } } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ "openai-compatible": { type: "api_key", key: "synthetic-steer" }, [SEARCH.provider]: { type: "api_key", key: "synthetic-search" } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(appRoot, "openai-compatible-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible", providerId: "openai-compatible", label: "Synthetic Gateway", roomModels: [{ modelId: "room-model", label: "Room Model" }], maintenanceModel: "room-model" }, null, 2), { mode: 0o600 });
@@ -288,9 +303,17 @@ try {
 			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
 	};
-	// A command that asks first, allowed at once: the step then runs for `seconds`.
-	const runSlowStep = async (prompt: string, seconds: number, after: Leg[] = [{ text: "Done after the step." }]) => {
-		legs = [{ tool: { name: "bash", args: { command: `sleep ${seconds}` } } }, ...after];
+	// A step that runs until its scene opens the gate, once the scene's messages were routed, so none can come after it ends. The gate sits in the room, where a boxed command can see it.
+	// A case that fails opens every gate it left shut, so its step ends and the next case still runs.
+	const gates: string[] = [];
+	const gatedStep = (name: string) => {
+		const gate = path.join(workspaceRoot, `gate-${name}`);
+		gates.push(gate);
+		return { command: `until [ -e '${gate}' ]; do sleep 0.1; done`, open: () => fs.writeFileSync(gate, "") };
+	};
+	// A command that asks first, allowed at once: the step then runs `command`.
+	const runSlowStep = async (prompt: string, command: string, after: Leg[] = [{ text: "Done after the step." }]) => {
+		legs = [{ tool: { name: "bash", args: { command } } }, ...after];
 		const mark = frames.length;
 		socket.send(JSON.stringify({ type: "prompt", text: prompt }));
 		await waitUntil(() => !!question(mark), "the command asks first");
@@ -310,6 +333,7 @@ try {
 			try { socket.send(JSON.stringify({ type: "abort" })); } catch {}
 			release();
 			releaseSearch();
+			for (const gate of gates) fs.writeFileSync(gate, "");
 		}
 		await roomIdle().catch(() => {});
 	};
@@ -326,10 +350,12 @@ try {
 	// --- 2. During a step two messages wait, and both go in after the step, together and as written.
 	await scene("2", async () => {
 		const before = calls.length;
-		const mark = await runSlowStep("Run the slow check.", 2);
+		const step = gatedStep("2");
+		const mark = await runSlowStep("Run the slow check.", step.command);
 		steer("s-step-1", "Only the Friday line, please.");
 		steer("s-step-2", "And keep it short.");
 		await waitUntil(() => routed(mark, "s-step-1")?.type === "steer_waiting" && routed(mark, "s-step-2")?.type === "steer_waiting", "both wait for the step");
+		step.open();
 		assert(!routed(mark, "s-step-1").afterText, "a message during a step waits for the step, not for text already finished");
 		await waitUntil(() => turnEnded(mark), "the steered turn ended");
 		const taken = since(mark).filter((frame) => frame.type === "steer_taken");
@@ -488,7 +514,7 @@ try {
 
 	// --- 10. Cmd/Ctrl+Enter during a step stops it, and the message goes next.
 	await scene("10", async () => {
-		const mark = await runSlowStep("Run a long command.", 20);
+		const mark = await runSlowStep("Run a long command.", "sleep 20");
 		steer("s-now", "Stop that, use the cached file.", { now: true });
 		await waitUntil(() => !!routed(mark, "s-now"), "the server routed it");
 		assert(routed(mark, "s-now").type === "steer_cut", `now stops the step, got ${JSON.stringify(routed(mark, "s-now"))}`);
@@ -496,18 +522,18 @@ try {
 		console.log("ok 10 Cmd/Ctrl+Enter stops a running step for the message");
 	});
 
-	// --- 11. Stop hands back what the runtime has not taken, and the next message carries Stop's note.
+	// --- 11. Stop holds what the runtime has not taken for its sender, and the next message carries Stop's note.
 	await scene("11", async () => {
 		const lead = "First part of a long answer that keeps going";
-		const mark = await runSlowStep("Run it once more.", 3, [{ held: true, lead }]);
+		const mark = await runSlowStep("Run it once more.", "sleep 3", [{ held: true, lead }]);
 		steer("s-stop", "Never mind the import.");
 		await waitUntil(() => routed(mark, "s-stop")?.type === "steer_waiting", "it waits");
 		socket.send(JSON.stringify({ type: "abort", shown: 0 }));
 		await waitUntil(() => has(mark, (frame) => frame.type === "steer_returned"), "the message comes back");
 		const returned = since(mark).filter((frame) => frame.type === "steer_returned");
-		assert(returned.length === 1 && JSON.stringify(returned[0].messages) === JSON.stringify([{ id: "s-stop", text: "Never mind the import." }]), `Stop hands it back once, with its id, got ${JSON.stringify(returned)}`);
+		assert(returned.length === 1 && JSON.stringify(returned[0].messages) === JSON.stringify([{ id: "s-stop", text: "Never mind the import.", memoryOff: false }]) && returned[0].held === true, `Stop holds it once, with its id, got ${JSON.stringify(returned)}`);
 		await waitUntil(() => turnEnded(mark), "the stopped turn ended");
-		assert(!has(mark, (frame) => frame.type === "steer_taken"), "a message handed back was never taken");
+		assert(!has(mark, (frame) => frame.type === "steer_taken"), "a message Stop held was never taken");
 		await roomIdle();
 		// Stopped while writing, with words shown: the next message carries Stop's note.
 		legs = [{ held: true, lead: "The schedule has three lines. The export" }];
@@ -526,8 +552,8 @@ try {
 		await waitUntil(() => turnEnded(next), "the next turn ended");
 		const sent = calls[before]?.userTexts.at(-1) ?? "";
 		assert(sent.startsWith(STOP_OPEN) && sent.includes("\n---\nThe schedule has three lines.\n---\n") && sent.endsWith("Summarise what you know."), `the next message carries Stop's note, got ${JSON.stringify(sent)}`);
-		assert(!calls.slice(before).flatMap((call) => call.userTexts).some((text) => text.includes("Never mind the import.")), "the handed-back message rides into no later message");
-		console.log("ok 11 Stop hands back the untaken message and the next message carries Stop's note");
+		assert(!calls.slice(before).flatMap((call) => call.userTexts).some((text) => text.includes("Never mind the import.")), "the held message rides into no later message");
+		console.log("ok 11 Stop holds the untaken message and the next message carries Stop's note");
 	});
 
 	// --- 12. The page sends the message a cut was for the moment the cut answer ends: it goes in, never refused as a running turn.
@@ -676,7 +702,7 @@ try {
 		console.log("ok 13e a message the page saved before its turn started lands once after the adopted cut, and its whole answer replaces the unfinished one");
 	});
 
-	// --- 13c. A message after a Stop that fails goes back to the box with the person's own words, and carries the note again when sent again; a Stop that names no count tells the model nothing.
+	// --- 13c. A message after a Stop that fails is held for its sender, not sent, with the person's own words, and carries the note again when sent on; a Stop that names no count tells the model nothing.
 	await scene("13c", async () => {
 		legs = [{ held: true, lead: "The schedule has three lines. The export" }, { refused: "messages: this request is not accepted" }];
 		holdNextLeg();
@@ -689,15 +715,16 @@ try {
 		await roomIdle();
 		const failing = frames.length;
 		socket.send(JSON.stringify({ type: "prompt", text: "Which line runs first?" }));
-		await waitUntil(() => has(failing, (frame) => frame.type === "prompt_returned") || (turnEnded(failing) && has(failing, (frame) => frame.type === "event" && frame.event?.failure)), "the failed message was handed back or left above");
+		const heldCopy = () => since(failing).filter((frame) => frame.type === "held_changed").flatMap((frame) => (frame.held ?? []) as Array<{ id: string; text: string; notSent?: boolean }>).find((message) => message.text === "Which line runs first?" && message.notSent === true);
+		// Held once the chat's close at the turn's end is done, which can come after the room reads idle.
+		await waitUntil(() => heldCopy() !== undefined, "the failed message is held, not sent, with the person's own words");
 		await roomIdle();
-		const returned = since(failing).find((frame) => frame.type === "prompt_returned");
-		assert(returned?.text === "Which line runs first?", `the failed message goes back with the person's own words, got ${JSON.stringify(returned ?? since(failing).filter((frame) => frame.type !== "event").map((frame) => frame.type))}`);
-		socket.send(JSON.stringify({ type: "returned_prompt_handled", kept: false }));
+		const held = heldCopy();
 		const before = calls.length;
 		const again = frames.length;
 		legs = [{ text: "The export." }];
-		socket.send(JSON.stringify({ type: "prompt", text: "Which line runs first?" }));
+		// Sent on as its item's Try again sends it: under its held id.
+		socket.send(JSON.stringify({ type: "prompt", text: "Which line runs first?", id: held!.id, sendOn: true }));
 		await waitUntil(() => turnEnded(again), "the message sent again was answered");
 		const sent = calls[before]?.userTexts.at(-1) ?? "";
 		assert(sent.startsWith(STOP_OPEN) && sent.includes("\n---\nThe schedule has three lines.\n---\n") && sent.endsWith("Which line runs first?"), `sent again, it carries Stop's note, got ${JSON.stringify(sent)}`);
@@ -718,7 +745,7 @@ try {
 		socket.send(JSON.stringify({ type: "prompt", text: "Something else." }));
 		await waitUntil(() => turnEnded(next), "the next turn ended");
 		assert(calls[after]?.userTexts.at(-1) === "Something else.", `a Stop with no count carries no note, got ${JSON.stringify(calls[after]?.userTexts.at(-1))}`);
-		console.log("ok 13c a failed message after a Stop goes back as typed and keeps its note; a Stop with no count adds none");
+		console.log("ok 13c a failed message after a Stop is held as typed and keeps its note when sent on; a Stop with no count adds none");
 	});
 
 	// --- 13d. Cmd/Ctrl+Enter while a question is open: the question is declined by the message, not by Stop.
@@ -743,8 +770,11 @@ try {
 		socket.close();
 		await roomIdle();
 		socket = await connect();
-		const mark = await runSlowStep("Run the nightly check.", 3, [{ text: "The nightly check passed." }]);
+		const step = gatedStep("14");
+		const mark = await runSlowStep("Run the nightly check.", step.command, [{ text: "The nightly check passed." }]);
 		steer("s-away", text);
+		await waitUntil(() => !!routed(mark, "s-away"), "the server routed it");
+		step.open();
 		await waitUntil(() => has(mark, (frame) => frame.type === "steer_taken" && frame.id === "s-away"), "the room took it");
 		// The page saves the taken message as its own bubble, as it does while it watches.
 		const saved = (await json(threadPath)).body?.thread;
@@ -765,7 +795,8 @@ try {
 		socket.close();
 		await roomIdle();
 		socket = await connect();
-		legs = [{ tool: { name: "bash", args: { command: "sleep 2" } } }, { held: true, lead: "Both lines, then.", text: " Done." }];
+		const step = gatedStep("14b");
+		legs = [{ tool: { name: "bash", args: { command: step.command } } }, { held: true, lead: "Both lines, then.", text: " Done." }];
 		const mark = frames.length;
 		socket.send(JSON.stringify({ type: "prompt", text: "Check the export line." }));
 		await waitUntil(() => !!question(mark), "the command asks first");
@@ -773,6 +804,8 @@ try {
 		await waitUntil(() => has(mark, (frame) => frame.type === "event" && frame.event?.type === "tool_execution_start"), "the step runs");
 		holdNextLeg();
 		steer("s-also", "Check the import line too.");
+		await waitUntil(() => !!routed(mark, "s-also"), "the server routed it");
+		step.open();
 		await waitUntil(() => has(mark, (frame) => frame.type === "steer_taken" && frame.id === "s-also"), "the room took it");
 		await waitUntil(() => calls.at(-1)?.userTexts.at(-1) === "Check the import line too.", "the answer to both streams");
 		socket.close();
@@ -789,7 +822,8 @@ try {
 
 	// --- 15. A window that stepped back into a running turn steers it, and its Stop lands only the words it showed.
 	await scene("15", async () => {
-		await runSlowStep("Run the weekly check.", 3, [{ text: "The weekly check passed." }]);
+		const step = gatedStep("15");
+		await runSlowStep("Run the weekly check.", step.command, [{ text: "The weekly check passed." }]);
 		socket.close();
 		await roomDetached();
 		const back = frames.length;
@@ -797,6 +831,7 @@ try {
 		await waitUntil(() => has(back, (frame) => frame.type === "turn_reattach_replay_done"), "the window stepped back in");
 		steer("s-back", "Only the failures, please.");
 		await waitUntil(() => !!routed(back, "s-back"), "the server routed it");
+		step.open();
 		assert(routed(back, "s-back").type === "steer_waiting", `the adopted turn takes the message after its step, got ${JSON.stringify(routed(back, "s-back"))}`);
 		await waitUntil(() => turnEnded(back), "the adopted turn ended");
 		assert(has(back, (frame) => frame.type === "steer_taken" && frame.id === "s-back") && calls.at(-1)?.userTexts.at(-1) === "Only the failures, please.", "the message went in after the step");
@@ -827,16 +862,16 @@ try {
 
 	// --- 15b. A reload during a step with two messages waiting: the window that steps back in is told both, on ready and on turn_reattach; once the room took them, a second window's ready names them as taken and nothing waiting.
 	await scene("15b", async () => {
-		// The step runs until the scene opens its gate, after both windows were told what waits. The gate sits in the room, where a boxed command can see it.
-		const gate = path.join(workspaceRoot, "gate-15b");
+		// The step runs until the scene opens its gate, after both windows were told what waits.
+		const step = gatedStep("15b");
 		holdNextLeg();
-		legs = [{ tool: { name: "bash", args: { command: `until [ -e '${gate}' ]; do sleep 0.1; done` } } }, { held: true, lead: "The monthly check", text: " passed." }];
+		legs = [{ tool: { name: "bash", args: { command: step.command } } }, { held: true, lead: "The monthly check", text: " passed." }];
 		const mark = frames.length;
 		socket.send(JSON.stringify({ type: "prompt", text: "Run the monthly check." }));
 		await waitUntil(() => !!question(mark), "the command asks first");
 		await yes(question(mark).id);
 		await waitUntil(() => has(mark, (frame) => frame.type === "event" && frame.event?.type === "tool_execution_start"), "the step runs");
-		const both = [{ id: "s-wait-1", text: "Only the failures." }, { id: "s-wait-2", text: "And keep it short." }];
+		const both = [{ id: "s-wait-1", text: "Only the failures.", memoryOff: false }, { id: "s-wait-2", text: "And keep it short.", memoryOff: false }];
 		for (const message of both) steer(message.id, message.text);
 		await waitUntil(() => both.every((message) => routed(mark, message.id)?.type === "steer_waiting"), "both wait for the step");
 		socket.close();
@@ -848,7 +883,7 @@ try {
 		const reattach = since(back).find((frame) => frame.type === "turn_reattach");
 		assert(JSON.stringify(ready?.waiting) === JSON.stringify(both) && ready?.reattaching === true, `ready lists both waiting messages, got ${JSON.stringify({ waiting: ready?.waiting, reattaching: ready?.reattaching })}`);
 		assert(JSON.stringify(reattach?.waiting) === JSON.stringify(both), `turn_reattach lists both waiting messages, got ${JSON.stringify(reattach?.waiting)}`);
-		fs.writeFileSync(gate, "");
+		step.open();
 		await waitUntil(() => both.every((message) => has(back, (frame) => frame.type === "steer_taken" && frame.id === message.id)), "the room took both after the step");
 		// A second window while the answer to both is written.
 		const first = socket;
@@ -865,8 +900,8 @@ try {
 
 	// --- 15e. A second window opened beside the window that answers, which stays: the running answer is not the new window's, so its ready lists nothing waiting and no reattach follows; the answering window's messages still go in after the step.
 	await scene("15e", async () => {
-		const gate = path.join(workspaceRoot, "gate-15e");
-		legs = [{ tool: { name: "bash", args: { command: `until [ -e '${gate}' ]; do sleep 0.1; done` } } }, { text: "The weekly check passed." }];
+		const step = gatedStep("15e");
+		legs = [{ tool: { name: "bash", args: { command: step.command } } }, { text: "The weekly check passed." }];
 		const mark = frames.length;
 		socket.send(JSON.stringify({ type: "prompt", text: "Run the weekly check." }));
 		await waitUntil(() => !!question(mark), "the command asks first");
@@ -879,7 +914,7 @@ try {
 		const other = await connect();
 		const ready = since(beside).find((frame) => frame.type === "ready");
 		assert(JSON.stringify(ready?.waiting) === "[]" && ready?.reattaching === false, `a window beside the answering one lists nothing waiting and no reattach, got ${JSON.stringify({ waiting: ready?.waiting, reattaching: ready?.reattaching })}`);
-		fs.writeFileSync(gate, "");
+		step.open();
 		await waitUntil(() => both.every((message) => has(mark, (frame) => frame.type === "steer_taken" && frame.id === message.id)), "the answering window's messages go in after the step");
 		await waitUntil(() => turnEnded(mark), "the answer ended");
 		assert(!has(beside, (frame) => frame.type === "turn_reattach"), "no turn_reattach reached the window beside");
@@ -920,8 +955,11 @@ try {
 		socket.close();
 		await roomIdle();
 		socket = await connect();
-		const first = await runSlowStep("Count the notes.", 2, [{ text: "Two notes, and here they are." }]);
+		const step = gatedStep("16c");
+		const first = await runSlowStep("Count the notes.", step.command, [{ text: "Two notes, and here they are." }]);
 		steer("s-count", "And name them.");
+		await waitUntil(() => !!routed(first, "s-count"), "the server routed it");
+		step.open();
 		await waitUntil(() => turnEnded(first), "the first turn ended");
 		await roomIdle();
 		legs = [{ held: true, lead: "The second answer starts here.", text: " And ends here." }];
@@ -971,9 +1009,11 @@ try {
 	// --- 16e. One answer holds at most 20 waiting messages: the 21st is refused and queues nothing, the first 20 all go in after the step.
 	await scene("16e", async () => {
 		const before = calls.length;
-		const mark = await runSlowStep("Run the long check.", 3, [{ text: "Read all of them." }]);
+		const step = gatedStep("16e");
+		const mark = await runSlowStep("Run the long check.", step.command, [{ text: "Read all of them." }]);
 		for (let n = 1; n <= 21; n++) steer(`s-cap-${n}`, `Note ${n}.`);
 		await waitUntil(() => Array.from({ length: 21 }, (_, i) => routed(mark, `s-cap-${i + 1}`)).every(Boolean), "all 21 were routed");
+		step.open();
 		const waiting = Array.from({ length: 20 }, (_, i) => routed(mark, `s-cap-${i + 1}`)?.type);
 		assert(waiting.every((type) => type === "steer_waiting") && routed(mark, "s-cap-21")?.type === "steer_refused", `the first 20 wait and the 21st is refused, got ${JSON.stringify([...waiting, routed(mark, "s-cap-21")?.type])}`);
 		await waitUntil(() => turnEnded(mark), "the turn ended");
@@ -1014,9 +1054,9 @@ try {
 			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
 	};
-	const saveItems = async (pathname: string, items: any[], removed?: string[]) => {
+	const saveItems = async (pathname: string, items: any[], removed?: string[], notSent?: string[]) => {
 		const state = (await json(pathname)).body?.thread?.state ?? "active";
-		const saved = await json(pathname, { method: "PUT", body: JSON.stringify({ state, origin: "unknown", model, items, ...(removed ? { removed } : {}) }) });
+		const saved = await json(pathname, { method: "PUT", body: JSON.stringify({ state, origin: "unknown", model, items, ...(removed ? { removed } : {}), ...(notSent ? { notSent } : {}) }) });
 		assert(saved.status === 200, `the save went in, got ${saved.status} ${JSON.stringify(saved.body).slice(0, 200)}`);
 	};
 	const sendKeyed = (key: string, text: string, extra: Record<string, unknown> = {}) => socket.send(JSON.stringify({ type: "prompt", text, id: key, shown: { text, files: [] }, ...extra }));
@@ -1074,7 +1114,8 @@ try {
 	// --- K2. A message the turn took mid-step lands where it was taken, under its bubble's id; a late save without it brings it back there.
 	await scene("K2", async () => {
 		const pathname = await keyedConversation("conv-keyed-2");
-		legs = [{ tool: { name: "bash", args: { command: "sleep 2" } } }, { text: "Done, the short way." }];
+		const step = gatedStep("K2");
+		legs = [{ tool: { name: "bash", args: { command: step.command } } }, { text: "Done, the short way." }];
 		const mark = frames.length;
 		sendKeyed("kq2", "Run the slow check.");
 		// The step's start frame comes before its question, so the step runs only once the question is answered.
@@ -1082,6 +1123,8 @@ try {
 		await approveAsked(mark);
 		await waitUntil(() => has(mark, (frame) => frame.type === "event" && frame.event?.type === "tool_execution_start"), "the step runs");
 		steer("ks2", "Keep it short.");
+		await waitUntil(() => !!routed(mark, "ks2"), "the server routed it");
+		step.open();
 		await waitUntil(() => turnEnded(mark), "the turn ended");
 		await roomIdle();
 		const landed = await itemsOnceLanded(pathname, (items) => items.some((item) => item.id === "out-ks2"), "the taken message landed");
@@ -1126,29 +1169,20 @@ try {
 		console.log("ok K4 a removed question stays out, a lacking save brings a landed one back");
 	});
 
-	// --- K5. A failed message the room offers back lands only when the page keeps it above; handed back, it stays out.
+	// --- K5. A failed message is held for its sender, not sent: the settle lands nothing of it, and a save naming it removed keeps it out.
 	await scene("K5", async () => {
 		const pathname = await keyedConversation("conv-keyed-5");
-		for (const kept of [true, false]) {
-			const key = kept ? "kq5a" : "kq5b";
-			legs = [{ refused: "The request was malformed." }];
-			const mark = frames.length;
-			sendKeyed(key, kept ? "Keep me above." : "Hand me back.");
-			await waitUntil(() => has(mark, (frame) => frame.type === "prompt_returned"), "the room offers the message back");
-			await roomIdle();
-			assert(!(await itemsOf(pathname)).some((item) => item.id === key), `the settle lands nothing of an offered message, got ${idList(await itemsOf(pathname))}`);
-			socket.send(JSON.stringify({ type: "returned_prompt_handled", kept }));
-			if (kept) {
-				const items = await itemsOnceLanded(pathname, (all) => all.some((item) => item.id === key && item.landed === true), "the kept message landed");
-				await saveItems(pathname, []);
-				assert((await itemsOf(pathname)).some((item) => item.id === key), `an older save keeps the kept message, got ${idList(items)}`);
-			} else {
-				await framesHandled();
-				await saveItems(pathname, (await itemsOf(pathname)), [key]);
-				assert(!(await itemsOf(pathname)).some((item) => item.id === key), "the handed-back message stays out");
-			}
-		}
-		console.log("ok K5 a kept message lands on the page's word, a handed-back one never");
+		const key = "kq5";
+		legs = [{ refused: "The request was malformed." }];
+		const mark = frames.length;
+		sendKeyed(key, "Hold me back.");
+		await waitUntil(() => has(mark, (frame) => frame.type === "held_changed" && ((frame.held ?? []) as Array<{ from?: string; text?: string; notSent?: boolean }>).some((message) => message.from === key && message.text === "Hold me back." && message.notSent === true)), "the room holds the failed message for its sender, not sent");
+		await roomIdle();
+		assert(!(await itemsOf(pathname)).some((item) => item.id === key), `the settle lands nothing of a held message, got ${idList(await itemsOf(pathname))}`);
+		await framesHandled();
+		await saveItems(pathname, (await itemsOf(pathname)), [key]);
+		assert(!(await itemsOf(pathname)).some((item) => item.id === key), "the held message stays out");
+		console.log("ok K5 a failed message is held, never landed, and stays out of the conversation");
 	});
 
 	// --- K6. Stop on a landed part from the window that ran it: the file keeps the cut against a save holding the whole text.
@@ -1282,10 +1316,58 @@ try {
 		console.log("ok K12 a removed old answer stays out");
 	});
 
+	// A not-sent message held under its own id, sent on under it and answered (Try again).
+	const sentAgain = async (pathname: string, key: string, text: string, answer: string): Promise<any[]> => {
+		const mark = frames.length;
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: key, text, notSent: true }] }));
+		await waitUntil(() => has(mark, (frame) => frame.type === "held_changed" && ((frame.held ?? []) as Array<{ id?: string }>).some((message) => message.id === key)), `${key} is held, not sent`);
+		await runKeyed(key, text, [{ text: answer }], { sendOn: true });
+		return itemsOnceLanded(pathname, (items) => items.some((item) => item.id === key && item.landed === true), `${key} sent again landed`);
+	};
+
+	// --- K13. A late save naming a message not sent, from before its Try again, leaves it and its answer; its own removal takes it out.
+	await scene("K13", async () => {
+		const pathname = await keyedConversation("conv-keyed-13");
+		const landed = await sentAgain(pathname, "kq13", "Send me again.", "Sent again.");
+		await saveItems(pathname, landed.filter((item) => item.id !== "kq13"), undefined, ["kq13"]);
+		assert(idList(await itemsOf(pathname)) === idList(landed), `a late not-sent save keeps the message sent again and its answer, got ${idList(await itemsOf(pathname))}`);
+		await saveItems(pathname, landed.filter((item) => item.id !== "kq13"), ["kq13"]);
+		assert(!(await itemsOf(pathname)).some((item) => item.id === "kq13"), "its own removal takes the message sent again out");
+		console.log("ok K13 a late not-sent save leaves a message sent again, its own removal takes it out");
+	});
+
+	// --- K14. Edit right after a Try again, before any save holds the message: the old message goes, the edited one stays, once.
+	await scene("K14", async () => {
+		const pathname = await keyedConversation("conv-keyed-14");
+		await sentAgain(pathname, "kq14", "Edit me after.", "First answer.");
+		await runKeyed("kq14e", "Edited words.", [{ text: "Edited answer." }], { edit: { replaces: "kq14", text: "Edit me after." } });
+		const edited = await itemsOnceLanded(pathname, (items) => items.some((item) => item.id === "kq14e" && item.landed === true), "the edit landed");
+		// The page's save after the edit names the old message removed.
+		await saveItems(pathname, edited.filter((item) => item.id !== "kq14"), ["kq14"]);
+		const after = await itemsOf(pathname);
+		assert(!after.some((item) => item.id === "kq14"), `the edited message goes, got ${idList(after)}`);
+		assert(after.filter((item) => item.id === "kq14e").length === 1, `the edit stays once, got ${idList(after)}`);
+		console.log("ok K14 an edit right after a Try again takes the old message out and keeps the edit once");
+	});
+
 	// Held messages: the conversation's queued messages no answer took, kept on disk until the person acts.
 	const heldConversation = "conv-held";
 	const heldFile = path.join(agentsRoot, room, "runtime", "held-messages", `${heldConversation}.json`);
-	const heldOnDisk = (): Array<{ id: string; text: string }> => (fs.existsSync(heldFile) ? JSON.parse(fs.readFileSync(heldFile, "utf-8")).messages ?? [] : []);
+	// Read in one go: the server may take the file away between a look and a read.
+	const heldOnDisk = (): Array<{ id: string; text: string }> => {
+		try {
+			return JSON.parse(fs.readFileSync(heldFile, "utf-8")).messages ?? [];
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+			throw error;
+		}
+	};
+	// No message's words are left on disk: the list is gone, or keeps only the ids a send or a Remove took (`taken`).
+	const noWordsHeld = (...words: string[]): boolean => {
+		let text: string;
+		try { text = fs.readFileSync(heldFile, "utf-8"); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return true; throw error; }
+		return heldOnDisk().length === 0 && !words.some((each) => text.includes(each));
+	};
 	const readyHeld = (mark: number) => since(mark).find((frame) => frame.type === "ready")?.held;
 
 	// --- H1. A page holds what it queued; a repeat keeps one; a new connection lists them; held_drop takes them off.
@@ -1295,17 +1377,113 @@ try {
 		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h-1", text: "First held." }] }));
 		// Read leniently: an entry with no id or no words is no message.
 		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "", text: "No id." }, { id: "h-3", text: "  " }, "not a message"] }));
-		await waitUntilAsync(async () => JSON.stringify(heldOnDisk()) === JSON.stringify([{ id: "h-1", text: "First held." }, { id: "h-2", text: "Second held." }]), `both are held once each, in order, got ${JSON.stringify(heldOnDisk())}`);
+		await waitUntilAsync(async () => JSON.stringify(heldOnDisk()) === JSON.stringify([{ id: "h-1", text: "First held.", memoryOff: false }, { id: "h-2", text: "Second held.", memoryOff: false }]), `both are held once each, in order, got ${JSON.stringify(heldOnDisk())}`);
 		socket.close();
 		await roomIdle();
 		const mark = frames.length;
 		socket = await connect(model, heldConversation);
-		assert(JSON.stringify(readyHeld(mark)) === JSON.stringify([{ id: "h-1", text: "First held." }, { id: "h-2", text: "Second held." }]), `a new connection's ready lists them, got ${JSON.stringify(readyHeld(mark))}`);
+		assert(JSON.stringify(readyHeld(mark)) === JSON.stringify([{ id: "h-1", text: "First held.", memoryOff: false }, { id: "h-2", text: "Second held.", memoryOff: false }]), `a new connection's ready lists them, got ${JSON.stringify(readyHeld(mark))}`);
 		socket.send(JSON.stringify({ type: "held_drop", id: "h-1" }));
 		await waitUntilAsync(async () => JSON.stringify(heldOnDisk().map((message) => message.id)) === JSON.stringify(["h-2"]), "held_drop takes the edited or removed one off");
 		socket.send(JSON.stringify({ type: "held_drop", id: "h-2" }));
-		await waitUntilAsync(async () => !fs.existsSync(heldFile), "the last one dropped, an empty list leaves no file");
+		await waitUntilAsync(async () => noWordsHeld("First held.", "Second held."), "the last one dropped, the list keeps no words");
+		const taken = (JSON.parse(fs.readFileSync(heldFile, "utf-8")).taken ?? []).map((copy: { id: string }) => copy.id);
+		assert(JSON.stringify(taken) === JSON.stringify(["h-1", "h-2"]), `the list keeps the ids a Remove took, got ${JSON.stringify(taken)}`);
 		console.log("ok H1 held messages are kept once each, listed on a new connection, and taken off when dropped");
+	});
+
+	// --- H1b. A held file there but unreadable: a page's hold keeps nothing, and the room names its messages back by id
+	// (`unheld`), so the page shows them not sent [control: once the file can be read, the same hold is kept].
+	await scene("H1b", async () => {
+		fs.mkdirSync(path.dirname(heldFile), { recursive: true });
+		fs.writeFileSync(heldFile, "{not json");
+		// A failure here leaves no damaged file behind for the rows after it.
+		try {
+			const mark = frames.length;
+			socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h-1b", text: "Held over a damaged file." }] }));
+			await waitUntil(() => has(mark, (frame) => frame.type === "held_changed" && Array.isArray(frame.unheld)), "the room names the messages it could not hold back to the page");
+			const named = since(mark).find((frame) => frame.type === "held_changed" && Array.isArray(frame.unheld))?.unheld;
+			assert(JSON.stringify(named) === JSON.stringify([{ id: "h-1b", text: "Held over a damaged file.", memoryOff: false }]), `the page is told by id that its message was not held, got ${JSON.stringify(named)}`);
+			assert(fs.readFileSync(heldFile, "utf-8") === "{not json", "the damaged held file was replaced");
+			fs.rmSync(heldFile);
+			socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h-1b", text: "Held over a damaged file." }] }));
+			await waitUntilAsync(async () => JSON.stringify(heldOnDisk()) === JSON.stringify([{ id: "h-1b", text: "Held over a damaged file.", memoryOff: false }]), `[control] once the file can be read the hold is kept, got ${JSON.stringify(heldOnDisk())}`);
+			socket.send(JSON.stringify({ type: "held_drop", id: "h-1b" }));
+			await waitUntilAsync(async () => noWordsHeld("Held over a damaged file."), "the held message dropped");
+		} finally {
+			if (fs.existsSync(heldFile) && fs.readFileSync(heldFile, "utf-8") === "{not json") fs.rmSync(heldFile);
+		}
+		console.log("ok H1b a hold over an unreadable held file keeps nothing and names its messages back by id; once readable the same hold is kept");
+	});
+
+	// --- H3b. At fifty held, a new message is refused by its id as it enters, a message to the running answer and a new
+	// question alike, and reaches no model [control: at forty-nine a new question goes].
+	await scene("H3b", async () => {
+		const many = Array.from({ length: 49 }, (_, index) => ({ id: `n-${index}`, text: `Held ${index}.` }));
+		socket.send(JSON.stringify({ type: "hold", messages: many }));
+		await waitUntilAsync(async () => heldOnDisk().length === 49, `forty-nine are held, got ${heldOnDisk().length}`);
+		legs = [{ held: true, lead: "Answering at forty-nine.", text: "." }];
+		holdNextLeg();
+		const mark = frames.length;
+		const before = calls.length;
+		socket.send(JSON.stringify({ type: "prompt", id: "k_h3b_go", text: "A question at forty-nine.", shown: { text: "A question at forty-nine.", files: [] } }));
+		await waitUntil(() => has(mark, (frame) => frame.type === "event" && frame.event?.type === "message_update"), "[control] at forty-nine the new question is answered");
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "n-49", text: "Held 49." }] }));
+		await waitUntilAsync(async () => heldOnDisk().length === 50, `fifty are held, got ${heldOnDisk().length}`);
+		steer("s_h3b", "A message to the answer past the limit.");
+		await waitUntil(() => routed(mark, "s_h3b") !== undefined, "the message to the answer is answered");
+		assert(routed(mark, "s_h3b")?.type === "steer_refused" && routed(mark, "s_h3b")?.reason === "held-full", `at fifty a message to the answer is refused by its id, got ${JSON.stringify(routed(mark, "s_h3b"))}`);
+		release();
+		await waitUntil(() => turnEnded(mark), "the turn ended");
+		const after = frames.length;
+		socket.send(JSON.stringify({ type: "prompt", id: "k_h3b_new", text: "A new question past the limit.", shown: { text: "A new question past the limit.", files: [] } }));
+		await waitUntil(() => has(after, (frame) => frame.type === "error" && frame.id === "k_h3b_new"), "the new question is refused by its id");
+		assert(since(after).find((frame) => frame.type === "error" && frame.id === "k_h3b_new")?.code === "held_full", "at fifty a new question is refused as held_full");
+		assert(!calls.slice(before).some((call) => call.userTexts.some((text) => text.includes("past the limit"))), "a message past the held limit reached the model");
+		for (const message of [...many, { id: "n-49" }]) socket.send(JSON.stringify({ type: "held_drop", id: message.id }));
+		await waitUntilAsync(async () => noWordsHeld(), "all dropped");
+		await roomIdle();
+		console.log("ok H3b at fifty held a new message is refused by its id, to the answer or as a question, and reaches no model; at forty-nine it goes");
+	});
+
+	// --- H4. A held message the page sends on under its own id leaves the list: a reload no longer shows it as held.
+	await scene("H4", async () => {
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h4sent", text: "Send me on." }] }));
+		await waitUntilAsync(async () => JSON.stringify(heldOnDisk().map((message) => message.id)) === JSON.stringify(["h4sent"]), "it is held");
+		await runKeyed("h4sent", "Send me on.", [{ text: "Sent on." }]);
+		socket.close();
+		await roomIdle();
+		const mark = frames.length;
+		socket = await connect(model, heldConversation);
+		assert((readyHeld(mark) ?? []).length === 0 && noWordsHeld(), `sent on, it is held no longer, got ${JSON.stringify(readyHeld(mark))}`);
+		console.log("ok H4 a held message sent on is held no longer after a reload");
+	});
+
+	// --- H5. A held message sent on while an answer runs is refused by its id and stays held, once: its words never go
+	// back into a box. [control] the one not sent stays held too.
+	await scene("H5", async () => {
+		socket.send(JSON.stringify({ type: "hold", messages: [{ id: "h5sent", text: "Refuse me." }, { id: "h5keep", text: "Keep me." }] }));
+		await waitUntilAsync(async () => JSON.stringify(heldOnDisk().map((message) => message.id)) === JSON.stringify(["h5sent", "h5keep"]), "both are held");
+		legs = [{ held: true, text: "Still answering." }];
+		holdNextLeg();
+		const before = calls.length;
+		const mark = frames.length;
+		socket.send(JSON.stringify({ type: "prompt", text: "Keep answering." }));
+		await waitUntil(() => calls.length === before + 1, "an answer runs");
+		sendKeyed("h5sent", "Refuse me.");
+		await waitUntil(() => has(mark, (frame) => frame.type === "error" && frame.code === "turn_running" && frame.id === "h5sent"), "the held message is refused while the answer runs");
+		release();
+		await waitUntil(() => turnEnded(mark), "the answer ended");
+		await roomIdle();
+		socket.close();
+		await roomIdle();
+		const again = frames.length;
+		socket = await connect(model, heldConversation);
+		assert(JSON.stringify((readyHeld(again) ?? []).map((message: { id: string }) => message.id)) === JSON.stringify(["h5sent", "h5keep"]), `the refused one stays held, once, beside the other, got ${JSON.stringify(readyHeld(again))}`);
+		assert(!calls.slice(before).some((call) => call.userTexts.some((text) => text.includes("Refuse me."))), "the model never read the refused one");
+		for (const id of ["h5sent", "h5keep"]) socket.send(JSON.stringify({ type: "held_drop", id }));
+		await waitUntilAsync(async () => noWordsHeld(), "both dropped");
+		console.log("ok H5 a held message refused while an answer runs stays held, once, and the other stays held");
 	});
 
 	// --- H3. The held list has limits: a message past them is refused, and none held already is pushed out.
@@ -1322,7 +1500,7 @@ try {
 		const ids = heldOnDisk().map((message) => message.id);
 		assert(ids[0] === "m-0" && !ids.includes("m-50") && !ids.includes("long"), `the first held stays, the fifty-first and the over-long one are refused, got ${JSON.stringify(ids.slice(0, 2))}… ${ids.length}`);
 		for (const message of many) socket.send(JSON.stringify({ type: "held_drop", id: message.id }));
-		await waitUntilAsync(async () => !fs.existsSync(heldFile), "all dropped");
+		await waitUntilAsync(async () => noWordsHeld(), "all dropped");
 		// By size: twenty full-length messages fill the conversation's share, and a short one more is refused.
 		const full = Array.from({ length: 20 }, (_, index) => ({ id: `f-${index}`, text: String(index % 10).repeat(100_000) }));
 		socket.send(JSON.stringify({ type: "hold", messages: full }));
@@ -1331,7 +1509,7 @@ try {
 		await waitUntilAsync(async () => heldOnDisk().length === 19 && heldOnDisk()[0]?.id === "f-0", `twenty full ones were held, then one dropped, got ${heldOnDisk().length}`);
 		assert(!heldOnDisk().some((message) => message.id === "f-20"), "past the size, a short one more is refused");
 		for (const message of full) socket.send(JSON.stringify({ type: "held_drop", id: message.id }));
-		await waitUntilAsync(async () => !fs.existsSync(heldFile), "all dropped again");
+		await waitUntilAsync(async () => noWordsHeld(), "all dropped again");
 		console.log("ok H3 the held list refuses past fifty messages, a message over 100,000 characters and past 2,000,000 in all, and pushes none out");
 	});
 
@@ -1347,14 +1525,14 @@ try {
 		await waitUntil(() => routed(mark, "s-restart")?.type === "steer_waiting", "it waits for the answer");
 		await stopSmokeServer(serverProcess);
 		release();
-		assert(JSON.stringify(heldOnDisk()) === JSON.stringify([{ id: "s-restart", text: "Keep me over the restart." }]), `the stopping server held it, got ${JSON.stringify(heldOnDisk())}`);
+		assert(JSON.stringify(heldOnDisk()) === JSON.stringify([{ id: "s-restart", text: "Keep me over the restart.", memoryOff: false }]), `the stopping server held it, got ${JSON.stringify(heldOnDisk())}`);
 		await startServer();
 		const back = frames.length;
 		socket = await connect(model, heldConversation);
-		assert(JSON.stringify(readyHeld(back)) === JSON.stringify([{ id: "s-restart", text: "Keep me over the restart." }]), `the restarted server lists it, got ${JSON.stringify(readyHeld(back))}`);
+		assert(JSON.stringify(readyHeld(back)) === JSON.stringify([{ id: "s-restart", text: "Keep me over the restart.", memoryOff: false }]), `the restarted server lists it, got ${JSON.stringify(readyHeld(back))}`);
 		assert(!calls.some((call) => call.userTexts.includes("Keep me over the restart.")), "nothing sent it by itself");
 		socket.send(JSON.stringify({ type: "held_drop", id: "s-restart" }));
-		await waitUntilAsync(async () => !fs.existsSync(heldFile), "removed, it is held no longer");
+		await waitUntilAsync(async () => noWordsHeld("Keep me over the restart."), "removed, it is held no longer");
 		console.log("ok H2 a message waiting when the server stops is held over the restart, and nothing sends it");
 	});
 

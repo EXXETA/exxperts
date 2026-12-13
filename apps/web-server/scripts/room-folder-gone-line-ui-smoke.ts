@@ -8,13 +8,15 @@
 // the computer's window and sets the room's own folder: a closed window leaves
 // the line, a folder takes it away. A room whose folder exists shows neither.
 // Offline: the room's model is never asked. Throwaway HOME.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page, type Route } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { createHash } from "node:crypto";
 import { CHOOSE_FOLDER, DISMISS, FOLDER_CHOOSE_FAILED, FOLDER_PICK_REFUSED, folderRefusedLine, NO_FOLDER_LINE, ROOM_FOLDER_REFUSED_LINE, SAVED } from "../src/room-box/card-text.js";
@@ -89,11 +91,11 @@ async function createRoom(displayName: string, folder?: string): Promise<string>
 // Enters a room from Home and waits until the page has its folder answer, so
 // "no line" is read after the page could have shown one.
 async function enterRoom(page: Page, roomName: string, agentId: string): Promise<void> {
-	await page.evaluate(() => { window.location.hash = "#/"; });
+	await page.evaluate(() => { window.location.hash = "#/rooms"; });
 	const card = page.locator(".persistent-agent-card").filter({ hasText: roomName });
 	await card.waitFor({ timeout: 10_000 });
 	const answered = page.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith(`/api/persistent-agents/${encodeURIComponent(agentId)}/workspace-default`), { timeout: 15_000 });
-	await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await card.getByRole("link").click();
 	await (await answered).finished();
 	await settled(page);
 }
@@ -111,10 +113,7 @@ async function closeSettings(page: Page): Promise<void> {
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -151,10 +150,7 @@ try {
 	try {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await context.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 		const hint = page.locator(".room-workspace-nudge[role=note]");
 		const hintText = hint.locator(".room-workspace-nudge-text");
 		// A button's name: the cross's is its label, the others' their words.
@@ -206,7 +202,7 @@ try {
 		await hint.getByRole("button", { name: "Choose folder" }).click();
 		await page.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
 		const activePane = (await page.locator(".settings-dialog-nav-item.active").first().textContent())?.trim();
-		assert(activePane === "Folder", `Choose folder opens Room settings at Folder, got ${activePane}`);
+		assert(activePane === "Files and folders", `Choose folder opens Room settings at Files and folders, got ${activePane}`);
 		await closeSettings(page);
 		await hintText.waitFor({ timeout: 10_000 });
 		assert(await hintText.textContent() === goneLine("Quarterly Reports"), "closing Room settings without a folder keeps the line");
@@ -258,7 +254,7 @@ try {
 		assert(JSON.stringify(await hintButtons()) === JSON.stringify(["Choose folder"]), `the refused folder's line has one button and no Dismiss, got ${JSON.stringify(await hintButtons())}`);
 		await hint.getByRole("button", { name: "Choose folder" }).click();
 		await page.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
-		assert((await page.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Folder", "Choose folder on the refused folder's line opens Folder");
+		assert((await page.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Files and folders", "Choose folder on the refused folder's line opens Folder");
 		await closeSettings(page);
 		console.log("  ok  a stored room on a refused folder shows its line, and Choose folder opens Folder");
 
@@ -303,7 +299,7 @@ try {
 			await page.route(chooser, (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ error: "No folder window here.", code, supported: false, cancelled: false }) }));
 			await hint.getByRole("button", { name: CHOOSE_FOLDER }).click();
 			await page.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
-			assert((await page.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Folder", `no folder window (${code}) opens Folder settings`);
+			assert((await page.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Files and folders", `no folder window (${code}) opens Folder settings`);
 			await closeSettings(page);
 			await page.unroute(chooser);
 		}
@@ -369,16 +365,14 @@ try {
 		const away = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		await away.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
 		const awayPage = await away.newPage();
-		await awayPage.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await awayPage.waitForLoadState("networkidle");
-		if (await awayPage.locator(".whats-new-close").count()) await awayPage.locator(".whats-new-close").click();
+		await openAppHome(awayPage, baseUrl);
 		await awayPage.route(chooser, (route) => route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "This action is only available on the computer running Exxperts.", code: "remote_local_only" }) }));
 		await enterRoom(awayPage, "Fourth Empty Desk", otherDesk);
 		const awayHint = awayPage.locator(".room-workspace-nudge[role=note]");
 		await awayHint.locator(".room-workspace-nudge-text").waitFor({ timeout: 10_000 });
 		await awayHint.getByRole("button", { name: CHOOSE_FOLDER }).click();
 		await awayPage.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
-		assert((await awayPage.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Folder", "a page away from the computer opens Folder settings");
+		assert((await awayPage.locator(".settings-dialog-nav-item.active").first().textContent())?.trim() === "Files and folders", "a page away from the computer opens Folder settings");
 		assert(await awayHint.getByRole("alert").count() === 0, "a page away from the computer shows no failure sentence");
 		await away.close();
 		console.log("  ok  a page away from the computer opens Folder settings, as before");

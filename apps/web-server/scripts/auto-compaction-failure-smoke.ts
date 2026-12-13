@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import fs from "node:fs";
@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // A failed auto-compaction reaches the room, end to end against a real spawned
 // server and a synthetic OpenAI-compatible gateway.
@@ -38,6 +39,11 @@ const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 const agentDir = path.join(tempHome, ".exxperts", "agent");
 const productAppRoot = path.join(tempHome, ".exxperts", "app");
+process.env.HOME = tempHome;
+process.env.USERPROFILE = tempHome;
+// The runtime condenses a conversation outside one chat (a shared server's, or a desktop room's before its update): in one
+// chat the room's own shortening cuts it, with no summary call.
+const { setOneChat } = await import("../src/one-chat-switch.js");
 
 // The runtime's threshold is contextWindow - reserveTokens (16384 by default),
 // so one answer reported at this size trips auto-compaction right after it.
@@ -64,6 +70,8 @@ let holdNextSummary = false;
 const heldSummaries: http.ServerResponse[] = [];
 // The chat requests made while overflowMode is on, a refused one included.
 let overflowChats = 0;
+// Each summary request's messages, as the gateway got them.
+const summaryRequests: any[][] = [];
 
 function sseChunk(payload: unknown): string {
 	return `data: ${JSON.stringify(payload)}\n\n`;
@@ -98,6 +106,7 @@ const gateway = http.createServer((req, res) => {
 				return;
 			}
 		}
+		if (isSummary) summaryRequests.push(messages);
 		if (isSummary) summaryCalls += 1; else chatCalls += 1;
 		answer(res, model, isSummary);
 	});
@@ -146,6 +155,7 @@ async function createRoom(displayName: string): Promise<string> {
 	assert(response.status === 201, `room creation should return 201, got ${response.status}: ${JSON.stringify(response.body)}`);
 	const id = String(response.body?.agent?.id ?? "");
 	assert(id, `room creation should return an agent id, got ${JSON.stringify(response.body)}`);
+	setOneChat(id, false);
 	return id;
 }
 
@@ -285,10 +295,7 @@ try {
 	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 5 } }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2), { mode: 0o600 });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeEnv(),
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -319,6 +326,12 @@ try {
 	assert(summaryCalls === 1, `the gateway should have seen exactly one summary request, got ${summaryCalls}`);
 	assert(chatCalls === 2, `the gateway should have seen exactly two chat requests, got ${chatCalls}`);
 	pass("the turn lands and the runtime refuses the summary the gateway cut off");
+
+	// --- 1b. The summary step is told what a room's chat is and what to keep ---
+	const summaryWords = summaryRequests[0]!.map(messageText).join("\n");
+	assert(!summaryWords.includes("coding assistant") && summaryWords.includes("Your task is to read a chat between a person and their assistant, then produce a structured summary following the exact format specified."), `the summary step is told it reads a person's chat with their assistant, got ${summaryWords.slice(0, 300)}`);
+	assert(!summaryWords.includes("function names") && summaryWords.includes("Keep each section concise. Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were."), "the summary step is told what a room's chat must keep");
+	pass("the summary step reads a room's chat and keeps what the person needs");
 
 	// --- 2. The room is told, after the turn, without the turn failing -------
 	const noticeIndex = await ws.waitFor((row) => row.type === "ui_request" && row.kind === "notify" && row.level === "error", "the compaction notice", 0, 10_000);
@@ -355,7 +368,8 @@ try {
 		const next = ws.frames.length;
 		ws.send({ type: "prompt", text: "Say something short." });
 		const outcome = await ws.waitFor((row) => row.type === "error" || (row.type === "event" && row.event?.type === "agent_end"), "the answer after that Stop", next);
-		assert(JSON.stringify(ws.frames[outcome].event?.messages ?? []).includes("Short answer."), `the next message is answered, got ${JSON.stringify(ws.frames[outcome])}`);
+		const answered = ws.frames.slice(next, outcome).some((row) => row.type === "event" && row.event?.type === "message_end" && row.event.message?.role === "assistant" && JSON.stringify(row.event.message.content ?? []).includes("Short answer."));
+		assert(answered, `the next message is answered, got ${JSON.stringify(ws.frames[outcome])}`);
 		pass("Stop while the runtime shortens before it asks ends the turn, and the model is not asked");
 	}
 

@@ -286,6 +286,14 @@ try {
 	const consultRoomOnly = overflowMessage(() => buildConsultPrompt({ ...base, instructions: consultLayer, promptTokenBudget: 10 }));
 	assert(/The consulted room's instructions are ~\d+ of those tokens: shortening them in that room's Room settings/.test(consultRoomOnly), "without parts (a room-only layer), the sentence a consult always had");
 	const tinyWindow = { contextWindow: 2000, maxOutputTokens: 1000 };
+	const { rememberSentenceModelName } = await import("../src/checkpoint-compression.js");
+	// On the desktop there is no Maintain, and on a window this small the rules and instructions leave the chat no
+	// room: the refusal says so in one sentence. The sizes, the panes and Forget stay where Maintain does, on a shared
+	// server, which this process is from here on.
+	const desktopOverflow = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId: roomA, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
+	assert(desktopOverflow === `${rememberSentenceModelName(model)} can't read this room's rules and instructions at once. Continue on a model that can read more at once in Room settings, Model.`, `on the desktop the boot refusal names no Maintain, got ${desktopOverflow}`);
+	const { registerServerHooks } = await import("../src/server-hooks.js");
+	registerServerHooks({});
 	const bootBoth = overflowMessage(() => assertPersistentAgentBootPromptFitsWindow({ agentId: roomA, model, systemPrompt: consultBoot.systemPrompt, window: tinyWindow }));
 	assert(/This room's instructions and the global instructions are ~\d+ of those tokens together \(~\d+ this room's, ~\d+ global\)/.test(bootBoth) && bootBoth.includes("Room settings → Instructions") && bootBoth.includes("Settings → Instructions") && bootBoth.includes("switching the global instructions off for this room") && bootBoth.includes("then choosing Forget"), "the boot refusal with both: each text with its size, both panes, the switch, and Forget");
 	savePersistentRoomInstructions(roomA, "");

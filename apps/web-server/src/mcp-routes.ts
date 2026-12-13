@@ -1,4 +1,3 @@
-import { startRefusalLookup } from "./connector-start-check.js";
 import { getMcpConnectorsStatus } from "./mcp-status.js";
 import { McpAdminError, McpRoomsKeepConnectorError, addMcpServer, type AddMcpServerInput, changeMcpServerAddress, type ChangeMcpServerAddressInput, removeMcpServer, resetMcpToolChoices, setMcpServerToolChoices, type SetMcpServerToolChoicesInput, startMcpServerLogin, getMcpServerLoginState, cancelMcpServerLogin, logoutMcpServer, testMcpServer } from "./mcp-admin.js";
 import { app } from "./server-app.js";
@@ -6,7 +5,7 @@ import { CONNECTOR_REQUEST_LINES } from "./connector-form.js";
 
 app.get("/api/mcp/status", async (_req, reply) => {
 	try {
-		return await getMcpConnectorsStatus(startRefusalLookup);
+		return await getMcpConnectorsStatus();
 	} catch (e) {
 		app.log.warn({ err: (e as Error).message }, "failed to read MCP connector status");
 		return reply.code(500).send({ error: CONNECTOR_REQUEST_LINES.loadFailed });

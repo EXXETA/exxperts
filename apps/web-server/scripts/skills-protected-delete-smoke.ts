@@ -2,21 +2,20 @@
 // page's last row: "Delete skill", a line that says where it can be removed,
 // and the Delete button disabled. The library table names its source under
 // From. A remote device shows no Delete row at all.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { SKILL_UNREADABLE_LINE, SKILL_UNREADABLE_PAGE_LINE } from "../../web-ui/src/skill-source-copy.js";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-skills-protected-"));
 process.env.HOME = tempHome;
 process.env.USERPROFILE = tempHome;
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const webServerDir = path.resolve(scriptDir, "..");
 const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -45,10 +44,7 @@ let server: ChildProcessWithoutNullStreams | null = null;
 try {
 	// A shared skill in the cross-tool folder, and one of your own.
 	writeSkill(path.join(tempHome, ".agents", "skills", "brand-voice"), "brand-voice", "Writes in the company's voice");
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: { ...process.env, HOME: tempHome, USERPROFILE: tempHome, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV },
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;
@@ -60,17 +56,12 @@ try {
 	try {
 		const openSkills = async (remote: boolean) => {
 			const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-			// A Home with no rooms: the guide has had its turn, so it leaves the gear free.
-			await ctx.addInitScript(() => localStorage.setItem("exxperts.first-run-guide-seen", "1"));
 			const page = await ctx.newPage();
 			if (remote) {
 				await page.route("**/api/remote/client-context", (route) =>
 					route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: true, capability: "read-only" }) }));
 			}
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(page, baseUrl);
 			await page.locator(".product-sidebar-footer button").first().click();
 			await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 			await page.waitForSelector(".settings-overlay", { timeout: 10000 });
@@ -82,7 +73,6 @@ try {
 
 		const { ctx, page } = await openSkills(false);
 		const sharedRow = page.locator(".skill-table-row").filter({ hasText: "brand-voice" });
-		assert((await sharedRow.locator(".skill-table-from").innerText()).trim() === "Shared", "the table's From names a shared skill's source");
 		// One row pattern: no column heads, the facts under the name on its edge.
 		const nameLeft = (await sharedRow.locator(".skill-table-name").boundingBox())?.x ?? NaN;
 		const factsLeft = (await sharedRow.locator(".skill-table-facts").boundingBox())?.x ?? NaN;
@@ -90,6 +80,7 @@ try {
 
 		await sharedRow.click();
 		await page.waitForSelector(".skill-detail", { timeout: 10000 });
+		assert((await page.locator(".skill-detail").innerText()).includes("From\n~/.agents/skills, shared with other agent tools"), `a shared skill's page names its source, got ${JSON.stringify(await page.locator(".skill-detail").innerText())}`);
 		assert((await deleteRow(page).count()) === 1, "a shared skill keeps the Delete skill row");
 		assert((await deleteRow(page).locator(".settings-row-sub").innerText()).trim() === SHARED_DELETE_LINE, "the row says where a shared skill can be removed");
 		assert(await deleteRow(page).locator("button.rs-btn-danger").isDisabled(), "its Delete button is disabled");

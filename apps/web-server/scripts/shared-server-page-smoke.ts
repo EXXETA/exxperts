@@ -1,13 +1,14 @@
 // The page on a shared server: when the client-context probe says
 // sharedServer, the controls that only work on someone's own computer are not
 // on the page, the settings only an admin may change are read-only with one
-// line, Home lists the rooms A to Z with no sort control, the page never asks
+// line, Home lists the rooms A to Z with no sort control (and the sidebar lists
+// what Home lists, Shared with me and Archived too), the page never asks
 // for what such a server refuses, a refused start-up read leaves the page
 // usable, and a signed-out person is sent to sign in instead of being told the
 // connection is lost. A failed message whose line sends the person to their
 // admin offers no button for that: a gateway's bare 403 shows Choose another
 // model alone there, and Replace key as well on this computer; a gateway's
-// bare 404 handed back before its model list was read tells the person to
+// bare 404 held, not sent, before its model list was read tells the person to
 // tell the admin there with no button, and on this computer to check the
 // gateway, with AI setup's button. With
 // sharedServer false every control is there as today. Who is signed in shows
@@ -29,15 +30,17 @@
 // request answered after it reaches no caller; the same answers without the
 // field, and the field on a 401, a 500 or a 503, end nothing (rows X1 to X6,
 // X3a, X3b).
-// The Wallet's
+// Usage's
 // address shows the person's own usage there and, for the admin, the
-// company's totals below it, never the Wallet's read, and reads nothing
+// company's totals below it, never this computer's read, and reads nothing
 // before the probe answers or when it fails; it asks once per showing, never
 // on a timer, a failed read says so, and a refused company read takes that part
-// away; on this computer the Wallet waits for an answer, then reads.
+// away; on this computer Usage waits for an answer, then reads.
 // The probe is intercepted in the page, so one ordinary server serves both.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +48,8 @@ import JSZip from "jszip";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page, type Route, type WebSocketRoute } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
+import { goToPage, holdClock } from "./settings-look-smoke-parts.js";
+import { fileMenuItems } from "./file-viewer-smoke-parts.js";
 import { CAN_CHANGE_FILES, CHANGE_FOLDER, COMMANDS, STOP_USING_FOLDER } from "../src/room-box/card-text.js";
 import {
 	COMPANY_USAGE_CSV_HOVER,
@@ -62,6 +67,10 @@ import {
 	SHARED_USAGE_UNREADABLE,
 } from "../../web-ui/src/usage-words.js";
 import { ADD_SKILL_WAYS, ADD_TO_LIBRARY, BROWSE_FEATURED_LINK, SKILL_FILES_LINES, skillScriptsCount } from "../../web-ui/src/skill-source-copy.js";
+import { ROOM_STILL_ANSWERING_SENTENCE } from "../../web-ui/src/turn-running-words.js";
+import { openAllRooms } from "./smoke-open-app.js";
+import { SHARED_FIRST_STEP } from "../../web-ui/src/help-copy.js";
+import { modelDisplayName } from "../../web-ui/src/model-names.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-shared-server-page-"));
 process.env.HOME = tempHome;
@@ -119,51 +128,47 @@ const RUNS_IN_SET_BY_INSTALL = "Your organisation's install sets this.";
 const SHARED_AUTH_STATUS = { anyConfigured: false, authDir: "", providers: [] };
 // A note on a skill's files the Skills page no longer shows, here or on a shared server.
 const SKILL_FILES_NOTE = "A skill's files run only in rooms where you allow them, and only as they were when you did.";
-const DESKTOP_INSTRUCTIONS_HEAD = "Standing guidance for every room that has not switched them off: how to answer, what to prefer, what to avoid. Changes apply from the next message.";
-const COMPANY_INSTRUCTIONS_HEAD = "Standing guidance for every room in your company that has not switched them off: how to answer, what to prefer, what to avoid. Changes apply from the next message.";
+const DESKTOP_INSTRUCTIONS_HEAD = "How the AI should answer in all your rooms. Each room can switch them off.";
+const COMPANY_INSTRUCTIONS_HEAD = "How the AI should answer in your company's rooms. Each room can switch them off.";
 const PILL_SHARED = "This room lost its connection. It keeps trying by itself.";
 const PILL_DESKTOP_FAILED = "This room lost its connection. Use Reconnect to try again, or restart the app if it keeps happening.";
-const RECONNECT_SHARED = "Try again now. If it keeps failing, reload the page or tell your admin.";
 const RECONNECT_DESKTOP = "The automatic reconnect gave up. Try again now. If it keeps failing, restart exxperts.";
 // The words for a missing or gone model, as the word list has them: a member and the admin on a shared server, and
-// this computer as today. Each stopped state is a message handed back with the notice, for a key provider (the Claude
+// this computer as today. Each stopped state is a message held, not sent, with the notice, for a key provider (the Claude
 // API key) or a sign-in (ChatGPT).
-type StoppedWords = { state: string; provider: string; model: string; key?: "missing" | "refused" | "no-workspace"; line: string; buttons: string };
+type StoppedWords = { state: string; provider: string; model: string; key?: "missing" | "refused" | "no-workspace"; line: string | ((roomModel: string) => string); buttons: string };
 const KEY_MODEL = { provider: "anthropic-api-key", model: "claude-opus-5-5" };
 const SIGN_IN_MODEL = { provider: "openai-codex", model: "gpt-6.1-sol" };
-const MODEL_WORDS: Record<"member" | "admin" | "computer", { help: string; stopped: StoppedWords[]; picker: string; enter: string; opening: string }> = {
+const MODEL_WORDS: Record<"member" | "admin" | "computer", { help: string; stopped: StoppedWords[]; picker: string; opening: string }> = {
 	member: {
-		help: "Your AI. Your admin sets up the models for this server. Each room picks one in Room settings, Model.",
+		help: `${SHARED_FIRST_STEP.member.lead} ${SHARED_FIRST_STEP.member.body}`,
 		stopped: [
 			{ state: "no key", ...KEY_MODEL, key: "missing", line: `Anthropic isn't available on this server. Choose another model to continue this conversation, or tell your admin.`, buttons: "Choose another model" },
 			{ state: "a refused key", ...KEY_MODEL, key: "refused", line: `Anthropic did not accept the saved key. Choose another model to continue this conversation, or tell your admin.`, buttons: "Choose another model" },
-			// The room's own model is named: the conversation runs on it.
-			{ state: "a key outside a workspace", ...KEY_MODEL, key: "no-workspace", line: `GPT-6.1 Terra cannot answer because its key isn't tied to a workspace. Choose another model to continue this conversation, or tell your admin.`, buttons: "Choose another model" },
+			// The room's own model is named, as the room's models row has it: the conversation runs on it.
+			{ state: "a key outside a workspace", ...KEY_MODEL, key: "no-workspace", line: (roomModel) => `${roomModel} cannot answer because its key isn't tied to a workspace. Choose another model to continue this conversation, or tell your admin.`, buttons: "Choose another model" },
 		],
-		picker: "No models yet. Ask your admin to add one in Settings, AI setup.",
-		enter: "Ask your admin to add a model in Settings, AI setup.",
-		opening: "No AI model is set up on this server yet. Ask your admin to add one in Settings, AI setup, then open the room again.",
+		picker: "No models yet. Ask your admin to add one in Settings, AI models.",
+		opening: "No AI model is set up on this server yet. Ask your admin to add one in Settings, AI models, then open the room again.",
 	},
 	admin: {
-		help: "Connect your AI. Open the gear, then Settings, AI setup. Add an API key or connect your company gateway. Set the default models for your rooms there.",
+		help: `${SHARED_FIRST_STEP.admin.lead} ${SHARED_FIRST_STEP.admin.body}`,
 		stopped: [
 			{ state: "no key", ...KEY_MODEL, key: "missing", line: `No Claude API key is saved. Add the key again to continue this conversation.`, buttons: "Choose another model|Add key" },
 			{ state: "a refused key", ...KEY_MODEL, key: "refused", line: `Anthropic did not accept the saved key. Replace the key to continue this conversation.`, buttons: "Choose another model|Replace key" },
 			{ state: "a sign-in gone", ...SIGN_IN_MODEL, line: `ChatGPT isn't available on this server. Choose another model to continue this conversation.`, buttons: "Choose another model" },
 		],
-		picker: "No models yet. Add an API key or a gateway in Settings, AI setup.",
-		enter: "Add an API key or a gateway in Settings, AI setup.",
-		opening: "No AI model is set up yet. Add an API key or a gateway in Settings, AI setup, then open the room again.",
+		picker: "No models yet. Add an API key or a gateway in Settings, AI models.",
+		opening: "No AI model is set up yet. Add an API key or a gateway in Settings, AI models, then open the room again.",
 	},
 	computer: {
-		help: "Connect your AI. Open the gear, then Settings, AI setup. Sign in with a subscription, add an API key, or connect your company gateway. Set the default models for your rooms there.",
+		help: "Your choice of AI Sign in or add a key in Settings, AI models.",
 		stopped: [
 			{ state: "no key", ...KEY_MODEL, key: "missing", line: `No Claude API key is saved. Add the key again to continue this conversation.`, buttons: "Choose another model|Add key" },
 			{ state: "a sign-in gone", ...SIGN_IN_MODEL, line: `ChatGPT Plus/Pro is signed out. Sign in again to continue this conversation.`, buttons: "Choose another model|Sign in" },
 		],
-		picker: "Sign in to an AI provider in Settings, AI setup, to choose a model.",
-		enter: "Sign in to an AI provider in Settings, AI setup.",
-		opening: "No AI provider is signed in. Sign in in Settings, AI setup, then open the room again.",
+		picker: "Sign in to an AI provider in Settings, AI models, to choose a model.",
+		opening: "No AI provider is signed in. Sign in in Settings, AI models, then open the room again.",
 	},
 };
 // The server's own sign-out link, as client-context hands it over.
@@ -174,8 +179,9 @@ const MEMBER: Person = { id: "11111111-1111-4111-8111-111111111111", name: "<i>S
 const ADMIN: Person = { id: "22222222-2222-4222-8222-222222222222", name: "Sample Admin", admin: true };
 const OTHER: Person = { id: "33333333-3333-4333-8333-333333333333", name: "Sample Other", admin: false };
 const ORDER_NOT_LOADED = "The saved order could not be loaded";
-const walletLine = async (page: Page) => (await page.locator(".dashboard-page .landing-hero p").innerText()).trim();
-const USAGE_READ = "GET /api/usage";
+const DESKTOP_USAGE_HOVER = "What you've used, and what it cost";
+const usageLine = async (page: Page) => (await page.locator(".dashboard-page .landing-hero p").innerText()).trim();
+const USAGE_READ = "GET /api/usage/sums";
 // Stand-ins for a shared server's two usage answers (the server's own are its hosted smoke's). A room of the
 // person's with no name (gone, or its record unreadable) must never show its id.
 const GONE_ROOM_ID = "gone-room-1a2b3c4d";
@@ -312,6 +318,10 @@ const MEMBER_SEES_SKILL = "Member Sees";
 const A_TO_Z = ["Alpha Room", "Bash Room", "Beta Room"];
 const Z_TO_A = ["Beta Room", "Bash Room", "Alpha Room"];
 const SHELF_FILE = "notes.txt";
+// A web page with a script: on a shared server it never opens in the page frame, which runs its scripts and loads the
+// frame's tools from other sites.
+const PAGE_FILE = "board.html";
+const PAGE_FRAME = 'iframe[src*="/assets/page-frame-"]';
 // Home's socket retries within seconds and the warning waits out a 12-second
 // grace after at least two failed attempts; a minute is ample.
 const OUTAGE_LIMIT_MS = 60_000;
@@ -481,7 +491,7 @@ async function routeSignOut(context: BrowserContext, signOut: SignOutRoute): Pro
 
 /** A signed-in page whose client-context probe answers sharedServer, and the person and sign-out link, as given. */
 async function openApp(browser: Browser, sharedServer: boolean, prepare?: (context: BrowserContext) => Promise<unknown>, who: { person?: Person; signOut?: string; remote?: boolean; fail?: boolean } = {}): Promise<Opened> {
-	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+	const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
 	const probe: ProbeAnswer = { ...who, fail: who.fail === true, stall: false, holdNext: false, holding: false, released: 0, release: () => {} };
 	const answerBody = () => JSON.stringify({ remote: probe.remote === true, capability: "full", sharedServer, ...(probe.person ? { person: probe.person } : {}), ...(probe.signOut ? { signOut: probe.signOut } : {}) });
 	await context.route("**/api/remote/client-context", async (route) => {
@@ -523,7 +533,7 @@ async function openApp(browser: Browser, sharedServer: boolean, prepare?: (conte
 		if (pathname === "/api/remote/client-context") reads += 1;
 		if (refusedOnSharedServer(request.method(), pathname, probe.person?.admin === true)) asked.push(`${request.method()} ${pathname}`);
 	});
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.waitForLoadState("networkidle");
 	const dismiss = page.locator(".whats-new-close");
 	if (await dismiss.count()) await dismiss.click();
@@ -541,6 +551,9 @@ const roomReadyOf = new WeakMap<Page, () => number>();
 function besideHeld(opened: Opened): Pick<Opened, "page" | "pending"> {
 	return { page: opened.page, pending: () => opened.pending() - (opened.probe.holding ? 1 : 0) };
 }
+
+/** The page's own time, as its clock reads it. */
+const pageNow = (page: Page): Promise<number> => page.evaluate(() => Date.now());
 
 /** settled() for a helper that has only the page. */
 async function settledPage(page: Page): Promise<void> {
@@ -574,15 +587,15 @@ async function settled(opened: Pick<Opened, "page" | "pending">): Promise<void> 
 	await opened.page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
-/** A first load of the Wallet's address, from a blank page, with the first read of client-context held: `asked` starts empty here. */
-async function firstLoadOfWalletHeld(opened: Opened): Promise<void> {
+/** A first load of Usage's address, from a blank page, with the first read of client-context held: `asked` starts empty here. */
+async function firstLoadOfUsageHeld(opened: Opened): Promise<void> {
 	const { page, probe, asked } = opened;
 	await page.goto("about:blank");
 	probe.holdNext = true;
 	asked.length = 0;
 	await page.goto(`${baseUrl}/#/dashboard`);
-	await until(() => probe.holding, "the Wallet's address: the page did not ask client-context on its first load");
-	await page.locator(".dashboard").waitFor({ timeout: 10000 });
+	await until(() => probe.holding, "Usage's address: the page did not ask client-context on its first load");
+	await page.locator(".usage-page").waitFor({ timeout: 10000 });
 	await settled(besideHeld(opened));
 }
 
@@ -599,8 +612,9 @@ async function openSettings(page: Page): Promise<void> {
 	await page.waitForSelector(".settings-overlay", { timeout: 10000 });
 }
 
+/** A page by its name, or the page a part stands on by the part's (Web search is on General). */
 async function openTab(page: Page, tab: string): Promise<void> {
-	await page.locator(".settings-dialog-nav button").filter({ hasText: tab }).first().click();
+	await goToPage(page, tab);
 	await settledPage(page);
 }
 
@@ -618,11 +632,20 @@ async function closeSettings(page: Page): Promise<void> {
 }
 
 async function enterRoom(page: Page, name: string): Promise<void> {
-	await page.goto(`${baseUrl}/`);
+	await openAllRooms(page, baseUrl);
 	await page.waitForLoadState("networkidle");
 	// "Enter" the first time, "Resume" once the room has a conversation.
 	await openRoomFromHome(page, name);
 	await settledPage(page);
+}
+
+// A message held for its sender: shown once above the box, not sent, never as the conversation's own, and never in the box.
+async function notSentOnce(page: Page, text: string, label: string): Promise<void> {
+	const item = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: text }) });
+	await item.first().waitFor({ timeout: 10000 });
+	assert((await item.count()) === 1, `${label}: the message shows once, not sent, got ${await item.count()}`);
+	assert((await page.locator(".bubble-row.user:not(.queued)").filter({ hasText: text }).count()) === 0, `${label}: the message shows as sent`);
+	assert(!(await page.locator("textarea").first().inputValue()).includes(text), `${label}: the message is put in the box`);
 }
 
 // A prompt on unsaved work that holds the reload: the page stays, so what it still does is seen.
@@ -678,7 +701,7 @@ async function openRoomFromHome(page: Page, name: string): Promise<void> {
 	const readies = roomReadyOf.get(page);
 	assert(readies, "a page not opened by openApp has no ready count");
 	const before = readies();
-	await page.locator(".persistent-agent-card").filter({ hasText: name }).locator(".persistent-agent-primary-actions .landing-action").first().click();
+	await page.locator(".persistent-agent-card").filter({ hasText: name }).locator(".door-link").first().click();
 	await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).waitFor({ timeout: 15000 });
 	await until(() => readies() > before, `${name}: the room's live connection did not say ready`);
 }
@@ -696,10 +719,20 @@ async function openRoomWorkspace(page: Page): Promise<void> {
 }
 
 async function openShelfFile(page: Page): Promise<void> {
-	// The panel names a shelf file without its extension.
 	await page.locator(".attachments-entry").click();
-	await page.locator(".att-card").filter({ hasText: SHELF_FILE.replace(/\.txt$/, "") }).first().locator(".att-open").click();
-	await page.locator(".artifact-viewer-quiet").filter({ hasText: "Download" }).first().waitFor({ timeout: 10000 });
+	await page.locator(".attachments-panel").getByTitle(`Open ${SHELF_FILE}`, { exact: true }).click();
+	assert((await fileMenuItems(page.locator("aside.artifact-viewer"))).includes("Download"), "an open file offers no Download");
+}
+
+/** Opens the shelf's web page; the viewer's frame, once it shows. */
+async function openShelfPage(page: Page): Promise<void> {
+	const panel = page.locator(".attachments-panel");
+	// An open file stands where the list was: back to it first.
+	const back = page.getByRole("button", { name: "Back to Files", exact: true });
+	if (await back.isVisible()) await back.click();
+	else if (!(await panel.isVisible())) await page.locator(".attachments-entry").click();
+	await panel.getByTitle(`Open ${PAGE_FILE}`, { exact: true }).click();
+	await page.locator("aside.artifact-viewer iframe").first().waitFor({ timeout: 10_000 });
 }
 
 async function countText(page: Page, scope: string, text: string): Promise<number> {
@@ -763,6 +796,7 @@ try {
 	await api("PUT", `/api/persistent-agents/${encodeURIComponent(ids["Bash Room"])}/workspace-default`, { root: workspaceRoot, displayLabel: "Bash Room Folder", workspaceAccessMode: "localFiles", bashEnabled: true });
 	// A file on Alpha Room's shelf: its viewer offers Save.
 	await api("POST", `/api/persistent-agents/${encodeURIComponent(ids["Alpha Room"])}/files`, { filename: SHELF_FILE, contentBase64: Buffer.from("shared server smoke\n").toString("base64") });
+	await api("POST", `/api/persistent-agents/${encodeURIComponent(ids["Alpha Room"])}/files`, { filename: PAGE_FILE, contentBase64: Buffer.from("<p>The board</p><script>document.body.dataset.ran = 'yes';</script>\n").toString("base64") });
 
 	const browser = await chromium.launch();
 	try {
@@ -809,15 +843,15 @@ try {
 			}, { person: MEMBER });
 			const { context, page } = opened;
 			// The room never says ready: its connection is refused at once.
-			await page.goto(`${baseUrl}/`);
+			await openAllRooms(page, baseUrl);
 			await page.waitForLoadState("networkidle");
-			await page.locator(".persistent-agent-card").filter({ hasText: "Beta Room" }).locator(".persistent-agent-primary-actions .landing-action").first().click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Beta Room" }).locator(".door-link").first().click();
 			const notice = page.locator(".room-model-notice");
 			await notice.waitFor({ timeout: 15000 });
 			const line = (await notice.locator(".room-workspace-nudge-text").innerText()).trim();
 			if (named) assert(line === `${GONE} is no longer offered.`, `${what}: the notice reads ${JSON.stringify(line)}`);
 			// Beta Room's pick is the sign-in's model, as the Model picker names it.
-			else assert(line === "GPT-6.1 Sol is no longer offered.", `${what}: the notice reads ${JSON.stringify(line)}`);
+			else assert(line === "GPT-6.2 Sol is no longer offered.", `${what}: the notice reads ${JSON.stringify(line)}`);
 			pass(named
 				? "shared: a conversation whose own model went away, the room's pick another, is told that model is no longer offered, never the room's pick"
 				: "shared: a refusal naming no model keeps the notice's words, naming the room's pick");
@@ -916,7 +950,7 @@ try {
 			await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 			await until(async () => (await page.locator(".product-sidebar-footer .signed-in-as-tag").count()) === 0, "demoted admin: the footer still shows the Admin tag after the read");
 			await openSettings(page);
-			await openTab(page, "AI setup");
+			await openTab(page, "AI models");
 			await until(async () => (await countText(page, ".settings-overlay", ADMIN_HINT)) === 2, "demoted admin: Settings opened afterwards shows the old role (the setup is still open)");
 			assert((await page.locator(".settings-overlay .add-provider-toggle").count()) === 0, "demoted admin: Settings opened afterwards offers Add provider");
 			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick:not(:disabled)").count()) === 0, "demoted admin: Settings opened afterwards lets the default models be changed");
@@ -942,7 +976,7 @@ try {
 			{
 				const { context, page } = await openApp(browser, true, (ctx) => ctx.route("**/api/auth/status", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(SHARED_AUTH_STATUS) })), { person: MEMBER, signOut: SIGN_OUT_LINK });
 				await openSettings(page);
-				await openTab(page, "AI setup");
+				await openTab(page, "AI models");
 				const row = page.locator(`.settings-overlay .ai-profile-row-group[data-provider-id="${withModels}"]`);
 				await row.waitFor({ timeout: 10000 });
 				assert((await row.locator(".ai-profile-sub").innerText()).trim() === "Key saved", `shared member row: the collapsed row reads ${JSON.stringify(await row.locator(".ai-profile-sub").innerText())}`);
@@ -964,10 +998,10 @@ try {
 					return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...answer, profiles: [], activeProfileId: null, activeProfile: null }) });
 				}), { person, signOut: SIGN_OUT_LINK });
 				await openSettings(page);
-				await openTab(page, "AI setup");
+				await openTab(page, "AI models");
 				await until(async () => (await countText(page, ".settings-overlay .ai-profile-card-empty", NO_PROVIDERS[who])) === 1, `shared empty list: the ${who} is not told ${JSON.stringify(NO_PROVIDERS[who])}`);
 				assert((await countText(page, ".settings-overlay", STILL_LOADING)) === 0, `shared empty list: the ${who}'s settled list says it is still loading`);
-				pass(`shared: a settled AI setup with no provider tells the ${who} ${JSON.stringify(NO_PROVIDERS[who])}, never that it is still loading`);
+				pass(`shared: a settled AI models with no provider tells the ${who} ${JSON.stringify(NO_PROVIDERS[who])}, never that it is still loading`);
 				await closeContext(context);
 			}
 
@@ -975,7 +1009,7 @@ try {
 				const what = sharedServer ? "shared removals" : "desktop removals";
 				const { context, page, asked } = await openApp(browser, sharedServer, undefined, sharedServer ? { person: ADMIN, signOut: SIGN_OUT_LINK } : {});
 				await openSettings(page);
-				await openTab(page, "AI setup");
+				await openTab(page, "AI models");
 				const row = page.locator(`.settings-overlay .ai-profile-row-group[data-provider-id="${withModels}"]`);
 				await row.waitFor({ timeout: 10000 });
 				if (sharedServer) {
@@ -983,9 +1017,13 @@ try {
 					const fullSize = page.viewportSize();
 					for (const direction of ["below", "above"] as const) {
 						if (direction === "above" && fullSize) {
+							// A window cut just under the row. The desktop's settings window keeps a margin under it that holds the menu,
+							// so a phone's, which fills the window, is the one with no room below.
+							await page.setViewportSize({ width: 390, height: fullSize.height });
+							await row.evaluate((element) => element.scrollIntoView({ block: "end" }));
 							const box = await row.boundingBox();
-							if (box) await page.setViewportSize({ width: fullSize.width, height: Math.ceil(box.y + box.height + 40) });
-							await row.scrollIntoViewIfNeeded();
+							if (box) await page.setViewportSize({ width: 390, height: Math.ceil(box.y + box.height + 40) });
+							await row.evaluate((element) => element.scrollIntoView({ block: "end" }));
 						}
 						const opener = row.locator(".ai-profile-menu-btn");
 						await opener.click();
@@ -1010,21 +1048,22 @@ try {
 				await page.locator(".ai-profile-menu-item").filter({ hasText: "Keep it" }).click();
 				assert(await stillSaved(), `${what}: Keep it removed the profile`);
 				if (sharedServer) {
-					// Approve models' Remove profile asks the same, and removes nothing until it is answered. Keep it left the menu open.
-					await page.locator(".ai-profile-menu-item").filter({ hasText: "Approve models" }).click();
-					await page.locator(".configure-profile-remove").click();
-					await until(async () => (await countText(page, ".configure-profile-remove-confirm", REMOVE_LINE(profileLabel))) === 1, `${what}: Approve models' Remove profile does not ask first`);
-					assert(await stillSaved(), `${what}: Remove profile removed the profile before it was confirmed`);
-					await page.locator(".configure-profile-remove-confirm button").filter({ hasText: "Keep it" }).click();
-					assert((await page.locator(".configure-profile-remove-confirm").count()) === 0, `${what}: Keep it left the confirmation open`);
-					await page.locator(".configure-profile-modal button").filter({ hasText: /^Cancel$/ }).click();
+					// The Models window's Remove provider asks the same in its foot, and removes nothing until it is answered. Keep it left the menu open.
+					await page.locator(".ai-profile-menu-item").filter({ hasText: /^Models$/ }).click();
+					const modelsWindow = page.locator(".configure-profile-modal");
+					await modelsWindow.locator(".provider-window-remove").click();
+					await until(async () => (await countText(page, ".configure-profile-modal .provider-window-line", REMOVE_LINE(profileLabel))) === 1, `${what}: the Models window's Remove provider does not ask first`);
+					assert(await stillSaved(), `${what}: Remove provider removed the profile before it was confirmed`);
+					await modelsWindow.getByRole("button", { name: "Keep it", exact: true }).click();
+					await until(async () => (await countText(page, ".configure-profile-modal .provider-window-line", REMOVE_LINE(profileLabel))) === 0 && (await modelsWindow.locator(".provider-window-remove").count()) === 1, `${what}: Keep it left the question open`);
+					await modelsWindow.getByRole("button", { name: "Cancel", exact: true }).click();
 				} else {
 					await page.locator(".ai-profile-menu-backdrop").click();
 				}
 				// The add menu's saved key with no approved models: Remove key.
 				await page.locator(".settings-overlay .add-provider-toggle").click();
 				await keyRow(page).waitFor({ timeout: 10000 });
-				assert((await keyRow(page).locator(".settings-row-sub").innerText()).trim() === "API key · saved", `${what}: the key-only row does not read saved`);
+				assert((await keyRow(page).locator(".settings-row-sub").innerText()).trim() === "Key saved", `${what}: the key-only row does not read saved`);
 				if (sharedServer) {
 					// On a phone the saved key's buttons stay on the screen, and the pane never scrolls sideways.
 					const wide = page.viewportSize();
@@ -1049,11 +1088,11 @@ try {
 				} else {
 					assert((await page.locator(".add-provider-remove-confirm").count()) === 0, `${what}: this computer's Remove key asks first`);
 				}
-				await until(async () => (await keyRow(page).locator(".settings-row-sub").innerText()).trim() === "API key", `${what}: the key-only row still reads saved after Remove key`);
-				assert((await api("GET", "/api/auth/providers")).providers.find((provider: { id: string }) => provider.id === keyOnly.id)?.configured === false, `${what}: the key is still saved`);
+				await until(async () => (await keyRow(page).count()) === 0, `${what}: the row of a provider that is not offered stays after Remove key`);
+				assert(!(await api("GET", "/api/auth/providers")).providers.some((provider: { id: string }) => provider.id === keyOnly.id), `${what}: the key is still saved`);
 				if (sharedServer) assert(asked.length === 0, `${what}: the page asked for what a shared server refuses: ${asked.join(", ")}`);
 				pass(sharedServer
-					? "shared: the admin's row menu Remove provider…, Approve models' Remove profile and the add menu's Remove key each ask first in the shared server's words, remove nothing until answered, and Remove key then removes the key with no refused request; a double click on Remove provider… keeps the profile, with the menu below the row and above it"
+					? "shared: the admin's row menu Remove provider…, the Models window's Remove provider and the add menu's Remove key each ask first in the shared server's words, remove nothing until answered, and Remove key then removes the key with no refused request; a double click on Remove provider… keeps the profile, with the menu below the row and above it"
 					: "this computer: the row menu keeps its own words and Remove key removes at once, with no question");
 				await closeContext(context);
 				if (sharedServer) await api("POST", "/api/auth/api-key", { provider: keyOnly.id, key: "smoke-key-only" });
@@ -1075,6 +1114,16 @@ try {
 			const OTHER_SERVER_ADDRESS_LATER = "http://127.0.0.2:9/v2";
 			// The server's own answer to a move to another server with no key (gateways.ts).
 			const KEY_FOR_NEW_ADDRESS = "Enter the gateway API key to save a new address.";
+			// A second server that writes down every key it hears: a key typed for one address must never reach it.
+			const heardBySecondServer: string[] = [];
+			const secondServer = http.createServer((request, response) => {
+				heardBySecondServer.push(String(request.headers.authorization ?? ""));
+				response.writeHead(200, { "content-type": "application/json" });
+				response.end(JSON.stringify({ data: [{ id: "gw-one" }] }));
+			});
+			await new Promise<void>((resolve) => secondServer.listen(0, "127.0.0.1", resolve));
+			const SECOND_SERVER_ADDRESS = `http://127.0.0.1:${(secondServer.address() as AddressInfo).port}/v1`;
+			const { gatewayAddressChangedLine } = await import("../../web-ui/src/remote-client-context.js");
 			const created = await api("POST", "/api/persistent-agent-ai-profiles/gateways", { label: "Smoke gateway", baseUrl: addresses[0], key: "smoke-gateway-key", roomModels: [{ modelId: "gw-one" }] });
 			const gateway = { id: String(created.gateway.id), providerId: String(created.gateway.providerId) };
 			const storedGateway = async () => api("GET", `/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}`);
@@ -1090,37 +1139,37 @@ try {
 				const what = sharedServer ? "shared gateway forms" : "desktop gateway forms";
 				const { context, page, asked } = await openApp(browser, sharedServer, undefined, sharedServer ? { person: ADMIN, signOut: SIGN_OUT_LINK } : {});
 				await openSettings(page);
-				await openTab(page, "AI setup");
+				await openTab(page, "AI models");
 
-				// Approve models, then another window moves the address, then this one saves its models.
+				// the Models window, then another window moves the address, then this one saves its models.
 				const openedWith = await storedGateway();
-				await openMenuItem(page, "Approve models");
-				const approve = page.locator(".gateway-config-modal");
-				const saveModels = approve.locator("button").filter({ hasText: /^Save models$/ });
-				await until(() => saveModels.isEnabled(), `${what}: Approve models never let its models be saved`);
-				assert((await countText(page, ".gateway-config-modal", GATEWAY_LINE)) === (sharedServer ? 1 : 0), `${what}: Approve models ${sharedServer ? "lacks" : "shows"} the gateway line`);
+				await openMenuItem(page, "Models");
+				const approve = page.locator(".provider-window");
+				const saveModels = approve.locator("button").filter({ hasText: /^Save$/ });
+				await until(() => saveModels.isEnabled(), `${what}: the Models window never let its models be saved`);
+				assert((await countText(page, ".provider-window", GATEWAY_LINE)) === (sharedServer ? 1 : 0), `${what}: the Models window ${sharedServer ? "lacks" : "shows"} the gateway line`);
 				await otherWindowMoves(addresses[1]);
 				const gatewayPut = () => page.waitForRequest((request) => new URL(request.url()).pathname === `/api/persistent-agent-ai-profiles/gateways/${gateway.id}` && request.method() === "PUT", { timeout: 10000 }).then((request) => request.postDataJSON() as Record<string, unknown>);
 				let sent = gatewayPut();
 				await saveModels.click();
-				await until(async () => (await approve.count()) === 0, `${what}: Approve models did not close after Save models`);
+				await until(async () => (await approve.count()) === 0, `${what}: the Models window did not close after Save`);
 				const approveBody = await sent;
 				// This computer sends the name and the address it opened with, as before; a shared server neither.
 				const afterApprove = sharedServer ? addresses[1] : openedWith.baseUrl;
-				assert(sharedServer ? !("label" in approveBody) && !("baseUrl" in approveBody) : approveBody.label === openedWith.label && approveBody.baseUrl === openedWith.baseUrl, `${what}: Approve models sent ${JSON.stringify({ label: approveBody.label, baseUrl: approveBody.baseUrl })}`);
-				assert((await storedGateway()).baseUrl === afterApprove, `${what}: after Approve models the address is ${(await storedGateway()).baseUrl}`);
+				assert(sharedServer ? !("label" in approveBody) && !("baseUrl" in approveBody) : approveBody.label === openedWith.label && approveBody.baseUrl === openedWith.baseUrl, `${what}: the Models window sent ${JSON.stringify({ label: approveBody.label, baseUrl: approveBody.baseUrl })}`);
+				assert((await storedGateway()).baseUrl === afterApprove, `${what}: after the Models window the address is ${(await storedGateway()).baseUrl}`);
 
 				// Edit gateway with a new name only, after another window moved the address: no question, the name goes, the address stays.
 				await openMenuItem(page, "Edit gateway");
-				const edit = page.locator(".gateway-config-modal");
-				const name = edit.locator('input[placeholder="Company gateway"]');
+				const edit = page.locator(".provider-window");
+				const name = edit.getByLabel("Name", { exact: true });
 				const address = edit.locator('input[placeholder="https://litellm.example.com/v1"]');
 				await until(async () => (await address.inputValue()) === afterApprove, `${what}: Edit gateway did not load the address`);
-				assert((await countText(page, ".gateway-config-modal", GATEWAY_LINE)) === (sharedServer ? 1 : 0), `${what}: Edit gateway ${sharedServer ? "lacks" : "shows"} the gateway line`);
+				assert((await countText(page, ".provider-window", GATEWAY_LINE)) === (sharedServer ? 1 : 0), `${what}: Edit gateway ${sharedServer ? "lacks" : "shows"} the gateway line`);
 				await otherWindowMoves(addresses[2]);
 				const renamed = sharedServer ? "Shared smoke gateway" : "Desktop smoke gateway";
 				await name.fill(renamed);
-				const saveGateway = edit.locator("button").filter({ hasText: /^Save gateway$/ });
+				const saveGateway = edit.locator("button").filter({ hasText: /^Save$/ });
 				sent = gatewayPut();
 				await saveGateway.click();
 				await until(async () => (await edit.count()) === 0, `${what}: a new name alone asked before it saved`);
@@ -1136,47 +1185,64 @@ try {
 				await address.fill(addresses[3]);
 				await saveGateway.click();
 				if (sharedServer) {
-					await until(async () => (await countText(page, ".gateway-address-confirm", NEW_ADDRESS_LINE)) === 1, `${what}: a new address does not ask first`);
+					await until(async () => (await countText(page, ".provider-window", NEW_ADDRESS_LINE)) === 1, `${what}: a new address does not ask first`);
 					assert((await storedGateway()).baseUrl === addresses[2], `${what}: the new address was saved before it was confirmed`);
-					await page.locator(".gateway-address-confirm button").filter({ hasText: /^Keep editing$/ }).click();
-					assert((await page.locator(".gateway-address-confirm").count()) === 0 && (await saveGateway.count()) === 1, `${what}: Keep editing did not go back to the form`);
+					await page.locator(".provider-window-foot button").filter({ hasText: /^Keep editing$/ }).click();
+					assert((await page.locator(".provider-window-foot button").filter({ hasText: /^Use new address$/ }).count()) === 0 && (await saveGateway.count()) === 1, `${what}: Keep editing did not go back to the form`);
 					assert((await storedGateway()).baseUrl === addresses[2], `${what}: Keep editing saved the new address`);
+					// Enter held on Save only asks: the question opens with Keep editing in hand, so the repeats never answer it.
+					await saveGateway.focus();
+					await page.keyboard.down("Enter");
+					await until(async () => (await countText(page, ".provider-window", NEW_ADDRESS_LINE)) === 1, `${what}: Enter on Save does not ask first`);
+					await page.keyboard.down("Enter");
+					await page.keyboard.down("Enter");
+					await page.keyboard.up("Enter");
+					await page.waitForLoadState("networkidle");
+					assert((await storedGateway()).baseUrl === addresses[2], `${what}: Enter held on Save answered "use the new address?"`);
+					const keepEditing = page.locator(".provider-window-foot button").filter({ hasText: /^Keep editing$/ });
+					if (await keepEditing.count()) await keepEditing.click();
+					await until(async () => (await saveGateway.count()) === 1, `${what}: the form did not come back after Enter held on Save`);
 					// "Use new address" takes Save's place: the second click of a double click on Save never answers it.
 					await saveGateway.dblclick();
-					await until(async () => (await countText(page, ".gateway-address-confirm", NEW_ADDRESS_LINE)) === 1, `${what}: a double click on Save does not ask first`);
+					await until(async () => (await countText(page, ".provider-window", NEW_ADDRESS_LINE)) === 1, `${what}: a double click on Save does not ask first`);
 					await page.waitForLoadState("networkidle");
-					assert((await page.locator(".gateway-address-confirm").count()) === 1 && (await storedGateway()).baseUrl === addresses[2], `${what}: a double click on Save answered "use the new address?"`);
-					await page.locator(".gateway-address-confirm button").filter({ hasText: /^Use new address$/ }).click();
+					assert((await page.locator(".provider-window-foot button").filter({ hasText: /^Use new address$/ }).count()) === 1 && (await storedGateway()).baseUrl === addresses[2], `${what}: a double click on Save answered "use the new address?"`);
+					await page.locator(".provider-window-foot button").filter({ hasText: /^Use new address$/ }).click();
 				} else {
-					assert((await page.locator(".gateway-address-confirm").count()) === 0, `${what}: this computer asks before a new address`);
+					assert((await page.locator(".provider-window-foot button").filter({ hasText: /^Use new address$/ }).count()) === 0, `${what}: this computer asks before a new address`);
 				}
-				await until(async () => (await edit.count()) === 0, `${what}: Edit gateway did not close after the new address`);
+				// A new address may serve other models: the gateway's Models window takes Edit gateway's place.
+				await until(async () => (await edit.count()) === 1 && (await edit.innerText()).startsWith(`Models from ${renamed}`), `${what}: the gateway's models did not follow the new address`).catch(async (error) => {
+					throw new Error(`${(error as Error).message}; the window says ${JSON.stringify(await edit.innerText().catch(() => ""))}`);
+				});
 				assert((await storedGateway()).baseUrl === addresses[3], `${what}: the new address was not saved: ${(await storedGateway()).baseUrl}`);
+				await edit.locator(".provider-window-foot button").filter({ hasText: /^Cancel$/ }).click();
+				await until(async () => (await edit.count()) === 0, `${what}: the gateway's models did not close on Cancel`);
 				if (sharedServer) {
 					// A move to another server with the key left blank: no question whose yes the server would refuse, the key field asks for that server's key, and nothing is saved; with a key typed, the question comes.
 					await openMenuItem(page, "Edit gateway");
 					await until(async () => (await address.inputValue()) === addresses[3], `${what}: Edit gateway did not load the address before a move to another server`);
 					await address.fill(OTHER_SERVER_ADDRESS);
 					await saveGateway.click();
-					await until(async () => (await countText(page, ".gateway-config-modal", KEY_FOR_NEW_ADDRESS)) === 1, `${what}: a move to another server with no key does not ask for the key`);
+					await until(async () => (await countText(page, ".provider-window", KEY_FOR_NEW_ADDRESS)) === 1, `${what}: a move to another server with no key does not ask for the key`);
 					// The key field takes the focus, so a long form brings its sentence into view.
-					await until(async () => (await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.getAttribute("placeholder"))) === "leave blank to keep the saved key", `${what}: the key field does not take the focus when the key is asked for`);
-					assert((await page.locator(".gateway-address-confirm").count()) === 0, `${what}: a move to another server with no key asks "use the new address?"`);
+					await until(async () => (await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.getAttribute("placeholder"))) === "Leave it empty to keep the saved one", `${what}: the key field does not take the focus when the key is asked for`);
+					assert((await page.locator(".provider-window-foot button").filter({ hasText: /^Use new address$/ }).count()) === 0, `${what}: a move to another server with no key asks "use the new address?"`);
 					assert((await storedGateway()).baseUrl === addresses[3], `${what}: a move to another server with no key saved the address`);
-					const keyField = edit.locator('input[placeholder="leave blank to keep the saved key"]');
+					const keyField = edit.locator('input[placeholder="Leave it empty to keep the saved one"]');
 					await keyField.fill("smoke-other-server-key");
 					await saveGateway.click();
-					await until(async () => (await countText(page, ".gateway-address-confirm", NEW_ADDRESS_LINE)) === 1, `${what}: a move to another server with its key does not ask first`);
+					await until(async () => (await countText(page, ".provider-window", NEW_ADDRESS_LINE)) === 1, `${what}: a move to another server with its key does not ask first`);
 					// Clearing the key with the question open takes the question away.
 					await keyField.fill("");
-					assert((await page.locator(".gateway-address-confirm").count()) === 0, `${what}: the question stayed after the key was cleared`);
+					assert((await page.locator(".provider-window-foot button").filter({ hasText: /^Use new address$/ }).count()) === 0, `${what}: the question stayed after the key was cleared`);
 					// Another window moves the gateway to that server meanwhile: this form, loaded before, still asks for the key and saves nothing.
 					const moved = await api("PUT", `/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}`, { baseUrl: OTHER_SERVER_ADDRESS, key: "smoke-other-window-key", roomModels: (await storedGateway()).roomModels.map((model: { modelId: string }) => ({ modelId: model.modelId })) });
 					assert(moved?.gateway?.baseUrl === OTHER_SERVER_ADDRESS || (await storedGateway()).baseUrl === OTHER_SERVER_ADDRESS, `${what}: the other window's move to another server was not saved`);
 					await address.fill(OTHER_SERVER_ADDRESS_LATER);
 					await saveGateway.click();
-					await until(async () => (await countText(page, ".gateway-config-modal", KEY_FOR_NEW_ADDRESS)) === 1, `${what}: a form loaded before another window's move does not ask for the key`);
-					assert((await page.locator(".gateway-address-confirm").count()) === 0, `${what}: a form loaded before another window's move asks "use the new address?"`);
+					await until(async () => (await countText(page, ".provider-window", KEY_FOR_NEW_ADDRESS)) === 1, `${what}: a form loaded before another window's move does not ask for the key`);
+					assert((await page.locator(".provider-window-foot button").filter({ hasText: /^Use new address$/ }).count()) === 0, `${what}: a form loaded before another window's move asks "use the new address?"`);
 					assert((await storedGateway()).baseUrl === OTHER_SERVER_ADDRESS, `${what}: a form loaded before another window's move saved ${(await storedGateway()).baseUrl} unasked`);
 					await edit.locator("button").filter({ hasText: /^Cancel$/ }).click();
 					await api("PUT", `/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}`, { baseUrl: addresses[3], key: "smoke-gateway-key", roomModels: (await storedGateway()).roomModels.map((model: { modelId: string }) => ({ modelId: model.modelId })) });
@@ -1186,24 +1252,62 @@ try {
 					await until(async () => (await address.inputValue()) === addresses[3], `${what}: Edit gateway did not load the address before a move to another server`);
 					await address.fill(OTHER_SERVER_ADDRESS);
 					await saveGateway.click();
-					await until(async () => (await countText(page, ".gateway-config-modal", KEY_FOR_NEW_ADDRESS)) === 1, `${what}: a move to another server with no key does not show the server's answer`);
-					assert((await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.getAttribute("placeholder"))) !== "leave blank to keep the saved key", `${what}: the key field takes the focus on this computer`);
+					await until(async () => (await countText(page, ".provider-window", KEY_FOR_NEW_ADDRESS)) === 1, `${what}: a move to another server with no key does not show the server's answer`);
+					assert((await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.getAttribute("placeholder"))) !== "Leave it empty to keep the saved one", `${what}: the key field takes the focus on this computer`);
 					assert((await storedGateway()).baseUrl === addresses[3], `${what}: a move to another server with no key saved the address`);
 					await edit.locator("button").filter({ hasText: /^Cancel$/ }).click();
 				}
+				// A key typed for the address the form loaded: another window moves the gateway to a second server
+				// meanwhile, the key is refused, the form shows the address the gateway has now with the key field
+				// emptied, and the second server never hears that key, even when it is next asked for its models;
+				// a key typed again there saves, and the second server is asked with that one.
+				{
+					const REPLACEMENT_KEY = sharedServer ? "smoke-shared-replacement-key" : "smoke-desktop-replacement-key";
+					await openMenuItem(page, "Edit gateway");
+					await until(async () => (await address.inputValue()) === addresses[3], `${what}: Edit gateway did not load the address before another window's move to a second server`);
+					await api("PUT", `/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}`, { baseUrl: SECOND_SERVER_ADDRESS, key: "smoke-second-server-key", roomModels: (await storedGateway()).roomModels.map((model: { modelId: string }) => ({ modelId: model.modelId })) });
+					const keyField = edit.locator("input[type=password]");
+					await keyField.fill(REPLACEMENT_KEY);
+					sent = gatewayPut();
+					await saveGateway.click();
+					const keyBody = await sent;
+					const refusal = gatewayAddressChangedLine(SECOND_SERVER_ADDRESS);
+					await until(async () => (await edit.count()) === 0 || (await countText(page, ".provider-window", refusal)) === 1, `${what}: Save with a key after another window's move neither closed nor answered`);
+					await page.waitForLoadState("networkidle");
+					const asks = await authedFetch(`${baseUrl}/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}/discover`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+					assert(asks.ok, `${what}: the second server was not asked for its models: ${asks.status} ${await asks.text()}`);
+					assert(!heardBySecondServer.includes(`Bearer ${REPLACEMENT_KEY}`), `${what}: the second server heard the key typed for ${addresses[3]}`);
+					assert(heardBySecondServer.includes("Bearer smoke-second-server-key"), `${what}: the second server was asked without its own key (${heardBySecondServer.length} asks)`);
+					assert(keyBody.loadedBaseUrl === addresses[3], `${what}: the key went without the address the form loaded: ${JSON.stringify(keyBody.loadedBaseUrl)}`);
+					assert((await edit.count()) === 1 && (await countText(page, ".provider-window", refusal)) === 1, `${what}: the form does not say the address is now the second server's`);
+					const after = [await address.inputValue(), await keyField.inputValue(), (await storedGateway()).baseUrl];
+					assert(JSON.stringify(after) === JSON.stringify([SECOND_SERVER_ADDRESS, "", SECOND_SERVER_ADDRESS]), `${what}: after the refusal, the address shown, the key field and the saved address are ${JSON.stringify(after.map((value, index) => (index === 1 ? value.length : value)))}`);
+					// The key typed again for the address now shown saves, and the second server is asked with it.
+					const RETYPED_KEY = `${REPLACEMENT_KEY}-retyped`;
+					await keyField.fill(RETYPED_KEY);
+					sent = gatewayPut();
+					await saveGateway.click();
+					const retypedBody = await sent;
+					await until(async () => (await edit.count()) === 0, `${what}: the key typed again for the address now shown was not saved`);
+					assert(retypedBody.loadedBaseUrl === SECOND_SERVER_ADDRESS, `${what}: the key typed again went without the address now shown: ${JSON.stringify(retypedBody.loadedBaseUrl)}`);
+					const asksAgain = await authedFetch(`${baseUrl}/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}/discover`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+					assert(asksAgain.ok && heardBySecondServer.includes(`Bearer ${RETYPED_KEY}`), `${what}: the second server was not asked with the key typed again for it (${asksAgain.status})`);
+					await api("PUT", `/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}`, { baseUrl: addresses[3], key: "smoke-gateway-key", roomModels: (await storedGateway()).roomModels.map((model: { modelId: string }) => ({ modelId: model.modelId })) });
+				}
 				if (sharedServer) assert(asked.length === 0, `${what}: the page asked for what a shared server refuses: ${asked.join(", ")}`);
 				pass(sharedServer
-					? "shared: both gateway forms carry the gateway line, a new address asks first and Keep editing saves nothing, a move to another server with no key asks for the key and not the question, and a form that left the name and address alone never puts back an address another window saved"
-					: "this computer: no gateway line and no question before a new address, and both forms send their name and address as before");
+					? "shared: both gateway forms carry the gateway line, a new address asks first and Keep editing saves nothing, a move to another server with no key asks for the key and not the question, a form that left the name and address alone never puts back an address another window saved, and a key typed for the address the form loaded is refused once another window has moved the gateway, never reaching the new server"
+					: "this computer: no gateway line and no question before a new address, both forms send their name and address as before, and a key typed for the address the form loaded is refused once another window has moved the gateway");
 				await closeContext(context);
 				await otherWindowMoves(addresses[0]);
 			}
+			await new Promise<void>((resolve) => secondServer.close(() => resolve()));
 			const removed = await authedFetch(`${baseUrl}/api/persistent-agent-ai-profiles/gateways/${encodeURIComponent(gateway.id)}`, { method: "DELETE" });
 			assert(removed.ok, `shared gateway forms: removing the smoke gateway afterwards: ${removed.status} ${await removed.text()}`);
 		}
 
 		// --- where a provider's models run: a member reads each provider's label beside its models in both model menus and
-		// in AI setup, and the admin states it in a gateway's form and a key's Approve models; this computer shows neither ---
+		// in AI setup, and the admin states it in a gateway's form and a key's Models window; this computer shows neither ---
 		{
 			// The server here is this computer's, which never answers a location: a shared server's answers are stood in for.
 			const places = ["eu", "outside-eu", "unknown"] as const;
@@ -1259,7 +1363,8 @@ try {
 				// admin's default model.
 				await enterRoom(page, "Alpha Room");
 				await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).click();
-				await page.locator(".settings-dialog-nav button").filter({ hasText: "Model" }).first().click();
+				// The room's model is a row on General.
+				await page.locator(".settings-dialog-nav button").filter({ hasText: /^General$/ }).first().click();
 				await page.locator(".room-model-pick:not(:disabled)").first().click();
 				// The menu opens before the room's models have loaded: wait for a provider's group.
 				await page.locator(".room-model-menu .room-model-menu-group[aria-label]").first().waitFor({ timeout: 10000 });
@@ -1323,23 +1428,23 @@ try {
 				if ((await page.locator(".model-pick-effort").count()) > 0) await page.keyboard.press("Escape");
 				await until(async () => (await page.locator(".model-pick-group, .model-pick-effort").count()) === 0, `${what}: the message box's model menu did not close`);
 				// AI setup, from Home: beside each provider's name.
-				await page.goto(`${baseUrl}/`);
+				await openAllRooms(page, baseUrl);
 				await page.waitForLoadState("networkidle");
 				await openSettings(page);
-				await openTab(page, "AI setup");
+				await openTab(page, "AI models");
 				const rowGroups = page.locator(".settings-overlay .ai-profile-row-group");
 				await rowGroups.first().waitFor({ timeout: 10000 });
 				for (const id of await rowGroups.evaluateAll((groups) => groups.map((group) => group.getAttribute("data-provider-id") ?? ""))) {
 					const seen = await labels(page, `.settings-overlay .ai-profile-row-group[data-provider-id="${id}"] .ai-profile-name`);
-					assert(JSON.stringify(seen) === JSON.stringify(sharedServer ? [want(id)] : []), `${what}: AI setup's ${id} row carries ${JSON.stringify(seen)}`);
+					assert(JSON.stringify(seen) === JSON.stringify(sharedServer ? [want(id)] : []), `${what}: AI models's ${id} row carries ${JSON.stringify(seen)}`);
 				}
 				pass(sharedServer
-					? "shared: a member reads each provider's location beside every one of its models in Room settings and the message box, and beside it in AI setup, the short words for the eye and the admin's sentence for a screen reader, with one line above each model list saying the admin states it"
+					? "shared: a member reads each provider's location beside every one of its models in Room settings and the message box, and beside it in AI models, the short words for the eye and the admin's sentence for a screen reader, with one line above each model list saying the admin states it"
 					: "this computer: no location beside any model or provider");
 				await closeContext(context);
 			}
 
-			// The admin's field: a gateway's form and a key's Approve models, sent only when changed; read-only for the install's gateway.
+			// The admin's field: a gateway's form and a key's Models window, sent only when changed; read-only for the install's gateway.
 			const created = await api("POST", "/api/persistent-agent-ai-profiles/gateways", { label: "Located gateway", baseUrl: "http://127.0.0.1:9/v1", key: "smoke-located-key", roomModels: [{ modelId: "located-one" }] });
 			const gateway = { id: String(created.gateway.id), providerId: String(created.gateway.providerId) };
 			const keyProvider = "mistral";
@@ -1356,18 +1461,18 @@ try {
 			const sentBody = (page: Page, pathname: string) => page.waitForRequest((request) => new URL(request.url()).pathname === pathname && request.method() === "PUT", { timeout: 10000 }).then((request) => request.postDataJSON() as Record<string, unknown>);
 			for (const sharedServer of [true, false]) {
 				const what = sharedServer ? "shared location field" : "desktop location field";
-				// Both start at Unknown before the page reads AI setup's list, where a key's Approve models takes its location from.
+				// Both start at Unknown before the page reads AI setup's list, where a key's Models window takes its location from.
 				assigned.clear();
 				assigned.set(gateway.providerId, "unknown");
 				assigned.set(keyProvider, "unknown");
 				const { context, page } = await openApp(browser, sharedServer, sharedServer ? (ctx) => asShared(ctx) : undefined, sharedServer ? { person: ADMIN, signOut: SIGN_OUT_LINK } : {});
 				await openSettings(page);
-				await openTab(page, "AI setup");
+				await openTab(page, "AI models");
 				const gatewayUrl = `/api/persistent-agent-ai-profiles/gateways/${gateway.id}`;
 				// Edit gateway: the field with the gateway's location; a change is sent, an untouched one is not.
 				await menuItem(page, gateway.providerId, "Edit gateway");
-				const edit = page.locator(".gateway-config-modal");
-				const saveGateway = edit.locator("button").filter({ hasText: /^Save gateway$/ });
+				const edit = page.locator(".provider-window");
+				const saveGateway = edit.locator("button").filter({ hasText: /^Save$/ });
 				await until(() => saveGateway.isEnabled(), `${what}: Edit gateway never let it be saved`);
 				if (sharedServer) {
 					assert((await field(page).locator("h3").innerText()).trim() === RUNS_IN_HEADING && (await field(page).locator(".cli-note").innerText()).trim() === RUNS_IN_HELP, `${what}: the gateway's field reads ${JSON.stringify(await field(page).innerText())}`);
@@ -1385,30 +1490,30 @@ try {
 					assigned.set(gateway.providerId, "eu");
 					await menuItem(page, gateway.providerId, "Edit gateway");
 					await until(async () => (await field(page).locator("select").inputValue()) === "eu", `${what}: the gateway's field does not show its saved location`);
-					await edit.locator('input[placeholder="Company gateway"]').fill("Located gateway again");
+					await edit.getByLabel("Name", { exact: true }).fill("Located gateway again");
 					body = sentBody(page, gatewayUrl);
 					await saveGateway.click();
 					assert(!("runsIn" in (await body)), `${what}: an untouched location was sent: ${JSON.stringify(await body)}`);
 					await until(async () => (await edit.count()) === 0, `${what}: Edit gateway did not close after the second save`);
 				}
-				// A key's Approve models: the same field.
-				await menuItem(page, keyProvider, "Approve models");
+				// A key's Models window: the same field.
+				await menuItem(page, keyProvider, "Models");
 				const approve = page.locator(".configure-profile-modal");
-				const saveProfile = approve.locator("button").filter({ hasText: /^Save profile$/ });
-				await until(() => saveProfile.isEnabled(), `${what}: the key's Approve models never let it be saved`);
+				const saveProfile = approve.locator(".provider-window-foot button").filter({ hasText: /^Save$/ });
+				await until(() => saveProfile.isEnabled(), `${what}: the key's Models window never let it be saved`);
 				if (sharedServer) {
 					let keyShows = "";
 					await until(async () => (keyShows = await field(page).locator("select").inputValue()) === "unknown", `${what}: the key's field does not show its location`).catch((error) => { throw new Error(`${error.message}: ${keyShows}`); });
 					await field(page).locator("select").selectOption({ label: "Outside the EU" });
 				} else {
-					assert((await field(page).count()) === 0, `${what}: the key's Approve models shows the location field`);
+					assert((await field(page).count()) === 0, `${what}: the key's Models window shows the location field`);
 				}
 				body = sentBody(page, "/api/persistent-agent-ai-profiles/custom");
 				await saveProfile.click();
 				assert((await body).runsIn === (sharedServer ? "outside-eu" : undefined), `${what}: the key's save sent runsIn ${JSON.stringify((await body).runsIn)}`);
-				await until(async () => (await approve.count()) === 0, `${what}: the key's Approve models did not close after saving`);
+				await until(async () => (await approve.count()) === 0, `${what}: the key's Models window did not close after saving`);
 				pass(sharedServer
-					? "shared: the admin's gateway form and a key's Approve models show where its models run, Unknown first, send a changed location and leave an untouched one out"
+					? "shared: the admin's gateway form and a key's Models window show where its models run, Unknown first, send a changed location and leave an untouched one out"
 					: "this computer: neither form shows a location or sends one");
 				await closeContext(context);
 			}
@@ -1418,7 +1523,7 @@ try {
 				assigned.set(gateway.providerId, "eu");
 				const { context, page } = await openApp(browser, true, (ctx) => asShared(ctx, { [gateway.id]: { setByInstall: true } }), { person: ADMIN, signOut: SIGN_OUT_LINK });
 				await openSettings(page);
-				await openTab(page, "AI setup");
+				await openTab(page, "AI models");
 				const row = page.locator(`.settings-overlay .ai-profile-row-group[data-provider-id="${gateway.providerId}"]`);
 				await row.waitFor({ timeout: 10000 });
 				await row.locator(".ai-profile-menu-btn").click();
@@ -1438,6 +1543,44 @@ try {
 			assert(removedProfile.ok, `shared location field: removing the key's profile afterwards: ${removedProfile.status}`);
 		}
 
+		// --- sharedServer: true, a member's sidebar: what the Rooms page shows them, through the same reads. Their own
+		// rooms under Rooms, A to Z with no ⇅; a room someone else shared with them under Shared with me, open, named
+		// with its owner; their archived room under Archived; Scheduled and Usage. The stand-in marks Beta Room as
+		// Anna Berg's, as a shared server's list read does for a room she shared. ---
+		{
+			const ARCHIVED_ROOM = "Delta Room";
+			const made = await api("POST", "/api/persistent-agents", { displayName: ARCHIVED_ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
+			const archivedId = String(made.agent.id);
+			await api("POST", `/api/persistent-agents/${encodeURIComponent(archivedId)}/archive`, { confirmation: `DELETE ${archivedId}` });
+			try {
+				const sharedByAnna = { yourRole: "member", ownerName: "Anna Berg", isNew: false, withOthers: true };
+				const { context, page } = await openApp(browser, true, (ctx) => ctx.route("**/api/persistent-agents", async (route) => {
+					if (route.request().method() !== "GET") return route.fallback();
+					const response = await route.fetch();
+					const rooms = (await response.json()) as Array<{ displayName: string }>;
+					return route.fulfill({ response, json: rooms.map((room) => (room.displayName === "Beta Room" ? { ...room, sharing: sharedByAnna } : room)) });
+				}), { person: MEMBER });
+				const side = page.locator("aside.rooms-sidebar");
+				const names = (group: string) => side.getByRole("navigation", { name: group, exact: true }).locator(".rooms-sidebar-name").allTextContents();
+				await until(async () => (await names("Shared with me")).length === 1, "shared sidebar: Shared with me lists no room");
+				assert(JSON.stringify(await names("Rooms")) === JSON.stringify(["Alpha Room", "Bash Room"]), `shared sidebar: Rooms reads ${JSON.stringify(await names("Rooms"))}`);
+				assert(JSON.stringify(await names("Shared with me")) === JSON.stringify(["Beta Room (Anna Berg's room)"]), `shared sidebar: Shared with me reads ${JSON.stringify(await names("Shared with me"))}`);
+				const sharedOnPage = await page.getByRole("region", { name: "Shared with me" }).locator(".persistent-agent-card").allInnerTexts();
+				assert(sharedOnPage.length === 1 && sharedOnPage[0]!.includes("Beta Room"), `shared sidebar: the Rooms page's Shared with me reads ${JSON.stringify(sharedOnPage)}`);
+				assert((await side.getByRole("button", { name: "Order of your rooms" }).count()) === 0, "shared sidebar: ⇅ is offered");
+				const archivedFold = side.getByRole("navigation", { name: "Archived", exact: true }).getByRole("button");
+				assert((await archivedFold.getAttribute("aria-expanded")) === "false", "shared sidebar: Archived starts open");
+				await archivedFold.click();
+				await until(async () => JSON.stringify(await names("Archived")) === JSON.stringify([ARCHIVED_ROOM]), `shared sidebar: Archived reads ${JSON.stringify(await names("Archived"))}`);
+				const pages = await side.getByRole("navigation", { name: "Pages" }).getByRole("button").allTextContents();
+				assert(JSON.stringify(pages) === JSON.stringify(["Home", "All rooms", "Scheduled", SHARED_USAGE_NAV]), `shared sidebar: the pages read ${JSON.stringify(pages)}`);
+				pass("shared: a member's sidebar lists their own rooms A to Z with no ⇅, a room shared with them under Shared with me with its owner's name, as the Rooms page does, their archived room under Archived, and Scheduled and Usage");
+				await closeContext(context);
+			} finally {
+				await api("POST", `/api/persistent-agents/${encodeURIComponent(archivedId)}/purge`, { confirmation: `DELETE ${archivedId} FOREVER` });
+			}
+		}
+
 		// --- sharedServer: true, a member ---
 		await api("POST", "/api/skills", { id: "member-sees", displayName: MEMBER_SEES_SKILL, description: "A skill a member opens.", instructions: "Answer briefly." });
 		{
@@ -1450,22 +1593,22 @@ try {
 			assert(JSON.stringify(await cardOrder(page)) === JSON.stringify(A_TO_Z), `shared Home: rooms not A to Z: ${await cardOrder(page)}`);
 			assert((await page.locator(".room-sort").count()) === 0, "shared Home: the sort control is on the page");
 			assert((await page.getByText(ORDER_NOT_LOADED).count()) === 0, "shared Home: the order-not-loaded sentence is on the page");
-			assert((await page.locator(".product-nav button").filter({ hasText: "Wallet" }).count()) === 0, "shared Home: the Wallet button is on the page");
+			assert((await page.locator(".product-nav button").filter({ hasText: "Usage" }).count()) === 1, "shared Home: not one Usage button");
 			assert((await page.locator(".remote-on-pill").count()) === 0, "shared Home: the remote pill is on the page");
-			pass("shared: Home lists the rooms A to Z with no sort control, no order sentence, no Wallet and no remote pill, and the footer says who is signed in, as text, with Sign out and its scope line");
+			pass("shared: Home lists the rooms A to Z with no sort control, no order sentence, one Usage and no remote pill, and the footer says who is signed in, as text, with Sign out and its scope line");
 
 			await openSettings(page);
-			assert((await tabCount(page, "Remote access")) === 0, "shared Settings: Remote access is offered");
+			assert((await tabCount(page, "Phone access")) === 0, "shared Settings: Phone access is offered");
 			assert((await tabCount(page, "Profiles")) === 0, "shared Settings: Profiles is offered");
 
-			await openTab(page, "AI setup");
-			assert((await countText(page, ".settings-overlay .ai-defaults-group", SHARED_LINE)) === 1, "shared AI setup: the default models have no shared-server line");
-			assert((await countText(page, ".settings-overlay", SHARED_LINE)) === 2, "shared AI setup: expected the line under the default models and under the providers");
-			assert((await countText(page, ".settings-overlay", ADMIN_HINT)) === 2, "shared AI setup: a member does not get the new admin's hint beside both lines");
+			await openTab(page, "AI models");
+			assert((await countText(page, ".settings-overlay .ai-defaults-group", SHARED_LINE)) === 1, "shared AI models: the default models have no shared-server line");
+			assert((await countText(page, ".settings-overlay", SHARED_LINE)) === 2, "shared AI models: expected the line under the default models and under the providers");
+			assert((await countText(page, ".settings-overlay", ADMIN_HINT)) === 2, "shared AI models: a member does not get the new admin's hint beside both lines");
 			for (const selector of [".add-provider-toggle", ".ai-profile-signin", ".ai-profile-menu-btn", ".ai-defaults-group .room-model-pick:not(:disabled)"]) {
-				assert((await page.locator(`.settings-overlay ${selector}`).count()) === 0, `shared AI setup: ${selector} is operable`);
+				assert((await page.locator(`.settings-overlay ${selector}`).count()) === 0, `shared AI models: ${selector} is operable`);
 			}
-			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick").count()) === 2, "shared AI setup: the two default models are not shown");
+			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick").count()) === 2, "shared AI models: the two default models are not shown");
 
 			await openTab(page, "Web search");
 			assert((await countText(page, ".settings-overlay", SHARED_LINE)) === 1, "shared Web search: no shared-server line");
@@ -1476,15 +1619,15 @@ try {
 			await openTab(page, "Instructions");
 			assert((await countText(page, ".settings-overlay", SHARED_LINE)) === 1, "shared Instructions: no shared-server line");
 			assert((await countText(page, ".settings-overlay", ADMIN_HINT)) === 0, "shared Instructions: a member gets the new admin's hint");
-			assert((await countText(page, ".settings-overlay", DESKTOP_INSTRUCTIONS_HEAD)) === 1, "shared Instructions: a member's head line is not this computer's");
-			// Under the box, one row: the line from its left edge and the counter at its right end.
+			assert((await countText(page, ".settings-overlay", COMPANY_INSTRUCTIONS_HEAD)) === 1, "shared Instructions: a member's head line does not name the company's rooms");
+			// Under the box: the line 12 below it, starting inside the box's edge, no further in than its words. The counter stays hidden while the text is far from its limit.
 			const lineBox = await page.locator(".settings-overlay").getByText(SHARED_LINE, { exact: false }).boundingBox();
 			const countBox = await page.locator(".settings-overlay #global-instructions-count").boundingBox();
 			const textBox = await page.locator(".settings-overlay .room-instructions-textarea").boundingBox();
-			assert(countBox && lineBox && textBox
-				&& Math.abs(lineBox.y - (textBox.y + textBox.height) - 12) < 1 && Math.abs(countBox.x + countBox.width - (textBox.x + textBox.width)) < 3
-				&& Math.abs(countBox.y + countBox.height / 2 - (lineBox.y + lineBox.height / 2)) <= 1 && lineBox.x + lineBox.width <= countBox.x && Math.abs(lineBox.x - textBox.x) < 3,
-				`shared Instructions: the line and the counter are not one row under the box, at its two ends: box ${JSON.stringify(textBox)}, counter ${JSON.stringify(countBox)}, line ${JSON.stringify(lineBox)}`);
+			const wordsStart = await page.locator(".settings-overlay .room-instructions-textarea").evaluate((box) => { const style = getComputedStyle(box); return parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft); });
+			assert(lineBox && textBox && Math.abs(lineBox.y - (textBox.y + textBox.height) - 12) < 1 && lineBox.x >= textBox.x && lineBox.x <= textBox.x + wordsStart && lineBox.x + lineBox.width <= textBox.x + textBox.width,
+				`shared Instructions: the line is not under the box, inside its edge: box ${JSON.stringify(textBox)}, words from ${wordsStart}, line ${JSON.stringify(lineBox)}`);
+			assert(!countBox || countBox.width <= 1, `shared Instructions: the counter shows while the text is far from its limit: ${JSON.stringify(countBox)}`);
 			assert((await page.locator(".settings-overlay .room-instructions-textarea[readonly]").count()) === 1, "shared Instructions: the text can be edited");
 			assert((await page.locator(".settings-overlay .room-instructions-section button").filter({ hasText: /^Save$/ }).count()) === 0, "shared Instructions: Save is offered");
 
@@ -1500,18 +1643,19 @@ try {
 			await page.locator(".settings-overlay .skill-row").filter({ hasText: MEMBER_SEES_SKILL }).waitFor({ timeout: 10000 });
 			assert((await countText(page, ".settings-overlay", SKILL_FILES_NOTE)) === 0, "shared Skills: a member's library says a skill's files run");
 			assert((await page.locator(".settings-overlay .pane-head-actions button").count()) === 0, "shared Skills: Add skill is offered");
-			assert((await page.locator(".settings-overlay .skill-row").filter({ hasText: MEMBER_SEES_SKILL }).locator(".skill-table-cell:not(.skill-table-from)").count()) === 1, "shared Skills: a member's library doesn't say how many rooms use a skill");
+			// The new look's row shows what a skill is for; how many rooms use it is read out with the row's name.
+			assert(/used in/i.test((await page.locator(".settings-overlay .skill-row").filter({ hasText: MEMBER_SEES_SKILL }).getAttribute("aria-label")) ?? ""), "shared Skills: a member's library doesn't say how many rooms use a skill");
 			await page.locator(".settings-overlay .skill-row").filter({ hasText: MEMBER_SEES_SKILL }).click();
 			await page.locator(".settings-overlay .skill-detail").waitFor({ timeout: 10000 });
 			assert((await page.locator(".settings-overlay .skill-detail button").filter({ hasText: /^Delete$/ }).count()) === 0, "shared Skills: a skill's page offers Delete to a member");
 			assert((await countText(page, ".settings-overlay .skill-detail", "Used in")) === 1, "shared Skills: a member's skill page has no Used in");
 			await closeSettings(page);
-			pass("shared: Settings has no Remote access or Profiles; AI setup, its default models, web search, instructions, connectors and skills are read-only with the line");
+			pass("shared: Settings has no Phone access or Profiles; AI models, its default models, web search, instructions, connectors and skills are read-only with the line");
 			assert(asked.length === 0, `shared start, Home and Settings: the page asked for what a shared server refuses: ${asked.join(", ")}`);
 			pass("shared start, Home and Settings: the page never asked for a refused route (the clean-up read at start included)");
 
 			await enterRoom(page, "Bash Room");
-			const railFooter = page.locator(".sidebar-footer .signed-in-as");
+			const railFooter = page.locator(".product-sidebar-footer .signed-in-as");
 			assert((await railFooter.innerText()).replace(/\s+/g, " ").trim() === `Signed in as <i>Sample</i> Member ${SIGN_OUT_ROW}`, `shared room: the rail's footer does not say who is signed in with Sign out and its scope line, got ${JSON.stringify(await railFooter.innerText())}`);
 			assert((await page.locator(".bash-mode-chip").count()) === 0, "shared room: the Bash chip is on the page");
 			await openRoomWorkspace(page);
@@ -1526,8 +1670,13 @@ try {
 			assert((await countText(page, ".room-workspace-section", NO_FOLDER_LINE)) === 1, "shared room without a folder: no shared-server line");
 			await closeSettings(page);
 			await openShelfFile(page);
-			assert((await page.locator(".artifact-viewer-quiet").filter({ hasText: /^\s*Save\s*$/ }).count()) === 0, "shared room: Save is offered for a shelf file");
+			assert(!(await fileMenuItems(page.locator("aside.artifact-viewer"))).includes("Save to a folder…"), "shared room: Save is offered for a shelf file");
 			pass("shared: rooms offer no Bash chip, no folder control, no Choose folder and no Save");
+			await openShelfPage(page);
+			const pageFrames = await page.locator(`aside.artifact-viewer ${PAGE_FRAME}`).count();
+			const sandboxes = await page.locator("aside.artifact-viewer iframe").evaluateAll((frames) => frames.map((frame) => frame.getAttribute("sandbox")));
+			assert(pageFrames === 0 && sandboxes.length > 0 && sandboxes.every((sandbox) => sandbox === ""), `shared room: a web page opens in the page frame, which runs its scripts (${pageFrames} page frames, sandboxes ${JSON.stringify(sandboxes)})`);
+			pass("shared: a web page on the shelf opens in a frame that runs nothing, never in the page frame");
 
 			assert(asked.length === 0, `shared rooms and room settings: the page asked for what a shared server refuses: ${asked.join(", ")}`);
 			pass("shared rooms and room settings: the page never asked for a refused route");
@@ -1540,29 +1689,29 @@ try {
 			const footer = page.locator(".product-sidebar-footer .signed-in-as");
 			assert((await footer.locator(".signed-in-as-tag").innerText()) === "Admin", "admin Home: the Admin tag is missing");
 			await openSettings(page);
-			await openTab(page, "AI setup");
-			assert((await countText(page, ".settings-overlay", SHARED_LINE)) === 0 && (await countText(page, ".settings-overlay", ADMIN_HINT)) === 0, "admin AI setup: the read-only line is shown");
-			assert((await page.locator(".settings-overlay .add-provider-toggle").count()) === 1, "admin AI setup: Add provider is missing");
-			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick:not(:disabled)").count()) === 2, "admin AI setup: the default models cannot be changed");
+			await openTab(page, "AI models");
+			assert((await countText(page, ".settings-overlay", SHARED_LINE)) === 0 && (await countText(page, ".settings-overlay", ADMIN_HINT)) === 0, "admin AI models: the read-only line is shown");
+			assert((await page.locator(".settings-overlay .add-provider-toggle").count()) === 1, "admin AI models: Add provider is missing");
+			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick:not(:disabled)").count()) === 2, "admin AI models: the default models cannot be changed");
 			// A write the admin may make goes through.
 			const saved = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/ai/defaults" && res.request().method() === "PUT", { timeout: 10000 });
 			await page.locator(".settings-overlay .ai-defaults-group .room-model-pick").first().click();
 			await page.locator('.room-model-menu [role="option"][aria-selected="false"]:not(.unpickable)').first().click();
-			assert((await saved).status() === 200, "admin AI setup: the default model was refused");
+			assert((await saved).status() === 200, "admin AI models: the default model was refused");
 			// Provider sign-in and sign-out are not offered, in a row's menu or in the list to add from.
 			await page.locator(".settings-overlay .ai-profile-menu-btn").first().click();
 			const menuItems = (await page.locator(".ai-profile-menu [role=menuitem], [role=menuitem].ai-profile-menu-item").allInnerTexts()).map((text) => text.trim());
-			assert(menuItems.length > 0, "admin AI setup: a provider's menu has no items");
-			assert(!menuItems.some((text) => /^Sign (in again|out)$/.test(text)), `admin AI setup: a provider's menu offers sign-in or sign-out: ${menuItems.join("|")}`);
+			assert(menuItems.length > 0, "admin AI models: a provider's menu has no items");
+			assert(!menuItems.some((text) => /^Sign (in again|out)$/.test(text)), `admin AI models: a provider's menu offers sign-in or sign-out: ${menuItems.join("|")}`);
 			await page.keyboard.press("Escape");
 			await page.locator(".settings-overlay .add-provider-toggle").click();
 			await page.locator(".add-provider-block").getByRole("button", { name: "Add key" }).first().waitFor({ timeout: 10000 });
 			const adding = await page.locator(".add-provider-block").innerText();
-			assert(!/Subscription|Sign in|Remove key|Keys stay on this device/.test(adding), `admin AI setup: the list to add from offers a sign-in, a key removal or a device line: ${adding}`);
-			assert(/Add gateway/.test(adding) && /Add key/.test(adding), "admin AI setup: a gateway and a key can't be added");
+			assert(!/Subscription|Sign in|Remove key|Keys stay on this device/.test(adding), `admin AI models: the list to add from offers a sign-in, a key removal or a device line: ${adding}`);
+			assert(/Add gateway/.test(adding) && /Add key/.test(adding), "admin AI models: a gateway and a key can't be added");
 			// A read that takes the admin's role away closes what is open (a row's key form too) and locks the setup.
 			const addKey = page.locator(".settings-overlay .ai-profile-signin").filter({ hasText: "Add API key" });
-			assert((await addKey.count()) >= 1, `admin AI setup: no row offers Add API key: ${(await page.locator(".settings-overlay .ai-profile-signin").allInnerTexts()).join("|")}`);
+			assert((await addKey.count()) >= 1, `admin AI models: no row offers Add API key: ${(await page.locator(".settings-overlay .ai-profile-signin").allInnerTexts()).join("|")}`);
 			await addKey.first().click();
 			await page.locator(".settings-overlay .ai-profile-key-form").waitFor({ timeout: 10000 });
 			// A default-model menu left open must close too: it is portaled, and would still take a pick.
@@ -1570,13 +1719,13 @@ try {
 			await page.locator(".room-model-menu").waitFor({ timeout: 10000 });
 			probe.person = { ...ADMIN, admin: false };
 			await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-			await until(async () => (await countText(page, ".settings-overlay", ADMIN_HINT)) === 2, "admin AI setup: the setup stayed open after the admin's role was taken away");
-			await until(async () => (await page.locator(".room-model-menu").count()) === 0, "admin AI setup: a default-model menu stayed open after the admin's role was taken away");
-			assert((await page.locator(".settings-overlay .ai-profile-key-form, .settings-overlay .add-provider-key-form").count()) === 0, "admin AI setup: a key form stayed open after the admin's role was taken away");
-			assert((await page.locator(".settings-overlay .add-provider-toggle").count()) === 0, "admin AI setup: Add provider stayed after the admin's role was taken away");
+			await until(async () => (await countText(page, ".settings-overlay", ADMIN_HINT)) === 2, "admin AI models: the setup stayed open after the admin's role was taken away");
+			await until(async () => (await page.locator(".room-model-menu").count()) === 0, "admin AI models: a default-model menu stayed open after the admin's role was taken away");
+			assert((await page.locator(".settings-overlay .ai-profile-key-form, .settings-overlay .add-provider-key-form").count()) === 0, "admin AI models: a key form stayed open after the admin's role was taken away");
+			assert((await page.locator(".settings-overlay .add-provider-toggle").count()) === 0, "admin AI models: Add provider stayed after the admin's role was taken away");
 			await closeSettings(page);
 			assert(asked.length === 0, `admin: the page asked for what a shared server refuses even for its admin: ${asked.join(", ")}`);
-			pass("shared admin: Admin tag, the AI setup open (a default model saved), no sign-in or sign-out or key removal anywhere, and the page asked for nothing refused");
+			pass("shared admin: Admin tag, the AI models open (a default model saved), no sign-in or sign-out or key removal anywhere, and the page asked for nothing refused");
 			await closeContext(context);
 		}
 
@@ -1592,15 +1741,15 @@ try {
 			await openSettings(page);
 			await openTab(page, "Skills");
 			assert((await countText(page, ".settings-overlay", SHARED_LINE)) === 0 && (await countText(page, ".settings-overlay", ADMIN_HINT)) === 0, "admin Skills: the read-only line is shown");
-			await until(async () => (await countText(page, ".settings-overlay", "No skills yet. Use Add skill to write or upload one.")) === 1, "admin Skills: the empty library does not say to write or upload one");
+			// The empty library offers its ways as the first step: writing or uploading only, as the server allows on a shared server.
+			const firstWays = page.locator(".settings-overlay .first-step-ways button strong");
+			await until(async () => (await firstWays.count()) > 0, "admin Skills: the empty library does not offer to write or upload one");
+			const ways = await firstWays.allTextContents();
+			assert(JSON.stringify(ways) === JSON.stringify([ADD_SKILL_WAYS.write, ADD_SKILL_WAYS.upload]), `admin Skills: the empty library offers ${JSON.stringify(ways)}`);
 			assert((await countText(page, ".settings-overlay", BROWSE_FEATURED_LINK)) === 0, "admin Skills: Browse featured is offered on the empty page, which the server refuses");
-			await addSkill.click();
-			assert((await menuItem(ADD_SKILL_WAYS.write).count()) === 1 && (await menuItem(ADD_SKILL_WAYS.upload).count()) === 1, "admin Skills: writing or uploading a skill is missing");
-			assert((await menuItem(ADD_SKILL_WAYS.repository).count()) === 0, "admin Skills: adding from a repository is offered, which the server refuses");
-			assert((await menuItem(ADD_SKILL_WAYS.featured).count()) === 0, "admin Skills: Browse featured is offered, which the server refuses");
 
-			// Write one.
-			await menuItem(ADD_SKILL_WAYS.write).click();
+			// Write one, from the empty library's own way.
+			await page.locator(".settings-overlay .first-step-ways button").filter({ hasText: ADD_SKILL_WAYS.write }).click();
 			const form = overlay.locator(".skill-write-block");
 			await form.locator("input").nth(0).fill("Admin Written");
 			await form.locator("input").nth(1).fill("Written by the admin.");
@@ -1613,11 +1762,15 @@ try {
 			assert((await countText(page, ".settings-overlay", "Added “Admin Written” to your company's library.")) === 1, "admin Skills: no company's library notice after writing a skill");
 			assert((await countText(page, ".settings-overlay", SKILL_FILES_NOTE)) === 0, "admin Skills: the library says a skill's files run");
 			// The rooms a skill is used in would be the admin's own only, so the admin's library counts none.
-			assert((await overlay.locator(".skill-row").filter({ hasText: "Admin Written" }).locator(".skill-table-cell:not(.skill-table-from)").count()) === 0, "admin Skills: the library says how many rooms use a skill");
+			assert((await overlay.locator(".skill-row").filter({ hasText: "Admin Written" }).locator(".skill-table-cell:not(.skill-table-from, .skill-table-for)").count()) === 0, "admin Skills: the library says how many rooms use a skill");
 			assert(!/used in/i.test((await overlay.locator(".skill-row").filter({ hasText: "Admin Written" }).getAttribute("aria-label")) ?? ""), "admin Skills: a library row names its rooms");
 
 			// Upload one with a script beside it, review it, add it. Its rooms run no skill's files, and the review says so.
+			// Add skill, once the library has a skill, offers the same two ways.
 			await addSkill.click();
+			assert((await menuItem(ADD_SKILL_WAYS.write).count()) === 1 && (await menuItem(ADD_SKILL_WAYS.upload).count()) === 1, "admin Skills: writing or uploading a skill is missing");
+			assert((await menuItem(ADD_SKILL_WAYS.repository).count()) === 0, "admin Skills: adding from a repository is offered, which the server refuses");
+			assert((await menuItem(ADD_SKILL_WAYS.featured).count()) === 0, "admin Skills: Browse featured is offered, which the server refuses");
 			await menuItem(ADD_SKILL_WAYS.upload).click();
 			const uploaded = new JSZip();
 			uploaded.file("admin-uploaded/SKILL.md", "---\nname: admin-uploaded\ndescription: Uploaded by the admin.\n---\nCheck the dates twice.\n");
@@ -1688,6 +1841,17 @@ try {
 			await closeSettings(page);
 			assert(asked.length === 0, `admin Skills and Instructions: the page asked for what a shared server refuses even for its admin: ${asked.join(", ")}`);
 			pass("shared admin: a read that takes the role away locks the instructions with the saved text and closes Write skill, and the page asked for nothing refused");
+			// Now a member: in a room, the organisation's instructions say who changes them, never a step the member cannot take.
+			await enterRoom(page, "Alpha Room");
+			await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).click();
+			await page.locator(".settings-dialog-nav button").filter({ hasText: /^General$/ }).first().click();
+			await page.locator(".room-instructions-global-toggle").filter({ visible: true }).first().click();
+			const globalLine = page.locator(".room-instructions-global .settings-help").filter({ visible: true }).first();
+			await globalLine.waitFor({ timeout: 10000 });
+			const globalWords = (await globalLine.innerText()).trim();
+			assert(globalWords === SHARED_LINE, `shared member, Room settings: the organisation's instructions say ${JSON.stringify(globalWords)}`);
+			await closeSettings(page);
+			pass("shared member: a room's organisation instructions say the admin sets them up");
 			await closeContext(context);
 		}
 
@@ -1714,7 +1878,7 @@ try {
 			await focusPage();
 			await until(() => reads() > before, "shared: focus did not read the person again");
 			await settled(opened);
-			assert((await footer.count()) === 1 && (await page.locator(".product-nav button").filter({ hasText: "Wallet" }).count()) === 0, "shared: a failed read turned the page into the desktop");
+			assert((await footer.count()) === 1 && (await page.locator(`.product-nav button[title="${DESKTOP_USAGE_HOVER}"]`).count()) === 0, "shared: a failed read turned the page into the desktop");
 			probe.fail = false;
 			// A page shown again from the back-forward cache reads; an ordinary show does not.
 			before = reads();
@@ -1757,9 +1921,13 @@ try {
 
 		// --- Sign out: the server's sign-out first, its link only on a confirmed answer, and the two choices when it fails ---
 		{
-			const open = async () => {
+			// `clock`: the page's clock installed, running with the wall's until the row moves it.
+			const open = async (clock = false) => {
 				const signOut: SignOutRoute = { mode: "answer", posts: 0, release: () => {}, followed: [] };
-				const opened = await openApp(browser, true, (context) => routeSignOut(context, signOut), { person: MEMBER, signOut: SIGN_OUT_LINK });
+				const opened = await openApp(browser, true, async (context) => {
+					if (clock) await context.clock.install();
+					await routeSignOut(context, signOut);
+				}, { person: MEMBER, signOut: SIGN_OUT_LINK });
 				const footer = opened.page.locator(".product-sidebar-footer .signed-in-as");
 				const row = async () => (await footer.innerText()).replace(/\s+/g, " ").replace(/^Signed in as <i>Sample<\/i> Member /, "").trim();
 				return { ...opened, signOut, footer, row };
@@ -1824,22 +1992,56 @@ try {
 				await closeContext(opened.context);
 			}
 
-			// Stalled: still waiting before the page's deadline, the failure line after it, nothing followed.
+			// What a settings page showed last time opens it until it is read again; from the press of Sign out it's gone. Each
+			// reopening reads a held list, so only what the page kept can show.
 			{
+				await api("POST", "/api/skills", { id: "kept-skill", displayName: "kept-skill", description: "A skill the page keeps.", instructions: "Answer briefly." });
 				const opened = await open();
-				const { signOut, footer, row } = opened;
+				const { page, signOut, footer, row } = opened;
+				const skill = page.locator(".settings-dialog-pane").getByText("kept-skill", { exact: true });
+				const openSkills = () => page.locator(".settings-dialog-nav button").filter({ hasText: "Skills" }).first().click();
+				await openSettings(page);
+				await openTab(page, "Skills");
+				await until(async () => (await skill.count()) === 1, "kept: the skill did not show the first time");
+				await closeSettings(page);
+				let held = 0;
+				await page.route("**/api/skills", (route) => { if (route.request().method() === "GET") held += 1; else void route.continue(); });
+				await openSettings(page);
+				await openSkills();
+				await until(async () => held === 1 && (await skill.count()) === 1, "kept: Skills did not open with what it showed last time");
+				await closeSettings(page);
+				signOut.mode = "refuse";
+				await footer.getByRole("button", { name: "Sign out", exact: true }).click();
+				await until(async () => (await row()) === SIGN_OUT_FAILED_ROW, "kept: the failure line did not show");
+				await openSettings(page);
+				await openSkills();
+				await until(async () => held === 2 && (await page.locator(".settings-dialog-pane").getByText("Loading…").count()) === 1, "kept: Skills did not read its list again after Sign out");
+				assert((await skill.count()) === 0, "kept: after Sign out, Skills still opens with what the person before saw");
+				pass("Settings opens Skills with what it showed last time, and from the press of Sign out nothing of it is left");
+				await page.unrouteAll({ behavior: "ignoreErrors" });
+				await closeContext(opened.context);
+				await api("DELETE", "/api/skills/kept-skill", {});
+			}
+
+			// Stalled: still waiting until the page's deadline, the failure line at it, nothing followed. The page's clock is
+			// held from before the press and moved by the row, so the deadline is the page's own, however slow the machine.
+			{
+				const opened = await open(true);
+				const { page, signOut, footer, row } = opened;
 				signOut.mode = "stall";
-				const pressed = Date.now();
+				const pressed = await holdClock(page);
 				await footer.getByRole("button", { name: "Sign out", exact: true }).click();
 				await until(() => signOut.posts > 0, "S4 stalled: Sign out sent no request");
-				await new Promise((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS / 2));
-				assert((await row()) === SIGN_OUT_ROW && (await footer.getByRole("button", { name: "Sign out", exact: true }).isDisabled()), `S4 stalled: before the deadline the page gave up waiting, got ${JSON.stringify(await row())}`);
-				await until(async () => (await row()) === SIGN_OUT_FAILED_ROW, "S4 stalled: no failure line came after the page's deadline", SIGN_OUT_WAIT_MS + 10_000);
-				const waited = Date.now() - pressed;
-				assert(waited >= SIGN_OUT_WAIT_MS - 500, `S4 stalled: the failure line came before the deadline (${waited} ms)`);
+				await page.clock.runFor(SIGN_OUT_WAIT_MS - 1);
+				assert((await row()) === SIGN_OUT_ROW && (await footer.getByRole("button", { name: "Sign out", exact: true }).isDisabled()), `S4 stalled: before the page's ${SIGN_OUT_WAIT_MS} ms deadline the page gave up waiting, got ${JSON.stringify(await row())}`);
+				await page.clock.runFor(1);
+				await until(async () => (await row()) === SIGN_OUT_FAILED_ROW, `S4 stalled: no failure line came at the page's ${SIGN_OUT_WAIT_MS} ms deadline`);
+				const waited = await pageNow(page) - pressed;
+				assert(waited >= SIGN_OUT_WAIT_MS, `S4 stalled: the failure line came before the page's deadline (${waited} ms of the page's time)`);
+				await page.clock.resume();
 				await settled(opened);
 				assert(signOut.followed.length === 0, "S4 stalled: a stalled sign-out followed the link");
-				pass(`Sign out stalled: the failure line comes at the page's deadline (${Math.round(waited / 100) / 10} s), nothing followed`);
+				pass(`Sign out stalled: still waiting at the page's ${SIGN_OUT_WAIT_MS - 1} ms, the failure line at its ${SIGN_OUT_WAIT_MS} ms deadline, nothing followed`);
 				await closeContext(opened.context);
 			}
 
@@ -1857,15 +2059,20 @@ try {
 					for (const ws of live.splice(0)) void ws.close({ code: 4401, reason: SESSION_SIGNED_OUT.code });
 				};
 				let checked = 0;
-				// The 401s answered once the person has been looking at the failure line for a while.
+				// The 401s answered once the person has been looking at the failure line for a while: once the page's clock
+				// is past 16 s after the press.
 				let lateRefusals = 0;
-				let lateFrom = Infinity;
+				let late = false;
+				// The sign-in checks and client-context reads still out: each second the page's clock moves waits for its own.
+				let asking = 0;
 				const opened = await openApp(browser, true, async (context) => {
+					// Running with the wall's until the row moves it past the deadline and on.
+					await context.clock.install();
 					await routeSignOut(context, signOut);
 					// Registered after openApp's own answer, so it comes first once the record is written.
 					await context.route("**/api/remote/client-context", (route) => {
 						if (!recorded) return route.fallback();
-						if (Date.now() >= lateFrom) lateRefusals += 1;
+						if (late) lateRefusals += 1;
 						return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify(SESSION_SIGNED_OUT) });
 					});
 					await context.routeWebSocket(/\/ws(\?|$)/, (ws) => {
@@ -1876,32 +2083,47 @@ try {
 					await context.route("**/api/auth/status", (route) => {
 						if (!recorded) return route.continue();
 						checked += 1;
-						if (Date.now() >= lateFrom) lateRefusals += 1;
+						if (late) lateRefusals += 1;
 						return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify(SESSION_SIGNED_OUT) });
 					});
 				}, { person: MEMBER, signOut: SIGN_OUT_LINK });
 				const { page } = opened;
+				const asks = (request: { url(): string }) => ["/api/remote/client-context", "/api/auth/status"].includes(new URL(request.url()).pathname);
+				page.on("request", (request) => { if (asks(request)) asking += 1; });
+				page.on("requestfinished", (request) => { if (asks(request)) asking -= 1; });
+				page.on("requestfailed", (request) => { if (asks(request)) asking -= 1; });
 				const footer = page.locator(".product-sidebar-footer .signed-in-as");
 				const row = async () => (await footer.innerText().catch(() => "")).replace(/\s+/g, " ").replace(/^Signed in as <i>Sample<\/i> Member /, "").trim();
 				await until(() => live.length > 0, "S5 lost: the page's live connection never opened");
 				let left: string | null = null;
 				page.on("request", (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) left ??= new URL(request.url()).pathname; });
 				signOut.mode = "lost";
-				const pressed = Date.now();
+				const pressed = await pageNow(page);
 				// Past the page's 15 s between two sign-in redirects (api.ts): a hold that ran out there would show here.
-				lateFrom = pressed + 16_000;
+				const LATE_AFTER_MS = 16_000;
 				await footer.getByRole("button", { name: "Sign out", exact: true }).click();
 				await until(() => checked > 0 || left !== null, "S5 lost: the page never asked whether it is still signed in after its live connection closed", 30_000);
 				// Another screen's footer, mounted while the answer is out.
-				await page.locator(".product-nav button").filter({ hasText: "Memory" }).click();
-				await page.locator(".product-nav button.active").filter({ hasText: "Memory" }).waitFor({ timeout: 10_000 });
-				assert(Date.now() - pressed < SIGN_OUT_WAIT_MS, "S5 lost: Memory opened only after the page's deadline, so the row proves nothing about a footer mounted while the answer is out");
-				assert((await row()) === SIGN_OUT_ROW && (await footer.getByRole("button", { name: "Sign out", exact: true }).isDisabled()), `S5 lost: Memory's footer offers Sign out again while the answer is out, got ${JSON.stringify(await row())}`);
-				await until(async () => left !== null || (await row()) === SIGN_OUT_FAILED_ROW, `S5 lost: Memory's footer showed no failure line after the page's deadline, got ${JSON.stringify(await row())}`, SIGN_OUT_WAIT_MS + 10_000);
+				await page.locator(".product-nav button").filter({ hasText: "Home" }).click();
+				await page.locator(".product-nav button.active").filter({ hasText: "Home" }).waitFor({ timeout: 10_000 });
+				const memoryAt = await pageNow(page) - pressed;
+				assert(memoryAt < SIGN_OUT_WAIT_MS, `S5 lost: Home opened only after the page's deadline (${memoryAt} ms of the page's time), so the row proves nothing about a footer mounted while the answer is out`);
+				assert((await row()) === SIGN_OUT_ROW && (await footer.getByRole("button", { name: "Sign out", exact: true }).isDisabled()), `S5 lost: Home's footer offers Sign out again while the answer is out, got ${JSON.stringify(await row())}`);
+				// The page's clock moved to its deadline.
+				await page.clock.runFor(Math.max(0, pressed + SIGN_OUT_WAIT_MS - await pageNow(page)));
+				await until(async () => left !== null || (await row()) === SIGN_OUT_FAILED_ROW, `S5 lost: Home's footer showed no failure line after the page's deadline, got ${JSON.stringify(await row())}`);
 				assert(left === null, `S5 lost: the page left for ${left} by itself while the sign-out's answer was out, before the person chose`);
-				// The person reads the failure line for a while; Home keeps asking meanwhile, and every answer is 401.
-				await until(() => left !== null || (Date.now() >= pressed + 30_000 && lateRefusals > 0), `S5 lost: past 16 s after the press, ${lateRefusals} 401 answer(s) came, so the row proves nothing`, 60_000);
-				assert(left === null, `S5 lost: the page left for ${left} by itself ${Math.round((Date.now() - pressed) / 1000)} s after the press, while the failure line waited for the person`);
+				// The person reads the failure line for a while; Home keeps asking meanwhile, and every answer is 401. The page's
+				// clock moves to 16 s after the press, then on to 30 s a second at a time, each second's requests answered.
+				await page.clock.runFor(Math.max(0, pressed + LATE_AFTER_MS - await pageNow(page)));
+				await until(() => asking === 0, "S5 lost: the page's asks before 16 s were not answered");
+				late = true;
+				while (left === null && await pageNow(page) < pressed + 30_000) {
+					await page.clock.runFor(1000);
+					await until(() => asking === 0, "S5 lost: a second's asks were not answered");
+				}
+				await until(() => left !== null || lateRefusals > 0, `S5 lost: past the page's 16 s after the press, ${lateRefusals} 401 answer(s) came, so the row proves nothing`);
+				assert(left === null, `S5 lost: the page left for ${left} by itself ${Math.round((await pageNow(page) - pressed) / 1000)} s of the page's time after the press, while the failure line waited for the person`);
 				assert((await row()) === SIGN_OUT_FAILED_ROW, `S5 lost: the failure line left before the person chose, got ${JSON.stringify(await row())}`);
 				assert(signOut.followed.length === 0, "S5 lost: a sign-out whose answer never came followed the link");
 				assert(checked > 0 && (await page.getByText(SIGNED_OUT_LINE, { exact: true }).count()) === 0, `S5 lost: the signed-out banner shows beside the failure line (sign-in checks answered 401: ${checked}), so the page says both signed out and maybe still signed in`);
@@ -1979,7 +2201,7 @@ try {
 			let ended = false;
 			page.on("request", (request) => { if (ended && ["fetch", "xhr"].includes(request.resourceType())) sentAfter += 1; });
 			refusing = true;
-			await page.locator(".persistent-agent-card").filter({ hasText: "Beta Room" }).locator(".persistent-agent-primary-actions .landing-action").first().click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Beta Room" }).locator(".door-link").first().click();
 			await assertEndedCover(page, "refused person", ANOTHER_PERSON.error);
 			await settled(opened);
 			ended = true;
@@ -2000,7 +2222,7 @@ try {
 			const { context, page } = opened;
 			await holdReload(page);
 			refusing = true;
-			await page.locator(".persistent-agent-card").filter({ hasText: "Beta Room" }).locator(".persistent-agent-primary-actions .landing-action").first().click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Beta Room" }).locator(".door-link").first().click();
 			await assertEndedCover(page, `a ${status} with endsPage and no words`, ENDED_FALLBACK_LINE);
 			pass(`shared: a ${status} with endsPage and ${"error" in body ? "empty words" : "no words"} ends the page with the fallback line`);
 			await closeContext(context);
@@ -2110,7 +2332,7 @@ try {
 			await until(() => held.length === 2, `X3: the sign-in check and the retry's question were not both sent (${held.length})`, 30000);
 			holding = false;
 			refusing = true;
-			await page.locator(".persistent-agent-card").filter({ hasText: "Beta Room" }).locator(".persistent-agent-primary-actions .landing-action").first().click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Beta Room" }).locator(".door-link").first().click();
 			await assertSwitchedOffCover(page, "X3");
 			await until(() => reloads() === 1, `X3: the page did not try to reload once (${reloads()})`);
 			for (const release of held.splice(0)) await release();
@@ -2271,9 +2493,11 @@ try {
 		{
 			const { context, page } = await openApp(browser, false, undefined, { remote: true });
 			await openSettings(page);
-			await openTab(page, "AI setup");
-			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick:not(:disabled)").count()) === 2, "remote device with full access: the default models are read-only");
-			pass("this computer, remote device with full access: the default models can still be changed");
+			await openTab(page, "AI models");
+			const picks = page.locator(".settings-overlay .ai-defaults-group .room-model-pick");
+			await picks.first().waitFor({ timeout: 10000 });
+			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick:not(:disabled)").count()) === 1, "remote device with full access: the default model is read-only");
+			pass("this computer, remote device with full access: the default model can still be changed");
 			await closeContext(context);
 		}
 
@@ -2282,6 +2506,8 @@ try {
 			const longName = "Sample Person With A Very Long Name That Keeps Going ".repeat(4).trim();
 			const { context, page } = await openApp(browser, true, undefined, { person: { ...MEMBER, name: longName }, signOut: SIGN_OUT_LINK });
 			await page.setViewportSize({ width: 390, height: 800 });
+			// On a phone the sidebar is a drawer: its footer shows once it is open.
+			await page.getByRole("button", { name: "Show sidebar" }).first().click();
 			const gear = page.locator(".product-sidebar-footer .sidebar-config-gear");
 			await gear.waitFor({ timeout: 10000 });
 			await until(async () => {
@@ -2290,9 +2516,9 @@ try {
 			}, "shared phone: a long name pushed Settings off the screen");
 			assert((await page.evaluate(() => document.documentElement.scrollWidth)) <= 390, "shared phone: a long name made the page scroll sideways");
 			assert((await page.locator(".product-sidebar-footer .signed-in-as-name").evaluate((node) => node.scrollWidth > node.clientWidth)), "shared phone: the long name was not cut");
-			assert(await page.locator(".product-sidebar .product-nav").evaluate((node) => node.scrollWidth <= node.clientWidth), "shared phone: with Sign out in the footer, the top bar's tabs are cut (the nav has to scroll)");
+			assert(await page.locator(".rooms-sidebar .product-nav").evaluate((node) => node.scrollWidth <= node.clientWidth), "shared phone: with Sign out in the footer, the drawer's links are cut (the nav has to scroll)");
 			assert(await page.locator(".product-sidebar-footer .signed-in-as-scope").isVisible(), "shared phone: the scope line is not on screen");
-			pass("shared phone: a long name is cut with an ellipsis, Settings stays on screen, and Sign out with its scope line leaves the tabs whole");
+			pass("shared phone: in the drawer, a long name is cut with an ellipsis, Settings stays on screen, and Sign out with its scope line leaves the links whole");
 			await closeContext(context);
 		}
 
@@ -2511,7 +2737,7 @@ try {
 			const { context, page } = opened;
 			await until(() => refusedReads > 0, "refused start-up read: the page never read the profiles");
 			await settled(opened);
-			assert((await page.getByText("Your rooms.", { exact: true }).count()) === 1, "refused start-up read: Home is not drawn");
+			assert((await page.getByRole("heading", { name: "All rooms", exact: true }).count()) === 1, "refused start-up read: Home is not drawn");
 			assert((await page.locator(".persistent-agent-card").count()) === ROOMS.length, "refused start-up read: the rooms are not listed");
 			assert((await page.getByText(BOUNDARY_LINE).count()) === 0, "refused start-up read: the page fell back to the error boundary");
 			assert((await page.getByText(REFUSAL.error).count()) === 0, "refused start-up read: the refusal's body is shown as data");
@@ -2638,13 +2864,15 @@ try {
 			await closeContext(opened.context);
 		}
 
-		// --- A room that is still finishing an answer stands down, on a shared server and on this computer ---
+		// --- A room that is still finishing an answer stands down with the notice, on a shared server and on this computer ---
 		for (const sharedServer of [true, false]) {
 			const live: WebSocketRoute[] = [];
 			let cooking = false;
+			let refusals = 0;
 			const { context, page } = await openApp(browser, sharedServer, async (ctx) => {
 				await ctx.routeWebSocket(/\/ws(\?|$)/, (ws) => {
 					if (cooking) {
+						refusals += 1;
 						ws.send(JSON.stringify({ type: "error", code: "room_cooking", error: "This room is still finishing an answer." }));
 						void ws.close();
 						return;
@@ -2657,14 +2885,17 @@ try {
 			await enterRoom(page, "Beta Room");
 			cooking = true;
 			for (const ws of live.splice(0)) void ws.close();
-			const reconnect = page.locator(".composer-reconnect-btn");
-			await reconnect.waitFor({ timeout: 20000 });
-			assert((await reconnect.getAttribute("title")) === (sharedServer ? RECONNECT_SHARED : RECONNECT_DESKTOP), `${where} stand-down: the Reconnect tooltip is not that edition's words, got ${JSON.stringify(await reconnect.getAttribute("title"))}`);
-			pass(`${where}: a room still finishing an answer stands down with Reconnect and that edition's words${sharedServer ? ", not the keep-trying ladder" : ""}`);
+			await page.getByText(ROOM_STILL_ANSWERING_SENTENCE).first().waitFor({ timeout: 20000 });
+			const refused = refusals;
+			// Short of the page's 5 s status read, past the ladder's first retries.
+			await page.waitForTimeout(3000);
+			assert(refusals === refused, `${where} stand-down: the room kept dialling (${refusals - refused} more tries)`);
+			assert((await page.getByRole("button", { name: "Reconnect" }).count()) === 0, `${where} stand-down: a Reconnect shows beside the notice`);
+			pass(`${where}: a room still finishing an answer stands down with the still-answering notice and no Reconnect${sharedServer ? ", not the keep-trying ladder" : ""}`);
 			await closeContext(context);
 		}
 
-		// --- A gateway's bare 403, handed back the way the server hands a failed message back ---
+		// --- A gateway's bare 403, held for its sender the way the server holds a failed message: not sent, with the kind of failure kept with it ---
 		for (const sharedServer of [true, false]) {
 			let roomSocket: WebSocketRoute | undefined;
 			const opened = await openApp(browser, sharedServer, (ctx) =>
@@ -2684,9 +2915,10 @@ try {
 				assert((await folderHint.count()) === 0, `${where}: the hint to connect a folder shows`);
 			}
 			else await folderHint.waitFor({ timeout: 10000 });
-			roomSocket.send(JSON.stringify({ type: "prompt_returned", text: "A question for the gateway.", failure: "gateway-refused", model: { provider: "acme-gw", model: "acme-model" } }));
+			roomSocket.send(JSON.stringify({ type: "held_changed", held: [{ id: "h_gateway_refused", text: "A question for the gateway.", notSent: true, cause: { failure: "gateway-refused", model: { provider: "acme-gw", model: "acme-model" } } }] }));
 			const line = page.locator(".failure-line:not(.is-folded)");
 			await line.waitFor({ timeout: 10000 });
+			await notSentOnce(page, "A question for the gateway.", `${where}: the gateway's 403`);
 			const shown = (await line.locator(".system-line-text").innerText()).replace(/\s+/g, " ").trim();
 			const buttons = (await line.locator(".failure-actions .rs-btn").allInnerTexts()).map((text) => text.trim()).join("|");
 			if (sharedServer) {
@@ -2698,14 +2930,14 @@ try {
 				await line.getByRole("button", { name: "Replace key" }).click();
 				await page.locator(".settings-overlay").waitFor({ timeout: 10000 });
 				const activeTab = (await page.locator(".settings-dialog-nav [aria-current='page']").allInnerTexts()).join("|");
-				assert(activeTab.includes("AI setup"), `${where}: Replace key opens Settings at AI setup, got ${JSON.stringify(activeTab)}`);
+				assert(activeTab.includes("AI models"), `${where}: Replace key opens Settings at AI models, got ${JSON.stringify(activeTab)}`);
 				await closeSettings(page);
 			}
 			pass(`${where}: a gateway's bare 403 offers ${buttons.replace("|", " and ")}${sharedServer ? ", never a button for telling the admin, and no hint to connect a folder" : ", and the hint to connect a folder shows"}`);
-			// A gateway's bare 404 handed back before its model list was read: the gateway is checked in AI setup, which on a shared server is the admin's.
-			await page.locator("textarea").first().fill("");
-			roomSocket.send(JSON.stringify({ type: "prompt_returned", text: "A question the gateway cannot find.", failure: "gateway-not-found", model: { provider: "acme-gw", model: "acme-model" } }));
+			// A gateway's bare 404 held before its model list was read: the gateway is checked in AI setup, which on a shared server is the admin's.
+			roomSocket.send(JSON.stringify({ type: "held_changed", held: [{ id: "h_gateway_refused", text: "A question for the gateway.", notSent: true, cause: { failure: "gateway-refused", model: { provider: "acme-gw", model: "acme-model" } } }, { id: "h_gateway_not_found", text: "A question the gateway cannot find.", notSent: true, cause: { failure: "gateway-not-found", model: { provider: "acme-gw", model: "acme-model" } } }] }));
 			await line.locator(".system-line-text", { hasText: "could not find" }).waitFor({ timeout: 10000 });
+			await notSentOnce(page, "A question the gateway cannot find.", `${where}: the gateway's 404`);
 			const notFound = (await line.locator(".system-line-text").innerText()).replace(/\s+/g, " ").trim();
 			const notFoundButtons = (await line.locator(".failure-actions .rs-btn").allInnerTexts()).map((text) => text.trim()).join("|");
 			if (sharedServer) {
@@ -2713,14 +2945,14 @@ try {
 				assert(notFoundButtons === "", `${where}: no button for a gateway's 404, got ${JSON.stringify(notFoundButtons)}`);
 			} else {
 				assert(notFound.endsWith("Check the gateway."), `${where}: the gateway's 404 names what to check, its button in place of where, got ${JSON.stringify(notFound)}`);
-				assert(notFoundButtons === "Open AI setup", `${where}: AI setup's button only, got ${JSON.stringify(notFoundButtons)}`);
-				await line.getByRole("button", { name: "Open AI setup" }).click();
+				assert(notFoundButtons === "Open AI models", `${where}: AI models's button only, got ${JSON.stringify(notFoundButtons)}`);
+				await line.getByRole("button", { name: "Open AI models" }).click();
 				await page.locator(".settings-overlay").waitFor({ timeout: 10000 });
 				const activeTab = (await page.locator(".settings-dialog-nav [aria-current='page']").allInnerTexts()).join("|");
-				assert(activeTab.includes("AI setup"), `${where}: Open AI setup opens Settings at AI setup, got ${JSON.stringify(activeTab)}`);
+				assert(activeTab.includes("AI models"), `${where}: Open AI models opens Settings at AI models, got ${JSON.stringify(activeTab)}`);
 				await closeSettings(page);
 			}
-			pass(`${where}: a gateway's bare 404 ${sharedServer ? "tells the person to tell the admin, with no button" : "names what to check, with AI setup's button"}`);
+			pass(`${where}: a gateway's bare 404 ${sharedServer ? "tells the person to tell the admin, with no button" : "names what to check, with AI models's button"}`);
 			await closeContext(context);
 		}
 
@@ -2730,7 +2962,7 @@ try {
 			const words = who === null ? MODEL_WORDS.computer : who.admin ? MODEL_WORDS.admin : MODEL_WORDS.member;
 			let roomSocket: WebSocketRoute | undefined;
 			// No model at all: every room's row has none, and no provider is ready. The rooms read as never opened, so
-			// their cards offer Enter, whose tooltip names what is missing, not Resume.
+			// their doors start a conversation, which says what is missing, and continue none.
 			let noModels = false;
 			let noProviders = false;
 			// The room's folder cannot be read: Delete names no folder rather than guessing.
@@ -2756,31 +2988,35 @@ try {
 			await page.locator(".product-sidebar-footer button").first().click();
 			await page.locator(".sidebar-config-menu").getByRole("menuitem", { name: /^Help/ }).click();
 			await page.locator(".sidebar-config-menu").getByRole("menuitem", { name: "How it works" }).click();
-			const firstStep = (await page.locator(".help-steps p").first().innerText()).replace(/\s+/g, " ").trim();
-			assert(firstStep === words.help, `${where}: Help's first step reads ${JSON.stringify(firstStep)}`);
+			// A shared server's first step, or the line of this computer's guide about the AI.
+			const firstStep = (await page.locator(".help-steps p, .help-guide p").filter({ hasText: "AI" }).first().innerText()).replace(/\s+/g, " ").trim();
+			assert(firstStep === words.help, `${where}: Help's line about the AI reads ${JSON.stringify(firstStep)}`);
 			await page.keyboard.press("Escape");
-			pass(`${where}: Help's first step says who sets up the models`);
+			pass(`${where}: Help says who sets up the models`);
 
-			// The room stopped on its key: one message handed back with the notice, in a page opened afresh for each state.
+			// The room stopped on its key: one message held, not sent, with the notice, in a page opened afresh for each state.
 			for (const gone of words.stopped) {
 				roomSocket = undefined;
 				await enterRoom(page, "Beta Room");
 				assert(roomSocket, `${where}: the room's live connection is open`);
-				(roomSocket as WebSocketRoute).send(JSON.stringify({ type: "prompt_returned", text: "A question for the model.", notice: true, model: { provider: gone.provider, model: gone.model }, ...(gone.key ? { key: gone.key } : {}) }));
+				(roomSocket as WebSocketRoute).send(JSON.stringify({ type: "held_changed", held: [{ id: `h_stopped_${gone.state}`, text: "A question for the model.", notSent: true, cause: { notice: true, model: { provider: gone.provider, model: gone.model }, ...(gone.key ? { key: gone.key } : {}) } }] }));
 				const notice = page.locator(".room-model-notice");
 				await notice.waitFor({ timeout: 10000 });
 				const line = (await notice.locator(".room-workspace-nudge-text").innerText()).replace(/\s+/g, " ").trim();
 				const buttons = (await notice.locator(".room-workspace-nudge-actions button").allInnerTexts()).map((text) => text.trim()).join("|");
-				assert(line === gone.line, `${where}, ${gone.state}: the stopped notice reads ${JSON.stringify(line)}`);
+				const runsOn = typeof gone.line === "string" ? undefined : (await api("GET", `/api/persistent-agents/${encodeURIComponent(ids["Beta Room"])}/models`)).models.conversation.effective;
+				assert(typeof gone.line === "string" || runsOn?.model, `${where}, ${gone.state}: Beta Room's models row names no model it runs on`);
+				const expected = typeof gone.line === "string" ? gone.line : gone.line(modelDisplayName({ model: runsOn.model, modelLabel: runsOn.label, provider: runsOn.provider }));
+				assert(line === expected, `${where}, ${gone.state}: the stopped notice reads ${JSON.stringify(line)}, not ${JSON.stringify(expected)}`);
 				assert(buttons === gone.buttons, `${where}, ${gone.state}: the stopped notice offers ${JSON.stringify(buttons)}, not ${JSON.stringify(gone.buttons)}`);
 			}
 			pass(`${where}: the room's stopped notice for a gone key says the way on and offers ${words.stopped.map((gone) => gone.buttons).join(", then ")}`);
 
-			// Room settings, Model, with no provider ready.
+			// Room settings, the Model row on General, with no provider ready.
 			noProviders = true;
 			await enterRoom(page, "Beta Room");
 			await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).click();
-			await page.locator(".settings-dialog-nav button").filter({ hasText: "Model" }).first().click();
+			await page.locator(".settings-dialog-nav button").filter({ hasText: /^General$/ }).first().click();
 			await page.locator(".room-model-pick:not(:disabled)").first().click();
 			const empty = (await page.locator(".room-model-menu-empty").innerText()).trim();
 			assert(empty === words.picker, `${where}: the empty Model picker reads ${JSON.stringify(empty)}`);
@@ -2796,41 +3032,48 @@ try {
 				await page.locator(".topbar-actions").getByRole("button", { name: "Room settings", exact: true }).click();
 				await page.locator(".settings-dialog-nav button").filter({ hasText: "Archive or delete" }).first().click();
 				const dangerZone = page.locator(".room-danger-zone");
-				const said = linked ? "are deleted. The folder you linked is not touched. This cannot be undone." : "are deleted. This cannot be undone.";
-				await until(async () => (await dangerZone.innerText()).includes("This room holds"), `${where}, ${room}: Archive or delete never showed its counts`);
-				if (linked) await until(async () => (await dangerZone.innerText()).includes(said), `${where}, ${room}: Delete never named the folder you linked: ${JSON.stringify(await dangerZone.innerText())}`);
+				// On a shared server an edition may say one more sentence of what goes, between "are deleted." and the rest;
+				// this computer's words stay exact.
+				const said = new RegExp(`are deleted\\. ${who === null ? "" : "(?:[^.]+\\. )?"}${linked ? "The folder you linked is not touched\\. " : ""}This cannot be undone\\.`);
+				// The new look's page says only that it can't be undone; the Delete question spells out what goes, once the
+				// room's contents are counted (before that it says "Everything the room holds", which `said` does not match).
 				await settledPage(page);
 				const pane = (await dangerZone.innerText()).replace(/\s+/g, " ");
-				await dangerZone.getByRole("button", { name: "Delete room", exact: true }).click();
 				const dialog = page.getByRole("alertdialog");
-				await dialog.waitFor({ timeout: 5000 });
-				const question = (await dialog.innerText()).replace(/\s+/g, " ");
-				await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-				await dialog.waitFor({ state: "detached", timeout: 5000 });
+				let question = "";
+				await until(async () => {
+					await dangerZone.getByRole("button", { name: "Delete", exact: true }).click();
+					await dialog.waitFor({ timeout: 5000 });
+					question = (await dialog.innerText()).replace(/\s+/g, " ");
+					await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+					await dialog.waitFor({ state: "detached", timeout: 5000 });
+					return said.test(question);
+				}, `${where}, ${room}: the Delete question never counted what goes${linked ? " or named the folder you linked" : ""}: ${JSON.stringify(question)}`);
 				noFolderRead = false;
-				for (const [part, text] of [["pane", pane], ["question", question]]) {
-					assert(text.includes(said) && !text.includes("Your folder on disk") && (linked || !text.includes("folder")), `${where}, ${room}${failRead ? " with its folder unread" : ""}: Delete's ${part} reads ${JSON.stringify(text)}`);
-				}
-				assert(pane.includes("on this machine") === (who === null), `${where}, ${room}: the pane ${who === null ? "does not name" : "names"} this machine: ${JSON.stringify(pane)}`);
+				assert(!question.includes("Your folder on disk") && (linked || !question.includes("folder")), `${where}, ${room}${failRead ? " with its folder unread" : ""}: Delete's question reads ${JSON.stringify(question)}`);
+				assert(pane.includes("You can't undo this") && !pane.includes("folder") && !pane.includes("on this machine"), `${where}, ${room}: the page reads ${JSON.stringify(pane)}`);
+				if (who !== null) assert(!question.includes("on this machine"), `${where}, ${room}: the question names this machine: ${JSON.stringify(question)}`);
 			};
 			await deleteReads("Beta Room", false, false);
 			await deleteReads("Bash Room", false, who === null);
 			if (who === null) await deleteReads("Bash Room", true, false);
 			await closeSettings(page);
-			pass(`${where}: Archive or delete ${who === null ? "names this machine, and the folder you linked only once it is read and the room has one" : "names no machine or folder of the person's"}`);
+			pass(`${where}: Archive or delete says it can't be undone, and its Delete question counts what goes ${who === null ? "and names the folder you linked only once it is read and the room has one" : "and names no machine or folder of the person's"}`);
 
-			// Home with no model at all: Enter's tooltip, then a room opened by its address.
+			// All rooms with no model at all: a room opened by its door, then by its address.
 			noModels = true;
-			await page.goto(`${baseUrl}/`);
+			await openAllRooms(page, baseUrl);
 			await page.waitForLoadState("networkidle");
-			const enter = page.locator(".persistent-agent-card").filter({ hasText: "Alpha Room" }).locator("button.landing-action", { hasText: "Enter" });
-			await until(async () => (await enter.getAttribute("title")) === words.enter, `${where}: Enter's tooltip reads ${JSON.stringify(await enter.getAttribute("title"))}`);
-			await page.goto(`${baseUrl}/#/room/${encodeURIComponent(ids["Alpha Room"])}`);
-			await page.reload();
 			const opening = page.locator(".home-resume-error");
+			await page.locator(".persistent-agent-card").filter({ hasText: "Alpha Room" }).getByRole("link").click();
+			await opening.waitFor({ timeout: 10000 });
+			assert((await opening.innerText()).trim() === words.opening, `${where}: a room opened by its door reads ${JSON.stringify(await opening.innerText())}`);
+			// A new load: followed in the open page, the address is put back once the room is refused.
+			await page.goto("about:blank");
+			await page.goto(`${baseUrl}/#/room/${encodeURIComponent(ids["Alpha Room"])}`);
 			await opening.waitFor({ timeout: 10000 });
 			assert((await opening.innerText()).trim() === words.opening, `${where}: a room opened by its address reads ${JSON.stringify(await opening.innerText())}`);
-			pass(`${where}: with no model, Enter's tooltip and a room opened by its address say how a model comes`);
+			pass(`${where}: with no model, a room opened by its door and one opened by its address say how a model comes`);
 			await closeContext(context);
 		}
 
@@ -2841,15 +3084,15 @@ try {
 			const { context, page, probe, asked } = opened;
 			const nav = page.locator(".product-nav button").filter({ hasText: SHARED_USAGE_NAV });
 			assert((await nav.count()) === 1 && (await nav.getAttribute("title")) === SHARED_USAGE_NAV_HOVER, `shared usage, ${who}: the sidebar has no ${SHARED_USAGE_NAV} button with its hover text`);
-			assert((await page.locator(".product-nav button").filter({ hasText: "Wallet" }).count()) === 0, `shared usage, ${who}: the Wallet button is on the page`);
-			await firstLoadOfWalletHeld(opened);
+			assert((await page.locator(`.product-nav button[title="${DESKTOP_USAGE_HOVER}"]`).count()) === 0, `shared usage, ${who}: this computer's Usage button is on the page`);
+			await firstLoadOfUsageHeld(opened);
 			assert(timesAsked(usage, "mine") === 0 && timesAsked(usage, "company") === 0 && !asked.includes(USAGE_READ), `shared usage, ${who}: usage was read before the page knew the server was shared`);
-			assert((await page.locator(".dashboard").innerText()).trim() === "Loading…", `shared usage, ${who}: the page before the answer reads ${JSON.stringify(await page.locator(".dashboard").innerText())}`);
+			assert((await page.locator(".usage-page").innerText()).trim() === "Usage", `shared usage, ${who}: the page before the answer reads ${JSON.stringify(await page.locator(".usage-page").innerText())}`);
 			probe.release();
 			await page.locator(".dashboard .kpi").first().waitFor({ timeout: 10000 });
 			await settled(opened);
 			assert((await page.locator(".dashboard-page .landing-hero h1").innerText()).trim() === SHARED_USAGE_HEADING, `shared usage, ${who}: the heading reads ${JSON.stringify(await page.locator(".dashboard-page .landing-hero h1").innerText())}`);
-			assert((await walletLine(page)) === SHARED_USAGE_LINE, `shared usage, ${who}: the line reads ${JSON.stringify(await walletLine(page))}`);
+			assert((await usageLine(page)) === SHARED_USAGE_LINE, `shared usage, ${who}: the line reads ${JSON.stringify(await usageLine(page))}`);
 			// What the admin sees is said to members; the admin has the part itself.
 			if (person.admin) assert((await page.locator(".dash-footer").count()) === 0, `shared usage, ${who}: the admin is told what the admin sees`);
 			else {
@@ -2885,10 +3128,10 @@ try {
 			} else {
 				assert((await company.count()) === 0 && usage.company === 0 && !asked.includes(USAGE_READ), `shared usage, ${who}: a member was shown or asked the company's usage`);
 			}
-			// Never on a timer: the desktop's Wallet asks again within 5 s; this page waits for the next showing.
+			// Never on a timer: this computer's Usage asks again within 15 s; this page waits for the next showing.
 			assert(!(await appears(() => usage.mine > 1 || usage.company > (person.admin ? 1 : 0), 6000)), `shared usage, ${who}: usage was read again on a timer`);
-			// Coming back to the address asks again, once.
-			await page.goto(`${baseUrl}/#/`);
+			// Coming back to the address asks again, once: within the same page, so it is the app that asks.
+			await page.evaluate(() => { location.hash = "#/rooms"; });
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 			await page.goto(`${baseUrl}/#/dashboard`);
 			await until(() => usage.mine === 2, `shared usage, ${who}: coming back to the address did not read the person's usage again`);
@@ -2918,7 +3161,7 @@ try {
 			assert(usage.mine === 2 && (await page.getByText(SHARED_USAGE_UNREADABLE, { exact: true }).count()) === 0, `shared usage, refusals: Try again did not read the person's usage once more (${usage.mine} reads)`);
 			// The control: the same page with the company's read answered shows that part.
 			usage.companyStatus = 200;
-			await page.goto(`${baseUrl}/#/`);
+			await page.evaluate(() => { location.hash = "#/rooms"; });
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 			await page.goto(`${baseUrl}/#/dashboard`);
 			await page.locator(".company-usage .kpi").first().waitFor({ timeout: 10000 });
@@ -2977,16 +3220,19 @@ try {
 			await closeContext(context);
 		}
 
-		// --- sharedServer: true, a phone, the person named and no sign-out link: the name takes a row of its own, so every tab shows ---
+		// --- sharedServer: true, a phone, the person named and no sign-out link: the name takes a row of its own, so every link shows ---
 		{
 			const { context, page } = await openApp(browser, true, undefined, { person: MEMBER });
 			await page.setViewportSize({ width: 390, height: 800 });
+			await page.getByRole("button", { name: "Show sidebar" }).first().click();
 			await page.locator(".product-sidebar-footer .signed-in-as-name").waitFor({ timeout: 10000 });
 			const usageTab = page.locator(".product-nav button").filter({ hasText: SHARED_USAGE_NAV });
-			assert(await page.locator(".product-sidebar .product-nav").evaluate((node) => node.scrollWidth <= node.clientWidth), "shared phone, no sign-out: the top bar's tabs are cut (the nav has to scroll)");
-			const box = await usageTab.boundingBox();
-			assert(box !== null && box.x >= 0 && box.x + box.width <= 390, `shared phone, no sign-out: the ${SHARED_USAGE_NAV} tab is off the screen`);
-			pass("shared phone: with the person named and no sign-out link, the name takes its own row and every tab shows");
+			assert(await page.locator(".rooms-sidebar .product-nav").evaluate((node) => node.scrollWidth <= node.clientWidth), "shared phone, no sign-out: the drawer's links are cut (the nav has to scroll)");
+			await until(async () => {
+				const box = await usageTab.boundingBox();
+				return box !== null && box.x >= 0 && box.x + box.width <= 390;
+			}, `shared phone, no sign-out: the ${SHARED_USAGE_NAV} link is off the screen`);
+			pass("shared phone: in the drawer, with the person named and no sign-out link, the name takes its own row and every link shows");
 			await closeContext(context);
 		}
 
@@ -3001,48 +3247,48 @@ try {
 			usage.mine = 0;
 			const before = reads();
 			await page.goto(`${baseUrl}/#/dashboard`);
-			await page.locator(".dashboard").waitFor({ timeout: 10000 });
+			await page.locator(".usage-page").waitFor({ timeout: 10000 });
 			await settled(opened);
 			assert(timesAsked(usage, "mine") === 0 && !asked.includes(USAGE_READ), "shared usage, a failed first read: the page read usage");
 			await until(() => reads() >= before + 2, "shared usage, a failed first read: the page did not ask client-context again");
 			await settled(opened);
 			assert(timesAsked(usage, "mine") === 0 && !asked.includes(USAGE_READ), "shared usage, a failed first read: the page read usage while it asked again");
-			assert((await page.locator(".dashboard").innerText()).trim() === "Loading…", `shared usage, a failed first read: the page reads ${JSON.stringify(await page.locator(".dashboard").innerText())}`);
+			assert((await page.locator(".usage-page").innerText()).trim() === "Usage", `shared usage, a failed first read: the page reads ${JSON.stringify(await page.locator(".usage-page").innerText())}`);
 			probe.fail = false;
 			await page.locator(".dashboard .kpi").first().waitFor({ timeout: 20000 });
 			await settled(opened);
-			assert(usage.mine === 1 && !asked.includes(USAGE_READ), "shared usage, a failed first read: once the answer came the page read the Wallet's usage, or its own not once");
+			assert(usage.mine === 1 && !asked.includes(USAGE_READ), "shared usage, a failed first read: once the answer came the page read this computer's usage, or its own not once");
 			pass("shared: after a failed first read the usage address reads no usage, asks again, and shows the person's own usage once the answer comes");
 			await closeContext(context);
 		}
 
-		// --- sharedServer: false, the Wallet's address: the neighbour of the rows above, through the same count ---
+		// --- sharedServer: false, Usage's address: the neighbour of the rows above, through the same count ---
 		{
 			const opened = await openApp(browser, false);
 			const { context, page, probe, asked } = opened;
-			await firstLoadOfWalletHeld(opened);
-			assert(!asked.includes(USAGE_READ), "this computer's Wallet: usage was read before the page knew which server this is");
+			await firstLoadOfUsageHeld(opened);
+			assert(!asked.includes(USAGE_READ), "this computer's Usage: usage was read before the page knew which server this is");
 			probe.release();
-			await page.locator(".dashboard .export-btn").waitFor({ timeout: 10000 });
-			assert(asked.includes(USAGE_READ), "this computer's Wallet: the Wallet shows, but its read was not counted: the shared rows prove nothing");
-			assert((await page.getByText(SHARED_USAGE_FOOTER, { exact: true }).count()) === 0, "this computer's Wallet: the shared server's footer is shown");
-			for (const hint of [SHARED_USAGE_ROOMS_HINT, SHARED_USAGE_MODELS_HINT]) assert((await page.getByText(hint, { exact: true }).count()) === 0, `this computer's Wallet: the shared server's hint "${hint}" is shown`);
-			assert((await walletLine(page)) === "What your exxperts cost, locally measured.", `this computer's Wallet: the line reads ${JSON.stringify(await walletLine(page))}`);
+			await page.locator(":is(.usage-card, .usage-empty)").first().waitFor({ timeout: 10000 });
+			assert(asked.includes(USAGE_READ), "this computer's Usage: the page shows, but its read was not counted: the shared rows prove nothing");
+			assert((await page.getByText(SHARED_USAGE_FOOTER, { exact: true }).count()) === 0, "this computer's Usage: the shared server's footer is shown");
+			for (const hint of [SHARED_USAGE_ROOMS_HINT, SHARED_USAGE_MODELS_HINT]) assert((await page.getByText(hint, { exact: true }).count()) === 0, `this computer's Usage: the shared server's hint "${hint}" is shown`);
+			assert((await page.locator(".usage-page h1").innerText()) === "Usage" && !(await page.locator(".dashboard-page .landing-hero").isVisible()), "this computer's Usage: not its one heading");
 			await closeContext(context);
-			// A failed read holds the Wallet back here too, and the next answer opens it.
+			// A failed read holds Usage back here too, and the next answer opens it.
 			const failed = await openApp(browser, false);
 			await failed.page.goto("about:blank");
 			failed.probe.fail = true;
 			failed.asked.length = 0;
 			await failed.page.goto(`${baseUrl}/#/dashboard`);
-			await failed.page.locator(".dashboard").waitFor({ timeout: 10000 });
+			await failed.page.locator(".usage-page").waitFor({ timeout: 10000 });
 			await settled(failed);
-			assert(!failed.asked.includes(USAGE_READ), "this computer's Wallet: usage was read after a failed read of client-context");
+			assert(!failed.asked.includes(USAGE_READ), "this computer's Usage: usage was read after a failed read of client-context");
 			failed.probe.fail = false;
-			await failed.page.locator(".dashboard .export-btn").waitFor({ timeout: 20000 });
-			assert(failed.asked.includes(USAGE_READ), "this computer's Wallet: the Wallet shows after the failed read, but its read was not counted");
+			await failed.page.locator(":is(.usage-card, .usage-empty)").first().waitFor({ timeout: 20000 });
+			assert(failed.asked.includes(USAGE_READ), "this computer's Usage: the page shows after the failed read, but its read was not counted");
 			await closeContext(failed.context);
-			pass("this computer: the Wallet waits for the answer, then reads usage and shows, and after a failed read the next answer opens it");
+			pass("this computer: Usage waits for the answer, then reads usage and shows, and after a failed read the next answer opens it");
 		}
 
 		// --- sharedServer: false, every control as today ---
@@ -3050,14 +3296,16 @@ try {
 			const { context, page } = await openApp(browser, false);
 			assert(JSON.stringify(await cardOrder(page)) === JSON.stringify(Z_TO_A), `this computer: Home does not use the saved order: ${await cardOrder(page)}`);
 			assert((await page.locator(".room-sort").count()) === 1, "this computer: the sort control is missing");
-			assert((await page.locator(".product-nav button").filter({ hasText: "Wallet" }).count()) === 1, "this computer: the Wallet button is missing");
+			assert((await page.locator(".product-nav button").filter({ hasText: "Usage" }).and(page.locator(`[title="${DESKTOP_USAGE_HOVER}"]`)).count()) === 1, "this computer: the Usage button is missing");
 
 			await openSettings(page);
-			assert((await tabCount(page, "Remote access")) === 1, "this computer: Remote access is missing");
+			assert((await tabCount(page, "Phone access")) === 1, "this computer: Phone access is missing");
 			assert((await tabCount(page, "Profiles")) === 1, "this computer: Profiles is missing");
-			await openTab(page, "AI setup");
+			await openTab(page, "AI models");
 			assert((await page.locator(".settings-overlay .add-provider-toggle").count()) === 1, "this computer: Add provider is missing");
-			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick:not(:disabled)").count()) === 2, "this computer: the default models cannot be changed");
+			// The new look draws the picker once the defaults are read.
+			await page.locator(".settings-overlay .ai-defaults-group .room-model-pick").first().waitFor({ timeout: 10000 });
+			assert((await page.locator(".settings-overlay .ai-defaults-group .room-model-pick:not(:disabled)").count()) === 1, "this computer: the one default model cannot be changed");
 			await openTab(page, "Web search");
 			assert((await page.locator('.settings-overlay input[type="checkbox"]').count()) > 0, "this computer: web search cannot be changed");
 			await openTab(page, "Instructions");
@@ -3082,7 +3330,7 @@ try {
 			await page.keyboard.press("Escape");
 			assert((await page.locator(".settings-overlay").getByText(SHARED_LINE, { exact: true }).count()) === 0, "this computer: the shared-server line is shown");
 			await closeSettings(page);
-			pass("this computer: the sort control, Wallet, Remote access, Profiles and every setting control are there, with no shared-server line");
+			pass("this computer: the sort control, Usage, Phone access, Profiles and every setting control are there, with no shared-server line");
 
 			await enterRoom(page, "Bash Room");
 			assert((await page.locator(".bash-mode-chip").count()) === 1, "this computer: the Bash chip is missing");
@@ -3098,8 +3346,11 @@ try {
 			assert((await countText(page, ".room-workspace-section", NO_FOLDER_LINE)) === 0, "this computer: the shared-server folder line is shown");
 			await closeSettings(page);
 			await openShelfFile(page);
-			assert((await page.locator(".artifact-viewer-quiet").filter({ hasText: /^\s*Save\s*$/ }).count()) === 1, "this computer: Save is missing");
+			assert((await fileMenuItems(page.locator("aside.artifact-viewer"))).includes("Save to a folder…"), "this computer: Save is missing");
 			pass("this computer: rooms offer the Bash chip, the Folder pane's controls, Choose folder and Save");
+			await openShelfPage(page);
+			await page.locator(`aside.artifact-viewer ${PAGE_FRAME}`).waitFor({ timeout: 10_000 }).catch(() => { throw new Error("this computer: a web page on the shelf does not open in the page frame"); });
+			pass("this computer: a web page on the shelf opens in the page frame");
 			await closeContext(context);
 		}
 	} finally {

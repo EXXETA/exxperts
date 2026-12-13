@@ -33,7 +33,7 @@
 // - is-copied, an icon alone, two seconds after a press;
 // - files these windows import only words or a function from:
 //   launcher-room-card and model-notice; and ui-spinner, which nothing draws.
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -41,10 +41,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page, type Route } from "playwright";
-import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { answered, assert, desktop, goToPage, isPhone, lookPages, phone, requestsFromNow, same, type Window } from "./settings-look-smoke-parts.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { waitEvery } from "./smoke-wait.js";
+import { clickSidebarGear } from "./smoke-open-app.js";
 
 {
 	const p = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -78,14 +80,19 @@ const { ADD_SKILL_WAYS } = await import("../../web-ui/src/skill-source-copy.js")
 // Names as long as people give them, with spaces and without.
 const ROOM = "Board papers and the monthly reporting for the finance team";
 const BARE_ROOM = "Bare Room";
+// The phone's own copy of the room, as long a name: each width enters its room for its settings, and a room is open in
+// one place at a time.
+const PHONE_ROOM = "Board papers and the monthly reporting for the sales teams";
 const LONG_WORD = "Quarterly_board_papers_and_the_monthly_reporting_for_2026";
 const LONG_SKILL = "w".repeat(48);
 const LONG_LINE = "Every figure in an offer comes with the source it was taken from and the day it was read, so that a reader who opens the paper months later can still tell which report it belonged to.";
 const LONG_PATH = "/Users/alexandra.example/Library/Mobile Documents/com~apple~CloudDocs/Shared with the finance team/exxperts data/profiles-and-rooms";
 const LONG_REASON = `The change could not be saved to ${LONG_PATH}/settings.json because the disk is full, so nothing was changed.`;
 
-const { openPage, openWindow } = lookPages({ baseUrl, room: ROOM });
+const desktopRoom = lookPages({ baseUrl, room: ROOM });
+const { openPage } = desktopRoom;
 const bareRoom = lookPages({ baseUrl, room: BARE_ROOM });
+const phoneRoom = lookPages({ baseUrl, room: PHONE_ROOM });
 
 // --- The page's own requests, answered here ------------------------------------
 
@@ -239,28 +246,28 @@ type State = {
 };
 /** An answer that never comes. */
 const held = () => {};
-const QUESTION = ".confirm-dialog-backdrop .checkpoint-input-card";
+/** A question the app asks in its own small window: the card, not the dimmed page behind it, nor one still closing. */
+const QUESTION = ".confirm-dialog-backdrop:not(.is-closing) .maintain-confirm-card";
 const MENU = "body > .ai-profile-menu";
 const settings = (label: string, name: string, over: Omit<State, "name" | "which" | "label"> = {}): State => ({ which: "settings", label, name: `Settings, ${label}: ${name}`, ...over });
 const room = (label: string, name: string, over: Omit<State, "name" | "which" | "label"> = {}): State => ({ which: "room", label, name: `Room settings, ${label}: ${name}`, ...over });
 
 const addMenu = (page: Page, button: string, way: string) => press(page, button).then(() => page.getByRole("menuitem", { name: way }).click());
-const newTask = async (page: Page, mode: string) => {
+const TASK = ".sched-dialog";
+const inTask = (page: Page, name: string) => page.locator(TASK).getByRole("button", { name, exact: true }).click();
+/** A task's window, opened new or at a task, with how often it runs picked. */
+const newTask = (often: string) => async (page: Page) => {
 	await press(page, "New task");
-	await pane(page).getByRole("radio", { name: mode, exact: true }).click();
+	await pickOften(page, often);
 };
-const oneTime = (kind: "In" | "At") => async (page: Page) => {
-	await newTask(page, "One time");
-	await pane(page).getByRole("radio", { name: kind, exact: true }).click();
+const pickOften = async (page: Page, often: string) => {
+	await page.locator(TASK).getByRole("button", { name: /^How often/ }).click();
+	await page.getByRole("menuitemradio", { name: often, exact: true }).click();
 };
-const editTask = async (page: Page, name: string) => {
-	await pane(page).locator(".room-schedules-job").filter({ hasText: name }).getByRole("button", { name: "Edit" }).click();
-	await shows(page, "form.room-schedules-form");
-};
-/** A one-time task's edit, opened at its In or its At. */
-const editOneTime = (kind: "In" | "At") => async (page: Page) => {
-	await editTask(page, "Check the new figures");
-	await pane(page).getByRole("radio", { name: kind, exact: true }).click();
+const editTask = (name: string, often?: string) => async (page: Page) => {
+	await pane(page).locator(".room-task-open").filter({ hasText: name }).click();
+	await shows(page, TASK);
+	if (often) await pickOften(page, often);
 };
 const diagramSkill = (page: Page) => changed(/\/api\/skills\/pdf(\?|$)/, () => ({ body: ["```mermaid", "flowchart LR", `  A[${LONG_WORD}] --> B[${LONG_LINE}] --> C[Report] --> D[${LONG_WORD}]`, "```", ""].join("\n") }))(page);
 const openDiagram = async (page: Page) => {
@@ -302,15 +309,17 @@ const skillList = (page: Page) => page.route(/\/api\/skills(\?|$)/, only("GET", 
 	await route.fulfill({ response, json: skills.map((one: object, i: number) => ({ ...one, ...(i === 0 ? { unreadable: true } : i === 1 ? { nameTaken: LONG_WORD } : {}), source: "user", update: { state: "available", autoSkipped: {}, updated: { at: new Date().toISOString(), automatic: true, changes, versions: { from: null, to: null } }, candidate: { id: "u", commit: "c", path: "p", filesSha256: "f", changes, versions: { from: null, to: null }, scanFindings: [], hiddenCharacters: false, changedHere: false } } })) });
 }));
 /** The library as a room lists it: one skill it can't read, one whose name is taken, the rest started by hand, their files elsewhere or not opened. */
-const roomSkills = async (page: Page) => {
+/** A room's skills with long names, `count` of them: the new look offers a search from nine. */
+const roomSkillsOf = (count: number) => async (page: Page) => {
 	await page.route(/\/api\/skills(\?|$)/, only("GET", async (route) => {
 		const response = await served(route);
 		const skills = await response.json();
 		const more = [{ unreadable: true }, { nameTaken: LONG_WORD }, { instructionsOnly: "home" }, { filesAt: `${LONG_PATH}/${LONG_WORD}` }, { scriptsReadOnly: true }];
-		await route.fulfill({ response, json: more.map((one, i) => ({ ...skills[i % skills.length], name: `skill-${i}`, displayName: i % 2 ? LONG_WORD : "Monthly figures", description: LONG_LINE, source: "user", fileCount: 4, disableModelInvocation: true, ...one })) });
+		await route.fulfill({ response, json: Array.from({ length: count }, (_, i) => more[i] ?? {}).map((one, i) => ({ ...skills[i % skills.length], name: `skill-${i}`, displayName: i % 2 ? LONG_WORD : "Monthly figures", description: LONG_LINE, source: "user", fileCount: 4, disableModelInvocation: true, ...one })) });
 	}));
-	await changed("**/skill-settings", (body) => ({ ...body, skillFiles: "read", skills: [0, 1, 2, 3, 4].map((i) => ({ name: `skill-${i}`, status: "ok", manualOnly: true })) }))(page);
+	await changed("**/skill-settings", (body) => ({ ...body, skillFiles: "read", skills: Array.from({ length: count }, (_, i) => ({ name: `skill-${i}`, status: "ok", manualOnly: true })) }))(page);
 };
+const roomSkills = roomSkillsOf(5);
 /** A newer version of a skill: files it changes, a new description, a check that failed since. */
 const updateOf = changed(/\/api\/skills\/pdf(\?|$)/, () => ({ update: { state: "available", missed: { reason: "offline", message: LONG_REASON, host: "git.example.com" }, autoSkipped: {}, candidate: { id: "u", commit: "c", path: "skills/pdf", filesSha256: "f", changes: { added: [{ path: `${LONG_PATH.slice(1)}/${LONG_WORD}.py`, kind: "scripts" }], removed: [{ path: "notes.md", kind: "docs" }], changed: [{ path: LONG_WORD, kind: "docs" }] }, versions: { from: "1.0", to: LONG_WORD }, scanFindings: [{ index: 3, codePoint: 8203, label: "ZERO WIDTH SPACE", category: "zero-width" }], hiddenCharacters: true, description: LONG_LINE, body: LONG_LINE, changedHere: true } } }));
 /** The window in which a provider's or a gateway's models are chosen. */
@@ -338,13 +347,6 @@ const ADMIN = { remote: false, capability: "full", sharedServer: true, person: {
 const SKILL_BODY = [`# ${LONG_WORD}`, "| Name | What it says | Figure |", "|---|---|---|", `| \`${LONG_WORD}\` | ${LONG_LINE} | 1 |`, "", "```js", `const ${LONG_WORD} = "${LONG_WORD}${LONG_WORD}${LONG_WORD}";`, "```", "", "$$", `${"x_{1} + y^{2} + ".repeat(20)}z`, "$$", "", "```mermaid", "flowchart LR", `  A[${LONG_WORD}] --> B[${LONG_LINE}] --> C[Report] --> D[${LONG_WORD}]`, "```", "", "$$", "\\frac{", "$$", "", "```chart", "type: bar", `title: ${LONG_LINE}`, `note: ${LONG_WORD}`, "Region, Sales", `${LONG_WORD}, 3`, "South, 4", "```", "", `![${LONG_WORD}](https://example.com/${LONG_WORD}.png)`, ""].join("\n");
 /** The app open on another device, over remote access. */
 const AWAY = { ...ADMIN, remote: true, sharedServer: false, person: null };
-/** A change to a room's notes, with a note of each kind of change, and the same for a copy that doesn't read as notes. */
-const CHANGED_NOTES = { kind: "learn", eventId: "s1", approvedAt: new Date().toISOString(), notes: true, afterBasis: null, afterVerified: false, conversations: { left: [LONG_WORD], joined: [LONG_LINE] }, topics: [{ section: `Deep Memory / ${LONG_WORD}`, changes: ["added", "updated", "moved", "archived"].map((change, i) => ({ id: `n${i}`, change, before: `${LONG_LINE} ${LONG_WORD}`, after: LONG_LINE, from: LONG_WORD, why: "budget", reason: LONG_LINE })) }] };
-const CHANGED_LINES = { ...CHANGED_NOTES, notes: false, topics: undefined, sections: [{ section: LONG_WORD, beforeText: `${LONG_LINE}\n${LONG_WORD}`, afterText: `${LONG_WORD}${LONG_WORD}\n${LONG_LINE}` }] };
-const whatChanged = (change: object) => async (page: Page) => { await page.route(/\/memory\/history(\?|$)/, only("GET", json({ history: HISTORY }))); await page.route("**/event-diff*", json(change)); };
-const openChange = async (page: Page) => { await pane(page).locator(".memory-history-toggle").first().click(); await shows(page, ".mem-diff"); };
-/** A room's saves, newest first: one that can be undone, then one taken back. */
-const HISTORY = [{ ts: Date.now(), kind: "learn", saveId: "s1", sessions: 12, title: LONG_WORD, diffable: true }, { ts: Date.now() - day, kind: "review", saveId: "s0", topicsTidied: 4, undone: true, diffable: true }, { ts: Date.now() - 2 * day, kind: "user_edit", operation: "archive_delete", topic: LONG_WORD, saveId: "s2" }];
 /** A key saved for a provider under a long name, with no profile of its own. */
 async function keyOf(page: Page, configured = true): Promise<void> {
 	await page.route("**/api/auth/providers", only("GET", async (route) => {
@@ -367,19 +369,22 @@ const gatewayMenu = async (page: Page, way: string) => {
 	await page.locator(MENU).getByRole("menuitem", { name: way }).click();
 	await shows(page, FORM);
 };
-const approveModels = (page: Page) => gatewayMenu(page, "Approve models");
-/** A new gateway's form, its models typed by hand. */
+const approveModels = (page: Page) => gatewayMenu(page, "Models");
+/** A new gateway whose models could not be read, its models then typed by hand. */
 const manualGateway = async (page: Page) => {
+	await page.route("**/gateways/discover", refused(502));
 	await press(page, "Add provider");
 	await press(page, "Add gateway");
 	await shows(page, FORM);
 	const form = page.locator(FORM);
-	await form.getByPlaceholder("Company gateway").fill(LONG_WORD);
 	await form.getByPlaceholder("https://litellm.example.com/v1").fill(`https://example.com/${LONG_WORD}`);
 	await form.locator("input[type=password]").fill("k".repeat(80));
-	await form.getByRole("button", { name: "enter ids manually" }).click();
-	await form.locator("textarea").fill(`${LONG_WORD}\nshort-model`);
-	await shows(page, `${FORM} .gateway-model-list`);
+	await form.getByLabel("Name", { exact: true }).fill(LONG_WORD);
+	await form.getByRole("button", { name: "Connect", exact: true }).click();
+	await form.getByRole("button", { name: "Add its models yourself" }).click();
+	await form.getByLabel("Model ID", { exact: true }).fill(`${LONG_WORD}, short-model`);
+	await form.getByRole("button", { name: "Add", exact: true }).click();
+	await shows(page, `${FORM} .model-ticks .model-tick-name`);
 };
 const openModelList = async (page: Page) => {
 	await pane(page).locator(".room-model-pick").first().click();
@@ -388,9 +393,9 @@ const openModelList = async (page: Page) => {
 /** The room's name in its field: on a phone its way in is on the window's own list. */
 /** On a phone the room's name stands on the list of pages, before any of them. */
 const backOnPhone = async (page: Page) => { if (isPhone(page)) await page.locator(".settings-dialog-back").filter({ visible: true }).click(); };
+/** The room's name, on General's first row. */
 const rename = async (page: Page) => {
-	await backOnPhone(page);
-	await page.getByRole("button", { name: "Rename room" }).filter({ visible: true }).first().click();
+	await pane(page).getByRole("button", { name: "Rename room" }).click();
 	await page.locator(".room-settings-rename-input").fill(LONG_WORD);
 };
 const directoryKey = async (page: Page) => {
@@ -407,11 +412,23 @@ const openConnector = async (page: Page, id: string) => {
 	await pane(page).locator(".connector-list .connector-item").filter({ has: page.locator(".connector-item-name-text", { hasText: new RegExp(`^${name}$`) }) }).locator(".connector-item-hit").click({ position: { x: 24, y: 24 } });
 	await shows(page, ".connector-page");
 };
-/** Creating a profile with this name, refused by the server itself. */
+/** The row a new profile is named in, once New profile has opened it. */
+const NEW_PROFILE = `.profile-rows > .settings-row:has(input[aria-label="Name of the new profile"])`;
+const openNewProfile = async (page: Page) => {
+	if (await pane(page).locator(NEW_PROFILE).count() === 0) await press(page, /New profile/);
+	await shows(page, NEW_PROFILE);
+};
 const createProfile = (name: string) => async (page: Page) => {
-	await pane(page).locator(".state-profile-new input").fill(name);
-	await press(page, "Create profile");
-	await shows(page, ".state-profile-new .workspaces-error");
+	await openNewProfile(page);
+	await pane(page).locator(`${NEW_PROFILE} input`).fill(name);
+	await press(page, "Create");
+	await shows(page, `${NEW_PROFILE} .workspaces-error`);
+};
+/** A named profile's ⋯ menu, then its Delete. */
+const deleteProfile = async (page: Page) => {
+	await pane(page).getByRole("button", { name: /^More for / }).first().click();
+	await page.locator(MENU).getByRole("menuitem", { name: "Delete", exact: true }).click();
+	await shows(page, QUESTION);
 };
 /** Each reason the server gives for a new profile's name, with a name that gets it. */
 const REFUSED_NAMES: Array<[string, string]> = [
@@ -429,70 +446,66 @@ const STATES: State[] = [
 	settings("Profiles", "many, with long names", { answers: (page) => page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)) }),
 	settings("Profiles", "a long name loaded", { answers: (page) => page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES, { active: LONG_WORD })) }),
 	settings("Profiles", "could not be read", { answers: (page) => page.route("**/api/settings/state-profile", refused()) }),
-	settings("Profiles", "switch asked", { answers: (page) => page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)), act: (page) => press(page, "Switch") }),
-	settings("Profiles", "delete asked", { answers: (page) => page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)), act: (page) => press(page, "Delete") }),
-	settings("Profiles", "delete refused", { answers: async (page) => { await page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)); await page.route("**/api/settings/state-profile/delete", refused(409)); }, act: async (page) => { await press(page, "Delete"); await press(page, "Delete"); await shows(page, ".state-profiles > .archived-rooms-note"); } }),
-	settings("Profiles", "a typed folder", { answers: async (page) => { await page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)); await page.route("**/api/system/choose-folder", json({ supported: false, cancelled: false, path: null })); }, act: async (page) => { await press(page, "Move"); await shows(page, "input[aria-label='New data folder path']"); } }),
-	settings("Profiles", "a typed folder refused", { answers: async (page) => { await page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)); await page.route("**/api/system/choose-folder", json({ supported: false, cancelled: false, path: null })); await page.route("**/api/settings/state-home/plan", refused(400)); }, act: async (page) => { await press(page, "Move"); await pane(page).locator("input[aria-label='New data folder path']").fill(LONG_PATH); await press(page, "Check"); await shows(page, ".state-profiles.settings-group > .archived-rooms-note"); } }),
-	settings("Profiles", "a move asked", { answers: async (page) => { await page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)); await page.route("**/api/system/choose-folder", json({ supported: true, cancelled: false, path: LONG_PATH })); await page.route("**/api/settings/state-home/plan", json({ dir: LONG_PATH, mode: "migrate", moving: PROFILE_NAMES.slice(0, 2) })); }, act: async (page) => { await press(page, "Move"); await shows(page, ".state-profile-asking"); } }),
+	settings("Profiles", "switch asked", { answers: (page) => page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)), act: async (page) => { await pane(page).getByRole("button", { name: /^Switch to / }).first().click(); await shows(page, QUESTION); }, read: QUESTION }),
+	settings("Profiles", "delete asked", { answers: (page) => page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)), act: deleteProfile, read: QUESTION }),
+	settings("Profiles", "delete refused", { answers: async (page) => { await page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)); await page.route("**/api/settings/state-profile/delete", refused(409)); }, act: async (page) => { await deleteProfile(page); await page.locator(QUESTION).getByRole("button", { name: "Delete profile" }).click(); await shows(page, ".profile-rows ~ .archived-rooms-note"); } }),
+	settings("Profiles", "a typed folder", { answers: async (page) => { await page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)); await page.route("**/api/system/choose-folder", json({ supported: false, cancelled: false, path: null })); }, act: async (page) => { await press(page, "Move"); await shows(page, "input[aria-label='Where the new data folder is']"); } }),
+	settings("Profiles", "a typed folder refused", { answers: async (page) => { await page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)); await page.route("**/api/system/choose-folder", json({ supported: false, cancelled: false, path: null })); await page.route("**/api/settings/state-home/plan", refused(400)); }, act: async (page) => { await press(page, "Move"); const typed = pane(page).locator("input[aria-label='Where the new data folder is']"); await typed.fill(LONG_PATH); await pane(page).locator(".profile-folder:has(input) button").click(); await shows(page, ".profile-folder ~ .archived-rooms-note"); } }),
+	settings("Profiles", "a move asked", { answers: async (page) => { await page.route("**/api/settings/state-profile", profiles(PROFILE_NAMES)); await page.route("**/api/system/choose-folder", json({ supported: true, cancelled: false, path: LONG_PATH })); await page.route("**/api/settings/state-home/plan", json({ dir: LONG_PATH, mode: "migrate", moving: PROFILE_NAMES.slice(0, 2) })); }, act: async (page) => { await press(page, "Move"); await shows(page, QUESTION); }, read: QUESTION }),
 	settings("Profiles", "a data folder that can't be moved", { answers: (page) => page.route("**/api/settings/state-profile", profiles(["default"], { home: { dir: LONG_PATH, defaultDir: LONG_PATH, source: "env", canMove: false, reason: LONG_REASON } })) }),
 	settings("Profiles", "a name whose reason is one long word", { answers: (page) => page.route("**/api/settings/state-profile/create", json({ error: `A profile named "${"n".repeat(64)}" already exists.` }, 400)), act: createProfile("taken") }),
 	...REFUSED_NAMES.map(([name, value]) => settings("Profiles", name, { act: createProfile(value) })),
 
-	// Room settings, Scheduled tasks
-	room("Scheduled tasks", "as it is"),
-	room("Scheduled tasks", "every run state and long names", { answers: tasks }),
-	room("Scheduled tasks", "the room has none", { room: bareRoom }),
-	room("Scheduled tasks", "could not be read", { answers: async (page) => { await page.route("**/schedules", refused()); await page.route("**/background-runs*", refused()); } }),
-	room("Scheduled tasks", "a new task, Daily", { act: (page) => newTask(page, "Daily") }),
-	room("Scheduled tasks", "a new task, Weekly", { act: (page) => newTask(page, "Weekly") }),
-	room("Scheduled tasks", "a new task, One time, In", { act: oneTime("In") }),
-	room("Scheduled tasks", "a new task, One time, At", { act: oneTime("At") }),
-	room("Scheduled tasks", "a new task, Advanced", { act: (page) => newTask(page, "Advanced") }),
-	room("Scheduled tasks", "a one-time task's edit, In", { act: editOneTime("In") }),
-	room("Scheduled tasks", "a one-time task's edit, At", { act: editOneTime("At") }),
-	room("Scheduled tasks", "a weekly task's edit", { act: (page) => editTask(page, "Weekly summary") }),
-	room("Scheduled tasks", "a new task, its fields empty", { act: async (page) => { await press(page, "New task"); await press(page, "Save task"); await shows(page, ".settings-needed-line"); } }),
-	room("Scheduled tasks", "a new task refused", { answers: (page) => page.route("**/schedules", only("POST", refused(400))), act: async (page) => { await oneTime("In")(page); await pane(page).locator(".room-schedules-form input").first().fill(LONG_WORD); await pane(page).locator(".room-schedules-form textarea").fill(LONG_LINE); await press(page, "Save task"); await shows(page, ".room-schedules-form > .workspaces-error"); } }),
-	room("Scheduled tasks", "a task's delete asked", { act: async (page) => { await press(page, "Delete"); await shows(page, ".room-schedules-delete-confirm"); } }),
+	// Room settings, Scheduled
+	room("Scheduled", "as it is"),
+	room("Scheduled", "every run state and long names", { answers: tasks }),
+	room("Scheduled", "the room has none", { room: bareRoom }),
+	room("Scheduled", "could not be read", { answers: async (page) => { await page.route("**/schedules", refused()); await page.route("**/background-runs*", refused()); } }),
+	...["Every day", "Every weekday", "Every week", "Every hour", "Once", "Custom"].map((often) => room("Scheduled", `a new task, ${often}`, { act: newTask(often), read: TASK })),
+	room("Scheduled", "a one-time task's edit", { act: editTask("Check the new figures"), read: TASK }),
+	room("Scheduled", "a one-time task's edit, Custom", { act: editTask("Check the new figures", "Custom"), read: TASK }),
+	room("Scheduled", "a weekly task's edit", { act: editTask("Weekly summary"), read: TASK }),
+	room("Scheduled", "a new task, its fields empty", { act: async (page) => { await press(page, "New task"); await inTask(page, "Create"); await shows(page, `${TASK} .settings-needed-line`); }, read: TASK }),
+	room("Scheduled", "a new task refused", { answers: (page) => page.route("**/schedules", only("POST", refused(400))), act: async (page) => { await newTask("Once")(page); await page.locator(TASK).getByLabel("Name").fill(LONG_WORD); await page.locator(TASK).getByLabel("Instructions").fill(LONG_LINE); await inTask(page, "Create"); await shows(page, `${TASK} [role=alert]`); }, read: TASK }),
+	room("Scheduled", "a task's delete asked", { act: async (page) => { await editTask("Weekly summary")(page); await inTask(page, "Delete"); await shows(page, ".sched-ask"); }, read: TASK }),
 
 	// Settings, AI setup
-	settings("AI setup", "as it is"),
-	settings("AI setup", "every provider state, long names", { answers: providers }),
-	settings("AI setup", "a long model name", { answers: longModel }),
-	settings("AI setup", "a model signed out", { answers: signedOutModel }),
-	settings("AI setup", "its providers never answered", { answers: (page) => page.route("**/api/persistent-agent-ai-profile", only("GET", refused())) }),
-	settings("AI setup", "a provider's models", { answers: providers, act: (page) => pane(page).locator(".ai-profile-models-toggle").first().click() }),
-	settings("AI setup", "a provider's key", { answers: providers, act: async (page) => { await pane(page).locator(".ai-profile-signin").filter({ hasText: "Add API key" }).first().click(); await shows(page, ".ai-profile-key-form"); } }),
-	settings("AI setup", "a sign-in under way", { answers: async (page) => { await providers(page); await page.route("**/api/auth/login", json({ url: "about:blank" })); await page.route("**/api/auth/login/status", json({ pending: true })); }, act: async (page) => { await page.evaluate(() => { window.open = () => null; }); await pane(page).locator(".ai-profile-signin").filter({ hasText: "Sign in" }).first().click(); } }),
-	settings("AI setup", "a sign-in refused", { answers: async (page) => { await providers(page); await page.route("**/api/auth/login", refused(502)); }, act: async (page) => { await page.evaluate(() => { window.open = () => null; }); await pane(page).locator(".ai-profile-signin").filter({ hasText: "Sign in" }).first().click(); await shows(page, ".ai-profile-switcher-section > .checkpoint-proposal-error"); } }),
-	settings("AI setup", "Add provider", { answers: providers, act: (page) => press(page, "Add provider") }),
+	settings("AI models", "as it is"),
+	settings("AI models", "every provider state, long names", { answers: providers }),
+	settings("AI models", "a long model name", { answers: longModel }),
+	settings("AI models", "a model signed out", { answers: signedOutModel }),
+	settings("AI models", "its providers never answered", { answers: (page) => page.route("**/api/persistent-agent-ai-profile", only("GET", refused())) }),
+	settings("AI models", "a provider's models", { answers: providers, act: (page) => pane(page).locator(".ai-profile-models-toggle").first().click() }),
+	settings("AI models", "a provider's key", { answers: providers, act: async (page) => { await pane(page).locator(".ai-profile-signin").filter({ hasText: "Add API key" }).first().click(); await shows(page, ".ai-profile-key-form"); } }),
+	settings("AI models", "a sign-in under way", { answers: async (page) => { await providers(page); await page.route("**/api/auth/login", json({ url: "about:blank" })); await page.route("**/api/auth/login/status", json({ pending: true })); }, act: async (page) => { await page.evaluate(() => { window.open = () => null; }); await pane(page).locator(".ai-profile-signin").filter({ hasText: "Sign in" }).first().click(); } }),
+	settings("AI models", "a sign-in refused", { answers: async (page) => { await providers(page); await page.route("**/api/auth/login", refused(502)); }, act: async (page) => { await page.evaluate(() => { window.open = () => null; }); await pane(page).locator(".ai-profile-signin").filter({ hasText: "Sign in" }).first().click(); await shows(page, ".ai-profile-switcher-section > .checkpoint-proposal-error"); } }),
+	settings("AI models", "Add provider", { answers: providers, act: (page) => press(page, "Add provider") }),
 
-	settings("AI setup", "a provider's menu", { answers: providers, act: async (page) => { await pane(page).locator(".ai-profile-card [aria-haspopup='menu']").last().click(); await shows(page, MENU); }, read: MENU }),
-	settings("AI setup", "removing a provider asked", { answers: providers, act: async (page) => { await pane(page).locator(".ai-profile-card [aria-haspopup='menu']").last().click(); await page.locator(MENU).getByRole("menuitem", { name: /^Remove/ }).click(); await shows(page, `${MENU} .ai-profile-menu-confirm`); }, read: MENU }),
-	settings("AI setup", "the model list", { answers: longModel, act: openModelList, read: ".room-model-menu" }),
-	settings("AI setup", "Add provider, a key", { act: async (page) => { await press(page, "Add provider"); await press(page, "Add key"); } }),
-	settings("AI setup", "a provider's key refused", { answers: async (page) => { await providers(page); await page.route("**/api/auth/**", (route) => route.request().method() === "GET" ? route.fallback() : refused(400)(route)); }, act: async (page) => { await pane(page).locator(".ai-profile-signin").filter({ hasText: "Add API key" }).first().click(); await pane(page).locator(".ai-profile-key-form input").fill("k".repeat(80)); await press(page, "Save key"); await shows(page, ".add-provider-key-error"); } }),
-	settings("AI setup", "a provider's models approved", { answers: catalogOf, act: approveModels, read: FORM }),
-	settings("AI setup", "a provider's models, a save refused", { answers: async (page) => { await catalogOf(page); await page.route("**/api/persistent-agent-ai-profiles/custom", only("PUT", refused(400))); }, act: async (page) => { await approveModels(page); await page.locator(`${FORM} .configure-profile-model-option input`).first().check(); await page.locator(FORM).getByRole("button", { name: /^Save/ }).click(); await shows(page, `${FORM} .checkpoint-proposal-error`); }, read: FORM }),
-	settings("AI setup", "a provider's models could not be read", { answers: async (page) => { await providers(page); await page.route("**/model-catalog*", refused()); }, act: async (page) => { await approveModels(page); await shows(page, `${FORM} .checkpoint-proposal-error`); }, read: FORM }),
-	settings("AI setup", "a gateway's models approved", { answers: gatewayOf, act: approveModels, read: FORM }),
-	settings("AI setup", "a gateway that says nothing of its models", { answers: async (page) => { await gatewayOf(page); await page.route("**/gateways/*/discover", json({ models: [LONG_WORD, "short-model"], detected: [] })); }, act: async (page) => { await approveModels(page); await shows(page, `${FORM} .gateway-model-list-hint`); }, read: FORM }),
-	settings("AI setup", "a gateway model adjusted, its figure wrong", { answers: gatewayOf, act: async (page) => { await approveModels(page); const form = page.locator(FORM); await form.locator(".gateway-model-adjust").first().click(); await form.getByLabel(`Context window for ${LONG_WORD}`).fill("a lot"); await form.locator(".gateway-model-bulk-row .gateway-model-window-input").fill("a lot"); await shows(page, `${FORM} .gateway-model-window-error`); await shows(page, `${FORM} .gateway-model-bulk-detected`); await shows(page, `${FORM} .gateway-model-detected-note`); }, read: FORM }),
-	settings("AI setup", "a shared server's gateway, a new address", { answers: async (page) => { await page.route("**/api/remote/client-context", json(ADMIN)); await gatewayOf(page); }, act: async (page) => { await gatewayMenu(page, "Edit gateway"); const form = page.locator(FORM); await shows(page, `${FORM} .gateway-shared-line`); await form.getByPlaceholder("https://litellm.example.com/v1").fill(`https://other.example.com/${LONG_WORD}`); await form.locator("input[type=password]").fill("k".repeat(80)); await form.getByRole("button", { name: /^Save/ }).click(); await shows(page, `${FORM} .gateway-address-confirm`); }, read: FORM }),
-	settings("AI setup", "a shared server's profile, removing it asked", { answers: async (page) => { await page.route("**/api/remote/client-context", json(ADMIN)); await catalogOf(page); }, act: async (page) => { await approveModels(page); await shows(page, `${FORM} .models-run-in-field`); await page.locator(`${FORM} .configure-profile-remove`).click(); await shows(page, `${FORM} .configure-profile-remove-confirm`); }, read: FORM }),
-	settings("AI setup", "a shared server's key, removing it asked", { answers: async (page) => { await page.route("**/api/remote/client-context", json(ADMIN)); await keyOf(page); }, act: async (page) => { await press(page, "Add provider"); await pane(page).locator(".add-provider-row-group").filter({ hasText: LONG_WORD }).getByRole("button", { name: /^Remove/ }).click(); await shows(page, ".add-provider-remove-confirm"); } }),
-	settings("AI setup", "a saved provider's sign-in, words to follow", { answers: async (page) => { await page.route("**/api/persistent-agent-ai-profile", only("GET", async (route) => { const response = await served(route); const body = await response.json(); const [first, ...rest] = body.profiles; await route.fulfill({ response, json: { ...body, profiles: [{ ...first, label: LONG_WORD, ready: false, provider: { ...first.provider, id: "look-oauth", configured: false } }, ...rest] } }); })); await page.route("**/api/auth/providers", json({ providers: [{ id: "look-oauth", name: LONG_WORD, authTypes: ["oauth"] }] })); await page.route("**/api/auth/login", json({ url: "about:blank", instructions: `${LONG_WORD} ${LONG_LINE}` })); await page.route("**/api/auth/login/status", json({ pending: true })); }, act: async (page) => { await page.evaluate(() => { window.open = () => null; }); await pane(page).locator(".ai-profile-signin").first().click(); await shows(page, ".ai-profile-signin-instructions"); } }),
-	settings("AI setup", "a sign-in with words to follow", { answers: async (page) => { await copilotOf(page); await page.route("**/api/auth/login", json({ url: "about:blank", instructions: `${LONG_WORD} ${LONG_LINE}` })); await page.route("**/api/auth/login/status", json({ pending: true })); }, act: async (page) => { await page.evaluate(() => { window.open = () => null; }); await press(page, "Add provider"); const row = pane(page).locator(".add-provider-row-group").filter({ hasText: "GitHub Copilot" }); await row.getByRole("button", { name: "Sign in", exact: true }).click(); await pane(page).locator(".copilot-signin-form").getByRole("button", { name: "Sign in", exact: true }).click(); await shows(page, ".add-provider-instructions"); } }),
-	settings("AI setup", "a key added", { answers: async (page) => { await keyOf(page, false); await page.route("**/api/auth/**", (route) => route.request().method() === "GET" ? route.fallback() : json({ ok: true })(route)); await page.route("**/model-catalog*", json({ provider: "look-key", providerLabel: LONG_WORD, suggested: "m-0", models: [{ id: "m-0", name: LONG_WORD, suggestedDefault: true }] })); await page.route("**/api/persistent-agent-ai-profiles/custom", only("PUT", json({ ok: true }))); }, act: async (page) => { await press(page, "Add provider"); const row = pane(page).locator(".add-provider-row-group").filter({ hasText: LONG_WORD }); await row.getByRole("button", { name: "Add key" }).click(); await row.locator("input[type=password]").fill("k".repeat(80)); await row.getByRole("button", { name: "Save key" }).click(); await shows(page, FORM); await page.locator(FORM).getByRole("button", { name: "Save profile" }).click(); await shows(page, ".add-provider-added-note"); } }),
-	settings("AI setup", "a provider's models, its sign-in from elsewhere", { answers: changed("**/api/persistent-agent-ai-profile", (body) => ({ profiles: body.profiles.map((one: { provider: object }) => ({ ...one, provider: { ...one.provider, configured: true, source: "environment", label: LONG_WORD } })) })), act: async (page) => { await pane(page).locator(".ai-profile-models-toggle").last().click(); await shows(page, ".ai-profile-models-source"); } }),
-	settings("AI setup", "the model list, a key refused", { answers: changed("**/api/persistent-agent-ai-profile", (body) => ({ profiles: body.profiles.map((one: { provider: object }) => ({ ...one, provider: { ...one.provider, keyRefused: "refused" } })) })), act: async (page) => { await openModelList(page); await shows(page, ".room-model-option.marked"); }, read: ".room-model-menu" }),
-	settings("AI setup", "the model list, a model too small", { answers: async (page) => { await longModel(page); await changed("**/api/ai/defaults", (body) => ({ defaults: { ...body.defaults, conversation: { ...body.defaults.conversation, tooSmall: [{ provider: "synthetic", model: "room-model", room: LONG_WORD }] } } }))(page); }, act: async (page) => { await openModelList(page); await shows(page, ".room-model-option.unpickable"); await shows(page, ".room-model-menu-note"); }, read: ".room-model-menu" }),
-	settings("AI setup", "the model list, empty", { answers: changed("**/api/persistent-agent-room/model-status", () => ({ providers: [] })), act: async (page) => { await openModelList(page); await shows(page, ".room-model-menu-empty"); }, read: ".room-model-menu" }),
-	settings("AI setup", "Copilot's company address", { answers: copilotOf, act: async (page) => { await press(page, "Add provider"); await pane(page).locator(".add-provider-row-group").filter({ hasText: "GitHub Copilot" }).getByRole("button", { name: "Sign in", exact: true }).click(); await shows(page, ".copilot-signin-form"); } }),
-	settings("AI setup", "a gateway's model ids typed", { act: manualGateway, read: FORM }),
-	settings("AI setup", "a gateway's model ids typed, refused", { answers: (page) => page.route("**/api/**/gateways**", (route) => route.request().method() === "GET" ? route.fallback() : refused(400)(route)), act: async (page) => { await manualGateway(page); await page.locator(FORM).getByRole("button", { name: /^(Save|Add)/ }).last().click(); await shows(page, `${FORM} .checkpoint-proposal-error`); }, read: FORM }),
-	settings("AI setup", "a gateway added", { act: async (page) => { await press(page, "Add provider"); await press(page, "Add gateway"); await shows(page, ".configure-profile-modal"); }, read: ".configure-profile-modal" }),
+	settings("AI models", "a provider's menu", { answers: providers, act: async (page) => { await pane(page).locator(".ai-profile-card [aria-haspopup='menu']").last().click(); await shows(page, MENU); }, read: MENU }),
+	settings("AI models", "removing a provider asked", { answers: providers, act: async (page) => { await pane(page).locator(".ai-profile-card [aria-haspopup='menu']").last().click(); await page.locator(MENU).getByRole("menuitem", { name: /^Remove/ }).click(); await shows(page, `${MENU} .ai-profile-menu-confirm`); }, read: MENU }),
+	settings("AI models", "the model list", { answers: longModel, act: openModelList, read: ".room-model-menu" }),
+	settings("AI models", "Add provider, a key", { act: async (page) => { await press(page, "Add provider"); await press(page, "Add key"); } }),
+	settings("AI models", "a provider's key refused", { answers: async (page) => { await providers(page); await page.route("**/api/auth/**", (route) => route.request().method() === "GET" ? route.fallback() : refused(400)(route)); }, act: async (page) => { await pane(page).locator(".ai-profile-signin").filter({ hasText: "Add API key" }).first().click(); await pane(page).locator(".ai-profile-key-form input").fill("k".repeat(80)); await press(page, "Save key"); await shows(page, ".add-provider-key-error"); } }),
+	settings("AI models", "a provider's models approved", { answers: catalogOf, act: approveModels, read: FORM }),
+	settings("AI models", "a provider's models, a save refused", { answers: async (page) => { await catalogOf(page); await page.route("**/api/persistent-agent-ai-profiles/custom", only("PUT", refused(400))); }, act: async (page) => { await approveModels(page); await page.locator(`${FORM} .model-tick-row input`).first().check(); await page.locator(`${FORM} .provider-window-foot`).getByRole("button", { name: "Save", exact: true }).click(); await shows(page, `${FORM} .provider-window-error`); }, read: FORM }),
+	settings("AI models", "a provider's models could not be read", { answers: async (page) => { await providers(page); await page.route("**/model-catalog*", refused()); }, act: async (page) => { await approveModels(page); await shows(page, `${FORM} .provider-window-error`); }, read: FORM }),
+	settings("AI models", "a gateway's models approved", { answers: gatewayOf, act: approveModels, read: FORM }),
+	settings("AI models", "a gateway that says nothing of its models", { answers: async (page) => { await gatewayOf(page); await page.route("**/gateways/*/discover", json({ models: [LONG_WORD, "short-model"], detected: [] })); }, act: async (page) => { await approveModels(page); await shows(page, `${FORM} .model-tick-name`); }, read: FORM }),
+	settings("AI models", "a gateway model adjusted, its figure wrong", { answers: gatewayOf, act: async (page) => { await approveModels(page); const form = page.locator(FORM); await form.getByRole("button", { name: /^What quarterly.board.papers/i }).first().click(); await form.locator(".model-ability-number").fill("a lot"); await shows(page, `${FORM} .model-ability-number[aria-invalid=true]`); await shows(page, `${FORM} .model-tick-warning`); }, read: FORM }),
+	settings("AI models", "a shared server's gateway, a new address", { answers: async (page) => { await page.route("**/api/remote/client-context", json(ADMIN)); await gatewayOf(page); }, act: async (page) => { await gatewayMenu(page, "Edit gateway"); const form = page.locator(FORM); await shows(page, `${FORM} .provider-window-line`); await form.getByPlaceholder("https://litellm.example.com/v1").fill(`https://other.example.com/${LONG_WORD}`); await form.locator("input[type=password]").fill("k".repeat(80)); await form.getByRole("button", { name: "Save", exact: true }).click(); await shows(page, `${FORM} .provider-window-foot button:text-is("Use new address")`); }, read: FORM }),
+	settings("AI models", "a shared server's profile, removing it asked", { answers: async (page) => { await page.route("**/api/remote/client-context", json(ADMIN)); await catalogOf(page); }, act: async (page) => { await approveModels(page); await shows(page, `${FORM} .models-run-in-field`); await page.locator(`${FORM} .provider-window-remove`).click(); await shows(page, `${FORM} .provider-window-foot button:text-is("Keep it")`); }, read: FORM }),
+	settings("AI models", "a shared server's key, removing it asked", { answers: async (page) => { await page.route("**/api/remote/client-context", json(ADMIN)); await keyOf(page); }, act: async (page) => { await press(page, "Add provider"); await pane(page).locator(".add-provider-row-group").filter({ hasText: LONG_WORD }).getByRole("button", { name: /^Remove/ }).click(); await shows(page, ".add-provider-remove-confirm"); } }),
+	settings("AI models", "a saved provider's sign-in, words to follow", { answers: async (page) => { await page.route("**/api/persistent-agent-ai-profile", only("GET", async (route) => { const response = await served(route); const body = await response.json(); const [first, ...rest] = body.profiles; await route.fulfill({ response, json: { ...body, profiles: [{ ...first, label: LONG_WORD, ready: false, provider: { ...first.provider, id: "look-oauth", configured: false } }, ...rest] } }); })); await page.route("**/api/auth/providers", json({ providers: [{ id: "look-oauth", name: LONG_WORD, authTypes: ["oauth"] }] })); await page.route("**/api/auth/login", json({ url: "about:blank", instructions: `${LONG_WORD} ${LONG_LINE}` })); await page.route("**/api/auth/login/status", json({ pending: true })); }, act: async (page) => { await page.evaluate(() => { window.open = () => null; }); await pane(page).locator(".ai-profile-signin").first().click(); await shows(page, ".ai-profile-signin-instructions"); } }),
+	settings("AI models", "a sign-in with words to follow", { answers: async (page) => { await copilotOf(page); await page.route("**/api/auth/login", json({ url: "about:blank", instructions: `${LONG_WORD} ${LONG_LINE}` })); await page.route("**/api/auth/login/status", json({ pending: true })); }, act: async (page) => { await page.evaluate(() => { window.open = () => null; }); await press(page, "Add provider"); const row = pane(page).locator(".add-provider-row-group").filter({ hasText: "GitHub Copilot" }); await row.getByRole("button", { name: "Sign in", exact: true }).click(); await pane(page).locator(".copilot-signin-form").getByRole("button", { name: "Sign in", exact: true }).click(); await shows(page, ".add-provider-instructions"); } }),
+	settings("AI models", "a key added", { answers: async (page) => { await keyOf(page, false); await page.route("**/api/auth/**", (route) => route.request().method() === "GET" ? route.fallback() : json({ ok: true })(route)); await page.route("**/model-catalog*", json({ provider: "look-key", providerLabel: LONG_WORD, suggested: "m-0", models: [{ id: "m-0", name: LONG_WORD, suggestedDefault: true }] })); await page.route("**/api/persistent-agent-ai-profiles/custom", only("PUT", json({ ok: true }))); }, act: async (page) => { await press(page, "Add provider"); const row = pane(page).locator(".add-provider-row-group").filter({ hasText: LONG_WORD }); await row.getByRole("button", { name: "Add key" }).click(); await row.locator("input[type=password]").fill("k".repeat(80)); await row.getByRole("button", { name: "Save key" }).click(); await shows(page, `${FORM} .model-tick-name`); await page.locator(`${FORM} .provider-window-foot`).getByRole("button", { name: "Save", exact: true }).click(); await shows(page, ".add-provider-added-note"); } }),
+	settings("AI models", "a provider's models, its sign-in from elsewhere", { answers: changed("**/api/persistent-agent-ai-profile", (body) => ({ profiles: body.profiles.map((one: { provider: object }) => ({ ...one, provider: { ...one.provider, configured: true, source: "environment", label: LONG_WORD } })) })), act: async (page) => { await pane(page).locator(".ai-profile-models-toggle").last().click(); await shows(page, ".ai-profile-models-source"); } }),
+	settings("AI models", "the model list, a key refused", { answers: changed("**/api/persistent-agent-ai-profile", (body) => ({ profiles: body.profiles.map((one: { provider: object }) => ({ ...one, provider: { ...one.provider, keyRefused: "refused" } })) })), act: async (page) => { await openModelList(page); await shows(page, ".room-model-option.marked"); }, read: ".room-model-menu" }),
+	settings("AI models", "the model list, a model too small", { answers: async (page) => { await longModel(page); await changed("**/api/ai/defaults", (body) => ({ defaults: { ...body.defaults, conversation: { ...body.defaults.conversation, tooSmall: [{ provider: "synthetic", model: "room-model", room: LONG_WORD }] } } }))(page); }, act: async (page) => { await openModelList(page); await shows(page, ".room-model-option.unpickable"); await shows(page, ".room-model-menu-note"); }, read: ".room-model-menu" }),
+	settings("AI models", "the model list, empty", { answers: changed("**/api/persistent-agent-room/model-status", () => ({ providers: [] })), act: async (page) => { await openModelList(page); await shows(page, ".room-model-menu-empty"); }, read: ".room-model-menu" }),
+	settings("AI models", "Copilot's company address", { answers: copilotOf, act: async (page) => { await press(page, "Add provider"); await pane(page).locator(".add-provider-row-group").filter({ hasText: "GitHub Copilot" }).getByRole("button", { name: "Sign in", exact: true }).click(); await shows(page, ".copilot-signin-form"); } }),
+	settings("AI models", "a gateway's model ids typed", { act: manualGateway, read: FORM }),
+	settings("AI models", "a gateway's model ids typed, refused", { answers: (page) => page.route("**/api/**/gateways**", (route) => route.request().method() === "GET" ? route.fallback() : refused(400)(route)), act: async (page) => { await manualGateway(page); await page.locator(`${FORM} .provider-window-foot`).getByRole("button", { name: "Add gateway", exact: true }).click(); await shows(page, `${FORM} .provider-window-error`); }, read: FORM }),
+	settings("AI models", "a gateway added", { act: async (page) => { await press(page, "Add provider"); await press(page, "Add gateway"); await shows(page, ".configure-profile-modal"); }, read: ".configure-profile-modal" }),
 
 	// Settings, Instructions
 	settings("Instructions", "as it is"),
@@ -519,7 +532,7 @@ const STATES: State[] = [
 	settings("Skills", "a skill's page, a diagram that can't be drawn", { answers: changed(/\/api\/skills\/pdf(\?|$)/, () => ({ body: "```mermaid\nflowchart TD\n  A[[[ -->" + LONG_WORD + "\n```\n" })), act: async (page) => { await openSkill(page, "pdf"); await shows(page, ".mermaid-diagram-error-title, .mermaid-fallback"); } }),
 	settings("Skills", "a file dragged over Upload", { act: async (page) => { await addMenu(page, "Add skill", ADD_SKILL_WAYS.upload); await shows(page, ".skill-upload-drop"); await page.locator(".skill-upload-drop").dispatchEvent("dragover"); await shows(page, ".skill-upload-drop.dragging"); }, read: ".skill-upload-modal" }),
 	settings("Skills", "Browse featured, still reading", { answers: (page) => page.route("**/api/skills/featured*", held), act: async (page) => { await addMenu(page, "Add skill", ADD_SKILL_WAYS.featured); await shows(page, ".skill-browse-loading"); }, held: true }),
-	settings("Skills", "From a repository address, still scanning", { answers: (page) => page.route("**/api/skills/repo/scan", held), act: async (page) => { await addMenu(page, "Add skill", ADD_SKILL_WAYS.repository); await pane(page).locator(".skill-import-url").fill(`https://example.com/${LONG_WORD}`); await press(page, "Scan"); await shows(page, ".skill-import-loading"); }, held: true }),
+	settings("Skills", "From a repository address, still scanning", { answers: (page) => page.route("**/api/skills/repo/scan", held), act: async (page) => { await addMenu(page, "Add skill", ADD_SKILL_WAYS.repository); await pane(page).locator(".skill-import-url").fill(`https://example.com/${LONG_WORD}`); await press(page, "Scan"); await shows(page, ".skill-import-row button:text-is('Scanning…')"); }, held: true }),
 	settings("Skills", "a shared server's library", { answers: (page) => page.route("**/api/remote/client-context", json(ADMIN)), act: (page) => shows(page, ".skill-table-no-rooms") }),
 	settings("Skills", "a skill's page, hidden characters in it", { answers: changed(/\/api\/skills\/pdf(\?|$)/, () => ({ scanFindings: Array.from({ length: 14 }, (_, index) => ({ index, codePoint: 8203, label: "ZERO WIDTH SPACE", category: "zero-width" })), description: `${LONG_LINE} ${LONG_LINE} ${LONG_LINE}`, files: [{ path: `${LONG_PATH.slice(1)}/${LONG_WORD}.py`, kind: "scripts" }], fileCount: 2 })), act: (page) => openSkill(page, "pdf") }),
 	settings("Skills", "From a repository address, a skill too big, long names", { answers: (page) => page.route("**/api/skills/repo/scan", only("POST", async (route) => { const response = await served(route); const body = await response.json(); await route.fulfill({ response, json: { ...body, skills: body.skills.map((one: object, i: number) => ({ ...one, name: LONG_WORD, path: `${LONG_PATH.slice(1)}/${i}`, ...(i === 0 ? { tooBig: { files: 4000 } } : i === 1 ? { description: "" } : {}) })) } }); })), act: async (page) => { await addMenu(page, "Add skill", ADD_SKILL_WAYS.repository); await pane(page).locator(".skill-import-url").fill(teamRepo); await press(page, "Scan"); await shows(page, ".skill-import-found"); } }),
@@ -580,9 +593,9 @@ const STATES: State[] = [
 
 	// Settings, Web search
 	settings("Web search", "as it is"),
-	settings("Web search", "an engine being saved", { answers: (page) => webSearch(page, SEARXNG, undefined, held), act: async (page) => { await pane(page).locator(".settings-row-choice").filter({ hasText: "DuckDuckGo" }).first().click(); await shows(page, ".settings-row.pending"); }, held: true }),
+	settings("Web search", "an engine being saved", { answers: (page) => webSearch(page, SEARXNG, undefined, held), act: async (page) => { await pane(page).locator(".settings-segment").filter({ hasText: "DuckDuckGo" }).click(); await shows(page, ".settings-row.pending"); }, held: true }),
 	settings("Web search", "a long address", { answers: (page) => webSearch(page, SEARXNG) }),
-	settings("Web search", "an engine picked, not saved yet", { answers: (page) => webSearch(page, WEB_SEARCH), act: async (page) => { await pane(page).locator(".settings-row-choice").filter({ hasText: "SearXNG" }).first().click(); await shows(page, ".web-search-pending-note"); } }),
+	settings("Web search", "an engine picked, not saved yet", { answers: (page) => webSearch(page, WEB_SEARCH), act: async (page) => { await pane(page).locator(".settings-segment").filter({ hasText: "Your own" }).click(); await shows(page, ".settings-row-sub:has-text('Not saved yet.')"); } }),
 	settings("Web search", "an engine that failed to start", { answers: (page) => webSearch(page, SEARXNG, { phase: "error", baseUrl: null, message: LONG_REASON, running: false }) }),
 	settings("Web search", "an engine starting", { answers: (page) => webSearch(page, SEARXNG, { phase: "starting", baseUrl: null, message: LONG_LINE, running: true }) }),
 	settings("Web search", "a save refused", { answers: (page) => webSearch(page, SEARXNG, undefined, refused()), act: async (page) => { await press(page, "Save"); await shows(page, "section[aria-label='Web search'] [role=alert], section[aria-label='Web search'] .workspaces-error"); } }),
@@ -599,7 +612,7 @@ const STATES: State[] = [
 	settings("Remote access", "a code to scan", { answers: async (page) => { await remote(page); await page.route("**/api/remote/enroll-code", json({ url: `https://${REMOTE_ON.dnsName}:8443/pair`, expiresAt: new Date(Date.now() + 600_000).toISOString(), matrix: Array.from({ length: 29 }, (_, y) => Array.from({ length: 29 }, (_, x) => (x * y) % 3 === 0)) })); }, act: (page) => shows(page, ".remote-pairing-qr") }),
 	settings("Remote access", "a pairing waiting", { answers: (page) => remote(page, { pending: [{ requestId: "q1", deviceName: LONG_WORD, createdAt: new Date().toISOString() }] }), act: (page) => shows(page, ".remote-pending-row") }),
 	settings("Remote access", "its folds open", { answers: (page) => remote(page, { status: { ...REMOTE_ON, scheme: "http", tlsFallbackReason: LONG_REASON } }), act: async (page) => { for (const fold of await pane(page).locator("summary").all()) await fold.click(); } }),
-	settings("Remote access", "a device's removal asked", { answers: remote, act: (page) => press(page, "Revoke") }),
+	settings("Remote access", "a device's removal asked", { answers: remote, act: async (page) => { await press(page, "Remove"); await shows(page, QUESTION); }, read: QUESTION }),
 	settings("Remote access", "could not be read", { answers: (page) => page.route("**/api/remote/status", refused()) }),
 
 	// Room settings, Model, Memory, Instructions
@@ -611,27 +624,18 @@ const STATES: State[] = [
 	room("Model", "a shared server's member, two providers in the list", { answers: async (page) => { await page.route("**/api/remote/client-context", json({ ...ADMIN, person: { ...ADMIN.person, admin: false } })); await changed("**/api/persistent-agent-room/model-status", (body) => ({ providers: [...body.providers.map((one: { conversation: object[] }) => ({ ...one, runsIn: "eu", conversation: one.conversation.map((option) => ({ ...option, recommended: true })) })), ...body.providers.map((one: object) => ({ ...one, id: "second", label: LONG_WORD, runsIn: "unknown" }))] }))(page); }, act: async (page) => { await openModelList(page); await shows(page, ".models-run-in-note"); await shows(page, ".room-model-menu .models-run-in"); await shows(page, ".room-model-option-tag"); await shows(page, ".room-model-pick-provider"); }, read: ".room-model-menu" }),
 	room("Model", "its provider refused the key", { answers: changed("**/api/persistent-agent-ai-profile", (body) => ({ profiles: body.profiles.map((one: { provider: object }) => ({ ...one, provider: { ...one.provider, keyRefused: "refused" } })) })), act: (page) => shows(page, ".room-model-refused") }),
 	room("Memory", "as it is, long notes"),
-	room("Memory", "a note moved", { act: async (page) => { await pane(page).locator(".memory-topic-head").first().click(); await press(page, "Move"); } }),
-	room("Memory", "a note's save refused", { answers: (page) => page.route(/\/memory\//, (route) => route.request().method() === "GET" ? route.fallback() : refused(409)(route)), act: async (page) => { await pane(page).locator(".memory-topic-head").first().click(); await press(page, "Edit"); await pane(page).locator("textarea").first().fill(LONG_LINE); await press(page, "Save"); } }),
-	room("Memory", "no note found", { act: (page) => pane(page).locator("input[type='search']").first().fill(LONG_WORD) }),
-	room("Memory", "a topic open", { act: (page) => pane(page).locator(".memory-topic-head").first().click() }),
-	room("Memory", "over its limit, a note in parts", { answers: async (page) => { await changed(/\/memory\/entries(\?|$)/, (body) => ({ budget: { ...body.budget, reviewTargetTokens: 999_000, liveTokens: 999_000 }, topics: body.topics.map((topic: { entries: object[] }) => ({ ...topic, entries: topic.entries.map((entry) => ({ ...entry, text: `${LONG_LINE}\n\n- ${LONG_WORD}\n- ${LONG_LINE}\n\n${LONG_WORD}` })) })) }))(page); }, act: async (page) => { await pane(page).locator(".memory-topic-head").first().click(); await shows(page, ".memory-entry-gap"); await shows(page, ".memory-budget-over"); } }),
-	room("Memory", "its history, a save undone, an undo refused", { answers: async (page) => { await page.route(/\/memory\/history(\?|$)/, only("GET", json({ history: HISTORY }))); await page.route(/\/memory\/undo$/, refused(409)); }, act: async (page) => { await shows(page, ".memory-history-undone"); await press(page, "Undo"); await shows(page, ".room-memory-history .room-maintenance-error"); } }),
-	room("Memory", "its history, undone with a lower limit", { answers: async (page) => { await page.route(/\/memory\/history(\?|$)/, only("GET", json({ history: HISTORY }))); await page.route(/\/memory\/undo$/, json({ ok: true, limitLoweredTo: 24000, openConversationKeepsMemory: true })); }, act: async (page) => { await press(page, "Undo"); await shows(page, ".room-memory-history .memory-history-status"); } }),
-	room("Memory", "what a save changed", { answers: whatChanged(CHANGED_NOTES), act: openChange }),
-	room("Memory", "what a save changed, its lines", { answers: whatChanged(CHANGED_LINES), act: openChange }),
-	room("Memory", "what a save changed, full screen", { answers: whatChanged(CHANGED_NOTES), act: async (page) => { await openChange(page); await pane(page).locator(".mem-close").click(); await shows(page, ".mem-fullscreen"); }, read: ".mem-fullscreen" }),
-	room("Memory", "what a save changed, not read", { answers: async (page) => { await whatChanged(CHANGED_NOTES)(page); await page.route("**/event-diff*", refused()); }, act: async (page) => { await pane(page).locator(".memory-history-toggle").first().click(); await shows(page, ".memory-history-change"); } }),
-	room("Memory", "a note edited", { act: async (page) => { await pane(page).locator(".memory-topic-head").first().click(); await press(page, "Edit"); } }),
-	room("Memory", "a note's delete asked", { act: async (page) => { await pane(page).locator(".memory-topic-head").first().click(); await press(page, "Delete"); } }),
-	room("Memory", "a new note", { act: (page) => press(page, "Add note") }),
-	room("Memory", "its archive", { act: (page) => pane(page).locator(".memory-archive-head .pane-head-actions .rs-btn").click() }),
+	room("Memory", "over its limit", { answers: async (page) => { await changed(/\/memory\/entries(\?|$)/, (body) => ({ ...body, budget: { ...body.budget, reviewTargetTokens: 999_000, liveTokens: 999_000 } }))(page); }, act: (page) => shows(page, ".memory-budget-over") }),
 	room("Memory", "could not be read", { answers: (page) => page.route(/\/memory\//, only("GET", refused())) }),
 	room("Memory", "nothing in it", { room: bareRoom }),
 	room("Instructions", "as it is"),
 	room("Instructions", "could not be read", { answers: (page) => page.route(/instructions/, only("GET", refused())) }),
 	room("Instructions", "too long, with hidden characters", { act: async (page) => { await pane(page).locator("textarea").fill(`${LONG_LINE.repeat(200)}\u0001\u0002`); await shows(page, ".room-instructions-controls"); await shows(page, ".room-instructions-count.over"); } }),
-	room("Instructions", "saved, then its switch", { answers: (page) => page.route(/\/instructions(\/global)?$/, only("PUT", async (route) => { const url = route.request().url(); const current = await page.request.get(url.replace(/\/global$/, "")); const body = await current.json(); await json({ ...body, instructions: { ...body.instructions, text: LONG_LINE.trim(), updatedAt: new Date().toISOString() }, ...(url.endsWith("/global") ? { global: { ...body.global, enabled: false } } : {}) })(route); })), act: async (page) => { await pane(page).locator("textarea").fill(LONG_LINE); await press(page, "Save"); await shows(page, ".room-instructions-state"); await pane(page).locator(".workspaces-tool-switch").filter({ visible: true }).click(); await shows(page, ".workspaces-success"); } }),
+	room("Instructions", "saved, then its switch", { answers: async (page) => {
+		// The new look offers the switch only while there is something to follow everywhere.
+		const everywhere = { text: LONG_LINE.trim(), fingerprint: null, updatedAt: null };
+		await changed(/\/instructions(\?|$)/, (body) => ({ ...body, global: { ...body.global, instructions: everywhere } }))(page);
+		await page.route(/\/instructions(\/global)?$/, only("PUT", async (route) => { const url = route.request().url(); const current = await page.request.get(url.replace(/\/global$/, "")); const body = await current.json(); await json({ ...body, instructions: { ...body.instructions, text: LONG_LINE.trim(), updatedAt: new Date().toISOString() }, global: { ...body.global, instructions: everywhere, ...(url.endsWith("/global") ? { enabled: false } : {}) } })(route); }));
+	}, act: async (page) => { await pane(page).locator("textarea").fill(LONG_LINE); await press(page, "Save"); await shows(page, ".room-instructions-state"); await pane(page).locator(".workspaces-tool-switch").filter({ visible: true }).click(); await shows(page, ".workspaces-success"); } }),
 	room("Instructions", "the global text open, the room's unreadable", { answers: changed(/\/instructions(\?|$)/, (body) => ({ instructions: { ...body.instructions, text: "", unreadable: LONG_REASON }, global: { instructions: { text: `${LONG_LINE}\n${LONG_WORD}${LONG_WORD}`, fingerprint: null, updatedAt: null }, enabled: true, updatedAt: null } })), act: async (page) => { await pane(page).locator(".room-instructions-global-toggle").click(); await shows(page, ".room-instructions-global-text"); } }),
 	room("Instructions", "closed with unsaved changes", { act: async (page) => { await pane(page).locator("textarea").fill(LONG_LINE); await page.locator(".settings-dialog-close").filter({ visible: true }).first().click(); await shows(page, ".confirm-dialog-three"); }, read: QUESTION }),
 
@@ -657,7 +661,7 @@ const STATES: State[] = [
 	room("Skills", "a switch refused", { answers: (page) => page.route("**/skill-settings", only("PUT", refused())), act: async (page) => { await pane(page).getByRole("switch").first().click(); } }),
 	room("Skills", "skills it can't use, started by hand, files elsewhere", { answers: roomSkills, act: async (page) => { await shows(page, ".room-skill-open"); await shows(page, ".room-skill-how"); await shows(page, ".room-skills-files"); } }),
 	room("Connectors", "as it is, every state and long names"),
-	room("Skills", "none found", { act: async (page) => { await pane(page).locator(".room-skills-search").fill(LONG_WORD); await shows(page, ".room-skills-empty"); } }),
+	room("Skills", "none found", { answers: roomSkillsOf(9), act: async (page) => { await pane(page).locator(".room-skills-search").fill(`nowhere_${LONG_WORD}`); await shows(page, ".room-skills-search ~ .room-skills-empty"); } }),
 	room("Connectors", "its archived room", { answers: (page) => page.route("**/mcp-connectors", only("GET", refused(410))), act: (page) => shows(page, ".is-archived") }),
 	room("Connectors", "answers kept for tools", { answers: changed("**/mcp-connectors", (body) => ({ allowedTools: Object.fromEntries(body.granted.map((one: { name: string }) => [one.name, [{ tool: "t", shown: LONG_WORD }, { tool: "u", shown: "Read the monthly figures of the northern region and its partners" }]])) })), act: (page) => shows(page, ".room-connector-answer") }),
 	room("Connectors", "one gone, one whose name rooms can't take", { answers: changed("**/mcp-connectors", (body) => ({ configuredConnectors: [...body.configuredConnectors, `${LONG_WORD} and its partners`], granted: [...body.granted, { name: LONG_WORD, configured: false }] })), act: (page) => shows(page, ".room-skills-row.is-wrapping") }),
@@ -667,18 +671,24 @@ const STATES: State[] = [
 
 	// Room settings, Conversation, Archive or delete, the room's name
 	room("Conversation", "as it is"),
-	room("Conversation", "its tip", { act: async (page) => { await pane(page).locator(".rs-info").filter({ visible: true }).first().focus(); await shows(page, ".rs-info-tip"); }, read: ".rs-info-tip" }),
+	// The new look's Conversation and Connectors pages have no tip: a tip is read on Memory, whose two switches with
+	// their marks show on a shared server only. Every page stays mounted in Room settings at desktop width, so the mark
+	// is looked for on Memory's own page. The pointer is parked first: the mark closes its tip when the pointer leaves it.
+	room("Memory", "its tip, on a shared server", { answers: (page) => page.route("**/api/remote/client-context", json(ADMIN)), act: async (page) => { await page.mouse.move(5, 5); await pane(page).locator(".room-maintenance-section .rs-info").filter({ visible: true }).first().focus(); await shows(page, ".rs-info-tip"); }, read: ".rs-info-tip" }),
 	room("Conversation", "none open", { room: bareRoom }),
-	room("Conversation", "forget asked", { act: async (page) => { await press(page, "Forget"); await shows(page, QUESTION); }, read: QUESTION }),
-	room("Conversation", "forget refused", { answers: (page) => page.route("**/memento", refused(409)), act: async (page) => { await press(page, "Forget"); await page.locator(QUESTION).getByRole("button").last().click(); await page.locator(QUESTION).waitFor({ state: "detached" }); } }),
+	room("Conversation", "delete asked", { act: async (page) => { await press(page, "Delete conversation"); await shows(page, QUESTION); }, read: QUESTION }),
+	room("Conversation", "delete refused", { answers: (page) => page.route("**/memento", refused(409)), act: async (page) => { await press(page, "Delete conversation"); await page.locator(QUESTION).getByRole("button").last().click(); await page.locator(QUESTION).waitFor({ state: "detached" }); } }),
 	room("Archive or delete", "as it is"),
-	room("Archive or delete", "delete asked", { act: async (page) => { await pane(page).getByRole("button", { name: "Delete room" }).click(); await shows(page, QUESTION); }, read: QUESTION }),
-	room("Archive or delete", "renaming it", { act: rename, read: ".room-settings-rename-form" }),
-	room("Archive or delete", "its state beside its name", { answers: (page) => page.route(/\/api\/persistent-agents(\?|$)/, only("GET", async (route) => { const response = await served(route); const all = await response.json(); await route.fulfill({ response, json: all.map((one: object) => ({ ...one, status: "needs_absorb" })) }); })), act: async (page) => { await backOnPhone(page); await shows(page, ".room-settings-status"); }, read: ".settings-dialog-heading" }),
-	room("Archive or delete", "a rename with no name", { act: async (page) => { await rename(page); await page.locator(".room-settings-rename-input").fill(""); await shows(page, ".room-settings-rename-hint"); }, read: ".settings-dialog-head" }),
-	room("Archive or delete", "a rename that changes memory", { answers: (page) => page.route(/\/rename/, json({ memoryMentions: { count: 3, lines: [1, 2, 3].map((line) => ({ line, text: `${LONG_WORD} ${ROOM} ${LONG_LINE}` })) } })), act: async (page) => { await rename(page); await page.locator(".room-settings-rename-form button[type='submit']").click(); await shows(page, ".room-settings-rename-preview"); }, read: ".settings-dialog-head-note" }),
-	room("Archive or delete", "a rename refused", { answers: (page) => page.route(/\/rename/, refused(409)), act: async (page) => { await rename(page); await page.locator(".room-settings-rename-form button[type='submit']").click(); await shows(page, ".settings-dialog-head-note"); }, read: ".settings-dialog-head-note" }),
-	room("Archive or delete", "archive refused", { answers: (page) => page.route(/\/api\/persistent-agents\/[^/]+\/archive/, refused(409)), act: async (page) => { await press(page, "Archive"); } }),
+	room("Archive or delete", "delete asked", { act: async (page) => { await pane(page).getByRole("button", { name: "Delete", exact: true }).click(); await shows(page, QUESTION); }, read: QUESTION }),
+	room("General", "renaming it", { act: rename, read: ".room-settings-rename-form" }),
+	// A state whose badge still shows on the desktop: there, a room due for Memorize shows none, since it learns from the chat.
+	room("Archive or delete", "its state beside its name", { answers: (page) => page.route(/\/api\/persistent-agents(\?|$)/, only("GET", async (route) => { const response = await served(route); const all = await response.json(); await route.fulfill({ response, json: all.map((one: object) => ({ ...one, status: "error" })) }); })), act: async (page) => { await backOnPhone(page); await shows(page, ".room-settings-status"); }, read: ".settings-dialog-heading" }),
+	room("Archive or delete", "no state for old summaries: nothing here is to be memorized", { answers: (page) => page.route(/\/api\/persistent-agents(\?|$)/, only("GET", async (route) => { const response = await served(route); const all = await response.json(); await route.fulfill({ response, json: all.map((one: object) => ({ ...one, status: "needs_absorb" })) }); })), act: async (page) => { await backOnPhone(page); if (await page.locator(".room-settings-status").count() > 0) throw new Error("the room settings still say something waits to be memorized"); }, read: ".settings-dialog-heading" }),
+	room("General", "a rename with no name", { act: async (page) => { await rename(page); await page.locator(".room-settings-rename-input").fill(""); await shows(page, ".room-settings-rename-hint"); } }),
+	room("General", "a rename that changes memory", { answers: (page) => page.route(/\/rename/, json({ memoryMentions: { count: 3, lines: [1, 2, 3].map((line) => ({ line, text: `${LONG_WORD} ${ROOM} ${LONG_LINE}` })) } })), act: async (page) => { await rename(page); await page.locator(".room-settings-rename-form button[type='submit']").click(); await shows(page, ".room-settings-rename-preview"); } }),
+	room("General", "a rename refused", { answers: (page) => page.route(/\/rename/, refused(409)), act: async (page) => { await rename(page); await page.locator(".room-settings-rename-form button[type='submit']").click(); await shows(page, ".room-settings-rename-message"); } }),
+	// Outside the room, where a refusal stands in the pane (inside, it goes to All rooms' notice).
+	room("Archive or delete", "archive refused", { room: bareRoom, answers: (page) => page.route(/\/api\/persistent-agents\/[^/]+\/archive/, refused(409)), act: async (page) => { await press(page, "Archive"); } }),
 ];
 
 // --- What is asked of every state -------------------------------------------------
@@ -717,7 +727,7 @@ async function faultsOf(page: Page, read = ".settings-dialog-pane", parts = "*")
 		// A pinned foot lies over the scrolling page by design: it is read as a box of its own.
 		const PINNED = ".skill-review-actions, .connector-waiting-foot";
 		// The cards' inner edges, and the page's own column.
-		const CARDS = ".settings-rows, .ai-profile-card, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .connector-list, .skill-table, .room-danger-zone .settings-row";
+		const CARDS = ".settings-rows, .ai-profile-card, .room-skills-rows, .connector-list, .skill-table, .room-danger-zone .settings-row";
 		const boxOf = (element: Element): Box & { what: string } | null => {
 			const card = element.closest(PINNED) ?? element.closest(CARDS);
 			const holder = card && getComputedStyle(card).display !== "contents" ? card : open;
@@ -792,16 +802,23 @@ type Read = { state: string; width: number; faults: Fault[] };
 const still = (page: Page, what: string) => waitUntil(() => page.evaluate(() => document.getAnimations().every((one) => one.playState !== "running" || one.effect?.getComputedTiming().iterations === Infinity)), `${what}: nothing moving`, 10000);
 
 /** Opens a state on a page of its window, its requests answered and the pointer away. */
-async function openState(page: Page, state: State, at: string): Promise<void> {
+async function openState(page: Page, state: State, at: string, ownRoom = desktopRoom): Promise<void> {
 	await page.unrouteAll({ behavior: "ignoreErrors" });
+	// From All rooms: a room's settings are reached in the room, which the last state may have left open. Left as a person
+	// leaves it, first, every request of the leave answered (a discard still running would race the next list), so the
+	// next entry finds the room free.
+	requestsFromNow(page);
+	await page.evaluate(() => { location.hash = "#/rooms"; });
+	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
+	await answered(page, `${at}: leaving the last room`);
 	await state.answers?.(page);
 	await page.reload();
 	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15000 });
 	requestsFromNow(page);
-	if (state.which === "room") await (state.room ?? { openWindow }).openWindow(page, "room");
+	if (state.which === "room") await (state.room ?? ownRoom).openWindow(page, "room");
 	else {
 		// The gear itself: with remote access on, the footer's first button is its pill, which opens the window elsewhere.
-		await page.locator("button.sidebar-config-gear").filter({ visible: true }).first().click();
+		await clickSidebarGear(page);
 		await page.locator(".sidebar-config-menu button, .sidebar-config-menu a").filter({ hasText: /Settings/ }).first().click();
 		await page.waitForSelector(".settings-overlay", { timeout: 10000 });
 	}
@@ -823,7 +840,7 @@ async function sweep(browser: Browser, device: "desktop" | "phone", states: Stat
 		const widths = device === "desktop" ? [1440, 761] : [390];
 		await page.setViewportSize({ width: widths[0], height: device === "desktop" ? 900 : 844 });
 		try {
-			await openState(page, state, at);
+			await openState(page, state, at, device === "desktop" ? desktopRoom : phoneRoom);
 		} catch (error) {
 			if (shots) await page.screenshot({ path: path.join(shots, `unopened-${device}-${state.name.replace(/[^A-Za-z0-9]+/g, "-")}.png`) }).catch(() => {});
 			reads.push({ state: state.name, width: widths[0], faults: [`not opened: ${(error as Error).message.split("\n").slice(0, 4).join(" ")}`] });
@@ -854,20 +871,22 @@ async function refusedProfiles(browser: Browser): Promise<void> {
 		for (const [name, value] of REFUSED_NAMES) {
 			const what = `${name} at ${width}`;
 			await openState(page, settings("Profiles", name), what);
-			const place = async () => ({ words: await edges(page, ".state-profile-new > .settings-row-main"), field: await edges(page, ".state-profile-new input"), button: await edges(page, ".state-profile-new .rs-btn") });
+			await openNewProfile(page);
+			const place = async () => ({ words: await edges(page, `${NEW_PROFILE} > .settings-row-main`), field: await edges(page, `${NEW_PROFILE} input`), button: await edges(page, `${NEW_PROFILE} .rs-btn-primary`) });
 			const before = await place();
 			await createProfile(value)(page);
 			await page.mouse.move(5, 5);
 			await still(page, what);
 			const after = await place();
-			same(after.words, before.words, `${what}: the words stay where they were`);
+			// The reason opens under the field inside the words' box, so only that box's bottom moves.
+			same({ ...after.words, bottom: 0 }, { ...before.words, bottom: 0 }, `${what}: the words stay where they were`);
 			same(after.field, before.field, `${what}: the field stays where it was`);
-			if (width > 760) same(after.button, before.button, `${what}: Create profile stays where it was`);
-			const reason = await edges(page, ".state-profile-new .workspaces-error");
-			const row = await edges(page, ".state-profile-new");
+			if (width > 760) same(after.button, before.button, `${what}: Create stays where it was`);
+			const reason = await edges(page, `${NEW_PROFILE} .workspaces-error`);
+			const row = await edges(page, NEW_PROFILE);
 			const right = width > 760 ? after.button.right : row.right;
 			assert(reason.left >= after.field.left - 1 && reason.right <= right + 1 && reason.top >= after.field.bottom && reason.bottom <= row.bottom + 1, `${what}: the reason stands under its field, inside the row: ${JSON.stringify({ reason, field: after.field, button: after.button, row })}`);
-			const words = await pane(page).locator(".state-profile-new .workspaces-error").evaluate((element) => ({ inside: element.scrollWidth <= element.clientWidth, sideways: element.closest(".settings-dialog-pane")!.scrollWidth > element.closest(".settings-dialog-pane")!.clientWidth }));
+			const words = await pane(page).locator(`${NEW_PROFILE} .workspaces-error`).evaluate((element) => ({ inside: element.scrollWidth <= element.clientWidth, sideways: element.closest(".settings-dialog-pane")!.scrollWidth > element.closest(".settings-dialog-pane")!.clientWidth }));
 			same(words, { inside: true, sideways: false }, `${what}: every word of the reason inside it, and nothing sideways`);
 		}
 		await closeContext(page.context());
@@ -875,42 +894,35 @@ async function refusedProfiles(browser: Browser): Promise<void> {
 	console.log(`  ok  ${REFUSED_NAMES.length} refused names at 1440, 761 and 390: the reason wraps in its columns, the words, the field and the button unmoved`);
 }
 
-/** A task's form on a phone: the words at a width they read at, each row's controls whole and inside the card. */
+/** A task's window on a phone: every control whole and inside it. */
 async function taskForms(browser: Browser): Promise<void> {
 	const forms: Array<[string, (page: Page) => Promise<void>]> = [
-		["a new one-time task, In", oneTime("In")], ["a new one-time task, At", oneTime("At")],
-		["a one-time task's edit, In", editOneTime("In")], ["a one-time task's edit, At", editOneTime("At")],
-		["a new daily task", (page) => newTask(page, "Daily")], ["a new weekly task", (page) => newTask(page, "Weekly")], ["a new advanced task", (page) => newTask(page, "Advanced")],
+		...["Every day", "Every week", "Once", "Custom"].map((often): [string, (page: Page) => Promise<void>] => [`a new task, ${often}`, newTask(often)]),
+		["a one-time task's edit", editTask("Check the new figures")], ["a one-time task's edit, Custom", editTask("Check the new figures", "Custom")],
 	];
 	const page = await openPage(browser, phone(), "on");
 	for (const [name, act] of forms) for (const width of [390, 320]) {
 		const what = `${name} at ${width}`;
 		await page.setViewportSize({ width, height: 844 });
-		await openState(page, room("Scheduled tasks", name, { act }), what);
-		const rows = await pane(page).locator(".room-schedules-form .settings-row:has(> .settings-row-main)").evaluateAll((all) => all.map((row) => {
+		await openState(page, room("Scheduled", name, { act }), what);
+		const rows = await page.locator(`${TASK} .sched-row`).evaluateAll((all) => all.map((row) => {
 			const box = row.getBoundingClientRect();
-			const words = row.querySelector(".settings-row-main")!.getBoundingClientRect();
-			const controls = [...row.querySelectorAll("button, input, select")].map((control) => ({ box: control.getBoundingClientRect(), whole: control.scrollWidth <= control.clientWidth }));
-			return {
-				words: Math.round(words.width), label: row.querySelector(".settings-row-label")!.textContent,
-				past: controls.filter(({ box: at }) => at.right > box.right + 1 || at.left < box.left - 1).length,
-				over: controls.filter(({ box: at }) => Math.min(at.right, words.right) - Math.max(at.left, words.left) > 1 && Math.min(at.bottom, words.bottom) - Math.max(at.top, words.top) > 1).length,
-				cut: controls.filter(({ whole }) => !whole).length,
-			};
+			const controls = [...row.querySelectorAll("button, input")].map((control) => ({ box: control.getBoundingClientRect(), whole: control.scrollWidth <= control.clientWidth }));
+			return { controls: controls.length, past: controls.filter(({ box: at }) => at.right > box.right + 1 || at.left < box.left - 1).length, cut: controls.filter(({ whole }) => !whole).length };
 		}));
 		assert(rows.length > 0, `${what}: no row to read`);
-		for (const row of rows) assert(row.words >= 120 && row.past === 0 && row.over === 0 && row.cut === 0, `${what}, ${row.label}: the words at least 120 wide, no control past the row, over the words or cut: ${JSON.stringify(row)}`);
-		same(await faultsOf(page, undefined, ".room-schedules-form *"), [], `${what}: the form's faults`);
+		for (const row of rows) assert(row.controls > 0 && row.past === 0 && row.cut === 0, `${what}: no control past its row or cut: ${JSON.stringify(row)}`);
+		same(await faultsOf(page, TASK), [], `${what}: the window's faults`);
 	}
 	await closeContext(page.context());
-	console.log(`  ok  ${forms.length} task forms at 390 and 320: words read in full, every control whole and inside its row`);
+	console.log(`  ok  ${forms.length} task windows at 390 and 320: every control whole and inside its row`);
 }
 
 /** A model's name is cut only where the words beside it leave it too little: a short one is whole beside any sentence. */
 async function modelNames(browser: Browser): Promise<void> {
 	for (const width of [1440, 761]) {
 		const page = await openPage(browser, desktop(width, 900), "on");
-		for (const state of [settings("AI setup", "a model signed out", { answers: signedOutModel }), room("Model", "signed out", { answers: signedOutModel })]) {
+		for (const state of [settings("AI models", "a model signed out", { answers: signedOutModel }), room("Model", "signed out", { answers: signedOutModel })]) {
 			const what = `${state.name} at ${width}`;
 			await openState(page, state, what);
 			await shows(page, ".room-model-unavailable");
@@ -946,8 +958,8 @@ async function keptAnswers(browser: Browser): Promise<void> {
 /** Lists whose rows have smaller words right beside a name: the row, its name and those words. */
 const NAME_LINES = [
 	{ list: "the model list", state: room("Model", "the model list", { answers: recommended, act: openModelList }), row: ".room-model-menu .room-model-option", name: ".room-model-option-name", beside: [".room-model-option-tag", ".room-model-option-context"] },
-	{ list: "Connectors", state: stateNamed("Settings, Connectors: as it is, every state and long names"), row: ".connector-list > .connector-item", name: ".connector-item-name-text", beside: [".connector-item-name > .connector-dir-kind"] },
-	{ list: "a task's runs", state: stateNamed("Room settings, Scheduled tasks: every run state and long names"), row: ".room-schedules-run-primary", name: "strong", beside: [".room-schedules-run-status"] },
+	// The new look tags a connector only where it was brought in from another app: every row here is brought in.
+	{ list: "Connectors", state: settings("Connectors", "every row brought in from another app", { answers: changed("**/api/mcp/status", (body) => ({ servers: body.servers.map((one: { source?: object }) => ({ ...one, source: { ...one.source, kind: "file", importKind: "claude-desktop", importFile: "/tmp/claude_desktop_config.json" } })) })) }), row: ".connector-list > .connector-item", name: ".connector-item-name-text", beside: [".connector-item-name > .connector-dir-kind"] },
 ];
 function stateNamed(name: string): State {
 	const state = STATES.find((one) => one.name === name);
@@ -1031,8 +1043,11 @@ let server: ChildProcessWithoutNullStreams | null = null;
 let model: http.Server | undefined;
 try {
 	const agents = await import("../src/persistent-agents.js");
-	const roomId = agents.createPersistentAgentFromScaffoldInput({ displayName: ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
-	agents.createPersistentAgentFromScaffoldInput({ displayName: BARE_ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
+	const [roomId, phoneRoomId] = [ROOM, PHONE_ROOM].map((displayName) => agents.createPersistentAgentFromScaffoldInput({ displayName, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId);
+	const bareRoomId = agents.createPersistentAgentFromScaffoldInput({ displayName: BARE_ROOM, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }).agent.agentId;
+	// On a model that is gone, so its door carries the gear: its settings open outside the room, with no conversation open.
+	const goneModel = { provider: "gone-provider", model: "gone-model" };
+	(await import("../src/room-models.js")).writeRoomModels(bareRoomId, { conversation: goneModel, memory: goneModel });
 	// A model server is never asked here; the app wants one set up to show its rooms.
 	const modelPort = await freePort();
 	model = http.createServer((_req, res) => { res.writeHead(500); res.end(); }).listen(modelPort, "127.0.0.1");
@@ -1047,10 +1062,7 @@ try {
 	}])) }));
 	const now = Date.now();
 	fs.writeFileSync(path.join(agentDir, "mcp-connector-checks.json"), JSON.stringify({ schemaVersion: 1, checks: { "ticket-desk": { at: now, ok: false, httpStatus: 404, error: "HTTP 404" }, "slow-desk": { at: now, ok: false, error: "fetch failed" }, "long-address": { at: now, ok: false, needsAuth: true, httpStatus: 401 } } }));
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXETA_SKILLS_ALLOW_LOCAL_REPO: "1", EXXPERTS_SKILLS_FEATURED_SOURCES: JSON.stringify([{ source: teamRepo, author: "team" }, { source: path.join(tempRoot, "missing"), author: "nobody" }]), EXXPERTS_CODING_AGENT_DIR: agentDir, PI_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;
@@ -1062,23 +1074,25 @@ try {
 		return JSON.parse(text);
 	};
 	await seed("POST", "/api/auth/api-key", { provider: "synthetic", key: "synthetic-test-key" });
-	const at = `/api/persistent-agents/${encodeURIComponent(roomId)}`;
-	await seed("POST", `${at}/schedules`, { name: "Weekly summary", type: "cron", schedule: "0 0 9 * * 1", prompt: "Write the weekly summary of the reports.", enabled: true });
-	await seed("POST", `${at}/schedules`, { name: "Check the new figures", type: "once", schedule: "+30m", prompt: "Check the figures that came in today.", enabled: true });
 	await seed("POST", "/api/settings/state-profile/create", { name: LONG_WORD });
 
 	const scan = await seed("POST", "/api/skills/repo/scan", { source: teamRepo });
 	for (const name of ["pdf", LONG_SKILL]) await seed("POST", "/api/skills/repo/import", { token: scan.token, path: `skills/${name}` });
-	for (const name of ["pdf", LONG_SKILL]) await seed("PUT", `${at}/skill-settings`, { action: "enable", name });
-	for (const id of ["team-wiki", "long-word", "ticket-desk"]) await seed("PUT", `${at}/mcp-connectors`, { action: "grant", name: id });
-	for (const [topic, text] of [[LONG_WORD, LONG_LINE], ["General", `${LONG_WORD}${LONG_WORD}`], ["General", "Reports go out on Fridays."]]) await seed("POST", `${at}/memory/entries`, { topic, kind: "fact", text, newTopic: true });
-	const archived = await seed("POST", `${at}/memory/entries`, { topic: "General", kind: "fact", text: `${LONG_WORD} ${LONG_LINE}`, newTopic: true });
-	const gone = await authedFetch(`${baseUrl}${at}/memory/entries/${encodeURIComponent(archived.entry.id)}`, { method: "DELETE" });
-	assert(gone.ok, `archiving a note: ${gone.status}`);
-	const folder = path.join(tempHome, "Documents", LONG_WORD);
-	fs.mkdirSync(folder, { recursive: true });
-	await seed("PUT", `${at}/workspace-default`, { root: folder, workspaceAccessMode: "localFiles", bashEnabled: true });
-	await seed("PUT", `${at}/threads/pi_look_conversation_0001`, { state: "active", origin: "launcher", model: { provider: "synthetic", model: "room-model" }, items: [] });
+	for (const room of [roomId, phoneRoomId]) {
+		const at = `/api/persistent-agents/${encodeURIComponent(room)}`;
+		await seed("POST", `${at}/schedules`, { name: "Weekly summary", type: "cron", schedule: "0 0 9 * * 1", prompt: "Write the weekly summary of the reports.", enabled: true });
+		await seed("POST", `${at}/schedules`, { name: "Check the new figures", type: "once", schedule: "+30m", prompt: "Check the figures that came in today.", enabled: true });
+		for (const name of ["pdf", LONG_SKILL]) await seed("PUT", `${at}/skill-settings`, { action: "enable", name });
+		for (const id of ["team-wiki", "long-word", "ticket-desk"]) await seed("PUT", `${at}/mcp-connectors`, { action: "grant", name: id });
+		for (const [topic, text] of [[LONG_WORD, LONG_LINE], ["General", `${LONG_WORD}${LONG_WORD}`], ["General", "Reports go out on Fridays."]]) await seed("POST", `${at}/memory/entries`, { topic, kind: "fact", text, newTopic: true });
+		const archived = await seed("POST", `${at}/memory/entries`, { topic: "General", kind: "fact", text: `${LONG_WORD} ${LONG_LINE}`, newTopic: true });
+		const gone = await authedFetch(`${baseUrl}${at}/memory/entries/${encodeURIComponent(archived.entry.id)}`, { method: "DELETE" });
+		assert(gone.ok, `archiving a note: ${gone.status}`);
+		const folder = path.join(tempHome, "Documents", LONG_WORD);
+		fs.mkdirSync(folder, { recursive: true });
+		await seed("PUT", `${at}/workspace-default`, { root: folder, workspaceAccessMode: "localFiles", bashEnabled: true });
+		await seed("PUT", `${at}/threads/pi_look_conversation_0001`, { state: "active", origin: "launcher", model: { provider: "synthetic", model: "room-model" }, items: [] });
+	}
 
 	const browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
 	try {

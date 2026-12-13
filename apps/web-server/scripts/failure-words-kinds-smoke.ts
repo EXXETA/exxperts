@@ -268,7 +268,8 @@ check((turnFailureLine as any)("GPT 6", "connection", "openai", undefined, true)
 	check(typed?.text === "What changed?", `the message the room shows is handed back, got ${JSON.stringify(typed)}`);
 	const spent = await (stepBackFromFailedPrompt as any)(fakeSession("Summarise this.", { provider: "openai", model: "gpt-5.5", errorMessage: "429 You exceeded your current quota, please check your plan and billing details. insufficient_quota" }), { shown: "Summarise this." });
 	check(spent?.failure === "quota" && spent?.quotaWay?.kind === "key", `a spent key's hand-back carries who can lift it, got ${JSON.stringify(spent)}`);
-	const handBack = (name: string, returned: lines.ReturnedPromptFrame, shared: boolean) => lines.failureLineText(lines.returnedFailureLine(name, returned, shared), "lost");
+	// The line a failed message's cause, as the step back keeps it, says.
+	const handBack = (name: string, returned: { text?: string; failure?: string; model?: { provider: string; model: string }; quotaWay?: lines.QuotaWay }, shared: boolean) => lines.failureLineText(lines.turnFailureLine(name, returned.failure as never, returned.model?.provider, returned.quotaWay, shared), "lost");
 	if (spent?.quotaWay) {
 		const line = handBack("GPT-5.5", spent, false);
 		check(line.includes(`Check your plan or balance with ${spent.quotaWay.provider}, or choose another model in Room settings, Model.`), `a spent key's hand-back line keeps its way on, got "${line}"`);
@@ -299,17 +300,16 @@ check(modelUnreachableSentence("quota", model) === "Claude Sonnet 5 has reached 
 check(modelUnreachableSentence("not-answering", model, undefined, "connection" as never) === "Claude Sonnet 5 could not be reached. Nothing was lost. Try again in a moment; if it repeats, tell your admin.", `the Memory notice's connection line on a shared server, got "${modelUnreachableSentence("not-answering", model, undefined, "connection" as never)}"`);
 check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude Sonnet 5 refused this request: the gateway may not accept the saved key, or the model may not be offered to you. Nothing was lost. Tell your admin.", `the Memory notice's gateway refusal on a shared server tells the admin, got "${modelUnreachableSentence("gateway-refused" as never, model)}"`);
 
-// A failure that ended while nobody was in the room is worded on the way in: on a shared server
-// its way on is the admin, as the live line's is.
+// A failed message's line from the cause its step back keeps: on a shared server its way on is the admin.
 {
-	const handBack = (name: string, returned: lines.ReturnedPromptFrame, shared: boolean) => lines.failureLineText(lines.returnedFailureLine(name, returned, shared), "lost");
+	// The line a failed message's cause, as the step back keeps it, says.
+	const handBack = (name: string, returned: { text?: string; failure?: string; model?: { provider: string; model: string }; quotaWay?: lines.QuotaWay }, shared: boolean) => lines.failureLineText(lines.turnFailureLine(name, returned.failure as never, returned.model?.provider, returned.quotaWay, shared), "lost");
 	{
 	const connection = handBack("GPT-5.5", { text: "hello", failure: "connection", model: { provider: "openai", model: "gpt-5.5" } }, true);
 	check(connection === "GPT-5.5 could not be reached. Nothing was lost. Try again in a moment; if it repeats, tell your admin.", `a connection hand-back on a shared server tells the admin, got "${connection}"`);
 	const quota = handBack("Claude Sonnet 5", { text: "hello", failure: "quota", model: { provider: "anthropic-api-key", model: "claude-sonnet-5" } }, true);
 	check(quota === "Claude Sonnet 5 has reached its usage limit or run out of credit. Nothing was lost. Tell your admin, or choose another model in Room settings, Model.", `a quota hand-back on a shared server tells the admin, got "${quota}"`);
 	check(handBack("GPT-5.5", { text: "hello", failure: "connection", model: { provider: "openai", model: "gpt-5.5" } }, false).endsWith("Check your internet connection, then try again."), "on someone's own computer the connection line is unchanged");
-	check(handBack("GPT-5.5", { text: "hello", stopped: true }, true) === lines.STOPPED_LINE, "a stopped hand-back keeps the Stop line");
 	}
 }
 
@@ -336,7 +336,7 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 {
 	type Buttons = { tryAgain: boolean; chooseModel: boolean; replaceKey: boolean; reviewMemory?: boolean };
 	const buttonsOf = (lines as Record<string, unknown>).failureButtons as ((cause: string | undefined, way: QuotaWay | undefined, shared: boolean) => Buttons) | undefined;
-	const wordsOf = (lines as Record<string, unknown>).failureLineWords as ((text: string, buttons: Buttons) => string) | undefined;
+	const wordsOf = (lines as Record<string, unknown>).failureLineWords as ((text: string, buttons: Buttons, othersChoose?: string) => string) | undefined;
 	// A line as saved, without its fields, is read into them once on the way in: then its cause and the rest.
 	const partsOf = (text: string) => lines.failureLineParts(lines.savedFailureLineShown({ text }));
 	check(typeof buttonsOf === "function", "the newest line's buttons are decided in one place");
@@ -364,13 +364,15 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 			["cut-off", undefined, false, "Try again"],
 			["still-busy", undefined, false, "Try again"],
 			["region-or-plan", undefined, false, "Choose another model"],
-			["refused", undefined, false, "Choose another model"],
+			["refused", undefined, false, "Try again|Choose another model"],
 			["too-large", undefined, false, "Choose another model"],
 			["request-size", undefined, false, ""],
 			["request-size", undefined, true, ""],
 			["not-on-account", undefined, false, "Choose another model"],
 			["not-offered", undefined, false, "Choose another model"],
-			["overflow", undefined, false, "Review memory|Choose another model"],
+			// Review is reached only on a shared server: on the desktop the room learns from the chat.
+			["overflow", undefined, false, "Choose another model"],
+			["overflow", undefined, true, "Review memory|Choose another model"],
 			["message-over-window", undefined, false, "Choose another model"],
 			["conversation-over-window", undefined, false, "Choose another model"],
 			["window-set-larger", undefined, false, "Choose another model"],
@@ -388,13 +390,13 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 			const pairs: Array<[string, string, QuotaWay | undefined, boolean, string]> = [
 				["GPT 6 has reached its usage limit or run out of credit. Check your plan or balance with OpenAI, or choose another model in Room settings, Model.", "quota", { kind: "key", provider: "OpenAI" }, false, "GPT 6 has reached its usage limit or run out of credit. Check your plan or balance with OpenAI, or choose another model."],
 				["GPT 6 refused this request: it may not be offered in your region or on your plan. Choose another model in Room settings, Model.", "region-or-plan", undefined, false, "GPT 6 refused this request: it may not be offered in your region or on your plan."],
-				[`Acme Model ${gatewayCause}. Replace the gateway's key in Settings, AI setup, or choose another model in Room settings, Model.`, "gateway-refused", undefined, false, `Acme Model ${gatewayCause}. Replace the gateway's key, or choose another model.`],
+				[`Acme Model ${gatewayCause}. Replace the gateway's key in Settings, AI models, or choose another model in Room settings, Model.`, "gateway-refused", undefined, false, `Acme Model ${gatewayCause}. Replace the gateway's key, or choose another model.`],
 				[`Acme Model ${gatewayCause}. Tell your admin, or choose another model in Room settings, Model.`, "gateway-refused", undefined, true, `Acme Model ${gatewayCause}. Tell your admin, or choose another model.`],
 				["GPT 6 could not answer this message. Your message is still above. Try again; if it repeats, choose another model in Room settings, Model.", "other", undefined, false, "GPT 6 could not answer this message. Your message is still above. Try again; if it repeats, choose another model."],
 				["GPT 6 could not respond: the conversation plus this room's memory are more than it can read at once. Run Review from Maintain to shrink memory, or continue on a model that can read more at once in Room settings, Model.", "overflow", undefined, false, "GPT 6 could not respond: the conversation plus this room's memory are more than it can read at once. Run Review from Maintain to shrink memory, or continue on a model that can read more at once."],
-				["GPT 6 can't read this conversation and the room's memory at once. Shrink memory with Review from Maintain, or continue on a model that can read more at once in Room settings, Model.", "overflow", undefined, false, "GPT 6 can't read this conversation and the room's memory at once. Shrink memory with Review, or continue on a model that can read more at once."],
+				["GPT 6 can't read this conversation and the room's memory at once. Shrink memory with Review from Maintain, or continue on a model that can read more at once in Room settings, Model.", "overflow", undefined, true, "GPT 6 can't read this conversation and the room's memory at once. Shrink memory with Review, or continue on a model that can read more at once."],
 				["GPT 6 can't read this message at once. Shorten it, or continue on a model that can read more at once in Room settings, Model.", "message-over-window", undefined, false, "GPT 6 can't read this message at once. Shorten it, or continue on a model that can read more at once."],
-				["Acme Model can read only 8,192 tokens at once, less than the context window set in AI setup (32,768). Correct it in AI setup, or choose another model in Room settings, Model.", "window-set-larger", undefined, false, "Acme Model can read only 8,192 tokens at once, less than the context window set in AI setup (32,768). Correct it in AI setup, or choose another model."],
+				["Acme Model can read only 8,192 tokens at once, less than the context window set in AI models (32,768). Correct it in AI models, or choose another model in Room settings, Model.", "window-set-larger", undefined, false, "Acme Model can read only 8,192 tokens at once, less than the context window set in AI models (32,768). Correct it in AI models, or choose another model."],
 				["Acme Model can read only 8,192 tokens at once, less than the context window set for it (32,768). Tell your admin, or choose another model in Room settings, Model.", "window-set-larger", undefined, true, "Acme Model can read only 8,192 tokens at once, less than the context window set for it (32,768). Tell your admin, or choose another model."],
 				["GPT 6 can't read this conversation at once. Continue on a model that can read more at once in Room settings, Model.", "conversation-over-window", undefined, false, "GPT 6 can't read this conversation at once. Continue on a model that can read more at once."],
 				["GPT 6 could not be reached. Check your internet connection, then try again.", "connection", undefined, false, "GPT 6 could not be reached. Check your internet connection, then try again."],
@@ -404,6 +406,19 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 				["GPT 6 is still busy after several tries. Try again later.", "still-busy", undefined, false, "GPT 6 is still busy after several tries. Try again later."],
 			];
 			for (const [text, cause, way, shared, shown] of pairs) check(newest(text, cause, way, shared) === shown, `the newest ${cause} line${shared ? " on a shared server" : ""} reads ${JSON.stringify(shown)}, got ${JSON.stringify(newest(text, cause, way, shared))}`);
+			// Someone who can only chat in a shared room has no Choose another model: each way to another model says who can choose one instead.
+			const others = "Only the room's owner and people who can edit it can choose another model.";
+			const chatOnly = (text: string, cause: string, way?: QuotaWay) => wordsOf(text, { ...buttonsOf(cause, way, true), chooseModel: false }, others);
+			const chatOnlyPairs: Array<[string, string, QuotaWay | undefined, string]> = [
+				["GPT 6 refused this request: it may not be offered in your region or on your plan. Choose another model in Room settings, Model.", "region-or-plan", undefined, `GPT 6 refused this request: it may not be offered in your region or on your plan. ${others}`],
+				["GPT 6 has reached its usage limit. Tell your admin, or choose another model in Room settings, Model.", "quota", { kind: "shared" }, `GPT 6 has reached its usage limit. Tell your admin. ${others}`],
+				["GPT 6 could not answer this message. Your message is still above. Try again; if it repeats, choose another model in Room settings, Model.", "other", undefined, `GPT 6 could not answer this message. Your message is still above. ${others}`],
+				["GPT 6 can't read this message at once. Shorten it, or continue on a model that can read more at once in Room settings, Model.", "message-over-window", undefined, `GPT 6 can't read this message at once. Shorten it. ${others}`],
+				["GPT 6 can't read this conversation at once. Continue on a model that can read more at once in Room settings, Model.", "conversation-over-window", undefined, `GPT 6 can't read this conversation at once. ${others}`],
+			];
+			for (const [text, cause, way, shown] of chatOnlyPairs) check(chatOnly(text, cause, way) === shown, `the newest ${cause} line, for someone who can only chat, reads ${JSON.stringify(shown)}, got ${JSON.stringify(chatOnly(text, cause, way))}`);
+			// [control] the same words with no one else to name keep their way to another model.
+			check(wordsOf("GPT 6 can't read this conversation at once. Continue on a model that can read more at once in Room settings, Model.", { ...buttonsOf("conversation-over-window", undefined, true), chooseModel: false }) === "GPT 6 can't read this conversation at once. Continue on a model that can read more at once in Room settings, Model.", "with no one else to name, the words keep their way to another model");
 			// The overflow line names memory only where the conversation and memory overflow; the message alone has its own line.
 			const overflowOf = (name: string) => lines.failureLineText(lines.overflowLine(name), "lost");
 			const overWindowOf = (name: string) => lines.failureLineText(lines.messageOverWindowLine(name), "lost");
@@ -437,16 +452,17 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 				const unnamed = "400 the input length exceeds the context length";
 				const facts = (over: Partial<Facts>): Facts => ({ modelName: "Acme Model", words: smaller, messageOverWindow: false, memoryEmpty: false, windowSetInSetup: 32_768, shared: false, ...over });
 				const chosen: Array<[string, Facts, string, string]> = [
-					["a smaller named limit on this computer, the room with memory: C1 before the memory line", facts({}), "window-set-larger", "Acme Model can read only 8,192 tokens at once, less than the context window set in AI setup (32,768). Nothing was lost. Correct it in AI setup, or choose another model in Room settings, Model."],
+					["a smaller named limit on this computer, the room with memory: C1 before the memory line", facts({}), "window-set-larger", "Acme Model can read only 8,192 tokens at once, less than the context window set in AI models (32,768). Nothing was lost. Correct it in AI models, or choose another model in Room settings, Model."],
 					["a smaller named limit on a shared server", facts({ shared: true }), "window-set-larger", "Acme Model can read only 8,192 tokens at once, less than the context window set for it (32,768). Nothing was lost. Tell your admin, or choose another model in Room settings, Model."],
-					["a smaller named limit in a room with nothing in memory", facts({ memoryEmpty: true }), "window-set-larger", "Acme Model can read only 8,192 tokens at once, less than the context window set in AI setup (32,768). Nothing was lost. Correct it in AI setup, or choose another model in Room settings, Model."],
-					["a smaller named limit and a message over the window", facts({ messageOverWindow: true }), "window-set-larger", "Acme Model can read only 8,192 tokens at once, less than the context window set in AI setup (32,768). Nothing was lost. Correct it in AI setup, or choose another model in Room settings, Model."],
-					["a named limit no smaller than the window set: the memory line", facts({ windowSetInSetup: 8192 }), "overflow", "Acme Model can't read this conversation and the room's memory at once. Nothing was lost. Shrink memory with Review from Maintain, or continue on a model that can read more at once in Room settings, Model."],
-					["a built-in provider's own window: the memory line", facts({ windowSetInSetup: undefined }), "overflow", "Acme Model can't read this conversation and the room's memory at once. Nothing was lost. Shrink memory with Review from Maintain, or continue on a model that can read more at once in Room settings, Model."],
+					["a smaller named limit in a room with nothing in memory", facts({ memoryEmpty: true }), "window-set-larger", "Acme Model can read only 8,192 tokens at once, less than the context window set in AI models (32,768). Nothing was lost. Correct it in AI models, or choose another model in Room settings, Model."],
+					["a smaller named limit and a message over the window", facts({ messageOverWindow: true }), "window-set-larger", "Acme Model can read only 8,192 tokens at once, less than the context window set in AI models (32,768). Nothing was lost. Correct it in AI models, or choose another model in Room settings, Model."],
+					["a named limit no smaller than the window set: the memory line", facts({ windowSetInSetup: 8192 }), "overflow", "Acme Model can't read this chat and the room's notes at once. Nothing was lost. Continue on a model that can read more at once in Room settings, Model."],
+					["a built-in provider's own window: the memory line", facts({ windowSetInSetup: undefined }), "overflow", "Acme Model can't read this chat and the room's notes at once. Nothing was lost. Continue on a model that can read more at once in Room settings, Model."],
 					["no named limit, a room with nothing in memory, the message fits: C2", facts({ words: unnamed, memoryEmpty: true }), "conversation-over-window", "Acme Model can't read this conversation at once. Nothing was lost. Continue on a model that can read more at once in Room settings, Model."],
 					["a built-in provider's limit, a room with nothing in memory, the message fits: C2", facts({ windowSetInSetup: undefined, memoryEmpty: true }), "conversation-over-window", "Acme Model can't read this conversation at once. Nothing was lost. Continue on a model that can read more at once in Room settings, Model."],
 					["no named limit, a message over the window by itself: the message line", facts({ words: unnamed, memoryEmpty: true, messageOverWindow: true }), "message-over-window", "Acme Model can't read this message at once. Nothing was lost. Shorten it, or continue on a model that can read more at once in Room settings, Model."],
-					["no named limit, a room with memory: the memory line", facts({ words: unnamed }), "overflow", "Acme Model can't read this conversation and the room's memory at once. Nothing was lost. Shrink memory with Review from Maintain, or continue on a model that can read more at once in Room settings, Model."],
+					["no named limit, a room with memory: the memory line", facts({ words: unnamed }), "overflow", "Acme Model can't read this chat and the room's notes at once. Nothing was lost. Continue on a model that can read more at once in Room settings, Model."],
+					["no named limit, a room with memory, on a shared server: the memory line with Review", facts({ words: unnamed, shared: true }), "overflow", "Acme Model can't read this conversation and the room's memory at once. Nothing was lost. Shrink memory with Review from Maintain, or continue on a model that can read more at once in Room settings, Model."],
 				];
 				for (const [label, given, cause, text] of chosen) {
 					const got = overflowLineOf(given);
@@ -458,7 +474,7 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 				const c1Kept = lines.lineWithMessage({ text: c1.text, parts: c1.parts }, "above");
 				check(c1Back.text.includes("(32,768). Correct it") && c1Back.messageBack === true, `C1 says nothing of where the message is once it is back, got ${JSON.stringify(c1Back)}`);
 				check(c1Kept.text.includes("(32,768). Your message is still above. Correct it") && c1Kept.messageAbove === true, `C1 says the message is still above while it stays, got ${JSON.stringify(c1Kept)}`);
-				check(lines.failureLineParts(c1Back).cause === "Acme Model can read only 8,192 tokens at once, less than the context window set in AI setup (32,768).", `C1's cause is its first sentence, got ${JSON.stringify(lines.failureLineParts(c1Back))}`);
+				check(lines.failureLineParts(c1Back).cause === "Acme Model can read only 8,192 tokens at once, less than the context window set in AI models (32,768).", `C1's cause is its first sentence, got ${JSON.stringify(lines.failureLineParts(c1Back))}`);
 			}
 			const plain = "The model could not answer this message. Nothing was lost. Try again; if it repeats, choose another model in Room settings, Model.";
 			check(wordsOf(plain, { tryAgain: false, chooseModel: false, replaceKey: false }) === plain, `a line with no buttons keeps every word, got ${JSON.stringify(wordsOf(plain, { tryAgain: false, chooseModel: false, replaceKey: false }))}`);
@@ -516,7 +532,7 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 	}
 	// Try again on a line whose message stayed above sends that message again whole, its files included, or not at all.
 	type Carried = { name: string; bytes: number; extension: string };
-	const sentAgain = (lines as Record<string, unknown>).messageSentAgain as ((items: unknown[], lineId: string, existingNames?: ReadonlySet<string>) => { text: string; attachments: Carried[] } | null) | undefined;
+	const sentAgain = (lines as Record<string, unknown>).messageSentAgain as ((items: unknown[], lineId: string, existingNames?: ReadonlySet<string>) => { id: string; text: string; attachments: Carried[] } | null) | undefined;
 	check(typeof sentAgain === "function", "what Try again sends again is decided in one place");
 	if (sentAgain) {
 		const notes: Carried = { name: "notes.txt", bytes: 24, extension: ".txt" };
@@ -525,17 +541,20 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 		const earlier = [{ kind: "user", id: "u0", text: "Earlier." }, { kind: "assistant", id: "a0", text: "An answer." }];
 		const files = new Set(["notes.txt", "chart.png"]);
 		const shown = (value: unknown) => JSON.stringify(value);
-		check(shown(sentAgain([...earlier, { kind: "user", id: "u1", text: "Summarise this." }, line], "line", files)) === shown({ text: "Summarise this.", attachments: [] }), "typed text is sent again as typed");
-		check(shown(sentAgain([...earlier, { kind: "user", id: "u1", text: "Summarise this.", attachments: [notes] }, line], "line", files)) === shown({ text: "Summarise this.", attachments: [notes] }), "a message with a file is sent again with its file");
-		check(shown(sentAgain([...earlier, { kind: "user", id: "u1", text: "", attachments: [picture] }, line], "line", files)) === shown({ text: "", attachments: [picture] }), "a picture alone is sent again");
-		check(shown(sentAgain([...earlier, { kind: "user", id: "u1", text: "Summarise this.", attachments: [notes] }, line], "line")) === shown({ text: "Summarise this.", attachments: [notes] }), "while the room's files are not read yet, the file is taken as there");
+		check(shown(sentAgain([...earlier, { kind: "user", id: "u1", text: "Summarise this." }, line], "line", files)) === shown({ id: "u1", text: "Summarise this.", attachments: [] }), "typed text is sent again as typed");
+		check(shown(sentAgain([...earlier, { kind: "user", id: "u1", text: "Summarise this.", attachments: [notes] }, line], "line", files)) === shown({ id: "u1", text: "Summarise this.", attachments: [notes] }), "a message with a file is sent again with its file");
+		check(shown(sentAgain([...earlier, { kind: "user", id: "u1", text: "", attachments: [picture] }, line], "line", files)) === shown({ id: "u1", text: "", attachments: [picture] }), "a picture alone is sent again");
+		check(shown(sentAgain([...earlier, { kind: "user", id: "u1", text: "Summarise this.", attachments: [notes] }, line], "line")) === shown({ id: "u1", text: "Summarise this.", attachments: [notes] }), "while the room's files are not read yet, the file is taken as there");
 		check(sentAgain([...earlier, { kind: "user", id: "u1", text: "Summarise this.", attachments: [notes] }, line], "line", new Set(["chart.png"])) === null, "a file no longer in the room's Attachments: nothing is sent again");
 		check(sentAgain([...earlier, { kind: "consult", id: "c1" }, { kind: "user", id: "u1", text: "Use what Notes said." }, line], "line", files) === null, "a message a transfer rode ahead of: nothing is sent again");
 		check(sentAgain([...earlier, { kind: "task", id: "t1" }, { kind: "user", id: "u1", text: "Use the chart." }, line], "line", files) === null, "a message a specialist's result rode ahead of: nothing is sent again");
-		check(shown(sentAgain([{ kind: "consult", id: "c0" }, ...earlier, { kind: "user", id: "u1", text: "Summarise this." }, line], "line", files)) === shown({ text: "Summarise this.", attachments: [] }), "a transfer an earlier message carried does not count");
+		check(shown(sentAgain([{ kind: "consult", id: "c0" }, ...earlier, { kind: "user", id: "u1", text: "Summarise this." }, line], "line", files)) === shown({ id: "u1", text: "Summarise this.", attachments: [] }), "a transfer an earlier message carried does not count");
 		check(sentAgain([...earlier, { kind: "user", id: "u1", text: "  " }, line], "line", files) === null, "nothing to send: nothing is sent again");
 		check(sentAgain([line], "line", files) === null, "no message above: nothing is sent again");
 	}
+	// Sent again whole, it names that message, so the room takes its own Memory decision; the page's switch says nothing then.
+	const memoryOfSend = (lines as Record<string, unknown>).memoryOfSend as ((againOf: string | undefined, shownOff: boolean) => unknown) | undefined;
+	check(JSON.stringify([memoryOfSend?.("u1", true), memoryOfSend?.(undefined, true), memoryOfSend?.(undefined, false)]) === JSON.stringify([{ again: "u1" }, { memoryOff: true }, {}]), "Try again names the message it sends again, and only another message says the page showed Memory off");
 	const backInBox = lines.lineWithMessage(lines.savedFailureLineShown({ text: "GPT 6 could not answer this message. Your message is still above. Try again." }), "back");
 	check(backInBox.text === "GPT 6 could not answer this message. Try again." && backInBox.messageBack === true && backInBox.messageAbove === undefined, `a line that said the message is still above says nothing of where it is once it is back, got ${JSON.stringify(backInBox)}`);
 }
@@ -557,13 +576,25 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 		check(nothing.failure === undefined && nothing.words === undefined, `the runtime's own refusal is a size problem, with no Details, got ${JSON.stringify(nothing)}`);
 	}
 	{
-		const shorten = (summaryCut: boolean, messageAbove = false) => { const parts = lines.couldNotShortenLine("Claude Haiku 5.5", summaryCut, messageAbove); return { text: lines.failureLineText(parts, messageAbove ? "above" : "lost"), parts }; };
+		const shorten = (summaryCut: boolean, messageAbove = false) => { const { parts } = lines.couldNotShortenLine("Claude Haiku 5.5", summaryCut, messageAbove); return { text: lines.failureLineText(parts, messageAbove ? "above" : "lost"), parts }; };
 		check(shorten(false).text === "The room could not shorten this conversation enough for Claude Haiku 5.5. Your memory is unchanged. Remember, then continue, or choose a model that reads more at once in Room settings, Model.", `the words stay as they were, got ${JSON.stringify(shorten(false).text)}`);
 		const above = shorten(true, true);
 		const back = lines.lineWithMessage(above, "back");
 		check(lines.failureLineParts(above).cause === "The room could not shorten this conversation enough for Claude Haiku 5.5." && lines.failureLineParts(back).rest.startsWith("Your memory is unchanged."), `the cause first, then the rest, got ${JSON.stringify(back.text)}`);
 		const buttons = lines.failureButtons("could-not-shorten" as never, undefined, false);
 		check(buttons.chooseModel && !buttons.tryAgain, `a size problem offers another model and no Try again, got ${JSON.stringify(buttons)}`);
+		// On the desktop Remember is gone: the way on is another model, and with none that reads more, the chat can't go on.
+		const desktopLine = (summaryCut: boolean, noModelReadsMore: boolean) => lines.couldNotShortenLine("Claude Haiku 5.5", summaryCut, false, { noModelReadsMore });
+		const desktop = (summaryCut: boolean, noModelReadsMore: boolean) => lines.failureLineText(desktopLine(summaryCut, noModelReadsMore).parts, "lost");
+		check(desktop(false, false) === "The room couldn't shorten this chat enough for Claude Haiku 5.5. Continue on a model that can read more at once in Room settings, Model.", `the desktop's line names another model, got ${JSON.stringify(desktop(false, false))}`);
+		check(desktop(true, false) === "The room couldn't shorten this chat enough for Claude Haiku 5.5. Continue on a model that writes longer answers in Room settings, Model.", `a summary cut at the output limit needs a model that writes longer answers, got ${JSON.stringify(desktop(true, false))}`);
+		check(desktop(false, true) === "The room couldn't shorten this chat enough for Claude Haiku 5.5, and no model here reads more at once, so this chat can't go on.", `with no model that reads more, the chat can't go on, got ${JSON.stringify(desktop(false, true))}`);
+		check(desktop(true, true) === desktop(true, false), "a summary cut still names a model that writes longer answers");
+		// The line's buttons follow its words: another model where one reads more, none where the chat can't go on.
+		const desktopButtons = (summaryCut: boolean, noModelReadsMore: boolean) => lines.failureButtons(desktopLine(summaryCut, noModelReadsMore).failure, undefined, false);
+		check(desktopButtons(false, false).chooseModel && desktopButtons(true, true).chooseModel, `a desktop line that names another model offers it, got ${JSON.stringify([desktopButtons(false, false), desktopButtons(true, true)])}`);
+		check(Object.values(desktopButtons(false, true)).every((offered) => !offered), `a chat that can't go on offers no button, got ${JSON.stringify(desktopButtons(false, true))}`);
+		check(![desktop(false, false), desktop(true, false), desktop(false, true)].some((text) => /Remember|memory/i.test(text)), "no desktop line names Remember or memory");
 	}
 }
 
@@ -579,6 +610,31 @@ check(modelUnreachableSentence("gateway-refused" as never, model) === "Claude So
 	check(lines.failureLineText(lines.turnFailureLine("GPT 6", "request-size", "openai", undefined, true), "above") === lines.failureLineText(bySize, "above"), "a shared server says the same");
 	check(causes.turnFailureOf("413 Request Entity Too Large", false, "openai", false, { errorStatus: 413 }) === "request-size", "a 413 is a request refused for its size");
 	check(overflowOf("Request too large for gpt-6 in organization org-x on tokens per min (TPM): Limit 30000, Requested 50000.") === "too-large", "a per-minute ceiling stays too large, not an overflow");
+}
+
+// A too-full conversation in a room where the reader can only chat: Review and the room's model are the owner's and
+// editors', so the newest line's way on says who can [control: an editor reads the ways].
+{
+	const pageRequire = (await import("node:module")).createRequire(new URL("../../web-ui/package.json", import.meta.url));
+	const { createElement } = pageRequire("react");
+	(globalThis as any).React = pageRequire("react");
+	const { renderToStaticMarkup } = pageRequire("react-dom/server");
+	const fromPage = (file: string) => import(pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), `../../web-ui/src/${file}`)).href) as Promise<any>;
+	const { Message } = await fromPage("components/Message.tsx");
+	const { RoomReadOnly, ROOM_OVERFLOW_READ_ONLY_LINE } = await fromPage("room-read-only.ts");
+	const noop = () => {};
+	const item = { kind: "system", id: "overflow-1", level: "error", failure: "overflow", ...lines.failureLine(lines.overflowLine("GPT-6.1 Sol"), "lost") };
+	const drawn = (readOnly: boolean) => {
+		const failureActions = { shared: true, reviewsMemory: !readOnly, choosesModel: !readOnly, tryAgainUnavailable: false, onTryAgain: noop, onReviewMemory: noop, onChooseModel: noop, onReplaceKey: noop, onOpenAiSetup: noop };
+		const realError = console.error;
+		console.error = (...args: unknown[]) => { if (!String(args[0]).includes("useLayoutEffect does nothing on the server")) realError(...args); };
+		try { return String(renderToStaticMarkup(createElement(RoomReadOnly.Provider, { value: readOnly }, createElement(Message, { item, newestFailure: true, failureActions })))); } finally { console.error = realError; }
+	};
+	const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+	const chatOnly = textOf(drawn(true));
+	check(typeof ROOM_OVERFLOW_READ_ONLY_LINE === "string" && chatOnly.includes(ROOM_OVERFLOW_READ_ONLY_LINE) && !chatOnly.includes("Review") && !chatOnly.includes("Room settings"), `the newest too-full line, for someone who can only chat, says who can shrink memory or choose a model, got ${chatOnly.slice(0, 400)}`);
+	const editor = textOf(drawn(false));
+	check(!editor.includes(String(ROOM_OVERFLOW_READ_ONLY_LINE)) && editor.includes("Review"), `control: the newest too-full line, for an editor, names Review, got ${editor.slice(0, 400)}`);
 }
 
 if (failures.length > 0) throw new Error(`failure words by kind:\n  ${failures.join("\n  ")}`);

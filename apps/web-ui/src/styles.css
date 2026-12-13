@@ -26,7 +26,7 @@
 @import "./styles/16-composer.css";
 @import "./styles/17-dashboard.css";
 @import "./styles/18-memory-screen.css";
-@import "./styles/19-wallet.css";
+@import "./styles/19-usage-shared.css";
 @import "./styles/20-approvals.css";
 @import "./styles/21-approval-preview.css";
 @import "./styles/22-agent-dialogs.css";
@@ -51,6 +51,7 @@
 @import "./styles/41-room-model.css";
 @import "./styles/42-work-card.css";
 @import "./styles/43-ask-panel.css";
+@import "./styles/43-home.css";
 @import "./styles/44-settings-look.css";
 @import "./styles/45-settings-look-room-pages.css";
 @import "./styles/46-settings-look-room-folder.css";
@@ -61,3 +62,7 @@
 @import "./styles/51-settings-look-connector-pages.css";
 @import "./styles/52-settings-look-room-connectors.css";
 @import "./styles/53-settings-look-ai-setup.css";
+@import "./styles/54-motion.css";
+@import "./styles/55-provider-windows.css";
+@import "./styles/55-usage.css";
+@import "./styles/56-scheduled.css";

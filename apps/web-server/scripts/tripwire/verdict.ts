@@ -4,7 +4,7 @@
 import path from "node:path";
 
 import type { KnownSite, Run } from "./known-sites.js";
-import { type Layout, type Tree, treeOf } from "./layout.js";
+import { ACCOUNT_HOME_TREE, type Layout, type Tree, treeOf } from "./layout.js";
 import { framesOf, type RecorderState, shortStack, siteOf } from "./records.js";
 
 export interface Site {
@@ -56,6 +56,18 @@ export function judge(sites: Site[], known: readonly KnownSite[], run: Run): str
 		}
 	}
 	return fails;
+}
+
+// The one look at the account home's data folder files a run may make, whichever
+// of them exist: the box finds their real paths to close them to a room's
+// commands (appDataPlaces in box-closed.ts), never opening them.
+const BOX_CLOSING = { file: "apps/web-server/src/room-box/box-closed.ts", fn: "realPathOf", call: "realpathSync.native" };
+
+/** The fails: every other touch of the account home's data folder files (ACCOUNT_HOME_FILES in layout.ts). */
+export function accountHomeTouches(sites: Site[]): string[] {
+	return sites
+		.filter((site) => site.tree.name === ACCOUNT_HOME_TREE && !(site.file === BOX_CLOSING.file && site.fn === BOX_CLOSING.fn && site.call === BOX_CLOSING.call))
+		.map((site) => `a touch of this computer's own data folder files, which no test reaches: ${site.call} (${[...site.paths].join(", ")}) at ${site.file} ${site.fn}, ${site.count} time(s)${site.routes.size ? `, serving ${[...site.routes].join(", ")}` : ""}`);
 }
 
 /** The registered routes, HEAD's own copies of GET left out. */

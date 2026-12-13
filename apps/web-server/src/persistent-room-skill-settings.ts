@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
+import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
 import { SKILL_IDENTITY_RE } from "./skills-store.js";
 
 /**
@@ -119,8 +120,9 @@ function sanitizeEnabledSkills(raw: unknown): EnabledSkill[] {
 	return sortByName([...byName.values()]);
 }
 
+/** The room's skill choices; a linked room reads those of the room whose content it reads (room-content-source.ts). */
 export function persistentRoomSkillSettingsPath(agentIdRaw: string, options: PersistentRoomSkillSettingsStorageOptions = {}): string {
-	const agentId = safeSettingsAgentId(agentIdRaw);
+	const agentId = safeSettingsAgentId(contentRoomOf(String(agentIdRaw ?? "").trim()));
 	return path.join(persistentAgentRootPath(agentId, options.persistentAgentsRoot ?? DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT), "runtime", "skill-settings.json");
 }
 
@@ -141,6 +143,7 @@ export function readPersistentRoomSkillSettings(agentIdRaw: string, options: Per
 }
 
 function writePersistentRoomSkillSettings(agentIdRaw: string, enabledSkills: EnabledSkill[], options: PersistentRoomSkillSettingsStorageOptions, now: Date): PersistentRoomSkillSettings {
+	refuseContentWriteOf(String(agentIdRaw ?? "").trim());
 	const settingsPath = persistentRoomSkillSettingsPath(agentIdRaw, options);
 	const settings: PersistentRoomSkillSettings = {
 		schemaVersion: 1,
@@ -200,18 +203,21 @@ export function enablePersistentRoomSkill(
 /**
  * Disable a skill for a room. Validates the name (bad format is rejected) but is
  * otherwise idempotent — disabling a skill that is not enabled is a no-op that
- * still returns the current settings.
+ * still returns the current settings. `nameNow` names each entry's skill as the
+ * library does now, so an entry made under a name the skill had before goes too.
  */
 export function disablePersistentRoomSkill(
 	agentIdRaw: string,
 	name: string,
 	options: PersistentRoomSkillSettingsStorageOptions = {},
 	now = new Date(),
+	nameNow: (entryName: string) => string = (entryName) => entryName,
 ): SkillMutationResult {
 	if (!isValidSkillName(name)) return { ok: false, reason: "invalid-name" };
 	const current = readPersistentRoomSkillSettings(agentIdRaw, options);
-	if (!current.enabledSkills.some((skill) => skill.name === name)) return { ok: true, settings: current };
-	const next = current.enabledSkills.filter((skill) => skill.name !== name);
+	const isIt = (skill: EnabledSkill) => skill.name === name || nameNow(skill.name) === name;
+	if (!current.enabledSkills.some(isIt)) return { ok: true, settings: current };
+	const next = current.enabledSkills.filter((skill) => !isIt(skill));
 	return { ok: true, settings: writePersistentRoomSkillSettings(agentIdRaw, next, options, now) };
 }
 

@@ -215,52 +215,18 @@
 	flex-wrap: wrap;
 	gap: 6px;
 }
+/* A room whose model choices can't be read: one line above both rows. */
+.room-model-damaged {
+	margin: 0 0 10px;
+	color: var(--warning);
+	font-size: 13px;
+	line-height: 1.45;
+}
 .room-model-error {
 	margin: 10px 0 0;
 	color: var(--error);
 	font-size: 13px;
 	line-height: 1.45;
-}
-/* The card's model: a quiet label that opens Room settings, Model. One line,
-   right-aligned. The name is never cut; the provider suffix wraps to a second
-   line that the fixed height clips when the whole label does not fit, and the
-   tooltip keeps it. */
-.card-model-label {
-	display: inline-flex;
-	flex-wrap: wrap;
-	justify-content: flex-end;
-	align-items: baseline;
-	column-gap: 4px;
-	height: 1.5em;
-	line-height: 1.5em;
-	overflow: hidden;
-	min-width: 0;
-	max-width: 100%;
-	padding: 0;
-	border: none;
-	background: none;
-	color: var(--muted);
-	font: inherit;
-	font-size: 12.5px;
-	white-space: nowrap;
-	cursor: pointer;
-}
-.card-model-label:hover,
-.card-model-label:focus-visible {
-	color: var(--fg);
-}
-.card-model-label-name,
-.card-model-label-provider {
-	flex: 0 0 auto;
-}
-/* Only a name longer than the whole space is cut, as the last resort. */
-.card-model-label-name {
-	max-width: 100%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.card-model-label-provider::before {
-	content: "· ";
 }
 @media (max-width: 720px) {
 	.room-model-row {
@@ -311,12 +277,6 @@
 	}
 }
 
-.persistent-agent-full-line {
-	margin: 6px 0 0;
-	color: var(--fg);
-	font-size: 12px;
-	line-height: 1.4;
-}
 .memory-entry-move-label {
 	font-size: 12.5px;
 	color: var(--muted);
@@ -346,4 +306,41 @@
 	font-size: 15px;
 	line-height: 1.5;
 	color: var(--fg);
+}
+/* What the refused room's box held, for the person to copy: then the whole
+   page, sentence and Back to rooms too, keeps the message's left edge. */
+.room-refused:has(.room-refused-draft) {
+	align-items: flex-start;
+	text-align: left;
+}
+.room-refused-draft {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 100%;
+	text-align: left;
+}
+.room-refused-draft blockquote {
+	margin: 0;
+	padding: 8px 12px;
+	border-left: 3px solid var(--border);
+	color: var(--fg);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 40vh;
+	overflow-y: auto;
+}
+.room-refused-draft-actions {
+	display: flex;
+	gap: 8px;
+}
+/* Copy and Copied share one cell inside the button, so it keeps its width when its word changes. */
+.room-refused-copy-words {
+	display: inline-grid;
+}
+.room-refused-copy-words > span {
+	grid-area: 1 / 1;
+}
+.room-refused-copy-words > .is-hidden {
+	visibility: hidden;
 }

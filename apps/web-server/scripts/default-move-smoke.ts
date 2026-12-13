@@ -17,7 +17,7 @@
 // The conversation default moves the same way, once, except when the
 // migration took it from the person's last pick. A room's own pick stays, and
 // a conversation already under way keeps its lock. A fresh install starts on
-// GPT-6.1 Sol.
+// GPT-6.2 Sol, and an install already on GPT-6.1 Sol stays there.
 //
 // Offline: no server, no provider, no network.
 
@@ -51,6 +51,7 @@ function pass(label: string): void {
 const key = (lock: { provider: string; model: string } | null | undefined) => (lock ? `${lock.provider}/${lock.model}` : "none");
 const SOL = { provider: "openai-codex", model: "gpt-6-sol" };
 const SOL_61 = { provider: "openai-codex", model: "gpt-6.1-sol" };
+const SOL_62 = { provider: "openai-codex", model: "gpt-6.2-sol" };
 const ASTRA = { provider: "openai-codex", model: "gpt-6-astra" };
 const OPUS = { provider: "anthropic", model: "claude-opus-5-5" };
 const profileFile = path.join(appDir, "persistent-agent-ai-profile.json");
@@ -249,9 +250,16 @@ try {
 	// --- A fresh install -----------------------------------------------------------------
 	install({}, null);
 	const fresh = migrateRoomModels({ now: new Date("2026-10-12T11:00:00.000Z") });
-	assert(storedConversation() === key(SOL_61) && fresh.defaults.conversationFrom === "recommended", `a fresh install signed in to ChatGPT starts its conversations on GPT-6.1 Sol, got ${storedConversation()}`);
+	assert(storedConversation() === key(SOL_62) && fresh.defaults.conversationFrom === "recommended", `a fresh install signed in to ChatGPT starts its conversations on GPT-6.2 Sol, got ${storedConversation()}`);
 	assert(!conversationMove(), "a fresh install records no move");
-	pass("a fresh install signed in to ChatGPT starts on GPT-6.1 Sol");
+	pass("a fresh install signed in to ChatGPT starts on GPT-6.2 Sol");
+
+	// An install already on GPT-6.1 Sol stays there: no default moves because the list has a newer model.
+	install({ conversation: SOL_61, memory: SOL_61 }, SOL_61, { conversation: SOL_61, conversationFrom: "recommended" });
+	migrateRoomModels({ now: new Date("2026-12-04T08:00:00.000Z") });
+	assert(storedConversation() === key(SOL_61) && key(roomModels.readStoredAiDefaults().memory) === key(SOL_61), `an install on GPT-6.1 Sol keeps it, got ${storedConversation()}`);
+	assert(key(roomModels.resolveRoomModel(onDefault, "conversation").effective) === key(SOL_61) && key(roomModels.resolveRoomModel(onDefault, "memory").effective) === key(SOL_61), "a room on the default still runs on GPT-6.1 Sol");
+	pass("an install on GPT-6.1 Sol keeps it when the list gets a newer model");
 	console.log("default move smoke passed");
 } finally {
 	fs.rmSync(tempHome, { recursive: true, force: true });

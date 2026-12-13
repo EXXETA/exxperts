@@ -103,7 +103,7 @@ async function turnProtection(server: Server, id: string, state: "on" | "off"): 
 
 /** The page at the computer, or as a phone or a shared server's member sees it through a stand-in of its client context. */
 async function openPage(browser: Browser, server: Server, as: { width?: number; context?: Record<string, unknown> } = {}): Promise<{ page: Page; close: () => Promise<void> }> {
-	const context = await browser.newContext({ viewport: { width: as.width ?? 1280, height: 900 } });
+	const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: as.width ?? 1280, height: 900 } });
 	const page = await context.newPage();
 	if (as.context) {
 		const answer = as.context;
@@ -122,7 +122,7 @@ async function openPage(browser: Browser, server: Server, as: { width?: number; 
 		} as typeof WebSocket;
 	});
 	countChipReads(page);
-	await page.goto(`${server.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await page.goto(`${server.baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.waitForLoadState("networkidle");
 	const dismiss = page.locator(".whats-new-close");
 	if (await dismiss.count()) await dismiss.click();
@@ -155,11 +155,11 @@ async function chipQuiet(page: Page): Promise<void> {
 const OPEN_NAME = "Open Desk";
 
 async function enterRoom(page: Page, name: string, id: string, { chip }: { chip: boolean }): Promise<void> {
-	await page.evaluate(() => { window.location.hash = "#/"; });
+	await page.evaluate(() => { window.location.hash = "#/rooms"; });
 	const card = page.locator(".persistent-agent-card").filter({ has: page.locator("h2", { hasText: new RegExp(`^${name}$`) }) });
 	await card.waitFor({ timeout: 10_000 });
 	const folder = answered(page, "GET", roomPath(id, "/workspace-default"));
-	await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+	await card.getByRole("link").click();
 	await (await folder).finished();
 	if (chip) {
 		await page.locator(".bash-mode-chip").waitFor({ timeout: 10_000 });
@@ -282,13 +282,13 @@ try {
 			}
 		});
 
-		await row("a room turned off: no mark on Home's card or anywhere on Home, nor in the room, its header or beside its chip", async () => {
+		await row("a room turned off: no mark on its door or anywhere on All rooms, nor in the room, its header or beside its chip", async () => {
 			assert(same((await api(mac, roomPath(open, "/bash-settings"))).body?.protection, { state: "off" }), "Open Desk isn't turned off, so this row proves nothing");
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			const openCard = page.locator(".persistent-agent-card").filter({ hasText: OPEN_NAME });
 			await openCard.waitFor({ timeout: 10_000 });
 			await settled(page);
-			assert(await marks(page).count() === 0, `Home shows ${await marks(page).count()} marks`);
+			assert(await marks(page).count() === 0, `All rooms shows ${await marks(page).count()} marks`);
 			await enterRoom(page, OPEN_NAME, open, { chip: true });
 			assert(await marks(page).count() === 0, `the room shows ${await marks(page).count()} marks`);
 		});

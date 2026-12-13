@@ -45,6 +45,7 @@ export interface ScheduledPromptBackgroundExecutionLoopOptions {
 export interface ScheduledPromptBackgroundExecutionLoopHandle {
 	stop(): void;
 	runOnce(): Promise<ScheduledPromptBackgroundExecutionSummary>;
+	/** Whether a tick runs, or a run a tick set aside while its card waits: a stop waits for either to record its end. */
 	isRunning(): boolean;
 }
 
@@ -173,7 +174,7 @@ export function resolveScheduledPromptBackgroundExecutionLoopOptionsFromEnv(
 }
 
 function shouldLogSummary(summary: ScheduledPromptBackgroundExecutionSummary): boolean {
-	return summary.counts.processed > 0 || summary.counts.recovered > 0 || summary.counts.skipped > 0 || summary.counts.failed > 0;
+	return summary.counts.processed > 0 || summary.counts.parked > 0 || summary.counts.recovered > 0 || summary.counts.skipped > 0 || summary.counts.failed > 0;
 }
 
 function logSummary(logger: ScheduledPromptBackgroundExecutionLoopLogger | undefined, summary: ScheduledPromptBackgroundExecutionSummary): void {
@@ -183,6 +184,7 @@ function logSummary(logger: ScheduledPromptBackgroundExecutionLoopLogger | undef
 			workerId: summary.workerId,
 			counts: summary.counts,
 			processed: summary.processed.map((run) => ({ runId: run.runId, finalStatus: run.finalStatus, reason: run.reason, threadId: run.threadId })),
+			parked: summary.parked.map((run) => run.runId),
 			recovered: summary.recovered,
 			skippedCount: summary.skipped.length,
 		},
@@ -196,6 +198,8 @@ export function startScheduledPromptBackgroundExecutionLoop(
 	const resolved = normalizeLoopOptions(options);
 	let stopped = !resolved.enabled;
 	let running = false;
+	// The runs a tick set aside while their card waits, until each has recorded its end.
+	const parkedRuns = new Set<Promise<unknown>>();
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
 	const clearTimer = (): void => {
@@ -227,6 +231,12 @@ export function startScheduledPromptBackgroundExecutionLoop(
 				logger: resolved.logger,
 			});
 			logSummary(resolved.logger, summary);
+			for (const run of summary.parked) {
+				const ended = run.ended.then((transition) => {
+					resolved.logger?.info?.({ runId: run.runId, finalStatus: transition?.finalStatus, reason: transition?.reason }, "Scheduled prompt background run set aside earlier ended");
+				}).finally(() => parkedRuns.delete(ended));
+				parkedRuns.add(ended);
+			}
 			return summary;
 		} finally {
 			running = false;
@@ -270,7 +280,7 @@ export function startScheduledPromptBackgroundExecutionLoop(
 			return runWithGuard();
 		},
 		isRunning(): boolean {
-			return running;
+			return running || parkedRuns.size > 0;
 		},
 	};
 }

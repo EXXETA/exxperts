@@ -1,102 +1,65 @@
-import { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { shownRoomName } from "../../../web-server/src/room-name";
-import { CreateRoomPanel } from "./create-room-panel";
-import { Help, useFirstRunGuide } from "./Help";
-import { CloseIcon, PlusIcon } from "./icons";
+import { isSharedWithYou, LEAVE_ROOM_WORDS, sharedRoomLabel } from "../../../web-server/src/shared-room-label";
+import { DELETE_FOREVER_WHAT_GOES, fmtMemoryDay } from "../memory-surface-copy";
+import { useRoomDrag } from "../use-room-drag";
+import { ChevronDownIcon, PlusIcon, SearchIcon } from "./icons";
 import { useEscapeKey } from "./use-escape-key";
-import { PersistentAgentCard, connectCardHeading, noModelSentence } from "./launcher-room-card";
+import { PersistentAgentCard, type PersistentAgentCardProps, connectCardHeading, noModelSentence } from "./launcher-room-card";
 import { ROOM_SORT_MIN_ROOMS, RoomSortControl, ROOM_ARRANGE_HINT_ID } from "./RoomSortControl";
-import type { HomeRoomOrderView } from "../home-room-order";
+import { customOpensArranging, roomGroups, type HomeRoomOrderView } from "../home-room-order";
 import type { HomeRoomOrderFailedSave } from "../use-home-room-order";
-import { type RoomOrderChoice, orderRooms, type RoomOrderMode } from "../../../web-server/src/room-order";
+import { type RoomOrderChoice, type RoomOrderMode } from "../../../web-server/src/room-order";
 import { type RoomArrangement, createRoomArrangement, moveByKey } from "../home-room-arrange";
 import { type CardDrag, createCardDrag, type CardDragView, type Rect, type SlotLayout, ROOM_LONG_PRESS_MS } from "../home-room-drag";
 import { arrangeSlots, slotRestBox, useArrangeEdgeScroll, useRoomArrangeMotion } from "../use-room-arrange-motion";
-import { type ThemeMode, type AppearancePreference, ProductSidebar } from "./product-shell";
 import type { SettingsSection } from "./settings-overlay";
 import { roomFilesSentence } from "./RoomDangerZone";
 import { aiSetupLocked, sharedServerRole, useRemoteClientContext } from "../remote-client-context";
-import { type SettingsPane, RoomSettingsModal } from "./RoomSettingsModal";
+import { RoomSettingsModal } from "./RoomSettingsModal";
 import { REMEMBER_SAVED_REOPEN_SENTENCE, REMEMBER_SAVED_ELSEWHERE_SENTENCE } from "../remember-read";
-import type { PersistentAgentStatus, PersistentAgentCreateRequest, PersistentAgentCreateResponse, PersistentAgentId, PersistentAgentArchiveResponse, PersistentAgentPurgeResponse, WebChatModelStatus, PersistentAgentAiProfileSelectionStatus, ArchivedPersistentAgentSummary } from "../types";
-import { fetchArchivedPersistentRooms, restorePersistentRoom, purgePersistentRoom } from "../persistent-room-management-api";
-import type { MaintainTarget, PersistentAgentThread } from "../room-thread-items";
+import type { PersistentAgentStatus, PersistentAgentId, PersistentAgentArchiveResponse, PersistentAgentPurgeResponse, WebChatModelStatus, PersistentAgentAiProfileSelectionStatus, ArchivedPersistentAgentSummary } from "../types";
+import { fetchArchivedPersistentRooms, leaveSharedRoom, restorePersistentRoom, purgePersistentRoom } from "../persistent-room-management-api";
+import { confirmDialog } from "./confirm-dialog";
+import type { MaintainTarget } from "../room-thread-items";
 import { homeAiProfileStatus } from "./ai-profile-switcher";
 
-/** Where cards stand side by side, the New room tile alone in its row is as
- * tall as the room card before it (04-home-shell.css reads --row-card-h);
- * beside cards the row sizes it, and in one column (a phone) every card is
- * alone, so it keeps its own height there. Read whenever the grid or one of its
- * cards changes size; `children` changes when the grid's cards are drawn anew
- * or in another order (a room added or gone, a new sort, arranging, the tile
- * shown), which resizes nothing, so they are read and watched again. */
-function useNewRoomTileHeight(gridRef: React.RefObject<HTMLElement | null>, children: string): void {
-	useEffect(() => {
-		const grid = gridRef.current;
-		if (!grid) return;
-		const fit = () => {
-			const tile = grid.querySelector<HTMLElement>(":scope > .add-room-card");
-			const card = tile?.previousElementSibling;
-			if (!tile) return;
-			const [tileBox, cardBox] = [tile.getBoundingClientRect(), card?.getBoundingClientRect()];
-			if (cardBox && tileBox.top >= cardBox.bottom && tileBox.left !== cardBox.left) tile.style.setProperty("--row-card-h", `${cardBox.height}px`);
-			else tile.style.removeProperty("--row-card-h");
-		};
-		const observer = new ResizeObserver(fit);
-		for (const element of [grid, ...grid.children]) observer.observe(element);
-		return () => observer.disconnect();
-	}, [gridRef, children]);
+/** What Home and All rooms say about a room that couldn't open, or what happened as one was left. */
+export function PageNotices({ error, status }: { error?: string | null; status?: string | null }) {
+	return (
+		<>
+			{error && (error === REMEMBER_SAVED_REOPEN_SENTENCE || error === REMEMBER_SAVED_ELSEWHERE_SENTENCE
+				? <div className="home-resume-status" role="status">{error}</div>
+				: <div className="home-resume-error" role="alert">{error}</div>
+			)}
+			{status && <div className="home-resume-status" role="status">{status}</div>}
+		</>
+	);
 }
 
-/**
- * Whether the grid lays its cards out in one column while arranging (the
- * cards' arrows then point up and down). Read from the grid as laid out:
- * its width, its gap (tighter in a short window) and its columns' least width
- * all decide it, so no width breakpoint can. Read again whenever the grid
- * changes size, which a change in its number of columns always does.
- */
-function useOneColumn(gridRef: React.RefObject<HTMLElement | null>, arranging: boolean): boolean {
-	const [oneColumn, setOneColumn] = useState(false);
-	useLayoutEffect(() => {
-		const grid = gridRef.current;
-		if (!arranging || !grid) return;
-		const read = () => setOneColumn(getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length === 1);
-		read();
-		const observer = new ResizeObserver(read);
-		observer.observe(grid);
-		return () => observer.disconnect();
-	}, [gridRef, arranging]);
-	return oneColumn;
-}
-
-export function Landing({ roomOrder, roomOrderFailedSave, onChooseRoomOrder, onOpenSettings, onOpenSkillsLibrary, onOpenDashboard, onOpenMemory, onOpenPersistentAgent, onResumePersistentAgent, onMaintainPersistentAgent, onCreatePersistentAgent, onArchiveRoom, onPurgeRoom, onMementoForget, modelStatus, persistentAgentStatuses, persistentThread, persistentLive, persistentResumeError, homeStatusLine, onRefreshPersistentAgent, theme, appearance, onSetAppearance, aiProfileStatus: aiProfileSelection, backgroundReadyRooms, purgingRooms, serviceBack }: { roomOrder: HomeRoomOrderView; roomOrderFailedSave: HomeRoomOrderFailedSave | null; onChooseRoomOrder: (choice: RoomOrderChoice) => Promise<boolean>; onOpenSettings: (section?: SettingsSection) => void; /** Opens Settings, Skills, at a skill's page when given its name. */ onOpenSkillsLibrary: (skillName?: string) => void; onOpenDashboard: () => void; onOpenMemory: () => void; onOpenPersistentAgent: (status: PersistentAgentStatus) => Promise<void> | void; onResumePersistentAgent: (status: PersistentAgentStatus) => Promise<void> | void; onMaintainPersistentAgent: (target: MaintainTarget) => void; onCreatePersistentAgent: (request: PersistentAgentCreateRequest) => Promise<PersistentAgentCreateResponse>; onArchiveRoom: (agentId: PersistentAgentId, confirmation: string) => Promise<PersistentAgentArchiveResponse>; onPurgeRoom: (agentId: PersistentAgentId, confirmation: string) => Promise<PersistentAgentPurgeResponse>; onMementoForget: (agentId: PersistentAgentId) => void; modelStatus: WebChatModelStatus | null; persistentAgentStatuses: PersistentAgentStatus[]; persistentThread: PersistentAgentThread | null; persistentLive: boolean; persistentResumeError: string | null; homeStatusLine?: string | null; onRefreshPersistentAgent: () => void; theme: ThemeMode; appearance: AppearancePreference; onSetAppearance: (pref: AppearancePreference) => void; aiProfileStatus: PersistentAgentAiProfileSelectionStatus | null; backgroundReadyRooms?: ReadonlySet<PersistentAgentId>; purgingRooms?: ReadonlySet<PersistentAgentId>; /** Counts the page's reconnects after an outage. */ serviceBack: number }) {
-	const [createOpen, setCreateOpen] = useState(false);
-	useEscapeKey(() => setCreateOpen(false), createOpen);
+export function Landing({ roomsKnown, sidebar, roomOrder, roomOrderFailedSave, onChooseRoomOrder, arrangeRequested = false, onArrangeStarted, onNewRoom, createRoomOpen = false, archived, archivedFocus = null, onArchivedFocused, onOpenSettings, onOpenSkillsLibrary, onOpenRoom, onMaintainPersistentAgent, onArchiveRoom, onPurgeRoom, onArchivedPurging, onMementoForget, modelStatus, persistentAgentStatuses, persistentResumeError, homeStatusLine, onRefreshPersistentAgent, aiProfileStatus: aiProfileSelection, backgroundReadyRooms, purgingRooms }: { /** The list of rooms has been read once: until then no rooms means nothing. */ roomsKnown: boolean; /** The one sidebar (rooms-sidebar.tsx), drawn beside the page. */ sidebar: ReactNode; roomOrder: HomeRoomOrderView; roomOrderFailedSave: HomeRoomOrderFailedSave | null; onChooseRoomOrder: (choice: RoomOrderChoice) => Promise<boolean>; /** The sidebar asked for arrange mode (Arrange…, or Custom with nothing arranged yet): it opens once the order is drawn. */ arrangeRequested?: boolean; onArrangeStarted?: () => void; /** Opens Create a room, the dialog the sidebar's + New room opens. */ onNewRoom: () => void; /** Create a room is open: arranging ends as every way out of Rooms ends it, keeping the moves. */ createRoomOpen?: boolean; archived: ArchivedRooms; /** An archived room the sidebar asked for: Archived opens at its row. */ archivedFocus?: PersistentAgentId | null; onArchivedFocused?: () => void; onOpenSettings: (section?: SettingsSection) => void; /** Opens Settings, Skills, at a skill's page when given its name. */ onOpenSkillsLibrary: (skillName?: string) => void; /** Opens a room as its row in the sidebar does. */ onOpenRoom: (roomId: PersistentAgentId) => void; onMaintainPersistentAgent: (target: MaintainTarget) => void; onArchiveRoom: (agentId: PersistentAgentId, confirmation: string) => Promise<PersistentAgentArchiveResponse>; onPurgeRoom: (agentId: PersistentAgentId, confirmation: string) => Promise<PersistentAgentPurgeResponse>; /** An archived room is being deleted forever from its row here: what it returns runs once the room is gone. */ onArchivedPurging: (agentId: PersistentAgentId) => () => void; onMementoForget: (agentId: PersistentAgentId) => void; modelStatus: WebChatModelStatus | null; persistentAgentStatuses: PersistentAgentStatus[]; persistentResumeError: string | null; homeStatusLine?: string | null; onRefreshPersistentAgent: () => void; aiProfileStatus: PersistentAgentAiProfileSelectionStatus | null; backgroundReadyRooms?: ReadonlySet<PersistentAgentId>; purgingRooms?: ReadonlySet<PersistentAgentId> }) {
 	const [settingsRoomId, setSettingsRoomId] = useState<PersistentAgentId | null>(null);
-	const [settingsRoomPane, setSettingsRoomPane] = useState<SettingsPane | undefined>(undefined);
 	// The modal must track the LIVE status for its room: a snapshot taken when
 	// it opened could carry stale mid-stream inFlight/working flags and e.g.
 	// keep Memento disabled forever (the home screen's arrival refreshes the
 	// statuses once, home-room-order.ts, not while the modal is open), and
 	// onRefresh must be able to update what the open modal shows.
 	const settingsRoom = settingsRoomId ? persistentAgentStatuses.find((status) => status.id === settingsRoomId) ?? null : null;
-	const openRoomSettings = (status: PersistentAgentStatus, pane?: SettingsPane): void => {
+	const openRoomSettings = (status: PersistentAgentStatus): void => {
 		setSettingsRoomId(status.id);
-		setSettingsRoomPane(pane);
 		onRefreshPersistentAgent();
 	};
 
-	// The ONE ordering (room-order.ts). While the saved order is withheld
-	// (home-room-order.ts: on every arrival, until that arrival's read has
-	// settled) nothing is drawn in the grid, the "New room" card included, so
-	// no card appears in one place and moves to another. With no rooms there
-	// is nothing to order, so the order holds nothing back.
+	// The ONE ordering (room-order.ts). While the saved order is read again
+	// (home-room-order.ts: on every arrival) the rooms stand as the sidebar
+	// lists them, so the page never starts empty.
 	const roomStatuses = persistentAgentStatuses;
 	// On a shared server the order is A to Z and cannot be changed (use-home-room-order.ts).
 	const remoteClientContext = useRemoteClientContext();
 	const { sharedServer } = remoteClientContext;
-	const orderedRoomStatuses = roomOrder.order ? orderRooms(persistentAgentStatuses, roomOrder.order, roomOrder.lastUsed) : [];
-	const gridDrawn = roomOrder.order !== null || roomStatuses.length === 0;
+	// On a shared server, rooms someone else owns get their own section, A to Z.
+	const drawnOrder = roomOrder.order ?? roomOrder.listed;
+	const { yours: yourRooms, sharedWithMe } = roomGroups(persistentAgentStatuses, drawnOrder, roomOrder.lastUsed, sharedServer);
 
 	// Arrange mode. The arrangement itself is home-room-arrange.ts (plain,
 	// immutable); this screen holds it as ONE piece of state that dies with
@@ -125,7 +88,7 @@ export function Landing({ roomOrder, roomOrderFailedSave, onChooseRoomOrder, onO
 	const [doneFailed, setDoneFailed] = useState(false);
 	const startArranging = (): void => {
 		setDoneFailed(false);
-		setArrangement(createRoomArrangement(orderedRoomStatuses.map((status) => status.id)));
+		setArrangement(createRoomArrangement(yourRooms.map((status) => status.id)));
 	};
 	const cancelArranging = (): void => { if (!roomOrder.saving) { setAnnouncement(""); setArrangement(null); } };
 	// Registered once for the whole arrange session, never re-registered: the
@@ -166,12 +129,22 @@ export function Landing({ roomOrder, roomOrderFailedSave, onChooseRoomOrder, onO
 		if (keep) void onChooseRoomOrder(keep);
 	};
 	useLayoutEffect(() => () => keepOnLeaveRef.current(), []);
-	// Custom with nothing arranged yet opens arrange mode on the order on
-	// screen and writes nothing: Done is the first write, and Escape leaves
-	// the saved mode as it was. With an arrangement saved, Custom is a choice
-	// like any other.
+	// Create a room, or an archived room, asked for from the sidebar while arranging: the arrangement is kept, as on
+	// the way out of Rooms, and Archived opens at the room once arranging has ended.
+	useEffect(() => {
+		if ((createRoomOpen || archivedFocus) && arranging) void finishArranging();
+		if (archivedFocus) setSearch("");
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [createRoomOpen, archivedFocus]);
+	// The sidebar's Arrange…: arrange mode opens on the order drawn, once it is drawn.
+	useEffect(() => {
+		if (!arrangeRequested || !roomOrder.order || roomOrder.saving) return;
+		onArrangeStarted?.();
+		if (!arranging) startArranging();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [arrangeRequested, roomOrder.order, roomOrder.saving]);
 	const chooseMode = (mode: RoomOrderMode): Promise<boolean> => {
-		if (mode === "custom" && roomOrder.order && roomOrder.order.mode !== "custom" && roomOrder.order.customOrder.length === 0) {
+		if (customOpensArranging(roomOrder.order, mode)) {
 			startArranging();
 			return Promise.resolve(true);
 		}
@@ -337,76 +310,74 @@ export function Landing({ roomOrder, roomOrderFailedSave, onChooseRoomOrder, onO
 		return key ? (displayNameCounts.get(key) ?? 0) > 1 : false;
 	};
 	const aiReadiness = homeAiProfileStatus(modelStatus, aiProfileSelection);
-	// An empty Home leads with what comes next: connecting an AI while nothing
-	// can answer, then the first room once a new room could talk. Null once
-	// rooms exist, before the model status is read (so no line shows that
-	// turns out wrong a moment later), and while an AI is connected but the
-	// default for new rooms cannot run, which the setup pill points to.
-	const emptyHome = roomStatuses.length > 0 ? null : aiReadiness === "no-model" ? "connect-first" : aiReadiness === "ready" ? "create-first" : null;
-	const showSetupPill = roomStatuses.length > 0 ? aiReadiness === "no-model" : aiReadiness === "default-unavailable";
+	// Without a room the page leads with what comes next: connecting an AI while
+	// nothing can answer, then the first room once it could talk. Null once rooms
+	// exist, and before the rooms and the models are read, so no line shows that
+	// turns out wrong a moment later.
+	const firstStep = roomStatuses.length > 0 || !roomsKnown ? null : aiReadiness === "no-model" || aiReadiness === "default-unavailable" ? "connect" : aiReadiness === "ready" ? "create" : null;
+	// An AI is connected, but not the one new rooms would answer with.
+	const chooseAi = aiReadiness === "default-unavailable" && !sharedServer;
 	// Where AI setup is read-only, Home says who connects one: a paired device
 	// is offered a look at it, and a shared server's member is sent to the
 	// admin, with nothing to press.
 	const aiSetupRole = sharedServerRole(remoteClientContext);
 	const aiSetupReadOnly = aiSetupLocked(remoteClientContext);
-	const connectLine = aiSetupRole ? noModelSentence(aiSetupRole) : aiSetupReadOnly ? "Connect one on the computer this app runs on, in Settings, AI setup." : "Use a subscription you already pay for, an API key, your company's gateway, or a model running on this computer.";
-	// The empty Home with nothing to answer offers only the way to connect one,
-	// and waits to know that before it draws New room, so no box comes and goes.
-	const aiKnown = modelStatus !== null || aiProfileSelection !== null;
-	const newRoomShown = gridDrawn && (roomStatuses.length > 0 || (aiKnown && emptyHome !== "connect-first"));
-	const oneColumn = useOneColumn(gridRef, arranging);
-	useNewRoomTileHeight(gridRef, `${(arrangedStatuses ?? orderedRoomStatuses).map((status) => status.id).join(" ")}:${arranging}:${newRoomShown}`);
-	const firstRunGuide = useFirstRunGuide();
-	const providerLabels = Object.fromEntries((modelStatus?.providers ?? []).map((provider) => [provider.id, provider.label]));
-	const offeredModels = (modelStatus?.providers ?? []).flatMap((provider) => [...provider.conversation, ...provider.memory]);
-	// A room is created to be talked to: after Create, enter it the way its
-	// card's Enter would, on the room's conversation model. Without a model
-	// that can run (no provider signed in) the new card simply waits on Home.
-	const openCreatedRoom = (created: PersistentAgentCreateResponse | null): void => {
-		setCreateOpen(false);
-		onRefreshPersistentAgent();
-		if (created?.status?.models?.conversation.effective) void onOpenPersistentAgent(created.status);
-	};
+	const connectLine = aiSetupRole ? noModelSentence(aiSetupRole) : aiSetupReadOnly ? "Connect one on the computer this app runs on, in Settings, AI models." : "Use a subscription you already pay for, an API key, your company's gateway, or a model running on this computer.";
+	const readOnly = remoteClientContext.remote && remoteClientContext.capability === "read-only";
+	// A search, once the rooms no longer fit one look. A short word finds only the start of one.
+	const [search, setSearch] = useState("");
+	const words = arranging ? "" : search.trim().toLocaleLowerCase();
+	const isFound = (room: { id: string; displayName?: string }) => words.split(/\s+/).every((word) => ` ${shownRoomName(room.displayName) || room.id}`.toLocaleLowerCase().includes(word.length < 3 ? ` ${word}` : word));
+	const { listed, draggedId, moves } = useRoomDrag(yourRooms, !words && !arranging && !!roomOrder.order && !roomOrder.saving && !sharedServer && !readOnly && yourRooms.length > 1, onChooseRoomOrder);
+	const foundRooms = listed.filter(isFound), foundShared = sharedWithMe.filter(isFound);
+	const foundArchived = archived.rooms?.filter(isFound) ?? null;
+	const first = foundRooms[0] ?? foundShared[0];
+	const cardOf = (status: PersistentAgentStatus, arrangeArrows?: PersistentAgentCardProps["arrangeArrows"]) => <PersistentAgentCard key={status.id} status={status} arranging={arranging} duplicateDisplayName={hasDuplicateDisplayName(status)} backgroundReady={backgroundReadyRooms?.has(status.id) ?? false} purging={purgingRooms?.has(status.id) ?? false} onOpen={onOpenRoom} onMaintain={onMaintainPersistentAgent} onOpenSettings={() => openRoomSettings(status)} arrangeArrows={arrangeArrows} />;
 
 	return (
 		<div className="landing-shell with-product-sidebar">
-			<ProductSidebar onHome={() => {}} onSettings={onOpenSettings} onDashboard={onOpenDashboard} onMemory={onOpenMemory} theme={theme} appearance={appearance} onSetAppearance={onSetAppearance} active="home" />
-			<div className="landing home-page">
+			{sidebar}
+			<div className={`landing home-page${firstStep ? " is-first" : ""}`}>
 			<section className="landing-hero">
 				<div className={`landing-hero-head${arranging ? " is-arranging" : ""}`}>
 					<div>
-						<h1>Your rooms.</h1>
-						{roomStatuses.length > 0 ? <p>Pick up where you left off, or start a new room.</p> : emptyHome === "create-first" ? <p>You're set up. Create your first room.</p> : null}
+						<h1>{firstStep ? "Welcome to exxperts" : "All rooms"}</h1>
+						{firstStep === "create" && <><p>A room is for one project or topic. It remembers what you tell it.</p><button type="button" className="rs-btn rs-btn-primary home-first-room" onClick={onNewRoom}>Create your first room</button></>}
 					</div>
 					<div className="landing-hero-actions">
-						{roomOrder.order && !sharedServer && (arranging || roomStatuses.length >= ROOM_SORT_MIN_ROOMS) && (
-							<RoomSortControl order={roomOrder.order} saving={roomOrder.saving} failedSave={roomOrderFailedSave} onChoose={chooseMode} onArrange={startArranging} arranging={arrangement ? { onDone: () => void finishArranging(), doneFailed } : null} />
+						{drawnOrder && !sharedServer && (arranging || roomStatuses.length >= ROOM_SORT_MIN_ROOMS) && (
+							<RoomSortControl order={drawnOrder} saving={roomOrder.saving || !roomOrder.order} failedSave={roomOrderFailedSave} onChoose={chooseMode} onArrange={startArranging} arranging={arrangement ? { onDone: () => void finishArranging(), doneFailed } : null} />
 						)}
 						<div className="room-arrange-live" role="status" aria-live="polite">{announcement}</div>
+						{roomStatuses.length > 0 && !arranging && <button type="button" className="rs-btn rs-btn-primary home-new-room" onClick={onNewRoom}><PlusIcon size={16} />New room</button>}
 					</div>
 				</div>
-				{emptyHome === "connect-first" && (
+				{roomStatuses.length > 6 && !arranging && (
+					<form className="home-search" role="search" onSubmit={(event) => { event.preventDefault(); if (words && first) onOpenRoom(first.id); }}>
+						<SearchIcon size={17} />
+						<input type="text" value={search} placeholder="Search your rooms" aria-label="Search your rooms" onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setSearch(""); }} />
+						{search && <button type="button" aria-label="Clear search" onClick={() => setSearch("")}>×</button>}
+					</form>
+				)}
+				{!roomsKnown && roomStatuses.length === 0 && <p className="home-rooms-unread" role="status">Your rooms can't be shown right now.</p>}
+				{firstStep === "connect" && (
 					<div className="home-connect-card">
-						<h2>{connectCardHeading(aiSetupRole)}</h2>
-						<p>{connectLine}</p>
-						{aiSetupRole !== "member" && <button type="button" className={`rs-btn${aiSetupReadOnly ? "" : " rs-btn-primary"} landing-action`} onClick={() => onOpenSettings("ai-setup")}>{aiSetupReadOnly ? "See AI setup" : "Connect AI"}</button>}
+						<h2>{chooseAi ? "Choose the AI for your rooms" : connectCardHeading(aiSetupRole)}</h2>
+						{aiSetupRole !== "member" && <button type="button" className={`rs-btn${aiSetupReadOnly ? "" : " rs-btn-primary"}`} onClick={() => onOpenSettings("ai-setup")}>{aiSetupReadOnly || chooseAi ? "See AI models" : "Connect AI"}</button>}
+						<p>{chooseAi ? "The one chosen now can't answer." : connectLine}</p>
 					</div>
 				)}
-				{showSetupPill && (
-					<button type="button" className="home-ai-profile-status setup-needed" onClick={() => onOpenSettings("ai-setup")} title={sharedServer ? "Open Settings to see the AI setup" : "Open Settings to finish AI setup"}>
-						AI setup needed
-					</button>
+				{roomStatuses.length > 0 && aiReadiness === "no-model" && (
+					<div className="home-resume-status is-needed" role="status">
+						<span>No AI is connected, so your rooms can't answer.</span>
+						<button type="button" className="rs-btn" onClick={() => onOpenSettings("ai-setup")}>{aiSetupReadOnly ? "See AI models" : "Connect AI"}</button>
+					</div>
 				)}
-				{persistentResumeError && (persistentResumeError === REMEMBER_SAVED_REOPEN_SENTENCE || persistentResumeError === REMEMBER_SAVED_ELSEWHERE_SENTENCE
-					? <div className="home-resume-status" role="status">{persistentResumeError}</div>
-					: <div className="home-resume-error" role="alert">{persistentResumeError}</div>
-				)}
-				{homeStatusLine && <div className="home-resume-status" role="status">{homeStatusLine}</div>}
+				<PageNotices error={persistentResumeError} status={homeStatusLine} />
 			</section>
-			<section ref={gridRef} className={`landing-grid${roomStatuses.length === 0 ? " landing-grid--empty" : ""}${arranging ? " is-arranging" : ""}${arranging && oneColumn ? " is-one-column" : ""}`} aria-label="Rooms">
-				{(arrangedStatuses ?? orderedRoomStatuses).map((status, index, list) => {
-					const card = <PersistentAgentCard key={status.id} status={status} arranging={arranging} thread={persistentThread?.agentId === status.id ? persistentThread : null} live={persistentLive && persistentThread?.agentId === status.id} duplicateDisplayName={hasDuplicateDisplayName(status)} backgroundReady={backgroundReadyRooms?.has(status.id) ?? false} purging={purgingRooms?.has(status.id) ?? false} onEnter={onOpenPersistentAgent} onResume={onResumePersistentAgent} onMaintain={onMaintainPersistentAgent} onOpenSettings={() => openRoomSettings(status)} onOpenModelSettings={() => openRoomSettings(status, "model")} providerLabels={providerLabels} offeredModels={offeredModels} arrangeArrows={arrangedStatuses ? { onEarlier: index > 0 && !roomOrder.saving ? () => moveByArrow(status, "earlier") : null, onLater: index < list.length - 1 && !roomOrder.saving ? () => moveByArrow(status, "later") : null } : undefined} />;
-					if (!arrangedStatuses) return card;
+			<section ref={gridRef} className={`landing-grid${arranging ? " is-arranging" : ""}`} aria-label="Rooms">
+				{!arrangedStatuses && foundRooms.map((status) => <div key={status.id} className={`room-card-drag${draggedId === status.id ? " is-dragged" : ""}`} {...moves(status.id)}>{cardOf(status)}</div>)}
+				{arrangedStatuses?.map((status, index, list) => {
 					const held = dragView?.id === status.id;
 					return (
 						<div
@@ -427,79 +398,57 @@ export function Landing({ roomOrder, roomOrderFailedSave, onChooseRoomOrder, onO
 							onLostPointerCapture={cancelByPointer}
 							onContextMenu={(event) => event.preventDefault()}
 						>
-							{card}
+							{cardOf(status, { onEarlier: index > 0 && !roomOrder.saving ? () => moveByArrow(status, "earlier") : null, onLater: index < list.length - 1 && !roomOrder.saving ? () => moveByArrow(status, "later") : null })}
 						</div>
 					);
 				})}
-				{newRoomShown && (
-					<button type="button" className={`landing-card add-room-card${emptyHome === "create-first" ? " is-primary" : ""}`} disabled={arranging} onClick={() => setCreateOpen(true)} aria-label="Create a new room" aria-describedby={aiReadiness === "no-model" ? "add-room-hint" : undefined}>
-						<span className="add-room-plus" aria-hidden="true"><PlusIcon size={18} /></span>
-						<span className="add-room-label">New room</span>
-						{aiReadiness === "no-model" && <span className="add-room-hint" id="add-room-hint">{aiSetupRole === "member" ? "Ask your admin for a model first" : "Connect an AI first"}</span>}
-					</button>
-				)}
+				{words && foundRooms.length + foundShared.length + (foundArchived?.length ?? 0) === 0 && <p className="home-search-none">No room has that in its name.</p>}
 			</section>
-			{!arranging && <ArchivedRoomsSection activeRoomCount={roomStatuses.length} serviceBack={serviceBack} onRestored={onRefreshPersistentAgent} />}
-			</div>
-			{firstRunGuide.open && <Help onClose={firstRunGuide.close} />}
-			{createOpen && (
-				<div className="room-settings-overlay create-room-overlay" role="dialog" aria-modal="true" aria-label="Create room" onClick={() => setCreateOpen(false)}>
-					<div className="room-settings-modal create-room-modal" onClick={(e) => e.stopPropagation()}>
-						<div className="room-settings-head">
-							<div className="room-settings-title-block">
-								<div className="room-settings-title-row">
-									<h2>Create a room</h2>
-								</div>
-							</div>
-							<button className="rs-btn rs-btn-icon settings-dialog-close" onClick={() => setCreateOpen(false)} aria-label="Close"><CloseIcon size={16} /></button>
-						</div>
-						<div className="room-settings-body">
-							<CreateRoomPanel onCreate={onCreatePersistentAgent} initialOpen variant="section" onCreated={openCreatedRoom} onCancel={() => setCreateOpen(false)} />
-						</div>
-					</div>
-				</div>
+			{foundShared.length > 0 && (
+				<>
+					<h2 className="landing-section-title">Shared with me</h2>
+					<section className="landing-grid" aria-label="Shared with me">{foundShared.map((status) => cardOf(status))}</section>
+				</>
 			)}
+			{!arranging && <ArchivedRoomsSection archived={{ ...archived, rooms: foundArchived }} focus={archivedFocus} onFocused={onArchivedFocused} onRestored={onRefreshPersistentAgent} onPurging={onArchivedPurging} />}
+			</div>
 			{settingsRoom && (
-				<RoomSettingsModal status={settingsRoom} initialPane={settingsRoomPane} onClose={() => setSettingsRoomId(null)} onArchive={onArchiveRoom} onPurge={onPurgeRoom} onRefresh={onRefreshPersistentAgent} onMementoForget={() => onMementoForget(settingsRoom.id)} onOpenSkillsLibrary={onOpenSkillsLibrary} onOpenConnectors={() => onOpenSettings("connectors")} />
+				<RoomSettingsModal status={settingsRoom} onClose={() => setSettingsRoomId(null)} onArchive={onArchiveRoom} onPurge={onPurgeRoom} onRefresh={onRefreshPersistentAgent} onMementoForget={() => onMementoForget(settingsRoom.id)} onOpenSkillsLibrary={onOpenSkillsLibrary} onOpenConnectors={() => onOpenSettings("connectors")} />
 			)}
 		</div>
 	);
 }
 
-// Archived rooms live below the grid, folded away: they left Home on purpose,
-// so they only take up one line until asked. Hidden entirely when empty —
-// but a FAILED load is not "empty": this section is the only way back to an
-// archived room, so a fetch failure shows itself with a retry.
-function ArchivedRoomsSection({ activeRoomCount, serviceBack, onRestored }: { activeRoomCount: number; serviceBack: number; onRestored: () => void }) {
+/** The person's archived rooms, read once for the Rooms page's section and the sidebar's Archived (useArchivedRooms). */
+export interface ArchivedRooms {
+	/** Null until a read has answered; a later failed read keeps the rows known. */
+	rooms: ArchivedPersistentAgentSummary[] | null;
+	loadFailed: boolean;
+	/** Counts the reads started, and says whether the newest was a reconnect's or a notice's ask, which keeps what the section was saying. */
+	asked: { count: number; keepsWords: boolean };
+	retry: () => void;
+	/** Takes a room off the rows at once (restored, deleted or left from the section). */
+	drop: (id: PersistentAgentId) => void;
+}
+
+// The active-room count changing means a room was archived, restored, or
+// created somewhere: read again so the section, the sidebar and the grid
+// never disagree. A reconnect after an outage asks again too: a load that
+// failed meanwhile would otherwise wait for Try again. So does a notice that
+// this person's rooms changed.
+/** `homeArrivals` counts arrivals at All rooms: each reads again (another window may have deleted one), keeping the rows in hand meanwhile. */
+export function useArchivedRooms(activeRoomCount: number, serviceBack: number, roomsChanged: number, homeArrivals: number): ArchivedRooms {
 	const [rooms, setRooms] = useState<ArchivedPersistentAgentSummary[] | null>(null);
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [retryNonce, setRetryNonce] = useState(0);
-	const [open, setOpen] = useState(false);
-	const [armedId, setArmedId] = useState<PersistentAgentId | null>(null);
-	const [busy, setBusy] = useState<{ id: PersistentAgentId; action: "restore" | "purge" } | null>(null);
-	const [error, setError] = useState<string | null>(null);
-	const [note, setNote] = useState<string | null>(null);
-	// Set by this section's own restore/delete right before they trigger a
-	// refetch: their status note must survive that one refetch, while any
-	// OTHER cause (a room archived elsewhere, a retry) clears stale notes.
-	const keepNoteThroughRefetchRef = useRef(false);
-	useEscapeKey(() => setArmedId(null), armedId !== null);
-
-	// The active-room count changing means a room was archived, restored, or
-	// created somewhere — refetch so this section and the grid never disagree.
-	// A reconnect after an outage asks again too: a load that failed meanwhile
-	// would otherwise wait for Try again. That ask keeps what the section was
-	// saying: a restore's note or a failed restore is still true.
+	const [asked, setAsked] = useState({ count: 0, keepsWords: false });
 	const serviceBackSeenRef = useRef(serviceBack);
+	const roomsChangedSeenRef = useRef(roomsChanged);
 	useEffect(() => {
-		const reconnectAsk = serviceBackSeenRef.current !== serviceBack;
+		const keepsWords = serviceBackSeenRef.current !== serviceBack || roomsChangedSeenRef.current !== roomsChanged;
 		serviceBackSeenRef.current = serviceBack;
-		if (keepNoteThroughRefetchRef.current) {
-			keepNoteThroughRefetchRef.current = false;
-		} else if (!reconnectAsk) {
-			setNote(null);
-			setError(null);
-		}
+		roomsChangedSeenRef.current = roomsChanged;
+		setAsked((before) => ({ count: before.count + 1, keepsWords }));
 		let cancelled = false;
 		fetchArchivedPersistentRooms()
 			.then((rows) => {
@@ -509,7 +458,64 @@ function ArchivedRoomsSection({ activeRoomCount, serviceBack, onRestored }: { ac
 			})
 			.catch(() => { if (!cancelled) setLoadFailed(true); });
 		return () => { cancelled = true; };
-	}, [activeRoomCount, retryNonce, serviceBack]);
+	}, [activeRoomCount, retryNonce, serviceBack, roomsChanged, homeArrivals]);
+	return {
+		rooms,
+		loadFailed,
+		asked,
+		retry: () => setRetryNonce((n) => n + 1),
+		drop: (id) => setRooms((rows) => (rows ?? []).filter((row) => row.id !== id)),
+	};
+}
+
+// Archived rooms live below the grid, folded away: they left Home on purpose,
+// so they only take up one line until asked. Hidden entirely when empty —
+// but a FAILED load is not "empty": this section is the only way back to an
+// archived room, so a fetch failure shows itself with a retry.
+function ArchivedRoomsSection({ archived, focus, onFocused, onRestored, onPurging }: { archived: ArchivedRooms; focus: PersistentAgentId | null; onFocused?: () => void; onRestored: () => void; onPurging: (agentId: PersistentAgentId) => () => void }) {
+	const { rooms, loadFailed } = archived;
+	const [open, setOpen] = useState(false);
+	const [armedId, setArmedId] = useState<PersistentAgentId | null>(null);
+	const [busy, setBusy] = useState<{ id: PersistentAgentId; action: "restore" | "purge" | "leave" } | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const [note, setNote] = useState<string | null>(null);
+	// Set by this section's own restore/delete right before they trigger a
+	// refetch: their status note must survive that one refetch, while any
+	// OTHER cause (a room archived elsewhere, a retry) clears stale notes.
+	const keepNoteThroughRefetchRef = useRef(false);
+	useEscapeKey(() => setArmedId(null), armedId !== null);
+
+	// Each read started clears what the section was saying, unless the section's own restore or leave started it,
+	// or a reconnect's or a notice's ask did: a restore's note or a failed restore is still true then.
+	const askedSeenRef = useRef(archived.asked.count);
+	useEffect(() => {
+		if (askedSeenRef.current === archived.asked.count) return;
+		askedSeenRef.current = archived.asked.count;
+		if (keepNoteThroughRefetchRef.current) {
+			keepNoteThroughRefetchRef.current = false;
+		} else if (!archived.asked.keepsWords) {
+			setNote(null);
+			setError(null);
+		}
+	}, [archived.asked]);
+	// The sidebar's archived row: the section opens at that room's row, which takes the focus once the section is drawn open.
+	// The room waits in `focusing` until then: a frame's callback can come before that render on a busy computer.
+	const [focusing, setFocusing] = useState<PersistentAgentId | null>(null);
+	useEffect(() => {
+		if (!focus || !rooms) return;
+		setOpen(true);
+		setArmedId(null);
+		setFocusing(focus);
+		onFocused?.();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [focus, rooms]);
+	useEffect(() => {
+		if (!focusing || !open) return;
+		setFocusing(null);
+		const row = document.querySelector<HTMLElement>(`.archived-room-row[data-room-id="${CSS.escape(focusing)}"]`);
+		row?.scrollIntoView({ block: "center" });
+		row?.focus({ preventScroll: true });
+	}, [focusing, open]);
 
 	async function restoreRoom(room: ArchivedPersistentAgentSummary): Promise<void> {
 		setBusy({ id: room.id, action: "restore" });
@@ -519,7 +525,7 @@ function ArchivedRoomsSection({ activeRoomCount, serviceBack, onRestored }: { ac
 		const name = shownRoomName(room.displayName) || room.id;
 		try {
 			const response = await restorePersistentRoom(room.id);
-			setRooms((rows) => (rows ?? []).filter((row) => row.id !== room.id));
+			archived.drop(room.id);
 			const parts = [`${name} is back in Rooms.`];
 			if (response.enabledSchedules > 0) parts.push(`Its ${response.enabledSchedules} scheduled task${response.enabledSchedules === 1 ? "" : "s"} resume${response.enabledSchedules === 1 ? "s" : ""} at the usual time${response.enabledSchedules === 1 ? "" : "s"}.`);
 			if (response.missedOnceSchedules > 0) parts.push(`${response.missedOnceSchedules} one-time task${response.missedOnceSchedules === 1 ? "" : "s"} missed ${response.missedOnceSchedules === 1 ? "its" : "their"} time while archived and need${response.missedOnceSchedules === 1 ? "s" : ""} a new one.`);
@@ -529,6 +535,30 @@ function ArchivedRoomsSection({ activeRoomCount, serviceBack, onRestored }: { ac
 			onRestored();
 		} catch (e) {
 			setError((e as Error).message || "Failed to restore room.");
+		} finally {
+			setBusy(null);
+		}
+	}
+
+	// A room someone else owns: you leave it, and it goes from your list; only its owner restores or deletes it.
+	async function leaveRoom(room: ArchivedPersistentAgentSummary): Promise<void> {
+		const name = sharedRoomLabel(shownRoomName(room.displayName) || room.id, room.sharing);
+		if (!(await confirmDialog({ cancelLabel: "Cancel", danger: true, ...LEAVE_ROOM_WORDS.question(name) }))) return;
+		setBusy({ id: room.id, action: "leave" });
+		setArmedId(null);
+		setError(null);
+		setNote(null);
+		try {
+			const answer = await leaveSharedRoom(room.id);
+			if (answer !== null && "left" in answer) {
+				archived.drop(room.id);
+				setNote(LEAVE_ROOM_WORDS.left(name));
+				return;
+			}
+			// Not taken, or no answer: the list read again says whether the room is still yours to leave.
+			keepNoteThroughRefetchRef.current = answer !== null;
+			if (answer !== null) setError(answer.refused);
+			archived.retry();
 		} finally {
 			setBusy(null);
 		}
@@ -544,10 +574,13 @@ function ArchivedRoomsSection({ activeRoomCount, serviceBack, onRestored }: { ac
 		setBusy({ id: room.id, action: "purge" });
 		setError(null);
 		try {
-			// Direct call: an archived room has no card, draft, badge, or bound
-			// session for the App-level purge handler to clean up.
+			// Direct call: an archived room has no card, badge, or bound session for the App-level purge handler to clean
+			// up. Words the page holds for it as it is sent go with it, so a new room that takes its name never gets them,
+			// and words left in that new room before the answer comes stay.
+			const purged = onPurging(room.id);
 			const response = await purgePersistentRoom(room.id, `DELETE ${room.id} FOREVER`);
-			setRooms((rows) => (rows ?? []).filter((row) => row.id !== room.id));
+			archived.drop(room.id);
+			purged();
 			setNote(
 				response.failed.length > 0
 					? `${shownRoomName(room.displayName) || room.id} was deleted, but ${response.failed.length} item${response.failed.length === 1 ? "" : "s"} on this machine could not be removed.`
@@ -567,7 +600,7 @@ function ArchivedRoomsSection({ activeRoomCount, serviceBack, onRestored }: { ac
 			<section className="archived-rooms" aria-label="Archived rooms">
 				<div className="archived-rooms-note" role="alert">
 					Archived rooms could not be loaded.{" "}
-					<button type="button" className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet archived-rooms-retry" onClick={() => setRetryNonce((n) => n + 1)}>Try again</button>
+					<button type="button" className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet archived-rooms-retry" onClick={archived.retry}>Try again</button>
 				</div>
 			</section>
 		);
@@ -576,40 +609,42 @@ function ArchivedRoomsSection({ activeRoomCount, serviceBack, onRestored }: { ac
 	// hides once the list is empty AND there is nothing left to say.
 	if (!rooms || (rooms.length === 0 && !note && !error)) return null;
 
-	const archivedDate = (archivedAt: number): string => new Date(archivedAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+	const archivedDate = (archivedAt: number): string => `Archived ${fmtMemoryDay(archivedAt)}${new Date(archivedAt).getFullYear() === new Date().getFullYear() ? "" : ` ${new Date(archivedAt).getFullYear()}`}`;
 
 	return (
 		<section className="archived-rooms" aria-label="Archived rooms">
 			{rooms.length > 0 && (
-				<button type="button" className="archived-rooms-summary" aria-expanded={open} title="Show or hide archived rooms" onClick={() => { setOpen((v) => !v); setArmedId(null); }}>
-					<span className="archived-rooms-title">Archived rooms ({rooms.length})</span>
-					<span className="archived-rooms-toggle" aria-hidden="true">{open ? "▾" : "▸"}</span>
-				</button>
+				<button type="button" className="archived-rooms-summary" aria-expanded={open} onClick={() => { setOpen((v) => !v); setArmedId(null); }}>Archived <span>{rooms.length}</span><ChevronDownIcon size={12} /></button>
 			)}
 			{open && rooms.length > 0 && (
 				<div className="archived-rooms-panel">
 					{rooms.map((room) => (
-						<div key={room.id} className="archived-room-row">
+						<div key={room.id} className="archived-room-row" data-room-id={room.id} tabIndex={-1}>
 							<div className="archived-room-main">
-								<span className="archived-room-name" {...(room.archivedReason ? { title: room.archivedReason } : {})}>{shownRoomName(room.displayName) || room.id}</span>
-								<span className="archived-room-meta">
-									archived {archivedDate(room.archivedAt)} · {room.counts.memories} {room.counts.memories === 1 ? "memory" : "memories"} · {room.counts.files} file{room.counts.files === 1 ? "" : "s"}
-								</span>
+								<span className="archived-room-name" {...(room.archivedReason ? { title: room.archivedReason } : {})}>{sharedRoomLabel(shownRoomName(room.displayName) || room.id, room.sharing)}</span>
+								{armedId !== room.id && <span className="archived-room-meta">{archivedDate(room.archivedAt)}</span>}
 								{armedId === room.id && (
 									<span className="archived-room-meta archived-room-armed" role="alert">
-										Delete {shownRoomName(room.displayName) || room.id} forever? {roomFilesSentence(room.counts)}Everything is removed from this machine.
+										Delete {shownRoomName(room.displayName) || room.id} forever? {roomFilesSentence(room.counts)}{DELETE_FOREVER_WHAT_GOES}
 									</span>
 								)}
 							</div>
+							{isSharedWithYou(room) ? (
+								<div className="archived-room-actions">
+									<button type="button" className="rs-btn" disabled={busy?.id === room.id} onClick={() => void leaveRoom(room)}>
+										{busy?.id === room.id && busy.action === "leave" ? LEAVE_ROOM_WORDS.leaving : LEAVE_ROOM_WORDS.leave}
+									</button>
+								</div>
+							) : (
 							<div className="archived-room-actions">
-								{armedId === room.id && <button type="button" className="rs-btn rs-btn-quiet rs-btn-sm rs-quiet" disabled={busy?.id === room.id} onClick={() => setArmedId(null)} title="Cancel: keep this room archived">Keep it</button>}
-								<button type="button" className="rs-btn" disabled={busy?.id === room.id} title="Bring this room back to Rooms" onClick={() => void restoreRoom(room)}>
-									{busy?.id === room.id && busy.action === "restore" ? "Restoring…" : "Restore"}
-								</button>
-								<button type="button" className="rs-btn rs-btn-danger" disabled={busy?.id === room.id} title="Erase this room and its files from this machine" onClick={() => void deleteForever(room)}>
+								{armedId === room.id
+									? <button type="button" className="rs-btn" disabled={busy?.id === room.id} onClick={() => setArmedId(null)}>Keep it</button>
+									: <button type="button" className="rs-btn rs-btn-quiet" disabled={busy?.id === room.id} onClick={() => void restoreRoom(room)}>{busy?.id === room.id && busy.action === "restore" ? "Restoring…" : "Restore"}</button>}
+								<button type="button" className={`rs-btn ${armedId === room.id ? "rs-btn-primary rs-btn-danger" : "rs-btn-quiet"}`} disabled={busy?.id === room.id} onClick={() => void deleteForever(room)}>
 									{busy?.id === room.id && busy.action === "purge" ? "Deleting…" : "Delete forever"}
 								</button>
 							</div>
+							)}
 						</div>
 					))}
 				</div>

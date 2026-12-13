@@ -22,6 +22,7 @@ import type {
 	ThinkingContent,
 	ToolCall,
 } from "../types.js";
+import { namingLostConnection } from "../utils/connection-lost.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { type GoogleThinkingLevel, getGemini4ThinkingLevel, isGemini4Model } from "./google-shared.js";
@@ -286,7 +287,7 @@ export const streamGoogleVertex: StreamFunction<"google-vertex", GoogleVertexOpt
 				}
 			}
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
+			output.errorMessage = error instanceof Error ? namingLostConnection(error.message) : JSON.stringify(error);
 			Object.assign(output, providerErrorFields(error));
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();

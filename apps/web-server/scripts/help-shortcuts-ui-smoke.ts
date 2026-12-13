@@ -26,7 +26,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer, putRunWithoutAsking } from "./smoke-server-process.js";
-import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { ifItComes, sendFromBox, waitEvery } from "./smoke-wait.js";
 import { PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "../src/room-approval-titles.js";
 
 const waitUntil = waitEvery(100, 15_000);
@@ -76,7 +76,7 @@ function expectedSections(mac: boolean): ListedSection[] {
 			heading: "General",
 			scope: "rowgroup",
 			rows: [
-				["Shortcuts (this list)", mac ? "⌘/" : "Ctrl+/"],
+				["Shortcuts", mac ? "⌘/" : "Ctrl+/"],
 				["Settings", mac ? "⌘," : "Ctrl+,"],
 			],
 		},
@@ -89,12 +89,10 @@ function expectedSections(mac: boolean): ListedSection[] {
 				["Send now, stopping the answer", sendNow],
 				["Stop the answer", "Esc"],
 				["Allow a waiting step", enter],
-				["Deny a waiting step", "Esc"],
-				["The room's question: Allow this time or Run once, with the box empty", sendNow],
-				["The room's question: Not now", "Esc"],
-				["Open or close a card or a row you reached with Tab", `${enter} or Space`],
+				["Say yes to the room's question", sendNow],
+				["Say no to a step or a question", "Esc"],
 				["This room's settings", mac ? "⇧⌘," : "Ctrl+Shift+,"],
-				["Diagram viewer: zoom in, zoom out, actual size, fit, close", "+ − 0 F Esc"],
+				["In a diagram: zoom in, zoom out, actual size, fit", "+ − 0 F"],
 			],
 		},
 	];
@@ -224,7 +222,7 @@ try {
 async function openApp(browser: Browser, options: BrowserContextOptions): Promise<{ page: Page; close: () => Promise<void> }> {
 	const ctx = await browser.newContext(options);
 	const page = await ctx.newPage();
-	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+	await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 	await page.waitForLoadState("networkidle");
 	const dismiss = page.locator(".whats-new-close");
 	if (await dismiss.count()) await dismiss.click();
@@ -358,7 +356,7 @@ async function checkDesktop(browser: Browser, platform: "Mac" | "Windows", userA
 		// Settings (its row's key): opens Settings; the chord opens Shortcuts over it, and Esc closes only Shortcuts.
 		const settings = page.getByRole("dialog", { name: "Settings" });
 		await page.keyboard.press(`${mod}+Comma`);
-		await settings.waitFor({ timeout: 5000 }).catch(() => {});
+		await ifItComes(`${platform}: Settings opens`, () => settings.waitFor({ timeout: 5000 }));
 		expect((await settings.count()) === 1, `${platform}: ${mac ? "⌘," : "Ctrl+,"} opens Settings`);
 		await page.keyboard.press(`${mod}+Slash`);
 		await waitUntil(() => shortcutsSeen(page), `${platform}: the chord opens Shortcuts over Settings`).catch(() => {});
@@ -369,25 +367,24 @@ async function checkDesktop(browser: Browser, platform: "Mac" | "Windows", userA
 		await page.keyboard.press("Escape");
 		await waitUntil(async () => (await settings.count()) === 0, `${platform}: the next Esc closes Settings`);
 
-		// A full screen with its own Esc (Memory's reading panel): the window opens over it, and Esc closes only the window.
+		// Another window with its own Esc (Create a room, its name field with the focus): Shortcuts opens over it, and Esc closes only Shortcuts.
 		const nav = page.locator(".product-nav");
-		await nav.getByRole("button", { name: "Memory" }).click();
-		await page.getByRole("button", { name: "Expand Other Room" }).click();
-		await page.getByRole("button", { name: "Full screen ⤢" }).click();
-		const fullScreen = page.getByRole("dialog", { name: "Memory reading panel, full screen" });
-		await fullScreen.waitFor({ timeout: 10_000 });
+		await nav.getByRole("button", { name: "All rooms", exact: true }).click();
+		await page.locator(".home-new-room").click();
+		const createRoom = page.locator(".create-room-overlay");
+		await createRoom.locator("input").first().waitFor({ timeout: 10_000 });
 		await page.keyboard.press(`${mod}+Slash`);
-		await waitUntil(() => shortcutsSeen(page), `${platform}: the chord opens Shortcuts over Memory's full screen`).catch(() => {});
-		expect(await shortcutsSeen(page), `${platform}: the chord opens the Shortcuts window over Memory's full screen`);
+		await waitUntil(() => shortcutsSeen(page), `${platform}: the chord opens Shortcuts over Create a room`).catch(() => {});
+		expect(await shortcutsSeen(page), `${platform}: the chord opens the Shortcuts window over Create a room`);
 		await page.keyboard.press("Escape");
-		await waitUntil(async () => !(await shortcutsShown(page)), `${platform}: Esc closes Shortcuts over the full screen`).catch(() => {});
-		expect(!(await shortcutsShown(page)) && (await fullScreen.count()) === 1, `${platform}: Esc over Memory's full screen closes only the Shortcuts window`);
+		await waitUntil(async () => !(await shortcutsShown(page)), `${platform}: Esc closes Shortcuts over Create a room`).catch(() => {});
+		expect(!(await shortcutsShown(page)) && (await createRoom.count()) === 1, `${platform}: Esc over Create a room closes only the Shortcuts window`);
 		await page.keyboard.press("Escape");
-		await waitUntil(async () => (await fullScreen.count()) === 0, `${platform}: the next Esc leaves the full screen`);
-		await nav.getByRole("button", { name: "Rooms" }).click();
+		await waitUntil(async () => (await createRoom.count()) === 0, `${platform}: the next Esc closes Create a room`);
+		await nav.getByRole("button", { name: "All rooms", exact: true }).click();
 
 		// In a room.
-		await page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("button", { name: "Enter" }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: roomName }).getByRole("link").click();
 		const composer = page.locator(".composer textarea").first();
 		await composer.waitFor({ timeout: 20_000 });
 
@@ -519,7 +516,7 @@ async function checkDesktop(browser: Browser, platform: "Mac" | "Windows", userA
 		const roomSettings = page.locator(".rs-shell[role='dialog']");
 		await composer.focus();
 		await page.keyboard.press(`${mod}+Shift+Comma`);
-		await roomSettings.waitFor({ timeout: 5000 }).catch(() => {});
+		await ifItComes(`${platform}: the room's settings open`, () => roomSettings.waitFor({ timeout: 5000 }));
 		expect((await roomSettings.count()) === 1, `${platform}: ${mac ? "⇧⌘," : "Ctrl+Shift+,"} opens this room's settings`);
 		await page.keyboard.press("Escape");
 		await waitUntil(async () => (await roomSettings.count()) === 0, `${platform}: Esc closes the room's settings`);
@@ -581,7 +578,7 @@ async function checkPhone(browser: Browser): Promise<void> {
 		const openHowItWorks = async () => {
 			await rows.getByRole("menuitem", { name: "How it works" }).tap();
 			const window = page.getByRole("dialog", { name: "How exxperts works" });
-			await window.waitFor({ timeout: 5000 }).catch(() => {});
+			await ifItComes("phone: the Help window opens", () => window.waitFor({ timeout: 5000 }));
 			const opened = (await window.count()) === 1;
 			if (opened) {
 				await window.getByRole("button", { name: "Close" }).first().tap();
@@ -590,6 +587,8 @@ async function checkPhone(browser: Browser): Promise<void> {
 			return opened;
 		};
 
+		// The gear is in the sidebar, a drawer on a phone: its button opens it first.
+		await page.getByRole("button", { name: "Show sidebar" }).first().tap();
 		await gear.tap();
 		await help.waitFor({ timeout: 10_000 });
 		expect((await rows.count()) === 0, "phone: Help's rows are closed until Help is tapped");
@@ -598,32 +597,34 @@ async function checkPhone(browser: Browser): Promise<void> {
 		const menuBox = await menu.boundingBox();
 		const rowsBox = await rows.boundingBox();
 		expect(menuBox && rowsBox && rowsBox.x >= menuBox.x && rowsBox.x + rowsBox.width <= menuBox.x + menuBox.width + 1, `phone: Help's rows show in place, inside the menu: menu ${JSON.stringify(menuBox)}, rows ${JSON.stringify(rowsBox)}`);
-		expect(JSON.stringify(await helpRowNames()) === JSON.stringify(["How it works"]), `phone, no keyboard: Help shows How it works alone, without Shortcuts, got ${JSON.stringify(await helpRowNames())}`);
+		expect(JSON.stringify(await helpRowNames()) === JSON.stringify(["How it works", "GitHub"]), `phone, no keyboard: Help shows How it works and GitHub, without Shortcuts, got ${JSON.stringify(await helpRowNames())}`);
 		expect(await openHowItWorks(), "phone: tapping How it works opens the Help window");
 
-		// Typing in the box is the screen's own keyboard: Help still leaves Shortcuts out.
-		await page.locator(".persistent-agent-card").filter({ hasText: "Other Room" }).getByRole("button", { name: "Enter" }).tap();
+		// Typing in the box is the screen's own keyboard: Help still leaves Shortcuts out. The drawer the gear was
+		// reached through closes first, as a person closes it.
+		const hideSidebar = page.getByRole("button", { name: "Hide sidebar" }).filter({ visible: true });
+		if (await hideSidebar.count()) await hideSidebar.first().tap();
+		await page.locator(".persistent-agent-card").filter({ hasText: "Other Room" }).getByRole("link").tap();
 		const composer = page.locator("textarea").first();
 		await composer.waitFor({ timeout: 15_000 });
 		await composer.tap();
 		await page.keyboard.type("Typed on the screen");
 		expect((await composer.inputValue()) === "Typed on the screen", "phone: the words typed are in the box");
 		await openHelpRows();
-		expect(JSON.stringify(await helpRowNames()) === JSON.stringify(["How it works"]), `phone, after typing in the box: Help still shows How it works alone, got ${JSON.stringify(await helpRowNames())}`);
+		expect(JSON.stringify(await helpRowNames()) === JSON.stringify(["How it works", "GitHub"]), `phone, after typing in the box: Help still leaves Shortcuts out, got ${JSON.stringify(await helpRowNames())}`);
 		expect(await openHowItWorks(), "phone, in the room: How it works still opens the Help window");
 
 		// Shift alone in the box is a hardware keyboard, as on a tablet with one typing a capital: Shortcuts is offered from then on.
-		const hideSidebar = page.getByRole("button", { name: "Hide sidebar" }).filter({ visible: true });
 		if (await hideSidebar.count()) await hideSidebar.first().tap();
 		await composer.tap();
 		await page.keyboard.press("Shift");
 		await openHelpRows();
-		const offered = JSON.stringify(await helpRowNames()) === JSON.stringify(["How it works", "Shortcuts"]);
-		expect(offered, `phone, after Shift in the box: Help shows How it works and Shortcuts, got ${JSON.stringify(await helpRowNames())}`);
+		const offered = JSON.stringify(await helpRowNames()) === JSON.stringify(["How it works", "Shortcuts", "GitHub"]);
+		expect(offered, `phone, after Shift in the box: Help shows Shortcuts too, got ${JSON.stringify(await helpRowNames())}`);
 		if (offered) {
 			expect((await shortcutsRow.locator(".menu-item-kbd").count()) === 0, "phone: the Shortcuts row shows no key on a touch screen");
 			await shortcutsRow.tap();
-			await shortcutsWindow(page).waitFor({ timeout: 5000 }).catch(() => {});
+			await ifItComes("phone: the Shortcuts window opens", () => shortcutsWindow(page).waitFor({ timeout: 5000 }));
 			expect(await shortcutsSeen(page), "phone: tapping Shortcuts opens the Shortcuts window");
 			await shortcutsWindow(page).getByRole("button", { name: "Close" }).tap();
 			await waitUntil(async () => !(await shortcutsShown(page)), "phone: Close closes it");
@@ -636,13 +637,14 @@ async function checkPhone(browser: Browser): Promise<void> {
 	try {
 		const menu = fresh.page.locator(".sidebar-config-menu");
 		const rows = menu.locator(".menu-sub");
-		await fresh.page.locator("h1, h2").first().tap();
+		await fresh.page.locator(".home-page h1").first().tap();
 		await fresh.page.keyboard.press("ArrowDown");
+		await fresh.page.getByRole("button", { name: "Show sidebar" }).first().tap();
 		await fresh.page.locator("button.sidebar-config-gear").filter({ visible: true }).first().tap();
 		await menu.getByRole("menuitem", { name: /^Help/ }).tap();
 		await rows.getByRole("menuitem", { name: "How it works" }).waitFor({ timeout: 5000 });
 		const names = (await rows.getByRole("menuitem").allInnerTexts()).map((text) => text.trim());
-		expect(JSON.stringify(names) === JSON.stringify(["How it works", "Shortcuts"]), `phone, after a key outside any field: Help shows How it works and Shortcuts, got ${JSON.stringify(names)}`);
+		expect(JSON.stringify(names) === JSON.stringify(["How it works", "Shortcuts", "GitHub"]), `phone, after a key outside any field: Help shows Shortcuts too, got ${JSON.stringify(names)}`);
 	} finally {
 		await fresh.close();
 	}

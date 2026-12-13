@@ -13,11 +13,13 @@
 //     more than its key on another site can't move there;
 //  T  a tool's own title reaches /api/mcp/status after a check;
 //  C  the last check is kept and read back with the status;
-//  U  the rooms that may use each connector, archived rooms left out.
+//  U  the rooms that may use each connector, archived rooms left out;
+//  W  what Settings says after a saved key or address, and the form's line for
+//     a new address on the same site, letter for letter.
 //
 // Offline: the connectors are stand-ins on 127.0.0.1; "another site" is the
 // same stand-in under the name localhost, which is another origin.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -26,7 +28,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONNECTOR_FORM_LINES, CONNECTOR_REQUEST_LINES, connectorShownName } from "../src/connector-form.js";
 import { markedConnector } from "./smoke-marked-connector.js";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 const tempHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-connector-edit-home-")));
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -144,7 +147,7 @@ try {
 	authStore.saveAuthEntry("signed", { tokens: { accessToken: "signed-token", refreshToken: "signed-refresh" } }, here("/signed"));
 	authStore.saveAuthEntry("key-and-signed", { tokens: { accessToken: "kas-token", refreshToken: "kas-refresh" } }, here("/kas"));
 
-	server = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: smokeEnv() });
+	server = startSmokeServer({ env: smokeEnv() });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 30_000);
@@ -340,6 +343,15 @@ try {
 		fs.writeFileSync(configFile, kept);
 		const allowed = await send("POST", "/api/mcp/servers", { name: "Let in", url: here("/let-in") });
 		assert(allowed.status === 200 && Object.keys(entries()).includes(allowed.body.name) && Object.keys(entries()).includes("cafe-notes"), `F1 the same add to the file as it was goes through, its other connectors kept, got ${JSON.stringify(allowed)}`);
+	}
+
+	// W: an open room uses a saved key or address from its next answer, and the words say so; none says to open the room again.
+	{
+		const { CONNECTOR_WORDS } = await import(new URL("../../web-ui/src/connector-rows.ts", import.meta.url).href);
+		assert(CONNECTOR_WORDS.keySaved === "Saved. Rooms use the new key from their next answer." && CONNECTOR_WORDS.addressSaved === "Saved. Rooms use the new address from their next answer.", `W1 Settings' two sentences after a save, got ${JSON.stringify([CONNECTOR_WORDS.keySaved, CONNECTOR_WORDS.addressSaved])}`);
+		assert(CONNECTOR_FORM_LINES.sameSiteKey === "On the same site it keeps its key. To use another, type it below.", `W2 the form's line for a new address on the same site, got ${CONNECTOR_FORM_LINES.sameSiteKey}`);
+		const said = JSON.stringify([CONNECTOR_WORDS, CONNECTOR_FORM_LINES]);
+		assert(!/next time you open|open the room again/.test(said), "W3 no connector sentence says to open the room again");
 	}
 
 	console.log("mcp-connector-edit-smoke: OK");

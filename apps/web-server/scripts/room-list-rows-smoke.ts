@@ -41,13 +41,13 @@ const LEFT_OUT = ["root", "l1a", "l1b.path", "l1b.exists", "l1b.bytes", "l1b.mis
 /** The status row's optional fields a live room can carry: the room in row 2 carries each. */
 const OPTIONAL = ["unseenLandedAnswer", "displayName", "description", "role", "model", "promptBudget", "memoryBudgetTokens", "memoryBudget", "fastPathSecondApproval", "l1a.bytes", "l1b.bytes"];
 /** What the room list's route adds to each row beyond the status route. */
-const LIST_ROUTE_ADDS = ["activeLock", "answeringDetached"];
+const LIST_ROUTE_ADDS = ["activeLock", "answeringDetached", "messageBox"];
 const MODEL = { provider: "anthropic", model: "claude-opus-5-5", label: "Claude Opus 5.5" };
 
 const agents = await import("../src/persistent-agents.js");
 const { recordPersistentAgentUnseenLandedAnswer } = await import("../src/persistent-agent-turns.js");
 const { commitIntentPath } = await import("../src/memory-commit.js");
-await Promise.all(["room-routes", "room-schedule-routes"].map((name) => import(`../src/${name}.js`)));
+await Promise.all(["room-routes", "room-schedule-routes", "room-settings-routes", "room-thread-routes"].map((name) => import(`../src/${name}.js`)));
 const { app, AUTH_HEADER_NAME, AUTH_TOKEN } = await import("../src/server-app.js");
 app.log.level = "silent";
 
@@ -203,6 +203,39 @@ try {
 		assert(listRoute, "the full room is listed");
 		assert(LIST_ROUTE_ADDS.every((field) => field in listRoute), `the room list's route adds ${JSON.stringify(LIST_ROUTE_ADDS)}`);
 		deepStrictEqual(without(listRoute, LIST_ROUTE_ADDS), without(statusRoute, LEFT_OUT));
+	});
+	await row("R2d", "what a row says stands under the message box is what the room's own routes answer: its conversation's model and effort, the Memory switch, and the command mode, which a room without commands has none of", async () => {
+		const box = listRoute.messageBox;
+		deepStrictEqual([box.model.provider, box.model.model], [MODEL.provider, MODEL.model]);
+		const listedBox = async () => (await getJson("/api/persistent-agents")).find((room: { id: string }) => room.id === full.agentId).messageBox;
+		for (const level of ["high", "low"]) {
+			const effort = await app.inject({ method: "PUT", url: `/api/persistent-agents/${full.agentId}/models`, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN }, payload: { effort: level } });
+			assert(effort.statusCode === 200, `the effort: ${effort.statusCode} ${effort.body}`);
+			const shown = (await listedBox()).effort;
+			assert(shown.level === level && shown.ladder.some((rung: { level: string }) => rung.level === level), `the effort ${level}: ${JSON.stringify(shown)}`);
+		}
+		const { agentId: _room, ...memory } = await getJson(`/api/persistent-agents/${full.agentId}/memory-switch`);
+		deepStrictEqual(box.memory, memory);
+		assert(box.commands === null, `a room without commands: ${JSON.stringify(box.commands)}`);
+		const put = await app.inject({ method: "PUT", url: `/api/persistent-agents/${full.agentId}/workspace-default`, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN }, payload: { root: tempCwd, workspaceAccessMode: "localFiles", bashEnabled: true } });
+		assert(put.statusCode === 200, `the folder: ${put.statusCode} ${put.body}`);
+		const policy = JSON.parse(put.body).policy;
+		const again = (await listedBox()).commands;
+		const { settings, protection } = await getJson(`/api/persistent-agents/${full.agentId}/bash-settings`);
+		deepStrictEqual(again, policy.bashEnabled ? { settings, protection } : null);
+	});
+
+	await row("R2e", "a room that never chose an effort shows the one its folder's settings give, not the machine's", async () => {
+		const room = roomWithConversation("Folder");
+		const folder = path.join(tempHome, "folder-effort");
+		fs.mkdirSync(path.join(folder, ".exxperts"), { recursive: true });
+		fs.writeFileSync(path.join(folder, ".exxperts", "settings.json"), JSON.stringify({ defaultThinkingLevel: "high" }));
+		const put = await app.inject({ method: "PUT", url: `/api/persistent-agents/${room.agentId}/workspace-default`, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN }, payload: { root: folder, workspaceAccessMode: "localFiles", bashEnabled: false } });
+		assert(put.statusCode === 200, `the folder: ${put.statusCode} ${put.body}`);
+		const listed = (await getJson("/api/persistent-agents")).find((row: { id: string }) => row.id === room.agentId).messageBox.effort;
+		assert(listed.level === "high", `the folder's effort: ${JSON.stringify(listed)}`);
+		const plain = (await getJson("/api/persistent-agents")).find((row: { id: string }) => row.id === full.agentId).messageBox.effort;
+		assert(plain.level === "low", `a room's own choice still stands: ${JSON.stringify(plain)}`);
 	});
 
 	// --- An archived room with a pending Forget and a stale unseen-answer marker -------

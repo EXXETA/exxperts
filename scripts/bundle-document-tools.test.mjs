@@ -121,7 +121,7 @@ describe("the built document packages", () => {
 		assert.deepEqual(listFiles(toolsDir), names.flatMap((name) => [`${name}/${LICENCES_FILE}`, `${name}/index.js`]).sort());
 		assert.match(fs.readFileSync(path.join(toolsDir, "docx", LICENCES_FILE), "utf8"), /docx 9\.15\.2 \(MIT\)[\s\S]*Permission is hereby granted/);
 		// An inlined package's licence, not only the named package's.
-		assert.match(fs.readFileSync(path.join(toolsDir, "exceljs", LICENCES_FILE), "utf8"), /unzipper 0\.12\.3 \(MIT\)/);
+		assert.match(fs.readFileSync(path.join(toolsDir, "exceljs", LICENCES_FILE), "utf8"), /unzipper 0\.12\.5 \(MIT\)/);
 	});
 
 	test("the release's file limits hold unchanged, with the tools counted in the archive and outside the desktop's app folder", () => {
@@ -138,8 +138,14 @@ describe("the built document packages", () => {
 		const version = (name) => JSON.parse(fs.readFileSync(path.join(installed, "node_modules", name, "package.json"), "utf8")).version;
 		assert.equal(version("image-size"), "2.1.0");
 		assert.equal(version("uuid"), "11.1.1");
-		assert.equal(version("unzipper"), "0.12.3");
+		assert.equal(version("unzipper"), "0.12.5");
 		assert.equal(fs.existsSync(path.join(installed, "node_modules", "buffers")), false);
+	});
+
+	test("the list's glob is 7.2.3, the version the release scan exception's reason names", () => {
+		// apps/document-tools/osv-scanner.toml excepts GHSA-c6wh-w8c3-cv3g for this glob version only: a lockfile that moves glob fails here until that exception is read again.
+		const glob = JSON.parse(fs.readFileSync(path.join(installed, "node_modules", "glob", "package.json"), "utf8"));
+		assert.equal(glob.version, "7.2.3");
 	});
 
 	test("the release's scan and both bills of materials read the list's lockfile", () => {

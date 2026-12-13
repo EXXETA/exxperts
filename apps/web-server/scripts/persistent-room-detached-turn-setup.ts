@@ -1,11 +1,12 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 // The rig both parts of the detached-turn smoke run on: a synthetic
@@ -30,9 +31,9 @@ export const BIG_MARKER = "BIG_STREAM_MARKER";
 export const SLOW_ANSWER_CHUNKS = Array.from({ length: 16 }, (_, i) => `slow part ${i + 1}. `);
 export const HANG_ANSWER_CHUNKS = ["Hang part 1. "];
 export const FAST_ANSWER_CHUNKS = ["Quick ", "answer."];
-// Section 15's overflow fodder: 10 chunks x ~16KB overflow the smoke's 64KB
-// replay cap (EXXETA_REATTACH_REPLAY_CAP_BYTES below) around chunk 4, so a
-// section that releases six holds the rest while it asserts the overflow bounce.
+// One message past the smoke's 64KB record limit (EXXETA_REATTACH_REPLAY_CAP_BYTES
+// below): 10 chunks x ~16KB pass it around chunk 4, for sections 15c and 16:
+// one message past the limit, with nothing left out of the record yet.
 export const BIG_ANSWER_CHUNKS = Array.from({ length: 10 }, (_, i) => `big part ${i + 1} ${"x".repeat(16000)} `);
 export const REPLAY_CAP_OVERRIDE_BYTES = 64 * 1024;
 // The away limits' overrides (room-live-sessions.ts). The silence limit stops
@@ -61,17 +62,49 @@ export const SILENT_TOOL_MARKER = "SILENT_TOOL_MARKER";
 // past the stop until the smoke releases it, then ends with LATE_TEXT; a deaf tool runs a shell command until the file
 // its tag names exists in the command's folder; a deaf job is a deaf stream after a command that leaves a job running,
 // its number in the command's folder; a deaf read has the room read its attachment DEAF_READ_FILE; a Remember's call
-// answers with a page; a refused call is refused for good once, and the Try again plays the marker after it.
+// answers with a page; a refused call is refused for good once, and the Try again plays the marker after it; a dropped
+// stream says DROPPED_TEXT and loses its connection on every call, the runtime's own retries included, until the smoke
+// ends it (`endDroppedCase`), and the Try again then plays the marker after it.
 export const DEAF_MARKER = "DEAF_STREAM_MARKER";
 export const DEAF_TOOL_MARKER = "DEAF_TOOL_MARKER";
 export const DEAF_JOB_MARKER = "DEAF_JOB_MARKER";
 export const DEAF_READ_MARKER = "DEAF_READ_MARKER";
 export const REFUSED_MARKER = "REFUSED_CALL_MARKER";
+export const DROPPED_MARKER = "DROPPED_STREAM_MARKER";
+export const DROPPED_TEXT = "Words before the drop. ";
 export const DEAF_READ_FILE = "terms.pdf";
 export const DEAF_TEXT = "Words before the stop. ";
 export const LATE_TEXT = "Late words.";
 export const LATE_USAGE = { prompt_tokens: 777, completion_tokens: 33, total_tokens: 810 };
-export const deafToolCommand = (tag: string): string => `while [ ! -f release-${tag} ]; do sleep 0.2; done; echo late > late-${tag}`;
+// It writes running-<tag> first, so a smoke can tell the command has started: a call stopped before then never starts it.
+export const deafToolCommand = (tag: string): string => `touch running-${tag}; while [ ! -f release-${tag} ]; do sleep 0.2; done; echo late > late-${tag}`;
+// A long job that prints: a line of about 4 KB every 50 ms until the smoke
+// writes release-<tag> in the workspace, then one line that says how many it
+// printed. It writes printed-<tag> once 40 lines are out, for the smoke to
+// wait on. A tool-heavy answer first reads its file `readsPlan.reads` times,
+// one call each, then runs the same job.
+export const PRINT_TOOL_MARKER = "PRINT_TOOL_MARKER";
+export const READS_TOOL_MARKER = "READS_TOOL_MARKER";
+export const printToolCommand = (tag: string): string => `n=0; while [ ! -f release-${tag} ]; do n=$((n+1)); printf 'line %s ' "$n"; head -c 4000 /dev/zero | tr '\\0' x; echo; if [ "$n" -eq 40 ]; then touch printed-${tag}; fi; sleep 0.05; done; echo "job ${tag} printed $n lines"`;
+export const readsPlan = { reads: 3, file: "big-notes.txt" };
+// An answer of several steps (STEPS_MARKER:<tag>), each step's words about
+// half the smoke's record limit, so the record passes the limit and restarts
+// at each step. Each of the first STEP_COUNT model calls writes its words and
+// calls a tool: a read of a file that isn't there, and for the last step the
+// command stepCommand(tag), which asks first where commands ask first and
+// fails where the room has none. The call after the last step's result says
+// AFTER_TOOL_TEXT and ends. Each step's second half of words, and its call,
+// wait for the smoke's release, or not at all once letStepsGo(tag) ran.
+export const STEPS_MARKER = "STEPS_MARKER";
+export const STEP_COUNT = 3;
+export const stepWords = (step: number): string => `step ${step} ${"y".repeat(14_000)} ${"z".repeat(14_000)} `;
+export const stepCommand = (tag: string): string => `echo ran > ran-${tag}`;
+const stepsLetGo = new Set<string>();
+/** The tag's held step goes on, and so do its later ones. */
+export function letStepsGo(tag: string): void {
+	stepsLetGo.add(tag);
+	for (const request of gatewayRequests) if (request.played === `${STEPS_MARKER}:${tag}`) request.release();
+}
 const deafJobCommand = (tag: string): string => `( while :; do sleep 0.2; done ) > /dev/null 2>&1 & echo $! > job-${tag}`;
 const REMEMBER_PAGE = "TITLE:\nA stopped answer\n\nSESSION_ARC:\nAsked and stopped.\n\nBODY:\n- Asked.\n\nPARKED:\nNone\n";
 export const REMEMBER_MARKER = "Checkpoint Compression Constitution";
@@ -80,12 +113,16 @@ export const rememberHold: { until?: Promise<void> } = {};
 export const DRIP_EVERY_MS = 400;
 export const SILENT_TOOL_SECONDS = 6;
 export const AFTER_TOOL_TEXT = "Checking the result. ";
-const PLAYED_ONCE = /\b(REFUSED_CALL_MARKER|QUIET_STREAM_MARKER|DRIP_STREAM_MARKER|SILENT_TOOL_MARKER|FAILING_CALL_MARKER|DEAF_STREAM_MARKER|DEAF_TOOL_MARKER|DEAF_JOB_MARKER|DEAF_READ_MARKER):(\w+)/;
+const PLAYED_ONCE = /\b(REFUSED_CALL_MARKER|DROPPED_STREAM_MARKER|QUIET_STREAM_MARKER|DRIP_STREAM_MARKER|SILENT_TOOL_MARKER|FAILING_CALL_MARKER|DEAF_STREAM_MARKER|DEAF_TOOL_MARKER|DEAF_JOB_MARKER|DEAF_READ_MARKER|PRINT_TOOL_MARKER|READS_TOOL_MARKER|STEPS_MARKER):(\w+)/;
 const playedTags = new Set<string>();
 // A failing case's tag while its turn still asks again; the smoke ends it with `endFailingCase`.
 const failingTags = new Set<string>();
 export function endFailingCase(tag: string): void {
 	failingTags.delete(tag);
+}
+const droppedEnded = new Set<string>();
+export function endDroppedCase(tag: string): void {
+	droppedEnded.add(`${DROPPED_MARKER}:${tag}`);
 }
 
 export function assert(condition: unknown, message: string): asserts condition {
@@ -105,6 +142,8 @@ export type GatewayRequest = {
 	played?: string;
 	/** The model call after a tool's result. */
 	afterTool?: boolean;
+	/** Which step of an answer of several steps it writes (STEPS_MARKER), from 1. */
+	step?: number;
 	/** The roles of the messages the call carried, in order. */
 	roles: string[];
 	startedAt: number;
@@ -209,14 +248,27 @@ function playAwayLimitCase(model: string, messages: any[], roles: string[], res:
 	let lastUser = roles.length - 1;
 	while (lastUser >= 0 && !(roles[lastUser] === "user" && PLAYED_ONCE.test(textOf(messages[lastUser]?.content)))) lastUser--;
 	const asked = lastUser >= 0 ? textOf(messages[lastUser].content) : "";
-	let found = PLAYED_ONCE.exec(asked);
+	// The text after the marker taken last: a marker played out hands the call to the one after it.
+	let rest = asked;
+	let found = PLAYED_ONCE.exec(rest);
 	if (found?.[1] === REFUSED_MARKER) {
 		if (!playedTags.has(found[0])) {
 			playedTags.add(found[0]);
 			res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "synthetic refusal", type: "invalid_request_error" } }));
 			return true;
 		}
-		found = PLAYED_ONCE.exec(asked.slice(found.index + found[0].length));
+		rest = rest.slice(found.index + found[0].length);
+		found = PLAYED_ONCE.exec(rest);
+	}
+	if (found?.[1] === DROPPED_MARKER) {
+		if (!droppedEnded.has(found[0])) {
+			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+			const chunk = { id: "cmpl_dropped", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, delta: { role: "assistant", content: DROPPED_TEXT }, finish_reason: null }] };
+			res.write(sseChunk(chunk), () => res.destroy());
+			return true;
+		}
+		rest = rest.slice(found.index + found[0].length);
+		found = PLAYED_ONCE.exec(rest);
 	}
 	if (!found) return false;
 	const afterTool = roles.slice(lastUser + 1).includes("tool");
@@ -277,6 +329,41 @@ function playAwayLimitCase(model: string, messages: any[], roles: string[], res:
 		write({ role: "assistant", tool_calls: [{ index: 0, id: `call_${found[2]}`, type: "function", function: { name: "bash", arguments: JSON.stringify({ command: `sleep ${SILENT_TOOL_SECONDS}` }) } }] });
 		write({}, "tool_calls");
 		end();
+	} else if (found[1] === PRINT_TOOL_MARKER || found[1] === READS_TOOL_MARKER) {
+		const results = roles.slice(lastUser + 1).filter((role) => role === "tool").length;
+		const reads = found[1] === READS_TOOL_MARKER ? readsPlan.reads : 0;
+		const call = (name: string, args: unknown) => write({ role: "assistant", tool_calls: [{ index: 0, id: `call_${found[2]}_${results}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+		if (results <= reads) {
+			if (results < reads) call("read_file", { name: readsPlan.file });
+			else call("bash", { command: printToolCommand(found[2]!) });
+			write({}, "tool_calls");
+		} else {
+			write({ role: "assistant", content: AFTER_TOOL_TEXT });
+			write({}, "stop");
+		}
+		end();
+	} else if (found[1] === STEPS_MARKER) {
+		const results = roles.slice(lastUser + 1).filter((role) => role === "tool").length;
+		if (results >= STEP_COUNT) {
+			write({ role: "assistant", content: AFTER_TOOL_TEXT });
+			write({}, "stop");
+			end();
+			return true;
+		}
+		const step = results + 1;
+		const words = stepWords(step);
+		const half = Math.floor(words.length / 2);
+		record.step = step;
+		write({ role: "assistant", content: words.slice(0, half) });
+		const call = step < STEP_COUNT ? { name: "read_file", arguments: JSON.stringify({ name: `missing-step-${step}.txt` }) } : { name: "bash", arguments: JSON.stringify({ command: stepCommand(found[2]!) }) };
+		record.release = () => {
+			if (record.finished || res.destroyed) return;
+			write({ content: words.slice(half) });
+			write({ tool_calls: [{ index: 0, id: `call_${found[2]}_${step}`, type: "function", function: call }] });
+			write({}, "tool_calls");
+			end();
+		};
+		if (stepsLetGo.has(found[2]!)) record.release();
 	} else if (found[1] === DRIP_MARKER) {
 		write({ role: "assistant", content: "" });
 		drip = setInterval(() => write({ content: `drip ${record.sent}. ` }), DRIP_EVERY_MS);
@@ -448,9 +535,9 @@ export function smokeEnv(limits: AwayLimitOverrides): NodeJS.ProcessEnv {
 	// the settle-during-bind branch deterministically) and the replay-buffer
 	// stats probe.
 	env.EXXPERTS_TEST_INTROSPECTION = "1";
-	// Small replay cap so section 15 can overflow it with the BIG turn while
-	// every slow-turn section stays far below (a 16-chunk slow turn buffers a
-	// few KB).
+	// A small record limit, so sections 15 and 16 pass it with an answer of
+	// several steps or the BIG message while every slow-turn section stays far
+	// below (a 16-chunk slow turn records a few KB).
 	env.EXXETA_REATTACH_REPLAY_CAP_BYTES = String(REPLAY_CAP_OVERRIDE_BYTES);
 	return env;
 }
@@ -516,12 +603,7 @@ export async function startDetachedServer(limits: AwayLimitOverrides = { silence
 
 /** The server alone, as `startDetachedServer` starts it: again, after a smoke stopped it. `imports` load in the server's own process only. */
 export async function spawnDetachedServer(limits: AwayLimitOverrides, env: NodeJS.ProcessEnv = {}, imports: string[] = []): Promise<void> {
-	server = spawn("npx", ["tsx", ...imports.flatMap((entry) => ["--import", entry]), "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: { ...smokeEnv(limits), ...env },
-	});
+	server = startSmokeServer({ env: { ...smokeEnv(limits), ...env } }, { imports });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server);

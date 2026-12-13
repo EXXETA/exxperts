@@ -7,15 +7,20 @@
 // Quit stops the server.
 import path from "node:path";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
-import { app, BrowserWindow, dialog, Menu, nativeImage, nativeTheme, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, Menu, nativeImage, nativeTheme, session, shell, Tray } from "electron";
+import { markDownloads } from "./downloaded-mark";
+import { guardFrames } from "./frame-guard";
 import { payloadVersion, PORT, probePort, SERVER_ORIGIN, ServerHandle, serverRoot, stateHome, stateProfilesModule, takeOverPort } from "./server";
 import { bootWindowOpen, bootWindowWasShown, closeBootWindow, setBootStatus, showBootWindow } from "./boot-window";
-import { showHealthCheck, showTextWindow } from "./health";
+import { HEALTH_PROBLEM_WORDS, showHealthCheck, showTextWindow } from "./health";
 import { loadWindowState, trackWindowState } from "./window-state";
 import { checkForUpdate, getAvailableUpdate, getUpdateSnapshot, isNewerVersion, onUpdateStateChanged, openUpdatePage } from "./update-check";
-import { checkViaUpdater, downloadUpdate, installPlan, quitAndInstallNow, smokeSetFeed, updaterAvailability } from "./updater";
-import { openUpdatePanel } from "./update-panel";
+import { downloadUpdate, installPlan, quitAndInstallNow, smokeCountDownloads, updaterAvailability } from "./updater";
+import { openUpdatePanel, type UpdatePanel } from "./update-panel";
+import { readUpdateProblem, UPDATE_PROBLEM_FILE, writeUpdateProblem, type AttemptOutcome } from "./update-attempt";
 import { timeLeftText } from "./update-time-left";
 import { loadPastTakeovers } from "./profile-switch-load";
 import { maskTokens } from "./window-text";
@@ -218,13 +223,15 @@ function isAppOrigin(url: string): boolean {
 }
 
 function wireNavigation(win: BrowserWindow): void {
+  guardFrames(win.webContents, isAppOrigin);
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isAppOrigin(url)) return { action: "allow" };
     if (url.startsWith("exxperts:")) {
       handleDeepLink(url);
       return { action: "deny" };
     }
-    if (/^https?:/i.test(url)) void shell.openExternal(url);
+    // A mail address goes to the system's mail app, as a web address goes to the browser.
+    if (/^(?:https?|mailto):/i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, url) => {
@@ -243,6 +250,76 @@ function wireNavigation(win: BrowserWindow): void {
     wireNavigation(child);
     wireContextMenu(child);
   });
+}
+
+/**
+ * The smoke's check of the frame guard as wireNavigation wires it. In a hidden
+ * window wired as every window is, on a page with no header of its own, so
+ * only the shell stands between a frame and the outside, a locked frame's
+ * navigation out is cancelled and reaches nothing. In the app's own window the
+ * frames the viewer draws load: a file route in sandbox="", a srcdoc frame,
+ * and the sealed frames the page builds from
+ * apps/web-ui/src/components/file-previews/office/engine-frame.html and
+ * apps/web-ui/src/components/file-previews/page-frame.html, whose scripts run
+ * and say they are ready. Both windows have the WebRTC policy. "ok", or what failed.
+ */
+async function smokeFrameGuard(appWin: BrowserWindow): Promise<string> {
+  const heard: string[] = [];
+  const listener = http.createServer((req, res) => {
+    heard.push(req.url ?? "");
+    res.end("outside");
+  });
+  listener.on("connection", () => heard.push("connection"));
+  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  const out = `http://127.0.0.1:${(listener.address() as AddressInfo).port}/left`;
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const addFrames = (target: BrowserWindow, frames: Array<Record<string, string>>) => target.webContents.executeJavaScript(`for (const attributes of ${JSON.stringify(frames)}) {
+    const frame = document.createElement("iframe");
+    for (const [name, value] of Object.entries(attributes)) frame.setAttribute(name, value);
+    frame.dataset.frameGuardSmoke = "";
+    document.body.append(frame);
+  }`);
+  // The viewer's frames' answers, as the app window's session saw them; nothing else in the app listens here.
+  const answered: string[] = [];
+  appWin.webContents.session.webRequest.onCompleted({ urls: [`${SERVER_ORIGIN}/*`] }, (details) => {
+    if (details.webContentsId === appWin.webContents.id && details.resourceType === "subFrame") answered.push(`${details.url} ${details.statusCode}`);
+  });
+  try {
+    wireNavigation(win);
+    await win.loadURL("about:blank");
+    await addFrames(win, [{ sandbox: "allow-scripts", srcdoc: `<script>location.href = ${JSON.stringify(out)};</script>` }]);
+    const fileRoute = `${SERVER_ORIGIN}/api/persistent-agents/frame-guard-smoke/files/notes.txt`;
+    const assets = fs.readdirSync(path.join(serverRoot(), "apps", "web-ui", "dist", "assets"));
+    const sealed = [/^engine-frame-[\w-]+\.html$/, /^page-frame-[\w-]+\.html$/].map((built) => assets.find((name) => built.test(name)));
+    if (sealed.some((name) => !name)) return `fail(the page's build has no sealed frames: ${sealed.join(", ")})`;
+    const [engineFrame, pageFrame] = sealed.map((name) => `${SERVER_ORIGIN}/assets/${name}`) as [string, string];
+    // Each sealed frame's script tells the page that framed it it is ready.
+    await appWin.webContents.executeJavaScript(`window.frameGuardSmokeReady = []; window.frameGuardSmokeHears = (event) => { if ([...document.querySelectorAll("iframe[data-frame-guard-smoke]")].some((frame) => frame.contentWindow === event.source)) window.frameGuardSmokeReady.push(JSON.stringify(event.data)); }; addEventListener("message", window.frameGuardSmokeHears);`);
+    await addFrames(appWin, [{ sandbox: "", src: fileRoute }, { sandbox: "", srcdoc: "<p>drawn in place</p>" }, { sandbox: "allow-scripts", src: engineFrame }, { sandbox: "allow-scripts", src: pageFrame }]);
+    // Long enough for the leaving frame's navigation to reach the listener, were it let through.
+    await wait(2500);
+    if (heard.length > 0) return `fail(the frame reached the outside: ${heard.join(", ")})`;
+    const left = win.webContents.mainFrame.frames.map((frame) => frame.url);
+    if (JSON.stringify(left) !== JSON.stringify(["about:srcdoc"])) return `fail(the leaving frame is at ${left.join(", ")})`;
+    const viewerFrames = [fileRoute, "about:srcdoc", engineFrame, pageFrame];
+    const drawn = appWin.webContents.mainFrame.frames.map((frame) => frame.url).filter((url) => viewerFrames.includes(url));
+    if (JSON.stringify(drawn) !== JSON.stringify(viewerFrames)) return `fail(the viewer's frames: ${drawn.join(", ")})`;
+    // The file route answers for a room that isn't there; the frame showing that answer is what counts.
+    if (!answered.some((each) => each.startsWith(`${fileRoute} `)) || !answered.includes(`${engineFrame} 200`) || !answered.includes(`${pageFrame} 200`)) return `fail(answered: ${answered.join(", ") || "nothing"})`;
+    const ready = (await appWin.webContents.executeJavaScript("window.frameGuardSmokeReady") as string[]).sort();
+    if (JSON.stringify(ready) !== JSON.stringify(['{"engine":"ready"}', '{"pageFrame":"ready"}'])) return `fail(the sealed frames' scripts said ${ready.join(", ") || "nothing"})`;
+    const policies = [win, appWin].map((each) => each.webContents.getWebRTCIPHandlingPolicy());
+    return policies.every((policy) => policy === "disable_non_proxied_udp") ? "ok" : `fail(webrtc policies ${policies.join(", ")})`;
+  } catch (error) {
+    return `fail(${(error as Error).message})`;
+  } finally {
+    appWin.webContents.session.webRequest.onCompleted(null);
+    await appWin.webContents.executeJavaScript(`document.querySelectorAll("iframe[data-frame-guard-smoke]").forEach((frame) => frame.remove()); if (window.frameGuardSmokeHears) removeEventListener("message", window.frameGuardSmokeHears)`).catch(() => undefined);
+    win.destroy();
+    listener.closeAllConnections();
+    listener.close();
+  }
 }
 
 function createMainWindow(): BrowserWindow {
@@ -316,7 +393,7 @@ function setLaunchAtLogin(enabled: boolean): void {
   app.setLoginItemSettings(
     process.platform === "win32"
       ? { openAtLogin: enabled, args: ["--hidden"] }
-      : { openAtLogin: enabled, openAsHidden: true },
+      : { openAtLogin: enabled },
   );
 }
 
@@ -360,9 +437,10 @@ function refreshTrayMenu(): void {
   if (process.platform !== "darwin") tray.setContextMenu(trayMenu);
 }
 
-// Today's manual path, kept for install variants that cannot update in place
-// (Windows portable zip, unpackaged dev runs) and as the mandatory fallback
-// after any updater error: a broken updater must never strand a user.
+// The manual path, for install variants that cannot update in place
+// (Windows portable zip, unpackaged dev runs). Every failure warning of the
+// one-click path offers the same download page: a broken updater must never
+// strand a user.
 async function offerManualUpdate(version: string): Promise<void> {
   const { response } = await dialog.showMessageBox({
     type: "info",
@@ -376,19 +454,91 @@ async function offerManualUpdate(version: string): Promise<void> {
   if (response === 0) openUpdatePage();
 }
 
+// The update warnings, each sentence written once. Every button is a named
+// choice; the first is the default and Escape picks Later (cancelId).
+type UpdateWarning = "check-failed" | "check-for-updates-failed" | "download-failed";
+type WarningChoice = "try-again" | "download-page" | "later";
+
+const CHOICE_LABELS: Record<WarningChoice, string> = { "try-again": "Try again", "download-page": "Open download page", later: "Later" };
+const TRY_LATER = "Check your internet connection, or try again later.";
+
+function updateWarningWords(kind: UpdateWarning, version: string): { message: string; detail: string; choices: WarningChoice[] } {
+  switch (kind) {
+    case "check-failed":
+      return { message: "exxperts couldn't get the update just now.", detail: TRY_LATER, choices: ["try-again", "download-page", "later"] };
+    case "check-for-updates-failed":
+      return { message: "exxperts couldn't check for updates just now.", detail: TRY_LATER, choices: ["try-again", "later"] };
+    case "download-failed":
+      return {
+        message: "The update could not be installed automatically.",
+        detail: `You can download exxperts v${version} from the releases page instead.`,
+        choices: ["download-page", "later"],
+      };
+  }
+}
+
+// Under the smoke the dialog would block the run: it notes which warning
+// would have shown and takes the next scripted answer, Later when none is.
+const smokeWarnings: UpdateWarning[] = [];
+const smokeWarningAnswers: WarningChoice[] = [];
+
+async function showUpdateWarning(kind: UpdateWarning, version: string): Promise<WarningChoice> {
+  const { message, detail, choices } = updateWarningWords(kind, version);
+  if (SMOKE) {
+    smokeWarnings.push(kind);
+    return smokeWarningAnswers.shift() ?? "later";
+  }
+  const { response } = await dialog.showMessageBox({
+    type: "warning",
+    title: "exxperts",
+    message,
+    detail,
+    buttons: choices.map((choice) => CHOICE_LABELS[choice]),
+    defaultId: 0,
+    cancelId: choices.indexOf("later"),
+  });
+  return choices[response] ?? "later";
+}
+
+// One update flow at a time: Check for Updates, the install offer, the
+// panel, the warnings and every Try again belong to it. A second request
+// while it is open (a double click on the update row, the menu item during
+// a check) does nothing but bring an open panel to the front, and the
+// six-hour check stays away until it ends.
+type UpdateFlow = { panel: UpdatePanel | null };
+let updateFlow: UpdateFlow | null = null;
+
+async function inUpdateFlow(run: (flow: UpdateFlow) => Promise<void>): Promise<void> {
+  if (updateFlow) {
+    const panel = updateFlow.panel?.window;
+    if (panel && !panel.isDestroyed()) {
+      panel.show();
+      panel.focus();
+    }
+    return;
+  }
+  const flow: UpdateFlow = { panel: null };
+  updateFlow = flow;
+  try {
+    await run(flow);
+  } finally {
+    updateFlow = null;
+  }
+}
+
 // The one-click path: verified download (electron-updater checks the sha512
 // from the release metadata), then quit, install, relaunch. The whole of it
 // shows in the update panel (update-panel.ts): checking, then the download
 // with its bytes and a time left computed from the transfer's own recent
-// rate, then installing and reopening. Closing the panel during the download
-// cancels it; once the download is complete the panel loses its close
-// control, because the quit is under way (the quit itself still closes it,
-// as it closes every window). The Dock and taskbar mirror the percent. Any
-// failure lands on the manual fallback dialog; a cancel stays quiet.
-async function offerOneClickUpdate(version: string): Promise<void> {
-  // Under the smoke the native dialogs would block the run: the offer is
-  // taken as "Install and restart" and the fallback dialog below is skipped,
-  // so the smoke can watch the panel open and then close on the error path.
+// rate, then installing and reopening. Closing the panel cancels at once,
+// while checking or downloading; once the download is complete the panel
+// loses its close control, because the quit is under way (the quit itself
+// still closes it, as it closes every window). The Dock and taskbar mirror
+// the percent. A failure closes the panel and shows a warning; Try again
+// runs the attempt again in a new panel. A cancel stays quiet.
+async function offerOneClickUpdate(version: string, flow: UpdateFlow): Promise<void> {
+  // Under the smoke the offer dialog would block the run: it is taken as
+  // "Install and restart".
   const response = SMOKE ? 0 : (await dialog.showMessageBox({
     type: "info",
     title: "exxperts",
@@ -401,16 +551,23 @@ async function offerOneClickUpdate(version: string): Promise<void> {
     cancelId: 1,
   })).response;
   if (response !== 0) return;
+  for (;;) {
+    const outcome = await attemptInPanel(version, flow);
+    if (outcome.kind === "ready" || outcome.kind === "cancelled") return;
+    const choice = await showUpdateWarning(outcome.kind, version);
+    if (choice === "download-page") openUpdatePage();
+    if (choice !== "try-again") return;
+  }
+}
+
+async function attemptInPanel(version: string, flow: UpdateFlow): Promise<AttemptOutcome> {
   // The panel opens in its checking state: the check can take seconds behind
-  // a slow proxy, and a heading that claimed a download before one ran made
-  // that look like a stalled transfer.
+  // a slow proxy or while it is tried again, and a heading that claimed a
+  // download before one ran made that look like a stalled transfer.
   const panel = openUpdatePanel({ version, parent: mainWindow ?? undefined, inactive: SMOKE });
-  let cancelDownload: (() => void) | null = null;
-  panel.window.on("closed", () => cancelDownload?.());
-  // Under the smoke, a moment with the panel on screen before the download
-  // step: against a dev build the step fails at once and closes the panel,
-  // and the smoke reads the checking state in between.
-  if (SMOKE) await new Promise((r) => setTimeout(r, 1500));
+  flow.panel = panel;
+  const cancel = new AbortController();
+  panel.window.on("closed", () => cancel.abort());
   const setDockProgress = (value: number) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(value);
   };
@@ -426,6 +583,8 @@ async function offerOneClickUpdate(version: string): Promise<void> {
   let dockBarKept = false;
   try {
     const outcome = await downloadUpdate(app.getVersion(), {
+      offered: version,
+      signal: cancel.signal,
       onProgress: (percent, transferred, total) => {
         const now = Date.now();
         totalBytes = total;
@@ -440,34 +599,22 @@ async function offerOneClickUpdate(version: string): Promise<void> {
         panel.setDownloading(transferred, total, timeLeft);
         setDockProgress(Math.min(1, Math.max(0, percent / 100)));
       },
-      registerCancel: (cancel) => { cancelDownload = cancel; },
     });
-    if (outcome === "ready") {
+    if (outcome.kind === "ready") {
       panel.setInstalling(totalBytes);
       setDockProgress(2); // indeterminate while the install and the reopen run
       dockBarKept = true;
       updaterQuitting = true;
       await server.stop();
       quitAndInstallNow();
-      return;
+      return outcome;
     }
     panel.close();
-    setDockProgress(-1); // before the fallback dialog, not after it
-    if (outcome === "cancelled") return; // the user changed their mind; stay quiet
-    if (SMOKE) return; // the fallback dialog would block the smoke
+    flow.panel = null;
+    return outcome;
   } finally {
-    if (!dockBarKept) setDockProgress(-1);
+    if (!dockBarKept) setDockProgress(-1); // before any warning, not after it
   }
-  const { response: fallback } = await dialog.showMessageBox({
-    type: "warning",
-    title: "exxperts",
-    message: "The update could not be installed automatically.",
-    detail: `You can download exxperts v${version} from the releases page instead.`,
-    buttons: ["Open download page", "Later"],
-    defaultId: 0,
-    cancelId: 1,
-  });
-  if (fallback === 0) openUpdatePage();
 }
 
 // Shell to page, the mirror of the exxperts:// deep links going the other
@@ -489,22 +636,12 @@ function pushUpdateStateToPage(): void {
 }
 
 // The install offer, one place: which path a build can take is the updater's
-// policy call, not the caller's. Re-entrancy matters here because the page
-// can send the same deep link twice (a double click on the update row); a
-// second dialog stacked on the first would be the visible bug.
-let updateOfferOpen = false;
-
-async function offerUpdate(version: string): Promise<void> {
-  if (updateOfferOpen) return;
-  updateOfferOpen = true;
-  try {
-    if (installPlan(updaterAvailability()) === "one-click") {
-      await offerOneClickUpdate(version);
-    } else {
-      await offerManualUpdate(version);
-    }
-  } finally {
-    updateOfferOpen = false;
+// policy call, not the caller's.
+async function offerUpdate(version: string, flow: UpdateFlow): Promise<void> {
+  if (installPlan(updaterAvailability()) === "one-click") {
+    await offerOneClickUpdate(version, flow);
+  } else {
+    await offerManualUpdate(version);
   }
 }
 
@@ -514,39 +651,39 @@ async function offerUpdate(version: string): Promise<void> {
 // v1.2.3" with a "you are on the latest version" dialog. Only a page whose
 // state the shell no longer holds (a restart between render and click) takes
 // the full check.
-async function startUpdateInstall(): Promise<void> {
-  const update = getAvailableUpdate();
-  if (!update) {
-    await manualUpdateCheck();
-    return;
-  }
-  await offerUpdate(update.version);
+function startUpdateInstall(): Promise<void> {
+  return inUpdateFlow(async (flow) => {
+    const update = getAvailableUpdate();
+    if (update) await offerUpdate(update.version, flow);
+    else await checkForUpdatesInFlow(flow);
+  });
 }
 
 // User-initiated check with visible feedback; the tray rebuild also
 // re-reads the login-item state, curing a stale checkbox in passing.
-async function manualUpdateCheck(): Promise<void> {
-  const result = await checkForUpdate(app.getVersion());
-  refreshTrayMenu();
-  if (result === "update") {
-    const update = getAvailableUpdate();
-    if (!update) return;
-    await offerUpdate(update.version);
-  } else if (result === "none") {
-    await dialog.showMessageBox({
-      type: "info",
-      title: "exxperts",
-      message: `You are on the latest version (v${app.getVersion()}).`,
-      buttons: ["OK"],
-    });
-  } else {
-    await dialog.showMessageBox({
-      type: "warning",
-      title: "exxperts",
-      message: "Could not reach the update feed.",
-      detail: "Check your network connection and try again.",
-      buttons: ["OK"],
-    });
+function manualUpdateCheck(): Promise<void> {
+  return inUpdateFlow(checkForUpdatesInFlow);
+}
+
+async function checkForUpdatesInFlow(flow: UpdateFlow): Promise<void> {
+  for (;;) {
+    const result = await checkForUpdate(app.getVersion());
+    refreshTrayMenu();
+    if (result === "update") {
+      const update = getAvailableUpdate();
+      if (update) await offerUpdate(update.version, flow);
+      return;
+    }
+    if (result === "none") {
+      await dialog.showMessageBox({
+        type: "info",
+        title: "exxperts",
+        message: `You are on the latest version (v${app.getVersion()}).`,
+        buttons: ["OK"],
+      });
+      return;
+    }
+    if (await showUpdateWarning("check-for-updates-failed", app.getVersion()) !== "try-again") return;
   }
 }
 
@@ -570,9 +707,10 @@ function scheduleUpdateRecheck(): void {
   const jitter = Math.round((Math.random() * 2 - 1) * UPDATE_RECHECK_JITTER_MS);
   updateRecheckTimer = setTimeout(() => {
     updateRecheckTimer = null;
-    // An open install offer (dialog or running download) or a pending
-    // quit-and-install owns the update state; re-arm and stay out of its way.
-    if (quitting || updaterQuitting || updateOfferOpen) {
+    // An open update flow (a check, an offer, the panel or a warning) or a
+    // pending quit-and-install owns the update state; re-arm and stay out of
+    // its way.
+    if (quitting || updaterQuitting || updateFlow) {
       scheduleUpdateRecheck();
       return;
     }
@@ -831,6 +969,7 @@ async function waitReadyPatiently(): Promise<void> {
 }
 
 async function boot(): Promise<void> {
+  markDownloads(session.defaultSession, (message) => console.warn(message));
   // --hidden = explicit (Windows login item, smoke); wasOpenedAtLogin = the
   // macOS login-item signal.
   const startHidden = process.argv.includes("--hidden")
@@ -897,19 +1036,29 @@ async function boot(): Promise<void> {
   else if (!app.isPackaged && process.env.EXXPERTS_DESKTOP_PANEL_DEMO) void panelDemo();
 }
 
-// Screenshot hook for the update panel, dev runs only (a packaged app never
-// sets the variable and the gate above also requires an unpackaged app):
-// EXXPERTS_DESKTOP_PANEL_DEMO=checking|downloading|installing opens the panel
-// in that state through its own setters, EXXPERTS_DESKTOP_PANEL_THEME=dark|light
-// pins the theme, EXXPERTS_DESKTOP_PANEL_SHOT=<file> captures it and quits.
-// The update flow itself is not run; the version shown is the one the launch
-// check found (the fake feed's), else the running one.
+// Screenshot hook for the update panel and warnings, dev runs only (a
+// packaged app never sets the variable and the gate above also requires an
+// unpackaged app): EXXPERTS_DESKTOP_PANEL_DEMO=checking|downloading|installing
+// opens the panel in that state through its own setters,
+// EXXPERTS_DESKTOP_PANEL_THEME=dark|light pins the theme,
+// EXXPERTS_DESKTOP_PANEL_SHOT=<file> captures it and quits.
+// EXXPERTS_DESKTOP_PANEL_DEMO=check-failed|check-for-updates-failed|download-failed
+// shows that warning through the real dialog, prints the button chosen and
+// quits. The update flow itself is not run; the version shown is the one the
+// launch check found (the test feed's), else the running one.
 async function panelDemo(): Promise<void> {
   const state = process.env.EXXPERTS_DESKTOP_PANEL_DEMO;
   const theme = process.env.EXXPERTS_DESKTOP_PANEL_THEME;
   if (theme === "dark" || theme === "light") nativeTheme.themeSource = theme;
   await checkForUpdate(app.getVersion());
-  const panel = openUpdatePanel({ version: getAvailableUpdate()?.version ?? app.getVersion(), parent: mainWindow ?? undefined });
+  const version = getAvailableUpdate()?.version ?? app.getVersion();
+  if (state === "check-failed" || state === "check-for-updates-failed" || state === "download-failed") {
+    const choice = await showUpdateWarning(state, version);
+    console.log(`DESKTOP_PANEL_DEMO ${state} chose index=${updateWarningWords(state, version).choices.indexOf(choice)} (${choice})`);
+    app.quit();
+    return;
+  }
+  const panel = openUpdatePanel({ version, parent: mainWindow ?? undefined });
   const mb = 1024 * 1024;
   if (state === "downloading") panel.setDownloading(18 * mb, 59 * mb, "about 10 seconds left");
   else if (state === "installing") panel.setInstalling(59 * mb);
@@ -919,6 +1068,24 @@ async function panelDemo(): Promise<void> {
   await new Promise((r) => setTimeout(r, 1500)); // let the page load, render and show
   if (!panel.window.isDestroyed()) fs.writeFileSync(shot, (await panel.window.webContents.capturePage()).toPNG());
   app.quit();
+}
+
+// On a loaded machine capturePage can fail once (Chromium's compositor
+// answers UnknownVizError) and succeed a moment later. A capture that keeps
+// failing still fails the smoke, naming the error and the tries.
+const SMOKE_CAPTURE_TRIES = 3;
+
+async function captureForSmoke(contents: Electron.WebContents): Promise<Electron.NativeImage> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await contents.capturePage();
+    } catch (err) {
+      if (tries === SMOKE_CAPTURE_TRIES) {
+        throw new Error(`capturePage failed after ${tries} tries: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
 }
 
 // Automated end-to-end check: prints what the window actually landed on and
@@ -942,7 +1109,7 @@ async function smokeReport(): Promise<void> {
     ? process.env.EXXPERTS_DESKTOP_SMOKE_SHOT : undefined;
   await new Promise((r) => setTimeout(r, 3500)); // let the SPA render past the redirect
   if (shot) {
-    const image = await win.webContents.capturePage();
+    const image = await captureForSmoke(win.webContents);
     fs.writeFileSync(shot, image.toPNG());
   }
   const landedUrl = win.webContents.getURL();
@@ -974,7 +1141,7 @@ async function smokeReport(): Promise<void> {
   const healthOk = typeof healthText === "string" && healthText.includes("Node");
   if (shot && !healthWin.isDestroyed()) {
     await new Promise((r) => setTimeout(r, 600)); // let the updated DOM paint before capturing
-    const healthImage = await healthWin.webContents.capturePage();
+    const healthImage = await captureForSmoke(healthWin.webContents);
     fs.writeFileSync(shot.replace(/\.png$/, "-health.png"), healthImage.toPNG());
   }
   healthWin.close();
@@ -1038,6 +1205,16 @@ async function smokeReport(): Promise<void> {
   const notifOk = notifPerm === "granted";
   const payload = payloadVersion();
   const loginItemPresent = trayMenu?.items.some((i) => i.label === "Open at Login") ?? false;
+  // A server asking the updater's requests for a client certificate gets
+  // none; the same question from a page is left to Electron.
+  const certificateAnswer = (from: Electron.WebContents | null) => {
+    let prevented = false;
+    let answer = "none given";
+    app.emit("select-client-certificate", { preventDefault: () => { prevented = true; } }, from, "https://localhost/", [{}],
+      (certificate?: Electron.Certificate) => { answer = certificate ? "certificate" : "no certificate"; });
+    return `${prevented ? "ours" : "Electron's"}, ${answer}`;
+  };
+  const clientCertOk = certificateAnswer(null) === "ours, no certificate" && certificateAnswer(win.webContents) === "Electron's, none given";
   // App menu (macOS habit): Check for Updates... and Health Check live next
   // to About, not only in the tray.
   const appSubmenu = Menu.getApplicationMenu()?.items[0]?.submenu;
@@ -1061,27 +1238,16 @@ async function smokeReport(): Promise<void> {
   // Under the fake-feed smoke mode the positive outcome is REQUIRED, not
   // environmental.
   if (process.env.EXXPERTS_DESKTOP_EXPECT_UPDATE === "1" && updateCheck !== "update") updateConsistent = false;
-  // One-click updater state machine, exercised only under the fake-feed
-  // smoke (environmental runs leave it alone): electron-updater must see the
-  // fake feed's newer version through the generic-provider override (check
-  // -> available, the point where the install dialog would be offered), an
-  // unreachable feed must land on "error" (whose UI is the manual fallback
-  // dialog), and the variant policy table must hold. The real download +
-  // install cannot run against a dev build (Squirrel.Mac needs a signed
-  // packaged app); that stays a manual packaged-build test.
+  // The one-click updater's install-variant policy, under the test feed
+  // with an update on offer: an override feed makes even a dev build "ok",
+  // and the policy table must hold. The real download and install cannot run
+  // against a dev build (Squirrel.Mac needs a signed packaged app); that
+  // stays a manual packaged-build test.
   let updaterFlow = "not-exercised";
   if (process.env.EXXPERTS_DESKTOP_EXPECT_UPDATE === "1") {
     const availability = updaterAvailability();
-    const positive = await checkViaUpdater(app.getVersion());
-    smokeSetFeed("http://127.0.0.1:1/");
-    const negative = await checkViaUpdater(app.getVersion());
     const policyOk = installPlan("ok") === "one-click" && installPlan("portable") === "manual" && installPlan("dev") === "manual";
-    updaterFlow = availability === "ok"
-      && positive.status === "available" && positive.version === "9.9.9"
-      && negative.status === "error"
-      && policyOk
-      ? "ok"
-      : `fail(availability=${availability},check=${positive.status}${positive.status === "available" ? `:${positive.version}` : ""},error-case=${negative.status},policy=${policyOk ? "ok" : "fail"})`;
+    updaterFlow = availability === "ok" && policyOk ? "ok" : `fail(availability=${availability},policy=${policyOk ? "ok" : "fail"})`;
   }
   const updaterFlowOk = updaterFlow === "ok" || updaterFlow === "not-exercised";
   // The notice in the app window, end to end under the fake feed: the state
@@ -1119,17 +1285,63 @@ async function smokeReport(): Promise<void> {
       : `fail(gear=${String(dotPresent)},row=${String(rowLabel)})`;
   }
   const updateNoticeUiOk = updateNoticeUi === "ok" || updateNoticeUi === "not-exercised";
-  // The update panel, end to end under the fake feed: the install offer
-  // (its native dialog is skipped under the smoke) must open the panel as a
-  // child of the app window with the spec's title and size, its first state
-  // line must read "Checking for the update" (a DOM read), and because a
-  // download cannot run against a dev build the flow lands on the error
-  // path: the panel closes, the fallback dialog is skipped under the smoke,
-  // and the Dock/taskbar bar ends cleared (-1), observed by wrapping the app
-  // window's own setProgressBar for the duration. No panel at all is a hard
-  // failure (the rest of the block has nothing to read).
+  // The update attempt, end to end under the test feed, which the rows
+  // steer by asking it (scripts/test-update-feed.mjs). A download cannot run
+  // against a dev build, so an attempt that gets past the check ends on the
+  // download warning. Warnings are skipped under the smoke and noted in
+  // smokeWarnings; the record is the real file in this run's userData.
   let updatePanel = "not-exercised";
-  if (process.env.EXXPERTS_DESKTOP_EXPECT_UPDATE === "1") {
+  let updateTryAgain = "not-exercised";
+  let updateCancel = "not-exercised";
+  let updateOneFlow = "not-exercised";
+  let updateRecord = "not-exercised";
+  const feedUrl = process.env.EXXPERTS_DESKTOP_UPDATE_FEED ?? "";
+  if (process.env.EXXPERTS_DESKTOP_EXPECT_UPDATE === "1" && feedUrl) {
+    const feed = async (step: "next" | "release" | "seen", plans?: unknown[]): Promise<{ requests?: string[] }> =>
+      (await fetch(new URL(`__test/${step}`, feedUrl), plans || step === "release" ? { method: "POST", body: JSON.stringify(plans ?? []) } : {})).json() as Promise<{ requests?: string[] }>;
+    const seen = async () => (await feed("seen")).requests ?? [];
+    const channelFiles = (paths: string[]) => paths.filter((p) => p.endsWith(".yml")).length;
+    const until = async (done: () => boolean | Promise<boolean>, ms: number): Promise<boolean> => {
+      for (const end = Date.now() + ms; Date.now() < end;) {
+        if (await done()) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return done();
+    };
+    const settled = (work: Promise<void>) => {
+      const state = { done: false };
+      void work.then(() => { state.done = true; });
+      return state;
+    };
+    // The read is raced against a short timer: a window closed before its
+    // page has loaded leaves executeJavaScript pending for ever.
+    const stateLineOf = async (panel: BrowserWindow): Promise<string> => {
+      let line: unknown = "";
+      for (let i = 0; i < 40 && !line && !panel.isDestroyed(); i++) {
+        line = await Promise.race([
+          panel.webContents
+            .executeJavaScript(`(() => { const s = document.getElementById("state"); return s ? s.textContent : ""; })()`)
+            .catch(() => ""),
+          new Promise<string>((r) => setTimeout(() => r(""), 500)),
+        ]);
+        if (!line) await new Promise((r) => setTimeout(r, 50));
+      }
+      return String(line);
+    };
+    const recordFile = path.join(app.getPath("userData"), UPDATE_PROBLEM_FILE);
+    fs.rmSync(recordFile, { force: true });
+    const downloads = smokeCountDownloads();
+
+    // The quiet tries and the panel: the feed answers 504 twice, then the
+    // release, so the third try finds it and the attempt reaches the
+    // download step, whose dev-build failure is what the record keeps. The
+    // install offer (its native dialog is skipped under the smoke) must open
+    // the panel as a child of the app window with the spec's title and size,
+    // reading "Checking for the update" (a DOM read) through the tries; then
+    // the panel closes, and the Dock/taskbar bar ends cleared (-1), observed
+    // by wrapping the app window's own setProgressBar for the duration. No
+    // panel at all is a hard failure (the rest of the block has nothing to
+    // read).
     const progressBars: number[] = [];
     const realSetProgressBar = win.setProgressBar.bind(win);
     const recordingSetProgressBar: typeof win.setProgressBar = (progress, options) => {
@@ -1137,7 +1349,9 @@ async function smokeReport(): Promise<void> {
       realSetProgressBar(progress, options);
     };
     win.setProgressBar = recordingSetProgressBar;
-    const flow = offerUpdate("9.9.9");
+    await feed("next", [{ status: 504 }, { status: 504 }]);
+    let seenBefore = (await seen()).length;
+    const flow = startUpdateInstall();
     const findPanel = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getTitle() === "exxperts update" && w.getParentWindow() === win);
     let panel: BrowserWindow | undefined;
     for (let i = 0; i < 60 && !panel; i++) {
@@ -1146,23 +1360,15 @@ async function smokeReport(): Promise<void> {
     }
     if (!panel) smokeFail('update panel: no child window titled "exxperts update" appeared within 3 s of the install offer');
     const contentSize = panel.getContentSize();
-    // The read is raced against a short timer: a window closed before its
-    // page has loaded leaves executeJavaScript pending for ever.
-    let stateLine: unknown = "";
-    for (let i = 0; i < 40 && !stateLine && !panel.isDestroyed(); i++) {
-      stateLine = await Promise.race([
-        panel.webContents
-          .executeJavaScript(`(() => { const s = document.getElementById("state"); return s ? s.textContent : ""; })()`)
-          .catch(() => ""),
-        new Promise<string>((r) => setTimeout(() => r(""), 500)),
-      ]);
-      if (!stateLine) await new Promise((r) => setTimeout(r, 50));
-    }
+    const stateLine = await stateLineOf(panel);
     await flow;
     await new Promise((r) => setTimeout(r, 300)); // let the close land
     const closed = panel.isDestroyed() || !BrowserWindow.getAllWindows().includes(panel);
     win.setProgressBar = realSetProgressBar;
     const barCleared = progressBars.length > 0 && progressBars[progressBars.length - 1] === -1;
+    const triesSeen = channelFiles((await seen()).slice(seenBefore));
+    const afterTries = readUpdateProblem(app.getPath("userData"));
+    const triesOk = triesSeen === 3 && downloads() === 1 && smokeWarnings.join(",") === "download-failed" && afterTries?.step === "download";
     // The installing panel must keep honouring a programmatic close: both
     // install paths quit the app by closing every window through the normal
     // close event, so a panel that refused that close would keep the app
@@ -1183,11 +1389,98 @@ async function smokeReport(): Promise<void> {
     await new Promise((r) => setTimeout(r, 300));
     const installingClosed = process.platform === "darwin" ? installingPanel.window.isDestroyed() : !installingPanel.window.isDestroyed();
     if (!installingPanel.window.isDestroyed()) installingPanel.window.destroy();
-    updatePanel = contentSize[0] === 440 && contentSize[1] === 184 && stateLine === "Checking for the update" && closed && barCleared && closableOff && installingClosed
+    updatePanel = contentSize[0] === 440 && contentSize[1] === 184 && stateLine === "Checking for the update" && closed && barCleared && triesOk && closableOff && installingClosed
       ? "ok"
-      : `fail(size=${contentSize.join("x")},state=${JSON.stringify(stateLine)},closed=${closed ? "yes" : "no"},dockBar=${progressBars.join(",") || "never-set"},installClosable=${closableOff ? "ok" : "wrong"},installClose=${installingClosed ? "ok" : "vetoed"})`;
+      : `fail(size=${contentSize.join("x")},state=${JSON.stringify(stateLine)},closed=${closed ? "yes" : "no"},dockBar=${progressBars.join(",") || "never-set"},tries=${triesSeen},downloads=${downloads()},warnings=${smokeWarnings.join("+") || "none"},record=${afterTries?.step ?? "none"}:${afterTries?.code ?? ""},installClosable=${closableOff ? "ok" : "wrong"},installClose=${installingClosed ? "ok" : "vetoed"})`;
+
+    // A failed check and Try again: the feed answers 403 (no quiet try after
+    // it), the warning's Try again runs a new attempt that asks the feed
+    // again in a new panel at "Checking for the update", and its 403 ends on
+    // the same warning, answered Later. Both attempts reach the feed: a
+    // failure kept and reused would leave the second request unseen.
+    smokeWarnings.length = 0;
+    smokeWarningAnswers.push("try-again", "later");
+    await feed("next", [{ status: 403 }, { status: 403, hold: true }]);
+    seenBefore = (await seen()).length;
+    const tryAgainFlow = startUpdateInstall();
+    const secondAsked = await until(async () => channelFiles((await seen()).slice(seenBefore)) >= 2, 5000);
+    const againPanel = updateFlow?.panel?.window;
+    const againLine = againPanel ? await stateLineOf(againPanel) : "no-panel";
+    await feed("release");
+    await tryAgainFlow;
+    const afterCheck = readUpdateProblem(app.getPath("userData"));
+    updateTryAgain = secondAsked && againLine === "Checking for the update" && smokeWarnings.join(",") === "check-failed,check-failed"
+      && channelFiles((await seen()).slice(seenBefore)) === 2
+      && afterCheck?.step === "check" && afterCheck.code === "HTTP_ERROR_403" && afterCheck.status === 403 && afterCheck.version === "9.9.9"
+      ? "ok"
+      : `fail(secondAsked=${secondAsked ? "yes" : "no"},state=${JSON.stringify(againLine)},warnings=${smokeWarnings.join("+") || "none"},record=${afterCheck?.step ?? "none"}:${afterCheck?.code ?? ""}:${String(afterCheck?.status)})`;
+
+    // Cancel while the check is held: closing the panel ends the flow at
+    // once, so a new offer opens while the answer is still out; that one is
+    // closed too. After the release nothing is downloaded, no warning shows,
+    // no record is written and the app keeps running. Nothing happening can
+    // only be watched for a while: the late answers get a second to land.
+    fs.rmSync(recordFile, { force: true });
+    smokeWarnings.length = 0;
+    const downloadsBefore = downloads();
+    await feed("next", [{ hold: true }, { hold: true }]);
+    seenBefore = (await seen()).length;
+    const first = startUpdateInstall();
+    const firstState = settled(first);
+    const firstHeld = await until(async () => (await seen()).length > seenBefore && !!updateFlow?.panel, 5000);
+    updateFlow?.panel?.window.close();
+    const firstEnded = await until(() => firstState.done, 1000);
+    const second = startUpdateInstall();
+    const secondState = settled(second);
+    const secondOpened = await until(() => !!updateFlow?.panel, 3000);
+    updateFlow?.panel?.window.close();
+    const secondEnded = await until(() => secondState.done, 1000);
+    await feed("release");
+    const downloadedLate = await until(() => downloads() > downloadsBefore || smokeWarnings.length > 0, 1000);
+    updateCancel = firstHeld && firstEnded && secondOpened && secondEnded && !downloadedLate && downloads() === downloadsBefore
+      && smokeWarnings.length === 0 && !fs.existsSync(recordFile) && !updaterQuitting && !updateFlow
+      ? "ok"
+      : `fail(held=${firstHeld ? "yes" : "no"},firstEnded=${firstEnded ? "yes" : "no"},secondOpened=${secondOpened ? "yes" : "no"},secondEnded=${secondEnded ? "yes" : "no"},downloads=${downloads() - downloadsBefore},warnings=${smokeWarnings.join("+") || "none"},record=${fs.existsSync(recordFile) ? "written" : "none"})`;
+
+    // One flow: two Check for Updates during a held answer give one request
+    // and one warning; the second call returns at once.
+    smokeWarnings.length = 0;
+    await feed("next", [{ status: 504, hold: true }]);
+    seenBefore = (await seen()).length;
+    const checkA = manualUpdateCheck();
+    const checkBState = settled(manualUpdateCheck());
+    const asked = await until(async () => (await seen()).length > seenBefore, 5000);
+    const secondReturned = checkBState.done;
+    await feed("release");
+    await checkA;
+    const checkRequests = (await seen()).slice(seenBefore);
+    updateOneFlow = asked && secondReturned && checkRequests.length === 1 && smokeWarnings.join(",") === "check-for-updates-failed"
+      ? "ok"
+      : `fail(asked=${asked ? "yes" : "no"},secondReturned=${secondReturned ? "yes" : "no"},requests=${checkRequests.join("+") || "none"},warnings=${smokeWarnings.join("+") || "none"})`;
+
+    // The record in the Health Check: its two lines, with a sign-in token
+    // masked, while the version is newer than this app; none once this app
+    // is that version.
+    const healthText = async () => {
+      const health = await showHealthCheck(undefined, { inactive: SMOKE });
+      const text: unknown = await health.webContents.executeJavaScript(`document.querySelector("pre").textContent`).catch(() => "");
+      health.close();
+      return String(text);
+    };
+    const shown = { at: new Date().toISOString(), version: "9.9.9", step: "download" as const, code: "HTTP_ERROR_504", status: 504, detail: "504 Gateway Timeout http://127.0.0.1/x?token=smoke-secret" };
+    writeUpdateProblem(app.getPath("userData"), shown);
+    const withRecord = await healthText();
+    writeUpdateProblem(app.getPath("userData"), { ...shown, version: app.getVersion() });
+    const reached = await healthText();
+    fs.rmSync(recordFile, { force: true });
+    const problemLine = `${HEALTH_PROBLEM_WORDS.download}\nReason: HTTP_ERROR_504, HTTP 504: 504 Gateway Timeout http://127.0.0.1/x?token=[redacted]\n`;
+    updateRecord = withRecord.startsWith("Last update problem (exxperts 9.9.9, ") && withRecord.includes(problemLine) && !withRecord.includes("smoke-secret")
+      && !reached.includes("Last update problem")
+      ? "ok"
+      : `fail(shown=${JSON.stringify(withRecord.split("\n").slice(0, 2).join(" | "))},reached=${reached.includes("Last update problem") ? "shown" : "none"})`;
   }
   const updatePanelOk = updatePanel === "ok" || updatePanel === "not-exercised";
+  const updateRowsOk = [updateTryAgain, updateCancel, updateOneFlow, updateRecord].every((row) => row === "ok" || row === "not-exercised");
   // S5 acceptance evidence: EXXPERTS_DESKTOP_SHOT_MATRIX=<dir> captures the
   // sidebar states at 80/100/125% zoom in REAL Electron (zoom via the real
   // webContents zoom factor, clicks via the real input pipeline).
@@ -1279,6 +1572,8 @@ async function smokeReport(): Promise<void> {
     }
   }
 
+  const frameGuard = await smokeFrameGuard(win);
+
   // The top row in window points, measured against the shell's own zoom and
   // fullscreen state, through the window changes that animate: a maximize
   // used to leave the button off the row until the next zoom. Each change
@@ -1294,8 +1589,9 @@ async function smokeReport(): Promise<void> {
   })()`).catch(() => null) as Promise<{ left: number; centre: number; size: number; glyph: number } | null>, new Promise<null>((resolve) => setTimeout(() => resolve(null), 500))]);
   const checkRow = async (label: string) => {
     const zoom = win.webContents.getZoomFactor();
-    // In fullscreen the button's glyph, 6 points inside its box, starts on the sidebar's text line, 27 CSS pixels in.
-    const left = win.isFullScreen() ? 27 * zoom - 6 : 87;
+    // In fullscreen the button's glyph, 6 points inside its box, starts on the sidebar's text line, 24 CSS pixels in
+    // (--sidebar-text-left in apps/web-ui/src/styles/02-sidebar.css).
+    const left = win.isFullScreen() ? 24 * zoom - 6 : 87;
     const right = (row: Awaited<ReturnType<typeof rowInPoints>>) => !!row && Math.abs(row.left - left) <= 1 && Math.abs(row.centre - 25) <= 1 && Math.abs(row.size - 28) <= 0.5 && Math.abs(row.glyph - 16) <= 0.5;
     let row = await rowInPoints(zoom);
     for (let tries = 0; tries < 30 && !right(row); tries += 1) {
@@ -1325,6 +1621,10 @@ async function smokeReport(): Promise<void> {
   const restore = () => reach("restore", () => win.unmaximize(), () => !win.isMaximized());
   const enterFullscreen = () => reach("enter fullscreen", () => win.setFullScreen(true), () => win.isFullScreen());
   const leaveFullscreen = () => reach("leave fullscreen", () => win.setFullScreen(false), () => !win.isFullScreen());
+  // Another app's window over this one makes the page hidden on a Mac, and a
+  // hidden page never hears of a new width. Kept drawing until the arrows are
+  // done; the notification check further down needs a page that can hide.
+  win.webContents.setBackgroundThrottling(false);
   if (process.platform === "darwin" && win.isVisible()) {
     for (const zoom of [0.8, 1, 1.25]) {
       win.webContents.setZoomFactor(zoom);
@@ -1354,9 +1654,10 @@ async function smokeReport(): Promise<void> {
   const macRowOk = rowFailures.length === 0;
 
   // The back and forward arrows through the real input pipeline, at each zoom:
-  // room to Home to Memory, Back twice, Forward twice, then Back to the first
-  // entry, each arrow grey at its end, which also holds navigation.canGoBack
-  // to this shell. Every step waits for the page to come right. The room needs
+  // room to Home to All rooms, Back twice, Forward twice, then Back to the
+  // first entry (Home, where the app opens), each arrow grey at its end, which
+  // also holds navigation.canGoBack to this shell. The room opens from its row
+  // in the sidebar. Every step waits for the page to come right. The room needs
   // a model that could run; none is ever called. A scratch home only: the
   // setup files would otherwise land in a real one.
   const arrowFailures: string[] = [];
@@ -1384,17 +1685,18 @@ async function smokeReport(): Promise<void> {
     const back = '.history-arrow[aria-label="Back"]';
     const forward = '.history-arrow[aria-label="Forward"]';
     const arrows = (canBack: boolean, canForward: boolean) => `document.querySelector(${JSON.stringify(back)})?.disabled === ${!canBack} && document.querySelector(${JSON.stringify(forward)})?.disabled === ${!canForward}`;
-    const home = `!!document.querySelector(".home-page") && !location.hash.startsWith("#/memory")`;
+    const roomRow = "#rooms-sidebar-own .rooms-sidebar-row";
+    const home = `!!document.querySelector(".home-view") && !location.hash.startsWith("#/rooms")`;
     const room = `location.hash.startsWith("#/room/") && !!document.querySelector(".sidebar-home-btn")`;
-    const memory = `location.hash === "#/memory"`;
+    const allRooms = `location.hash === "#/rooms" && !!document.querySelector(".home-page")`;
     const steps: [name: string, selector: string, lands: string][] = [
-      ["into the room", ".persistent-agent-card .landing-action", `${room} && ${arrows(true, false)}`],
-      ["to Home", ".sidebar-home-btn", `${home} && ${arrows(true, false)}`],
-      ["to Memory", '.product-nav .list-btn[title^="What your rooms know"]', `${memory} && ${arrows(true, false)}`],
+      ["into the room", roomRow, `${room} && ${arrows(true, false)}`],
+      ["to Home", '.product-nav .list-btn[title^="Ask your rooms"]', `${home} && ${arrows(true, false)}`],
+      ["to All rooms", ".sidebar-home-btn", `${allRooms} && ${arrows(true, false)}`],
       ["first Back", back, `${home} && ${arrows(true, true)}`],
       ["second Back", back, `${room} && ${arrows(true, true)}`],
       ["first Forward", forward, `${home} && ${arrows(true, true)}`],
-      ["second Forward", forward, `${memory} && ${arrows(true, false)}`],
+      ["second Forward", forward, `${allRooms} && ${arrows(true, false)}`],
       ["Back again", back, `${home} && ${arrows(true, true)}`],
       ["Back again", back, `${room} && ${arrows(true, true)}`],
       ["Back to the first entry", back, `${home} && ${arrows(false, true)}`],
@@ -1417,7 +1719,7 @@ async function smokeReport(): Promise<void> {
     // button comes before the room's bar in the page. The window takes a
     // no-drag box out of the drag area in page order, so a bar that drags and
     // comes later gives the button back to the drag area.
-    if (walked && await walk([["into the room", ".persistent-agent-card .landing-action", room]])) {
+    if (walked && await walk([["into the room", roomRow, room]])) {
       win.webContents.setZoomFactor(win.getBounds().width / 700);
       const drawerButton = ".sidebar-toggle:not(.sidebar-toggle-floating)";
       const drawer = `!!document.querySelector(".sidebar-drawer-backdrop")`;
@@ -1438,6 +1740,7 @@ async function smokeReport(): Promise<void> {
     }
     win.webContents.setZoomFactor(1);
   }
+  win.webContents.setBackgroundThrottling(true);
   const macArrows = !arrowsDriven ? "not-driven" : arrowFailures.length === 0 ? "ok" : `fail(${arrowFailures.join("; ")})`;
   const macArrowsOk = arrowFailures.length === 0;
 
@@ -1538,8 +1841,8 @@ async function smokeReport(): Promise<void> {
   }
   const ok =landedUrl.startsWith(SERVER_ORIGIN) && !landedUrl.includes("token=") && healthOk && trayIconOk && stateOk && dragOk && macRowOk && macArrowsOk
     && contextOk && spellOk && deepLinkOk && notifOk && payload !== "unknown" && bootVisibleOk && bootFeedbackOk && loginItemPresent
-    && updateLogicOk && updateConsistent && updaterFlowOk && updateNoticeUiOk && updatePanelOk && notifyE2EOk && watchdogOk && crashWindows === "ok" && appMenuOk && sidebarToggleOk && matrixFailure === null;
-  console.log(`DESKTOP_SMOKE ${ok ? "OK" : "FAIL"} url=${landedUrl} initialUrl=${url} title=${title} tray=${tray ? "yes" : "no"} trayIcon=${trayIconOk ? "ok" : "empty"} health=${healthOk ? "ok" : "fail"} windowState=${stateOk ? "ok" : "missing"} dragRegion=${dragRegion} macRow=${macRow} macArrows=${macArrows} contextMenu=${contextOk ? `ok(${smokeContextMenuItems})` : "none"} spellcheck=${spellOk ? "on" : "off"} deepLink=${deepLinkOk ? "ok" : "fail"} notifications=${String(notifPerm)} payload=${payload} bootWindow=${bootWindow}${hiddenExpected ? "(hidden expected)" : ""} bootFeedback=${bootFeedbackOk ? "ok" : "fail"} loginItem=${loginItemPresent ? "present" : "missing"} appMenu=${appMenuOk ? "ok" : "fail"} updateLogic=${updateLogicOk ? "ok" : "fail"} updateCheck=${updateCheck}${updateConsistent ? "" : "(tray inconsistent)"} updaterFlow=${updaterFlow} updateNoticeUi=${updateNoticeUi} updatePanel=${updatePanel} sidebarToggle=${sidebarToggleOk ? "ok" : "fail"}${matrixFailure ? ` matrix=fail(${matrixFailure})` : ""} notifyE2E=${notifyE2EOk ? "ok" : `fail(hook=${String(notifyHook)},badge=${badgeSet ? "set" : "unset"},cleared=${badgeCleared ? "yes" : "no"})`} watchdog=${watchdogOk ? "ok" : "fail"} crashWindows=${crashWindows}`);
+    && updateLogicOk && updateConsistent && updaterFlowOk && updateNoticeUiOk && updatePanelOk && updateRowsOk && notifyE2EOk && watchdogOk && crashWindows === "ok" && appMenuOk && clientCertOk && sidebarToggleOk && frameGuard === "ok" && matrixFailure === null;
+  console.log(`DESKTOP_SMOKE ${ok ? "OK" : "FAIL"} url=${landedUrl} initialUrl=${url} title=${title} tray=${tray ? "yes" : "no"} trayIcon=${trayIconOk ? "ok" : "empty"} health=${healthOk ? "ok" : "fail"} windowState=${stateOk ? "ok" : "missing"} dragRegion=${dragRegion} macRow=${macRow} macArrows=${macArrows} contextMenu=${contextOk ? `ok(${smokeContextMenuItems})` : "none"} spellcheck=${spellOk ? "on" : "off"} deepLink=${deepLinkOk ? "ok" : "fail"} notifications=${String(notifPerm)} payload=${payload} bootWindow=${bootWindow}${hiddenExpected ? "(hidden expected)" : ""} bootFeedback=${bootFeedbackOk ? "ok" : "fail"} loginItem=${loginItemPresent ? "present" : "missing"} appMenu=${appMenuOk ? "ok" : "fail"} clientCert=${clientCertOk ? "ok" : "fail"} updateLogic=${updateLogicOk ? "ok" : "fail"} updateCheck=${updateCheck}${updateConsistent ? "" : "(tray inconsistent)"} updaterFlow=${updaterFlow} updateNoticeUi=${updateNoticeUi} updatePanel=${updatePanel} updateTryAgain=${updateTryAgain} updateCancel=${updateCancel} updateOneFlow=${updateOneFlow} updateRecord=${updateRecord} sidebarToggle=${sidebarToggleOk ? "ok" : "fail"} frameGuard=${frameGuard}${matrixFailure ? ` matrix=fail(${matrixFailure})` : ""} notifyE2E=${notifyE2EOk ? "ok" : `fail(hook=${String(notifyHook)},badge=${badgeSet ? "set" : "unset"},cleared=${badgeCleared ? "yes" : "no"})`} watchdog=${watchdogOk ? "ok" : "fail"} crashWindows=${crashWindows}`);
   if (!ok) process.exitCode = 1;
   app.quit();
 }
@@ -1563,6 +1866,14 @@ if (!gotLock) {
     showMainWindow();
   });
   app.on("activate", showMainWindow);
+  // The updater's requests come from no window. Left alone, Electron answers
+  // a server that asks for a client certificate with the first one in the
+  // person's store: they get none. Pages keep Electron's own answer.
+  app.on("select-client-certificate", (event, webContents, _url, _certificates, callback) => {
+    if (webContents) return;
+    event.preventDefault();
+    callback();
+  });
   app.on("window-all-closed", () => {
     // Tray app: closing windows never quits; only Quit does. Exception: a
     // failed startup has no tray, so once its error/health windows are

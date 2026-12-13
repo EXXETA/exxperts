@@ -1,5 +1,7 @@
+import { MAX_LINE_ENTRIES_EACH, MAX_QUEUED_MESSAGE_CHARS } from "../../web-server/src/held-message-limits";
 import { bubbleIdOf } from "../../web-server/src/steer-route";
-import { ANOTHER_ROOM } from "./mention-popover";
+import { type MessageSender, readMessageSender, readShownPrompt } from "../../web-server/src/thread-items-by-id";
+import { ANOTHER_ROOM, startsWithPick, type MentionPick } from "./mention-popover";
 
 /**
  * Messages the person sent while the room answers, until the room has them.
@@ -11,10 +13,18 @@ import { ANOTHER_ROOM } from "./mention-popover";
  * question to the room on the box's label, sent while the room answers, waits
  * here, and goes to that room as a consult once the answer ends.
  *
+ * On a shared server a message sent while the room answers someone else, or
+ * while others wait, goes to the room's waiting line instead (`line`): the
+ * server keeps it there, every page shows it, and it gets its own answer at
+ * its turn. Until the server says it holds it, it stays here.
+ *
  * A message no answer will take stays as a held message (the server keeps it
  * on disk, held-messages-store.ts): nothing sends it by itself; the person
  * sends, edits or removes it. The server keeps the ones only the page has
- * too (`keptChanges`), so a reload or a closed window loses none.
+ * too (`keptChanges`), so a reload or a closed window loses none. A message
+ * that failed or that the room refused is one too, marked not sent
+ * (`notSent`), with Try again. Words that left the box never go back into it
+ * by themselves: only the person's own Edit puts them there.
  *
  * Each message shows as its own "Queued" bubble under the answer until the
  * room takes it; the bubble is drawn from this list and never saved. A
@@ -25,13 +35,15 @@ import { ANOTHER_ROOM } from "./mention-popover";
 export type OutgoingState =
 	/** Sent to the server, which has not said yet where it goes. */
 	| "routing"
+	/** Sent to the room's waiting line (a shared server), which has not said yet that it holds it. */
+	| "line"
 	/** The running answer holds it for its next step or its end. */
 	| "waiting"
 	/** A question to another room: the page holds it until the answer ends, then asks that room. */
 	| "consult"
 	/** The answer stopped for it, or no answer ran to take it: it goes as the next message once the turn has ended. */
 	| "next"
-	/** Queued when the answer stopped for another message: it waits for the new answer, as a queued message. */
+	/** Queued when the answer stopped for another message, or while the room takes none: it waits for the new answer, as a queued message, or for the room. */
 	| "later"
 	/** No answer will take it: it waits for the person, on disk. */
 	| "held";
@@ -51,20 +63,51 @@ export interface OutgoingMessage {
 	consult?: Consult | null;
 	/** A consult Send now chose: it goes before the messages left waiting behind it. */
 	first?: true;
+	/** Held by this page itself, no server held list naming it yet (the room could not keep it, or has not said so): no held list removes it until one names it. */
+	unlisted?: true;
+	/** Its answer failed or the room refused it: shown not sent, with Try again. */
+	notSent?: true;
+	/** The message whose words it holds, as the server listed it: the line of that message's failure names it so. */
+	from?: string;
+	/** The files it named, by their names in the room's Attachments. */
+	files?: readonly string[];
+	/**
+	 * The page showed Memory off as it was sent: it says so when it leaves the queue. The room keeps the mark with its
+	 * held copy, so it outlives a reload; sent on, it goes with Memory off whatever the switch shows then.
+	 */
+	memoryOff: boolean;
 }
 
 /** A message as a server frame lists it. */
 export interface ListedMessage {
 	id: string;
 	text: string;
+	notSent?: true;
+	/** The message whose words it holds: only the server says it, so a page never sends it back. */
+	from?: string;
+	files?: readonly string[];
+	memoryOff: boolean;
 }
 
+/** A message by its id, with whether a copy of it was sent with Memory off. */
+export interface MemoryMark {
+	id: string;
+	memoryOff: boolean;
+}
+
+/**
+ * Copies of one message meet (the page's and the room's listing, a returned one and the queued one, a join): sent with
+ * Memory off in any of them, it stays off. Only the person's own new send decides afresh, with the switch as it shows.
+ */
+export const offWins = (...copies: ReadonlyArray<{ memoryOff: boolean } | undefined>): boolean => copies.some((copy) => copy?.memoryOff === true);
+
 export type OutgoingAction =
-	| { type: "add"; id: string; text: string; state: "routing" | "next" | "later" | "consult"; consult?: Consult }
+	/** `replaces`: the held message an Edit put in the box, which leaves the list as this one joins it. */
+	| { type: "add"; id: string; text: string; state: "routing" | "line" | "next" | "later" | "consult"; consult?: Consult; memoryOff: boolean; replaces?: string }
 	/** The server's steer_waiting. */
 	| { type: "waiting"; id: string }
-	/** The answer stops for them, or no answer ran to take them: they go next. */
-	| { type: "next"; ids: readonly string[] }
+	/** The answer stops for them, or no answer ran to take them: they go next, each with its Memory off as the copy that moved it says too. */
+	| { type: "next"; messages: readonly MemoryMark[] }
 	/**
 	 * The answer stops for this one: it goes next, alone (a consult, first),
 	 * and the others queued for the answer wait for the new one, also those the
@@ -77,8 +120,8 @@ export type OutgoingAction =
 	| { type: "promote"; ids: readonly string[] }
 	/** The room took them in, they went as the next message, the box took them back, or the person removed them. */
 	| { type: "gone"; ids: readonly string[] }
-	/** These are held now; one not in the list yet joins it held. */
-	| { type: "held"; messages: readonly ListedMessage[] }
+	/** These are held now; one not in the list yet joins it held. `unlisted`: held by this page, the room not saying it keeps them. */
+	| { type: "held"; messages: readonly ListedMessage[]; unlisted?: true }
 	/** The room's held messages are these (another page held, sent, edited or dropped one): a held one not listed is gone. */
 	| { type: "heldAre"; messages: readonly ListedMessage[] }
 	/**
@@ -94,15 +137,20 @@ export type OutgoingAction =
 
 export function reduceOutgoing(list: readonly OutgoingMessage[], action: OutgoingAction): OutgoingMessage[] {
 	// A message only moves forward: once the answer stops for it, it never waits again.
-	const move = (ids: readonly string[], to: OutgoingState, from: readonly OutgoingState[]) => list.map((message) => (ids.includes(message.id) && from.includes(message.state) ? { ...message, state: to } : message));
+	const move = (ids: readonly string[], to: OutgoingState, from: readonly OutgoingState[], base = list) => base.map((message) => (ids.includes(message.id) && from.includes(message.state) ? { ...message, state: to } : message));
+	// The page's copy of each message a listing names: Memory off from either stays off.
+	const marked = (listed: readonly MemoryMark[]) => {
+		const byId = new Map(listed.map((message) => [message.id, message]));
+		return list.map((message) => (byId.has(message.id) ? { ...message, memoryOff: offWins(message, byId.get(message.id)) } : message));
+	};
 	switch (action.type) {
 		case "add":
 			if (!action.text.trim() || list.some((message) => message.id === action.id)) return [...list];
-			return [...list, { id: action.id, text: action.text.trim(), state: action.state, consult: action.consult ?? null }];
+			return [...list.filter((message) => message.id !== action.replaces), { id: action.id, text: action.text.trim(), state: action.state, consult: action.consult ?? null, memoryOff: action.memoryOff }];
 		case "waiting":
 			return move([action.id], "waiting", ["routing"]);
 		case "next":
-			return move(action.ids, "next", ["routing", "waiting", "next"]);
+			return move(action.messages.map((message) => message.id), "next", ["routing", "waiting", "next"], marked(action.messages));
 		case "now":
 			return list.map((message): OutgoingMessage => {
 				if (message.id === action.id) return message.state === "consult" ? { ...message, first: true } : message.state === "held" ? message : { ...message, state: "next" };
@@ -115,33 +163,64 @@ export function reduceOutgoing(list: readonly OutgoingMessage[], action: Outgoin
 		case "gone":
 			return list.filter((message) => !action.ids.includes(message.id));
 		case "held": {
-			const ids = new Set(action.messages.map((message) => message.id));
+			const byId = new Map(action.messages.map((message) => [message.id, message]));
 			const known = new Set(list.map((message) => message.id));
-			const kept = list.map((message) => (ids.has(message.id) ? { ...message, state: "held" as const } : message));
-			return [...kept, ...action.messages.filter((message) => !known.has(message.id) && message.text.trim()).map((message) => ({ id: message.id, text: message.text.trim(), state: "held" as const }))];
+			const mark = action.unlisted ? { unlisted: true as const } : {};
+			const kept = list.map((message) => {
+				const now = byId.get(message.id);
+				return now ? { ...message, state: "held" as const, ...listedMarks(now), memoryOff: offWins(message, now), ...mark } : message;
+			});
+			return [...kept, ...action.messages.filter((message) => !known.has(message.id) && hasContent(message)).map((message) => ({ id: message.id, text: message.text.trim(), state: "held" as const, ...listedMarks(message), ...mark }))];
 		}
 		case "heldAre": {
-			const listed = new Map(action.messages.map((message) => [message.id, message.text.trim()]));
+			const listed = new Map(action.messages.map((message) => [message.id, message]));
 			const known = new Set(list.map((message) => message.id));
-			const kept = list.filter((message) => message.state !== "held" || listed.has(message.id)).map((message) => (message.state === "held" ? { ...message, text: listed.get(message.id) || message.text } : message));
-			return [...kept, ...action.messages.filter((message) => !known.has(message.id) && message.text.trim()).map((message) => ({ id: message.id, text: message.text.trim(), state: "held" as const }))];
+			const kept = list.filter((message) => message.state !== "held" || listed.has(message.id) || message.unlisted).map((message) => {
+				const there = message.state === "held" ? listed.get(message.id) : undefined;
+				return there ? listedNow({ ...message, text: there.text.trim() || message.text, ...listedMarks(there), memoryOff: offWins(message, there) }) : message;
+			});
+			return heldInListedOrder([...kept, ...action.messages.filter((message) => !known.has(message.id) && hasContent(message)).map((message) => ({ id: message.id, text: message.text.trim(), state: "held" as const, ...listedMarks(message) }))], action.messages);
 		}
 		case "reconcile": {
 			const waiting = new Set(action.waiting.map((message) => message.id));
 			const held = new Set(action.held.map((message) => message.id));
-			const kept = list
+			const kept = marked([...action.waiting, ...action.held])
 				// A held message the server no longer has was sent or removed in another window.
-				.filter((message) => !action.taken.includes(message.id) && (message.state !== "held" || held.has(message.id) || waiting.has(message.id)))
-				.map((message): OutgoingMessage => ({ ...message, state: waiting.has(message.id) ? "waiting" : "held" }));
+				.filter((message) => !action.taken.includes(message.id) && (message.state !== "held" || held.has(message.id) || waiting.has(message.id) || message.unlisted))
+				.map((message): OutgoingMessage => (held.has(message.id) || waiting.has(message.id) ? listedNow({ ...message, state: waiting.has(message.id) ? "waiting" : "held" }) : { ...message, state: waiting.has(message.id) ? "waiting" : "held" }));
 			const known = new Set(kept.map((message) => message.id));
 			const added = [...action.waiting.map((message) => ({ ...message, state: "waiting" as const })), ...action.held.map((message) => ({ ...message, state: "held" as const }))]
-				.filter((message) => !known.has(message.id) && !action.taken.includes(message.id) && message.text.trim() && known.add(message.id))
+				.filter((message) => !known.has(message.id) && !action.taken.includes(message.id) && hasContent(message) && known.add(message.id))
 				.map((message) => ({ ...message, text: message.text.trim() }));
-			return [...kept, ...added];
+			return heldInListedOrder([...kept, ...added], action.held);
 		}
 		case "clear":
 			return [];
 	}
+}
+
+/**
+ * The held messages the server listed, in the server's order (the order they were sent), each in a place one of them
+ * held: a message the page alone keeps stays where it is, and none is added or dropped.
+ */
+function heldInListedOrder(list: OutgoingMessage[], listed: readonly ListedMessage[]): OutgoingMessage[] {
+	const rank = new Map(listed.map((message, index) => [message.id, index]));
+	const isListed = (message: OutgoingMessage) => message.state === "held" && rank.has(message.id);
+	const inOrder = list.filter(isListed).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+	let next = 0;
+	return list.map((message) => (isListed(message) ? inOrder[next++]! : message));
+}
+
+/** Words or files: a message of files alone has no words. */
+const hasContent = (message: ListedMessage): boolean => !!message.text.trim() || !!message.files?.length;
+
+/** What a list says of a held message besides its words. */
+const listedMarks = (message: ListedMessage): { notSent?: true; from?: string; files?: readonly string[]; memoryOff: boolean } => ({ ...(message.notSent ? { notSent: true as const } : {}), ...(message.from ? { from: message.from } : {}), ...(message.files?.length ? { files: message.files } : {}), memoryOff: message.memoryOff });
+
+/** A held message a server list named: its later lists say whether it stays. */
+function listedNow(message: OutgoingMessage): OutgoingMessage {
+	const { unlisted: _unlisted, ...listed } = message;
+	return listed;
 }
 
 /** States the server keeps on disk for the conversation: the ones only this page has, and the held ones. */
@@ -157,15 +236,29 @@ export function keptChanges(before: readonly OutgoingMessage[], after: readonly 
 	const was = kept(before);
 	const now = kept(after);
 	return {
-		hold: [...now.values()].filter((message) => !was.has(message.id)).map(({ id, text }) => ({ id, text })),
+		hold: [...now.values()].filter((message) => !was.has(message.id)).map(asListed),
 		drop: [...was.keys()].filter((id) => !now.has(id)),
 	};
 }
 
-/** What a reconcile turns into held messages that only this page had: the page asks the server to keep them. */
+/** Of these messages, the ones the server keeps on disk: a message sent in their place names them, and they go as the room takes it. */
+export function keptIds(list: readonly OutgoingMessage[], ids: readonly string[]): string[] {
+	return list.filter((message) => ids.includes(message.id) && KEPT_STATES.includes(message.state)).map((message) => message.id);
+}
+
+/** A message as the page lists it to the server (`hold`). */
+export const asListed = (message: ListedMessage): ListedMessage => {
+	const { from: _from, ...marks } = listedMarks(message);
+	return { id: message.id, text: message.text, ...marks };
+};
+
+/**
+ * What a reconcile turns into held messages that only this page had, and the held ones no server list named yet
+ * (`unlisted`): the page asks the server to keep them, each under its own id, so asking again holds it once.
+ */
 export function heldFromPage(list: readonly OutgoingMessage[], ready: { waiting: readonly ListedMessage[]; held: readonly ListedMessage[]; taken: readonly string[] }): ListedMessage[] {
 	const known = new Set([...ready.waiting, ...ready.held].map((message) => message.id));
-	return list.filter((message) => message.state !== "held" && !known.has(message.id) && !ready.taken.includes(message.id)).map(({ id, text }) => ({ id, text }));
+	return list.filter((message) => (message.state !== "held" || message.unlisted) && !known.has(message.id) && !ready.taken.includes(message.id)).map(asListed);
 }
 
 export { bubbleIdOf };
@@ -186,18 +279,30 @@ export function consultOf(message: { text: string; consult?: Consult | null }, r
 	return stored && rooms.has(stored[1]) ? { roomId: stored[1], question: stored[2].trim() } : null;
 }
 
-/** What the message box holds: its text, and the room on its label by id, or null for this room. */
+/** What the message box holds: its text, and the room on its label by id, or null for this room; in a shared room, the people picked in it. */
 export interface BoxDraft {
 	text: string;
 	asking: string | null;
+	note?: BoxNote;
+}
+
+/**
+ * A shared room's box for notes: the people picked in it, and the key of the last note sent, kept while the words and
+ * picks it sent stay. The box writes a note while it starts with a pick (boxIsNote).
+ */
+export interface BoxNote {
+	picks: readonly MentionPick[];
+	tried: { key: string; sent: string } | null;
+}
+
+export const NO_NOTE: BoxNote = Object.freeze({ picks: Object.freeze([]), tried: null });
+
+/** Whether the box writes a note to the people in the room: no room on its label, and its words start with a pick. */
+export function boxIsNote(box: BoxDraft): boolean {
+	return !!box.note && box.asking === null && startsWithPick(box.text, box.note.picks);
 }
 
 export const EMPTY_BOX: BoxDraft = { text: "", asking: null };
-
-/** Words for this room alone, with no room on the label. */
-export function plainBox(text: string): BoxDraft {
-	return { text, asking: null };
-}
 
 /** A bubble under the answer: its words and what the person can do with it. */
 export interface QueuedBubble {
@@ -211,6 +316,16 @@ export interface QueuedBubble {
 	takeBack: boolean;
 	/** Cmd/Ctrl+Enter in an empty box sends this one now: the first queued for the answer. */
 	chord: boolean;
+	/** Send now can send it now: no answer runs, or the person may stop the one that does. Else it waits for the answer's end. */
+	sendsNow: boolean;
+	/** The quiet words under it (waitingCaption, NOT_SENT_CAPTION, BEING_EDITED_CAPTION). */
+	caption: string;
+	/** Its answer failed or the room refused it. */
+	notSent: boolean;
+	/** The words of its send button. */
+	sendWords: string;
+	/** The files it names, by their names in the room's Attachments. */
+	files: readonly string[];
 }
 
 /**
@@ -220,12 +335,23 @@ export interface QueuedBubble {
  */
 const TAKE_BACK_STATES: readonly OutgoingState[] = ["held", "waiting", "later", "consult"];
 
-/** The bubbles under the answer: every message the room has not taken, oldest first. */
-export function queuedBubbles(list: readonly OutgoingMessage[], rooms: ReadonlyMap<string, string>): QueuedBubble[] {
+/**
+ * The bubbles under the answer: every message the room has not taken, oldest first. `sendsNow`: the person may cut the
+ * running answer, if any. `lineTakes`: a message sent now waits in the room's line, so a held one's Send goes there.
+ * `answerOf`: the name of the person whose answer runs, when it is someone else's. `editing`: the held message the box
+ * holds the words of (the person's Edit), which the box's Send replaces: it is not sent on its own meanwhile.
+ */
+export function queuedBubbles(list: readonly OutgoingMessage[], rooms: ReadonlyMap<string, string>, sendsNow = true, lineTakes = false, answerOf: string | null = null, editing: string | null = null): QueuedBubble[] {
 	const first = queuedForAnswer(list)[0]?.id;
 	return list.map((message) => {
 		const consult = consultOf(message, rooms);
-		return { id: message.id, text: consult ? consult.question : message.text, ...(consult ? { asking: rooms.get(consult.roomId) ?? ANOTHER_ROOM } : {}), held: message.state === "held", takeBack: TAKE_BACK_STATES.includes(message.state), chord: message.id === first };
+		const held = message.state === "held";
+		const toLine = lineTakes && held && !consult;
+		const notSent = held && message.notSent === true;
+		const edited = held && message.id === editing;
+		const caption = edited ? BEING_EDITED_CAPTION : notSent ? NOT_SENT_CAPTION : waitingCaption(held ? null : answerOf);
+		// A held message goes when its writer sends it on, not after the answer.
+		return { id: message.id, text: consult ? consult.question : message.text, ...(consult ? { asking: rooms.get(consult.roomId) ?? ANOTHER_ROOM } : {}), held, takeBack: TAKE_BACK_STATES.includes(message.state), chord: sendsNow && !toLine && message.id === first, sendsNow: !edited && (toLine || (sendsNow && message.state !== "line")), caption, notSent, sendWords: notSent ? TRY_AGAIN_WORDS : toLine ? "Send" : "Send now", files: message.files ?? [] };
 	});
 }
 
@@ -234,11 +360,18 @@ export function laterIds(list: readonly OutgoingMessage[]): string[] {
 	return list.filter((message) => message.state === "later").map((message) => message.id);
 }
 
-/** Everything that goes as the next message, in the order it was sent; one message, joined by blank lines. */
-export function nextBatch(list: readonly OutgoingMessage[]): { ids: string[]; text: string } | null {
-	const batch = list.filter((message) => message.state === "next");
-	if (batch.length === 0) return null;
-	return { ids: batch.map((message) => message.id), text: batch.map((message) => message.text).join("\n\n") };
+/** What goes as the next message, in the order it was sent; one message, joined by blank lines. One longer than a queued message may be goes in parts: the rest follows its answer. */
+export function nextBatch(list: readonly OutgoingMessage[]): { ids: string[]; text: string; memoryOff: boolean } | null {
+	const batch: { ids: string[]; text: string; memoryOff: boolean } = { ids: [], text: "", memoryOff: false };
+	for (const message of list) {
+		if (message.state !== "next") continue;
+		const text = batch.ids.length ? `${batch.text}\n\n${message.text}` : message.text;
+		if (batch.ids.length && text.length > MAX_QUEUED_MESSAGE_CHARS) break;
+		batch.ids.push(message.id);
+		batch.text = text;
+		batch.memoryOff = offWins(batch, message);
+	}
+	return batch.ids.length ? batch : null;
 }
 
 /** The first consult waiting for the answer's end. */
@@ -256,9 +389,9 @@ export function cutSettling(list: readonly OutgoingMessage[]): boolean {
 	return list.some((message) => message.state === "next");
 }
 
-/** Queued for the running answer (Send now and Cmd/Ctrl+Enter send them now); held messages are not. */
+/** Queued for the running answer (Send now and Cmd/Ctrl+Enter send them now); held messages and the line's are not. */
 export function queuedForAnswer(list: readonly OutgoingMessage[]): OutgoingMessage[] {
-	return list.filter((message) => message.state !== "held");
+	return list.filter((message) => message.state !== "held" && message.state !== "line");
 }
 
 /**
@@ -270,6 +403,8 @@ export function queuedForAnswer(list: readonly OutgoingMessage[]): OutgoingMessa
  * no message goes to another room than the one it was sent to.
  */
 export function boxWithHandBack(handed: ReadonlyArray<{ id: string; text: string; consult: Consult | null }>, box: BoxDraft): { box: BoxDraft; taken: string[]; held: string[] } {
+	// A note goes to the people in the room, never as a message: one handed back stays out of its words.
+	if (boxIsNote(box)) return { box, taken: [], held: handed.map((message) => message.id) };
 	let goes = boxGoes(box);
 	const taken: string[] = [];
 	const held: string[] = [];
@@ -294,6 +429,7 @@ function boxGoes(box: BoxDraft): string | null | undefined {
 
 /** Whether Edit can put the message in the box, as `boxWithHandBack` would: an empty box, or one whose message goes where it goes. */
 export function boxTakes(message: { consult: Consult | null }, box: BoxDraft): boolean {
+	if (boxIsNote(box)) return false;
 	const goes = boxGoes(box);
 	return goes === undefined || (message.consult?.roomId ?? null) === goes;
 }
@@ -303,15 +439,82 @@ export const EDIT_NEEDS_BOX = "To edit it, send or clear what's in the box first
 
 /** Under each bubble the room has not taken. */
 export const WAITING_CAPTION = "Queued";
+/** Under a message whose answer failed or that the room refused: it waits for the person's Try again, Edit or Remove. */
+export const NOT_SENT_CAPTION = "Not sent";
+/** Under a held message whose words the person took into the box to edit. */
+export const BEING_EDITED_CAPTION = "Being edited";
+/** A not-sent message's send button. */
+export const TRY_AGAIN_WORDS = "Try again";
+/** The caption under a bubble the room has not taken: with whose answer it waits for, when that is another person's and they have a name. */
+export const waitingCaption = (answerOf: string | null): string => (answerOf ? `${WAITING_CAPTION}, goes after ${answerOf}'s answer` : WAITING_CAPTION);
 /** Send's hover while the room answers and files are staged: a queued message carries words only. */
 export const QUEUE_REFUSED_FILES = "Send files once the answer ends";
+/** The same while the chat is being shortened and no answer runs. */
+export const SHORTENING_REFUSED_FILES = "Send files once the chat is shortened";
 /** Send's hover while the room answers and the message is past the held limits. */
 export const QUEUE_REFUSED_TOO_LONG = "Too long to queue";
 
-/** The messages a server frame lists, read leniently. */
+/** The messages a server frame lists, read leniently: an id, and words or files. */
 export function readMessageList(raw: unknown): ListedMessage[] {
 	if (!Array.isArray(raw)) return [];
-	return raw.flatMap((entry: any) => (typeof entry?.id === "string" && entry.id && typeof entry?.text === "string" && entry.text.trim() ? [{ id: entry.id, text: entry.text }] : []));
+	return raw.flatMap((entry: any) => {
+		if (typeof entry?.id !== "string" || !entry.id || typeof entry?.text !== "string") return [];
+		const files: string[] = Array.isArray(entry.files) ? entry.files.filter((name: unknown): name is string => typeof name === "string" && name.length > 0) : [];
+		const message: ListedMessage = { id: entry.id, text: entry.text, ...(entry.notSent === true ? { notSent: true as const } : {}), ...(typeof entry.from === "string" && entry.from ? { from: entry.from } : {}), ...(files.length ? { files } : {}), memoryOff: entry.memoryOff === true };
+		return hasContent(message) ? [message] : [];
+	});
+}
+
+/**
+ * A message waiting in the room's line on a shared server, as the server shows
+ * it to this page: anyone's, with its words and file chips, who sent it in this
+ * reader's words, and whether its answer has begun. Only its sender changes it.
+ */
+export interface LineMessage {
+	id: string;
+	text: string;
+	files: ReadonlyArray<{ name: string; bytes: number; extension: string }>;
+	sender: MessageSender;
+	started: boolean;
+}
+
+/** The line a server frame lists, oldest first, read leniently: an entry with no id or sender is dropped alone. */
+export function readLineMessages(raw: unknown): LineMessage[] {
+	if (!Array.isArray(raw)) return [];
+	return raw.flatMap((entry: any) => {
+		const sender = readMessageSender(entry?.sender);
+		const shown = readShownPrompt({ text: entry?.text, files: entry?.files });
+		return typeof entry?.id === "string" && entry.id && sender && shown ? [{ id: entry.id, text: shown.text, files: shown.files, sender, started: entry.started === true }] : [];
+	});
+}
+
+/**
+ * Whether a message sent now goes to the room's waiting line, on a shared server: while the room answers someone else (a
+ * colleague, or a schedule's run), or with no answer running while messages wait already (first come, first served).
+ * One's own running answer comes first, whatever waits, as the server decides it too (room-socket.ts, meetsLine).
+ */
+export function goesToLine(answering: boolean, answeringOther: boolean, waiting: number): boolean {
+	return answering ? answeringOther : waiting > 0;
+}
+
+/** Under each message waiting in the room's line. */
+export const LINE_CAPTION = "Waiting";
+
+/** The jump button's words: other people's new messages when any came, else new text of the answer, else the latest. */
+export function jumpWords(newMessages: number, answering: boolean): string {
+	if (newMessages > 0) return `↓ ${newMessages} new message${newMessages === 1 ? "" : "s"}`;
+	return answering ? "↓ New text" : "↓ Latest";
+}
+
+/** Why the room's line did not take a message or a change, in the sender's words. */
+export function lineRefusalWords(reason: unknown): string {
+	switch (reason) {
+		case "full": return "Too many messages are waiting in this room. Send yours once one has had its answer.";
+		case "yours-full": return `You have ${MAX_LINE_ENTRIES_EACH} messages waiting. Send more once one has had its answer.`;
+		case "started": return "Its answer has started, so it can't be changed now.";
+		case "too-long": return "That message is too long to wait in this room.";
+		default: return "That message is no longer waiting.";
+	}
 }
 
 /** Message ids a server frame lists, read leniently. */

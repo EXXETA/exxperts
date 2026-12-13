@@ -10,16 +10,17 @@
 // skill's refused name keeps its own words. Throwaway HOME, no model.
 //
 // Run: node scripts/run-smokes.mjs settings-needed-field-words-ui
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContextOptions, type Locator, type Page } from "playwright";
-import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { answered, assert, DARK, desktop, goToPage, LIGHT, lookPages, phone, redEdges, same } from "./settings-look-smoke-parts.js";
 import { CONNECTOR_WORDS as WORDS } from "../../web-ui/src/connector-rows.js";
-import { ADD_SKILL_WAYS, SKILL_NAME_REFUSED_LINE } from "../../web-ui/src/skill-source-copy.js";
+import { ADD_SKILL_WAYS, SKILL_DESCRIPTION_FIELD, SKILL_NAME_REFUSED_LINE } from "../../web-ui/src/skill-source-copy.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -54,28 +55,36 @@ type Form = {
 	open: (page: Page) => Promise<void>;
 	save: string;
 	/** Each needed field, in order: where it is, what fills it, any other words that describe it, and `hinted` for one
-	 * whose filled value has a hint of its own drawn where the line stood (and, like every hint in a label, in its name). */
-	fields: Array<{ at: string; fill: string; described?: string; hinted?: boolean }>;
+	 * whose filled value has a hint of its own drawn where the line stood (and, like every hint in a label, in its name),
+	 * and `help` for one whose help stands where the line stands, and leaves its name while the line is there. */
+	fields: Array<{ at: string; fill: string; described?: string; hinted?: boolean; help?: string }>;
 };
 
 const addConnector = (way: string) => async (page: Page) => {
-	await page.locator(`${PANE} .connector-add-btn`).click();
-	await page.getByRole("menuitem", { name: way }).click();
+	// With none added yet the page itself offers each way; the old look always has the menu.
+	const menu = page.locator(`${PANE} .connector-add-btn`);
+	if (await menu.count()) {
+		await menu.click();
+		await page.getByRole("menuitem", { name: way }).click();
+	} else await page.locator(`${PANE} .connector-other-ways button`).nth(way === WORDS.addWays.web ? 0 : 1).click();
 };
 const addSkill = (way: string) => async (page: Page) => {
-	await page.locator(".settings-dialog").getByRole("button", { name: "Add skill", exact: true }).click();
-	await page.getByRole("menuitem", { name: way }).click();
+	const menu = page.locator(".settings-dialog").getByRole("button", { name: "Add skill", exact: true });
+	if (await menu.count()) {
+		await menu.click();
+		await page.getByRole("menuitem", { name: way }).click();
+	} else await page.locator(`${PANE} .first-step-ways button`).filter({ hasText: way }).click();
 };
-const task = ["input.launcher-path-input", "textarea.launcher-path-input"];
+const task = [".sched-field > input", "textarea"];
 const FORMS: Form[] = [
 	{ label: "a connector by web address", which: "settings", page: "Connectors", root: ".connector-custom-form", open: addConnector(WORDS.addWays.web), save: WORDS.form.add, fields: [{ at: ".connector-form-field:nth-child(1) > input", fill: "Project tracker" }, { at: ".connector-form-field:nth-child(2) > input", fill: "https://projects.example.com/mcp" }] },
 	{ label: "a connector as a program", which: "settings", page: "Connectors", root: ".connector-custom-form", open: addConnector(WORDS.addWays.program), save: WORDS.form.add, fields: [{ at: ".connector-form-field:nth-child(1) > input", fill: "Files" }, { at: ".connector-command-input", fill: "npx -y files", described: WORDS.form.commandHint }] },
-	{ label: "a skill written by hand", which: "settings", page: "Skills", root: ".skill-write-block", open: addSkill(ADD_SKILL_WAYS.write), save: "Save skill", fields: [{ at: ".connector-form-field:nth-child(1) > input", fill: "Cite Sources", hinted: true }, { at: ".connector-form-field:nth-child(2) > input", fill: "Use when an answer states facts." }, { at: "textarea", fill: "Cite the source of every fact." }] },
+	{ label: "a skill written by hand", which: "settings", page: "Skills", root: ".skill-write-block", open: addSkill(ADD_SKILL_WAYS.write), save: "Save skill", fields: [{ at: ".connector-form-field:nth-child(1) > input", fill: "Cite Sources", hinted: true }, { at: ".connector-form-field:nth-child(2) > input", fill: "Use when an answer states facts.", help: SKILL_DESCRIPTION_FIELD.help }, { at: "textarea", fill: "Cite the source of every fact." }] },
 	{ label: "a skill's repository", which: "settings", page: "Skills", root: ".skill-import-from-repo", open: addSkill(ADD_SKILL_WAYS.repository), save: "Scan", fields: [{ at: ".skill-import-url", fill: "https://example.com/team/skills" }] },
-	{ label: "a new task", which: "room", page: "Scheduled tasks", root: "form.room-schedules-form", open: (page) => page.locator(".settings-dialog").getByRole("button", { name: "New task", exact: true }).click(), save: "Save task", fields: [{ at: task[0], fill: "Weekly letter" }, { at: task[1], fill: "Draft the weekly letter." }] },
-	{ label: "a task's edit", which: "room", page: "Scheduled tasks", root: "form.room-schedules-form", open: async (page) => {
-		const form = page.locator("form.room-schedules-form");
-		await page.locator(`${PANE} .room-schedules-job`).first().getByRole("button", { name: "Edit" }).click();
+	{ label: "a new task", which: "room", page: "Scheduled", root: "form.sched-dialog", open: (page) => page.locator(".settings-dialog").getByRole("button", { name: "New task", exact: true }).click(), save: "Create", fields: [{ at: task[0], fill: "Weekly letter" }, { at: task[1], fill: "Draft the weekly letter." }] },
+	{ label: "a task's edit", which: "room", page: "Scheduled", root: "form.sched-dialog", open: async (page) => {
+		const form = page.locator("form.sched-dialog");
+		await page.locator(`${PANE} .room-task-open`).first().click();
 		for (const field of task) await form.locator(field).first().fill("");
 	}, save: "Save", fields: [{ at: task[0], fill: "Weekly summary" }, { at: task[1], fill: "Write the weekly summary." }] },
 ];
@@ -86,7 +95,7 @@ async function openForm(page: Page, form: Form): Promise<{ fields: Locator[]; sa
 	await goToPage(page, form.page);
 	await answered(page, form.label);
 	await form.open(page);
-	const root = page.locator(`${PANE} ${form.root}`).filter({ visible: true }).first();
+	const root = page.locator(`${PANE} ${form.root}, .room-tasks-window ${form.root}`).filter({ visible: true }).first();
 	await root.waitFor();
 	return { fields: form.fields.map((field) => root.locator(field.at).first()), save: root.getByRole("button", { name: form.save, exact: true }) };
 }
@@ -99,8 +108,10 @@ async function readFields(page: Page, fields: Locator[]) {
 		const shown = await field.evaluate((element, index) => {
 			element.setAttribute("data-smoke-field", String(index));
 			// What stands right under the field: the next thing drawn in its column.
-			const box = element.getBoundingClientRect();
-			const lines = [...element.closest(".settings-dialog-pane")!.querySelectorAll("*")]
+			const edge = element.closest(".composer-box") ?? element;
+			edge.setAttribute("data-smoke-edge", "");
+			const box = edge.getBoundingClientRect();
+			const lines = [...element.closest(".settings-dialog-pane, .sched-dialog")!.querySelectorAll("*")]
 				.filter((one) => one.childElementCount === 0 && one.textContent!.trim() && getComputedStyle(one).visibility !== "hidden" && one.getClientRects().length > 0)
 				.filter((one) => { const at = one.getBoundingClientRect(); return at.left >= box.left - 1 && at.left < box.right && at.top >= box.bottom - 1 && at.top < box.bottom + 14; });
 			const first = lines[0];
@@ -160,10 +171,11 @@ async function checkForm(browser: Browser, form: Form, where: string, options: B
 		same(seen.map((one) => one.invalid), empty.map((is) => (is ? "true" : null)), `${at}, ${what}: the marks`);
 		for (const [index, one] of seen.entries()) {
 			if (empty[index]) same(one.look, LINE_LOOK, `${at}, ${what}: the line under field ${index + 1}`);
-			if (!form.fields[index]!.hinted || empty[index]) same(one.name, names[index], `${at}, ${what}: field ${index + 1}'s name`);
+			const help = form.fields[index]!.help;
+			if (!form.fields[index]!.hinted || empty[index]) same(one.name, empty[index] && help ? names[index]!.replace(` ${help}`, "") : names[index], `${at}, ${what}: field ${index + 1}'s name`);
 			same(one.description, [empty[index] ? LINE : "", othersOf[index]].filter(Boolean).join(" "), `${at}, ${what}: field ${index + 1}'s description`);
 		}
-		same(await redEdges(page.locator(`${PANE} [data-smoke-field]`)), empty, `${at}, ${what}: the red edges`);
+		same(await redEdges(page.locator("[data-smoke-edge]")), empty, `${at}, ${what}: the red edges`);
 		same(await page.getByText(LINE, { exact: true }).filter({ visible: true }).count(), empty.filter(Boolean).length, `${at}, ${what}: lines in all`);
 	};
 	await page.evaluate(() => { (window as any).__focused.length = 0; });
@@ -174,12 +186,12 @@ async function checkForm(browser: Browser, form: Form, where: string, options: B
 	same(firstSaid.startsWith(LINE), true, `${at}: the first field says why as the focus arrives, got ${JSON.stringify(firstSaid)}`);
 	// One field after another filled: its line goes, the others stay, and what is above it doesn't move.
 	for (const [index, field] of form.fields.entries()) {
-		const tops = () => Promise.all(fields.map((one) => one.evaluate((element) => element.getBoundingClientRect().top)));
+		const tops = () => Promise.all(fields.map((one) => one.evaluate((element) => element.getBoundingClientRect().top - element.closest(".settings-dialog-pane, .sched-dialog")!.getBoundingClientRect().top)));
 		const topsBefore = await tops();
 		await fields[index]!.fill(field.fill);
 		await expectMarks(fields.map((_, other) => other > index), `field ${index + 1} filled`);
 		const topsAfter = await tops();
-		same(topsAfter.map((top, other) => Math.round(topsBefore[other]! - top)), topsBefore.map((_, other) => (other > index && !field.hinted ? 24 : 0)), `${at}, field ${index + 1} filled: only the rows below move, by the line and its gap`);
+		same(topsAfter.map((top, other) => Math.round(topsBefore[other]! - top)), topsBefore.map((_, other) => (other > index && !field.hinted && !field.help ? 24 : 0)), `${at}, field ${index + 1} filled: only the rows below move, by the line and its gap`);
 		// Pressed with exactly that one field empty again: the mark comes back with its words.
 		const wasFilled = field.fill;
 		await fields[index]!.fill("");
@@ -256,10 +268,7 @@ async function checkOldLook(browser: Browser): Promise<void> {
 
 let server: ChildProcessWithoutNullStreams | undefined;
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot }) as NodeJS.ProcessEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	}) as unknown as ChildProcessWithoutNullStreams;

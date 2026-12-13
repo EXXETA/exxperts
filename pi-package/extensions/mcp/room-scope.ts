@@ -69,16 +69,17 @@ import {
 } from "../../../apps/web-server/src/persistent-room-mcp-settings.js";
 import { connectorApprovalSubject, connectorApprovalTitle, connectorBlockedLine } from "../../../apps/web-server/src/room-approval-titles.js";
 import { connectorShownName } from "../../../apps/web-server/src/connector-form.js";
-import { connectorFailureModelWords, refusalFailure, refusalStatus, type ConnectorAccessFacts, type ConnectorCallFailure } from "../../../apps/web-server/src/connector-call-failures.js";
+import { connectorFailureModelWords, failedOnTheWayIn, refusalFailure, refusalStatus, type ConnectorAccessFacts, type ConnectorCallFailure } from "../../../apps/web-server/src/connector-call-failures.js";
 import { connectorAwayNote } from "../../../apps/web-server/src/thread-items-by-id.js";
 import { CONNECTOR_CALL_END_RESULTS, connectorCallEnd } from "../../../apps/web-server/src/connector-call-ends.js";
 import { isSharedServer } from "../../../apps/web-server/src/server-hooks.js";
+import { answerAskerOf } from "../../../apps/web-server/src/room-answer-asker.js";
 import type { ConnectorApply, ConnectorCard, ConnectorFormAnswer, ConnectorFormCard } from "../../../apps/web-server/src/web-ui-context.js";
 import { connectorFormModelLine, type ConnectorFormCheck, type ConnectorFormParams } from "../../../apps/web-server/src/connector-form-ask.js";
 import { scanInvisibleUnicode } from "../../../apps/web-server/src/skills-import.js";
 import { declareRoomAbilities } from "../../../apps/web-server/src/connector-abilities.js";
 import { classifyAddress } from "../fetch_url/address-class.js";
-import { connectorPin, connectorWhere, readConnectorToolChoices, setConnectorToolChoices, toolChoiceIn } from "../../../apps/web-server/src/connector-tool-choices.js";
+import { connectorEntryPrint, connectorPin, connectorWhere, readConnectorToolChoices, roomConnectorsPrint, setConnectorToolChoices, toolChoiceIn } from "../../../apps/web-server/src/connector-tool-choices.js";
 import { marksReadOnly, toolOwnTitle, type MarkedTool } from "./tool-marks.js";
 
 // Non-literal specifiers keep tsc from resolving the adapter's raw .ts
@@ -192,12 +193,13 @@ interface AdapterModules {
 	configMod: any;
 	utilsMod: any;
 	typesMod: any;
+	authMod: any;
 }
 
 async function adapterModules(): Promise<AdapterModules> {
 	ensureAgentDirEnv();
-	const [configMod, utilsMod, typesMod] = await Promise.all([import(ADAPTER_CONFIG), import(ADAPTER_UTILS), import(ADAPTER_TYPES)]);
-	return { configMod, utilsMod, typesMod };
+	const [configMod, utilsMod, typesMod, authMod] = await Promise.all([import(ADAPTER_CONFIG), import(ADAPTER_UTILS), import(ADAPTER_TYPES), import(ADAPTER_AUTH)]);
+	return { configMod, utilsMod, typesMod, authMod };
 }
 
 async function loadRoomGrantContext(roomId: string): Promise<RoomGrantContext> {
@@ -214,11 +216,15 @@ function roomGrantContextFrom({ configMod, utilsMod }: AdapterModules, roomId: s
 	const config = configMod.loadMcpConfig(utilsMod.getConfigPathFromArgv(), roomConnectorConfigCwd());
 	const configuredNames = Object.keys(config.mcpServers ?? {});
 	const settings = readPersistentRoomMcpSettings(roomId);
-	// Only the stored grants the room may use count, here where every tool and call of the room reads them.
-	const usableGrants = roomUsableMcpConnectors(roomId, settings.grantedConnectors);
+	const usableGrants = roomUsableGrants(roomId, settings.grantedConnectors);
 	const granted = new Set(effectiveGrantedMcpConnectors(usableGrants, configuredNames));
 	const prefixMode: PrefixMode = config.settings?.toolPrefix ?? "server";
 	return { granted, configuredNames, config, prefixMode, storedGrantedConnectors: usableGrants, allowedTools: settings.allowedTools };
+}
+
+/** The stored grants the room may use, for the person the answer is for: every tool and call of the room, and its connector print, read them here. */
+function roomUsableGrants(roomId: string, grantedConnectors: readonly string[] = readPersistentRoomMcpSettings(roomId).grantedConnectors): string[] {
+	return roomUsableMcpConnectors(roomId, [...grantedConnectors], answerAskerOf(roomId));
 }
 
 interface CachedToolMetadataLike {
@@ -431,8 +437,8 @@ const waitingQuestions = new Map<string, Set<AbortController>>();
 /**
  * Ends every question waiting for an answer about this connector's tools, in
  * every room: their cards close and their calls don't run. For the
- * connector's removal, which then reads on the step as `removed`. Answers how
- * many it ended.
+ * connector's removal, which then reads on the step as `removed`, and its move
+ * to another address. Answers how many it ended.
  */
 export function endConnectorQuestions(server: string): number {
 	const waits = waitingQuestions.get(server);
@@ -448,7 +454,6 @@ function riskMarks(liveTool: ConnectorCall["liveTool"]): Pick<ConnectorCard, "re
 	return liveTool?.annotations?.destructiveHint === false ? { destructive: false } : {};
 }
 
-const CARD_ARGS_MAX_CHARS = 20_000;
 const CARD_NAME_MAX_CHARS = 80;
 
 /** Characters a person can't see, written out: a page or a model can hide words in them. */
@@ -495,10 +500,9 @@ export function connectorToolWords(toolName: string): string {
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** What the room would send, as the question shows it: one line of JSON with every hidden character written out, cut at its end. */
-function sentShown(args: unknown): { sent: string; cut: number } {
-	const sent = Array.from(withHiddenCharactersShown(JSON.stringify(args ?? {})));
-	return { sent: sent.slice(0, CARD_ARGS_MAX_CHARS).join(""), cut: Math.max(0, sent.length - CARD_ARGS_MAX_CHARS) };
+/** What the room would send, as the question shows it: one line of JSON with every hidden character written out, whole, as the leading tools show what a write sends. */
+function sentShown(args: unknown): { sent: string } {
+	return { sent: withHiddenCharactersShown(JSON.stringify(args ?? {})) };
 }
 
 /** Names that are this computer by convention, whatever a lookup would say. */
@@ -533,6 +537,70 @@ function webAddressOf(definition: Record<string, unknown> | undefined): string |
 
 /** Where each connector is, by name (connectorWhere), as one read of the person's settings has them. */
 export type ConnectorPlaces = ReadonlyMap<string, string>;
+
+/** Each connector's print (connectorEntryPrint), by name, as one read of the person's settings has them. */
+export type ConnectorPrints = ReadonlyMap<string, string>;
+
+/** Whether a sign-in is stored for the connector, never what it holds; a store that can't be read counts as none. */
+function signedInNow(modules: AdapterModules, server: string): boolean {
+	try {
+		return modules.authMod.hasStoredTokens(server) === true;
+	} catch {
+		return false;
+	}
+}
+
+function connectorPrintsOf(modules: AdapterModules, config: RoomGrantContext["config"]): Map<string, string> {
+	return new Map(Object.entries(config.mcpServers ?? {}).map(([name, definition]) => [name, connectorEntryPrint(definition, signedInNow(modules, name))]));
+}
+
+/** The room's connector print (roomConnectorsPrint over the connectors it may use) and each connector's print, as one read of the person's settings has them. */
+export interface RoomConnectorPrints {
+	prints: ConnectorPrints;
+	room: string;
+}
+
+/**
+ * A session's two reads of its room's connector print: its description's, at
+ * bind, and its start's, which its connector library connects from until the
+ * session ends. Undefined while that read hasn't happened (no `mcp` tool, or
+ * no library start); null when a settings file couldn't be read whole then.
+ */
+export interface SessionConnectorReads {
+	described?: string | null;
+	started?: string | null;
+}
+
+/**
+ * Whether a room's session is built again before its next answer: what is
+ * saved now, when it can be read, differs from either of the session's reads.
+ * Both, so a save landing between them and then taken back still counts. A
+ * read never made compares nothing; one made while a file couldn't be read
+ * counts as different.
+ */
+export function connectorsChangedSince(now: string | null, reads: SessionConnectorReads): boolean {
+	return now !== null && [reads.described, reads.started].some((read) => read !== undefined && read !== now);
+}
+
+/**
+ * A reader of the room's connector prints now, that waits for nothing once
+ * made, so it runs in the same step as the adapter's own read of its settings
+ * (index.ts) and the room's check before an answer (room-socket.ts). Null when
+ * a settings file can't be read whole: unknown, never a change.
+ */
+export async function roomConnectorPrintsReader(): Promise<(roomId: string) => RoomConnectorPrints | null> {
+	const modules = await adapterModules();
+	return (roomId) => {
+		try {
+			const config = readableConnectorConfig(modules);
+			if (!config) return null;
+			const prints = connectorPrintsOf(modules, config);
+			return { prints, room: roomConnectorsPrint(roomUsableGrants(roomId), prints) };
+		} catch {
+			return null;
+		}
+	};
+}
 
 /**
  * A reader of the connector places that waits for nothing once made, so it can
@@ -677,9 +745,11 @@ async function connectorCallWithdrawn(roomId: string, call: ConnectorCall, asked
  * A room that asks nothing (`asksNothing`: Auto with protection off) runs what
  * would ask with no question, after the same withdrawn check, and stores
  * nothing; a read that throws asks. Auto with protection on is not read here:
- * it is about commands inside the box. With nobody there the question rejects
+ * it is about commands inside the box. A person who left gets the question
+ * when they come back: it waits for them. Where nobody can answer it rejects
  * by itself, and whoever asked for it leaves the note: a scheduled run's
- * context, or the bridge when the person left or a view-only phone took over.
+ * context, or the bridge once nobody can answer (a forced end, a server stop,
+ * an asker who is gone).
  * The rejection's words stay first, since the page reads a stopped step by
  * them (step-lines.ts). A refusal keeps what the card asked to use in its
  * details, the page's words for the step; the model never sees details.
@@ -839,6 +909,8 @@ export interface RoomScopeExecuteOptions {
 	getAllTools?: () => Array<{ name: string }>;
 	/** Where this session's connections are made from: the adapter's own read of the settings at the session's start (index.ts). Without it no lasting yes is offered or honoured. */
 	connectedPlaces?: () => ConnectorPlaces | undefined;
+	/** Each connector's print in that same read, for a failed call made with settings changed since; none when it couldn't be read whole. */
+	connectedPrints?: () => ConnectorPrints | null | undefined;
 	/** Whether the room asks nothing now: Auto with protection off, read at each call. A live conversation passes it; a scheduled run doesn't. */
 	asksNothing?: () => boolean;
 	/** This session's connector calls running now, for the line a connector's form leaves for the model (index.ts makes one per session). */
@@ -912,6 +984,8 @@ export interface ConnectorFormNotes {
 	ended(toolCallId: string): string[];
 	/** The connector's one call running now; none when it has none or several. */
 	onlyCall(server: string): string | undefined;
+	/** Ends once every call of the connector running now has ended, so a form asked during them closes with them; none when it has none running. */
+	callsEnd(server: string): AbortSignal | undefined;
 	/** Kept only for a call still running: one that ended has had its result. */
 	note(toolCallId: string, line: string): void;
 }
@@ -919,12 +993,18 @@ export interface ConnectorFormNotes {
 export function connectorFormNotes(): ConnectorFormNotes {
 	const running = new Map<string, Set<string>>();
 	const lines = new Map<string, string[]>();
+	const waits = new Set<{ calls: Set<string>; end: AbortController }>();
 	return {
 		started(server, toolCallId) {
 			running.set(server, (running.get(server) ?? new Set()).add(toolCallId));
 		},
 		ended(toolCallId) {
 			for (const [server, calls] of running) if (calls.delete(toolCallId) && calls.size === 0) running.delete(server);
+			for (const wait of waits) {
+				if (!wait.calls.delete(toolCallId) || wait.calls.size > 0) continue;
+				waits.delete(wait);
+				wait.end.abort();
+			}
 			const left = lines.get(toolCallId) ?? [];
 			lines.delete(toolCallId);
 			return left;
@@ -932,6 +1012,13 @@ export function connectorFormNotes(): ConnectorFormNotes {
 		onlyCall(server) {
 			const calls = running.get(server);
 			return calls?.size === 1 ? [...calls][0] : undefined;
+		},
+		callsEnd(server) {
+			const calls = running.get(server);
+			if (!calls?.size) return undefined;
+			const wait = { calls: new Set(calls), end: new AbortController() };
+			waits.add(wait);
+			return wait.end.signal;
 		},
 		note(toolCallId, line) {
 			if ([...running.values()].some((calls) => calls.has(toolCallId))) lines.set(toolCallId, [...(lines.get(toolCallId) ?? []), line]);
@@ -949,16 +1036,19 @@ export interface AdapterFormAsk {
 /**
  * A room's ask for a connector's form: the card names the connector as the
  * person knows it, and how it ended is noted for the call that asked it. A card that closes unanswered (the connector stopped
- * waiting, Stop, nobody there) sends the connector a cancel.
+ * waiting, Stop, nobody there, or the calls it came during have all ended) sends the connector a cancel.
  */
 export function roomFormAsk(ui: { askForm(card: ConnectorFormCard, closed?: AbortSignal): Promise<ConnectorFormAnswer> }, notes: ConnectorFormNotes) {
 	return async ({ server, params, check }: AdapterFormAsk, signal?: AbortSignal): Promise<ConnectorFormAnswer | { action: "cancel" }> => {
 		const toolCallId = notes.onlyCall(server);
+		// A form doesn't outlive the last call it came during: once they have all ended, a Send could change nothing the answer waits for.
+		const callsEnd = notes.callsEnd(server);
+		const closed = signal && callsEnd ? AbortSignal.any([signal, callsEnd]) : (callsEnd ?? signal);
 		const file = await connectorFileNow();
 		const connector = connectorWords(server, file?.config.mcpServers[server]);
 		let answer: ConnectorFormAnswer | { action: "cancel" };
 		try {
-			answer = await ui.askForm({ connector, params, check }, signal);
+			answer = await ui.askForm({ connector, params, check }, closed);
 		} catch {
 			answer = { action: "cancel" };
 		}
@@ -1209,7 +1299,7 @@ interface CallPlace {
  * module's words for the failures the transport's words would mislead it
  * on; a call one of ours ended keeps its own end and no failure.
  */
-async function placedResult(roomId: string, result: ProxyToolResultLike, place: CallPlace): Promise<ProxyToolResultLike> {
+async function placedResult(roomId: string, result: ProxyToolResultLike, place: CallPlace, connectedPrints?: RoomScopeExecuteOptions["connectedPrints"]): Promise<ProxyToolResultLike> {
 	const server = place.server;
 	if (!server || typeof result.details?.connectorId === "string") return result;
 	const names = place.names ?? (await callNamesOf(roomId, server, place.callName));
@@ -1221,6 +1311,14 @@ async function placedResult(roomId: string, result: ProxyToolResultLike, place: 
 		const definition = file?.config.mcpServers[server];
 		if (file && !definition) failure = "removed";
 		else if (definition) failure = await failureOf(result, server, definition);
+		// The session connects from its start's read: a way in that failed after the connector changed since went with the old settings.
+		// Only while the settings read whole, as the room's check before an answer reads them: otherwise no answer is built
+		// again, and asking again wouldn't help.
+		if (failure && definition && failedOnTheWayIn(failure)) {
+			const connectedWith = connectedPrints?.()?.get(server);
+			const now = connectedWith === undefined ? undefined : (await roomConnectorPrintsReader())(roomId)?.prints.get(server);
+			if (now !== undefined && now !== connectedWith) failure = "changed-since";
+		}
 	} else connectFailures.delete(server);
 	const words = failure ? connectorFailureModelWords(failure, withKey(names.connector, server), isSharedServer()) : null;
 	return {
@@ -1273,7 +1371,7 @@ function createRoomScopedProxyExecute(roomId: string, originalExecute: ProxyExec
 		let formLines: string[] = [];
 		try {
 			const answer = asSignIn(withCallEndWords(await scoped(toolCallId, params, signal, onUpdate, ctx)), params);
-			result = withErrorFlag(await placedResult(roomId, answer, place));
+			result = withErrorFlag(await placedResult(roomId, answer, place, executeOptions.connectedPrints));
 		} finally {
 			formLines = executeOptions.formNotes?.ended(toolCallId) ?? [];
 		}
@@ -1423,16 +1521,20 @@ function createRoomScopedProxyAnswer(roomId: string, originalExecute: ProxyExecu
  * adapter's own description uses, computed at registration time (the web
  * server rebinds the room session when grants change, so it stays current).
  * `onBoundGrants` receives the fingerprint of the grant list THIS read used,
- * so the caller's drift detection can never race a concurrent grant edit.
+ * so the caller's drift detection can never race a concurrent grant edit;
+ * `onBoundConnectors` the room's connector print of the same read, null when
+ * a settings file couldn't be read whole.
  */
-export async function buildRoomScopedProxyDescription(roomId: string, onBoundGrants?: (fingerprint: string) => void): Promise<string> {
-	const [context, cacheMod, directToolsMod] = await Promise.all([
+export async function buildRoomScopedProxyDescription(roomId: string, onBoundGrants?: (fingerprint: string) => void, onBoundConnectors?: (print: string | null) => void): Promise<string> {
+	const [context, cacheMod, directToolsMod, modules] = await Promise.all([
 		loadRoomMcpGrantContextSafe(roomId),
 		import(ADAPTER_CACHE),
 		import(ADAPTER_DIRECT_TOOLS),
+		adapterModules(),
 	]);
 	try {
 		onBoundGrants?.(mcpGrantsFingerprint(context.storedGrantedConnectors));
+		onBoundConnectors?.(readableConnectorConfig(modules) ? roomConnectorsPrint(context.storedGrantedConnectors, connectorPrintsOf(modules, context.config)) : null);
 	} catch {
 		// fingerprint reporting must never break registration
 	}
@@ -1521,33 +1623,48 @@ export interface RoomMcpMigrationResult {
  * marker makes the race converge. The adapter's loadMcpConfig silently
  * degrades a corrupt config file to "no servers", which would make this
  * migration grant every legacy room an EMPTY list and stamp the irreversible
- * marker - so before migrating, every existing discovery-path config file
- * must parse, and every connector name a file literally defines must appear
- * in the merged config. Any mismatch aborts WITHOUT the marker; the next
+ * marker - so it migrates only from settings that read whole
+ * (readableConnectorConfig). Otherwise it aborts WITHOUT the marker; the next
  * boot retries.
  */
 export async function ensureRoomScopedMcpGrantsMigration(options: PersistentRoomMcpSettingsStorageOptions = {}): Promise<RoomMcpMigrationResult> {
 	if (!persistentRoomMcpGrantsMigrationPending(options)) return { migrated: [], skipped: "marker" };
-	ensureAgentDirEnv();
-	const [configMod, utilsMod] = await Promise.all([import(ADAPTER_CONFIG), import(ADAPTER_UTILS)]);
+	const merged = readableConnectorConfig(await adapterModules());
+	if (!merged) return { migrated: [], skipped: "unreadable-config" };
+	return { migrated: ensurePersistentRoomMcpGrantsMigration(Object.keys(merged.mcpServers ?? {}), options), skipped: null };
+}
+
+/**
+ * The person's connector settings as a room reads them, only when every file
+ * they come from can be read; null otherwise. The adapter's loadMcpConfig
+ * silently degrades a corrupt config file to "no servers", and an import
+ * (Cursor/Claude/etc compatibility files) that can't be parsed to a
+ * console.warn that loses that file's servers. So every existing
+ * discovery-path config file must parse, every existing import file a
+ * discovery config declares must parse, and every connector name a file
+ * literally defines must appear in the merged config. Nothing here waits.
+ */
+function readableConnectorConfig({ configMod, utilsMod }: AdapterModules): RoomGrantContext["config"] | null {
 	const overridePath = utilsMod.getConfigPathFromArgv();
 	const definedNames = new Set<string>();
 	const declaredImportKinds = new Set<string>();
 	const discoveryPaths: Array<{ path: string; exists: boolean }> = configMod.getConfigDiscoveryPaths(overridePath, roomConnectorConfigCwd());
+	const parsesAsObject = (file: string): Record<string, unknown> | null => {
+		try {
+			const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+			return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+		} catch {
+			return null;
+		}
+	};
 	for (const source of discoveryPaths) {
 		if (!source.exists) continue;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(fs.readFileSync(source.path, "utf-8"));
-		} catch {
-			return { migrated: [], skipped: "unreadable-config" };
-		}
-		if (!parsed || typeof parsed !== "object") return { migrated: [], skipped: "unreadable-config" };
-		const record = parsed as Record<string, unknown>;
+		const record = parsesAsObject(source.path);
+		if (!record) return null;
 		// Mirror the adapter's validateConfig EXACTLY: `mcpServers ?? mcp-servers`,
 		// second key ignored when the first is present, non-object shapes read as
 		// no servers. Names the adapter itself would drop must not count as
-		// expected, or a valid dual-key file would abort the migration forever.
+		// expected, or a valid dual-key file would read as unreadable forever.
 		const serversValue = record.mcpServers ?? record["mcp-servers"];
 		if (serversValue && typeof serversValue === "object" && !Array.isArray(serversValue)) {
 			for (const name of Object.keys(serversValue)) definedNames.add(name);
@@ -1558,31 +1675,18 @@ export async function ensureRoomScopedMcpGrantsMigration(options: PersistentRoom
 			}
 		}
 	}
-	// The imports mechanism (Cursor/Claude/etc compatibility files) is the
-	// other silent-drop path: expandImports answers a parse failure with a
-	// console.warn and simply loses that file's servers from the merged
-	// config. Symmetric guard: every EXISTING import file a discovery config
-	// declares must parse, or the migration aborts without the marker.
 	if (declaredImportKinds.size > 0) {
 		const availableImports: Array<{ kind: string; path: string }> = configMod.findAvailableImportConfigs(roomConnectorConfigCwd());
 		for (const entry of availableImports) {
-			if (!declaredImportKinds.has(entry.kind)) continue;
-			let parsedImport: unknown;
-			try {
-				parsedImport = JSON.parse(fs.readFileSync(entry.path, "utf-8"));
-			} catch {
-				return { migrated: [], skipped: "unreadable-config" };
-			}
-			if (!parsedImport || typeof parsedImport !== "object") return { migrated: [], skipped: "unreadable-config" };
+			if (declaredImportKinds.has(entry.kind) && !parsesAsObject(entry.path)) return null;
 		}
 	}
-	const merged = configMod.loadMcpConfig(overridePath, roomConnectorConfigCwd());
-	const configuredNames: string[] = Object.keys(merged.mcpServers ?? {});
-	const configuredSet = new Set(configuredNames);
+	const merged: RoomGrantContext["config"] = configMod.loadMcpConfig(overridePath, roomConnectorConfigCwd());
+	const configured = new Set(Object.keys(merged.mcpServers ?? {}));
 	for (const name of definedNames) {
-		if (!configuredSet.has(name)) return { migrated: [], skipped: "unreadable-config" };
+		if (!configured.has(name)) return null;
 	}
-	return { migrated: ensurePersistentRoomMcpGrantsMigration(configuredNames, options), skipped: null };
+	return merged;
 }
 
 /** How long a warm-up gives each connector, and how long it then waits for an ended one to close: its program's input closed, then two steps of 2 s before it is killed. */
@@ -1743,6 +1847,10 @@ export interface RoomScopeRegistrationOptions extends RoomScopeExecuteOptions {
 	 * from, so bind-time drift detection compares against the SAME read.
 	 */
 	onBoundGrants?: (fingerprint: string) => void;
+	/** Reports the room's connector print of the description's read, null when a settings file couldn't be read whole. */
+	onBoundConnectors?: (print: string | null) => void;
+	/** Reports the room's connector print of the adapter's own read at the session's start (index.ts), null when a settings file couldn't be read whole. */
+	onStartedConnectors?: (print: string | null) => void;
 }
 
 /**
@@ -1759,7 +1867,7 @@ export async function roomScopedMcpToolRegistration(roomId: string, tool: Regist
 		const originalExecute = tool.execute as unknown as ProxyExecute;
 		return {
 			...tool,
-			description: await buildRoomScopedProxyDescription(roomId, options.onBoundGrants),
+			description: await buildRoomScopedProxyDescription(roomId, options.onBoundGrants, options.onBoundConnectors),
 			execute: createRoomScopedProxyExecute(roomId, originalExecute, options) as unknown as RegisteredToolLike["execute"],
 		};
 	}
@@ -1782,7 +1890,7 @@ export async function roomScopedMcpToolRegistration(roomId: string, tool: Regist
 			let result: ProxyToolResultLike;
 			let formLines: string[] = [];
 			try {
-				result = withErrorFlag(await placedResult(roomId, withCallEndWords(await originalExecute(toolCallId, params, signal, onUpdate, gate)), place));
+				result = withErrorFlag(await placedResult(roomId, withCallEndWords(await originalExecute(toolCallId, params, signal, onUpdate, gate)), place, options.connectedPrints));
 			} finally {
 				formLines = options.formNotes?.ended(String(toolCallId)) ?? [];
 			}

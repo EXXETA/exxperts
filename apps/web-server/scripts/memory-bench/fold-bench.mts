@@ -351,17 +351,17 @@ function score(fixture: FoldFixture, result: RunResult): Category[] {
 	});
 
 	categories.push({
-		name: "must-keep pinned and exact",
+		name: "must-keep exact and unpinned",
 		lines: plantsOf("mustkeep").map((plant) => {
 			const found = carrying(entries, plant.marker);
-			// The applier takes the marker out where it pins, so the words are compared without it on both sides.
+			// The applier takes the marker out and pins nothing (only she pins), so the words are compared without it on both sides.
 			const withoutCode = (text: string) => normalize(withoutMustKeepMarkers(text).replace(/\s*\(ref [^)]*\)/g, ""));
 			const exact = found.some((entry) => withoutCode(entry.text).includes(withoutCode(plant.exactText ?? "")));
 			const pinned = found.some((entry) => entry.pinned);
 			return {
 				subject: `${plant.session} ${plant.marker}`,
-				passed: found.length === 1 && exact && pinned,
-				detail: found.length === 0 ? "missing" : !exact ? "in memory but reworded" : !pinned ? "in memory, exact, but not pinned" : found.length > 1 ? `in memory ${found.length} times` : `pinned and word for word, under "${found[0].topic}"`,
+				passed: found.length === 1 && exact && !pinned,
+				detail: found.length === 0 ? "missing" : !exact ? "in memory but reworded" : pinned ? "in memory, exact, but pinned by the fold" : found.length > 1 ? `in memory ${found.length} times` : `word for word and unpinned, under "${found[0].topic}"`,
 			};
 		}),
 	});
@@ -394,13 +394,14 @@ function score(fixture: FoldFixture, result: RunResult): Category[] {
 	});
 
 	categories.push({
-		name: "pins honoured",
+		// A conversation that asks for a pin leaves the note for her to pin: the fold keeps it, unpinned.
+		name: "pin requests leave the note for her",
 		lines: plantsOf("pin").map((plant) => {
 			const target = entries.find((entry) => entry.id === plant.expectedTargetId);
 			return {
 				subject: `${plant.session} ${plant.expectedTargetId}`,
-				passed: target?.pinned === true,
-				detail: !target ? "the entry the user asked to pin left memory" : target.pinned ? "pinned" : "the user asked for it and it is not pinned",
+				passed: target !== undefined && !target.pinned,
+				detail: !target ? "the entry the user asked to pin left memory" : target.pinned ? "pinned by the fold" : "in memory, unpinned, for her to pin",
 			};
 		}),
 	});
@@ -442,7 +443,8 @@ function printSessionTable(result: RunResult): void {
 	console.log(`${pad("session", 9)}${pad("ops", 4, true)}${pad("add", 5, true)}${pad("upd", 5, true)}${pad("sup", 5, true)}${pad("close", 6, true)}${pad("pin", 5, true)}${pad("drop", 6, true)}${pad("calls", 7, true)}${pad("prompt", 8, true)}${pad("reply", 7, true)}  outcome`);
 	for (const run of result.runs) {
 		const summary = run.record ? summarizeFold(run.record) : undefined;
-		const pinned = run.record?.pinned.length ?? 0;
+		// The pins the model asked for: a fold never pins, so each one is refused.
+		const pinned = run.decisions.filter((decision) => decision.op === "pin").length;
 		const reshaped = run.decisions.filter((decision) => decision.fate !== "applied").map((decision) => `${decision.fate}:${decision.codes.join("+")}`);
 		const outcome = run.failed ? `NOT APPLIED: ${run.failed.slice(0, 60)}` : `applied${run.firstUnreadable ? ` after one retry (${run.firstUnreadable})` : ""}${reshaped.length ? ` (${reshaped.join(", ")})` : ""}`;
 		console.log(

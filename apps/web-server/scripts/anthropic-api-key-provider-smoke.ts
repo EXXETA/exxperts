@@ -29,14 +29,15 @@
 //   call (a turn, a Memory call, the key check) leaves one log line of codes,
 //   never the provider's words.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -176,10 +177,7 @@ try {
 		fs.writeFileSync(l1bPath, `${text.slice(0, recent.index + recent[0].length)}\n\n### RC-0001 | CLOSED | 2026-09-09 | The renewal call\n\n**Session arc:** We went through the renewals.\n\n**Body:**\n- The Nordwind renewal is in May.\n\n**Parked:**\nNone\n`, "utf-8");
 	}
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, ANTHROPIC_API_KEY: "synthetic-environment-key", ANTHROPIC_OAUTH_TOKEN: "synthetic-environment-token" }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -282,6 +280,14 @@ try {
 	assert(keyCatalog?.suggested === signInCatalog?.suggested && keyCatalog?.suggested === "claude-opus-5-5" && keyCatalog.models.filter((model: any) => model.suggestedDefault).map((model: any) => model.id).join() === "claude-opus-5-5", `the key suggests the sign-in's default, got ${keyCatalog?.suggested} against ${signInCatalog?.suggested}`);
 	pass("the key suggests the sign-in's default model, Opus 5.5, with its tag");
 
+	// Models Anthropic's API refuses are not offered, on the key or the sign-in; Haiku 4.5, which it still serves, is.
+	const REFUSED = ["claude-opus-4-5", "claude-opus-4-5-20251101", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929"];
+	for (const [name, list] of [["key", keyCatalog], ["sign-in", signInCatalog]] as const) {
+		const ids = (list.models as any[]).map((model) => model.id);
+		assert(REFUSED.every((id) => !ids.includes(id)) && ids.includes("claude-haiku-4-5"), `AI setup's list on the ${name} leaves out the models Anthropic refuses and keeps Haiku 4.5, got ${ids.join(", ")}`);
+	}
+	pass("AI setup's model list on the key and the sign-in leaves out the four models Anthropic refuses, and keeps Haiku 4.5");
+
 	// Approve models: its own profile, a custom row.
 	const approved = await api("/api/persistent-agent-ai-profiles/custom", { method: "PUT", body: JSON.stringify({ providerId: KEY_PROVIDER, label: "Claude API key", roomModels: ["claude-haiku-5-5", "claude-sonnet-5-5"], learnModel: "claude-haiku-5-5" }) });
 	assert(approved.status === 200, `approving the key provider's models makes its profile, got ${approved.status} ${JSON.stringify(approved.body)}`);
@@ -293,6 +299,17 @@ try {
 	catalog = (await api("/api/auth/providers")).body.providers as any[];
 	assert(catalog.find((entry) => entry.id === KEY_PROVIDER)?.profileId === keyProfile.id, "once approved the key provider has its own row, so Add provider no longer offers it");
 	pass("approving its models makes its own custom row beside the sign-in's built-in row");
+
+	// A profile saved before with a model Anthropic now refuses: the pickers leave it out and keep its neighbours.
+	const withRefused = await api("/api/persistent-agent-ai-profiles/custom", { method: "PUT", body: JSON.stringify({ providerId: KEY_PROVIDER, label: "Claude API key", roomModels: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-4-5", "claude-haiku-4-5"], learnModel: "claude-haiku-5-5" }) });
+	assert(withRefused.status === 200, `a profile can hold a model saved before, got ${withRefused.status} ${JSON.stringify(withRefused.body)}`);
+	const pickers = ((await api("/api/persistent-agent-room/model-status")).body.providers as any[]).find((provider) => provider.id === KEY_PROVIDER);
+	for (const task of ["conversation", "memory"] as const) {
+		const ids = (pickers?.[task] as any[] ?? []).map((option) => option.model);
+		assert(!ids.includes("claude-opus-4-5") && ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-4-5"].every((id) => ids.includes(id)), `the ${task} picker on the key leaves out Opus 4.5 and keeps the rest, got ${ids.join(", ")}`);
+	}
+	assert((await api("/api/persistent-agent-ai-profiles/custom", { method: "PUT", body: JSON.stringify({ providerId: KEY_PROVIDER, label: "Claude API key", roomModels: ["claude-haiku-5-5", "claude-sonnet-5-5"], learnModel: "claude-haiku-5-5" }) })).status === 200, "the key's profile is back to its two models");
+	pass("the Model pickers leave out a saved model Anthropic refuses, and keep the rest");
 
 	// A room picks a key model in Room settings, Model.
 	const picked = await api(`/api/persistent-agents/${keyRoom}/models`, { method: "PUT", body: JSON.stringify({ conversation: ON_KEY }) });
@@ -441,15 +458,15 @@ try {
 	const keyRows = (await api(`/api/persistent-agents/${keyRoom}/models`)).body?.models;
 	const keyModelRow = keyRows?.conversation;
 	assert(keyModelRow?.effective === null && keyModelRow?.reason === "signed-out" && keyModelRow?.keyGone === true, `the key room waits on its key, got ${JSON.stringify(keyModelRow && { effective: keyModelRow.effective, reason: keyModelRow.reason, keyGone: keyModelRow.keyGone })}`);
-	assert(/^This room's model, Claude [^,]+, has no Claude API key saved\. Add the key again in Settings, AI setup, or choose another model in Room settings, Model\.$/.test(keyModelRow.refusal ?? ""), `the row's sentence says the key is gone and the way back, got ${JSON.stringify(keyModelRow.refusal)}`);
-	assert(/^This room's memory model, Claude [^,]+, has no Claude API key saved\. Add the key again in Settings, AI setup, or choose another model in Room settings, Model\.$/.test(keyRows?.memory?.refusal ?? ""), `the memory row says the same, got ${JSON.stringify(keyRows?.memory?.refusal)}`);
+	assert(/^This room's model, Claude [^,]+, has no Claude API key saved\. Add the key again in Settings, AI models, or choose another model in Room settings, Model\.$/.test(keyModelRow.refusal ?? ""), `the row's sentence says the key is gone and the way back, got ${JSON.stringify(keyModelRow.refusal)}`);
+	assert(/^This room's memory model, Claude [^,]+, has no Claude API key saved\. Add the key again in Settings, AI models, or choose another model in Room settings, Model\.$/.test(keyRows?.memory?.refusal ?? ""), `the memory row says the same, got ${JSON.stringify(keyRows?.memory?.refusal)}`);
 	const signInModelRow = (await api(`/api/persistent-agents/${signInRoom}/models`)).body?.models?.conversation;
 	assert(signInModelRow?.effective && !signInModelRow.reason && !signInModelRow.keyGone && !signInModelRow.refusal, `the sign-in room runs as before, got ${JSON.stringify(signInModelRow && { reason: signInModelRow.reason, refusal: signInModelRow.refusal })}`);
 	pass("after the key is removed its room's rows say the key is gone and how to add it again; the sign-in room runs");
 
 	// Every key-based connection reads the same way once its key is removed: an
 	// OpenAI key and a gateway, each on a room of its own.
-	const keyGoneLine = (label: string) => new RegExp(`^This room's model, .+ on ${label}, has no key saved\\. Add the key again in Settings, AI setup, or choose another model in Room settings, Model\\.$`);
+	const keyGoneLine = (label: string) => new RegExp(`^This room's model, .+ on ${label}, has no key saved\\. Add the key again in Settings, AI models, or choose another model in Room settings, Model\\.$`);
 	const rowAfterRemoval = async (roomName: string, lock: { provider: string; model: string }) => {
 		const room = newRoom(roomName);
 		const chosen = await api(`/api/persistent-agents/${room}/models`, { method: "PUT", body: JSON.stringify({ conversation: lock }) });
@@ -474,7 +491,7 @@ try {
 	// the environment here holds an Anthropic key that keeps Claude ready.
 	fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ ...readAuth(), "openai-codex": { type: "oauth", access: "synthetic-codex-access", refresh: "synthetic-codex-refresh", expires: Date.now() + 365 * 24 * 3600 * 1000, accountId: "synthetic-account" } }, null, 2), { mode: 0o600 });
 	const signInGoneRow = await rowAfterRemoval("Sign-out Room", { provider: "openai-codex", model: "gpt-6.1-sol" });
-	assert(!signInGoneRow?.keyGone && /^This room's model, .+, is signed out\. Sign in again in Settings, AI setup, or choose another model in Room settings, Model\.$/.test(signInGoneRow?.refusal ?? ""), `the ChatGPT sign-in's room says it is signed out, got ${JSON.stringify(signInGoneRow?.refusal)}`);
+	assert(!signInGoneRow?.keyGone && /^This room's model, .+, is signed out\. Sign in again in Settings, AI models, or choose another model in Room settings, Model\.$/.test(signInGoneRow?.refusal ?? ""), `the ChatGPT sign-in's room says it is signed out, got ${JSON.stringify(signInGoneRow?.refusal)}`);
 	pass("a signed-out ChatGPT sign-in still says signed out and sign in again");
 
 	// A refused key names the service, never the row: "Anthropic did not accept the saved key".

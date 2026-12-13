@@ -146,5 +146,5 @@ export function reduceInstructionsBox(state: InstructionsBoxState, event: Instru
 	}
 }
 
-export const ROOM_INSTRUCTIONS_PLACEHOLDER = "Answer in German unless I write in English.\nLead with the recommendation, then the reasoning.\nAsk before assuming anything about budget or deadlines.";
-export const GLOBAL_INSTRUCTIONS_PLACEHOLDER = "Be concise and technically precise.\nAsk before assuming when a request is ambiguous.\nName the trade-off before the recommendation.\nNever invent a date, a name or a number.";
+export const ROOM_INSTRUCTIONS_PLACEHOLDER = "For example: answer in German, and lead with your recommendation.";
+export const GLOBAL_INSTRUCTIONS_PLACEHOLDER = "For example: keep answers short, and ask when something isn't clear.";

@@ -381,7 +381,8 @@ try {
 		const room = roomWithConversation("Deleted run");
 		recordPersistentRoomLastUsed(room.agentId, "server");
 		const run = `c_cache_run_${made}`;
-		conversation(room.agentId, run, TURN, true);
+		// Only a conversation with nothing in it is deleted.
+		conversation(room.agentId, run, [], true);
 		agents.recordPersistentAgentUnseenLandedAnswer(room.agentId, { threadId: run, turnId: "t3", terminalReason: "completed", origin: "scheduled-run" });
 		keep(room.agentId);
 		assert(listed(room.agentId)?.unseenLandedAnswer, "no badge before the delete");

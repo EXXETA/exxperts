@@ -148,7 +148,7 @@ export type GatewayThinkingLevels = Partial<Record<GatewayThinkingLevel, boolean
  * prices (2e-7 for twenty cents a million) and detection converts them once,
  * so every consumer downstream reads the runtime's number. A model without
  * this block is a model whose price nobody published: the ledger records its
- * turns at zero, and the wallet says so instead of showing a bill.
+ * turns at zero, and the Usage page says so instead of showing a bill.
  */
 export type GatewayModelCost = {
 	input: number;

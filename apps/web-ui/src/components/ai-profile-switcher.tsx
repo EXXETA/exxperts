@@ -1,9 +1,11 @@
 import { Fragment, type ReactNode, useRef, useState, useLayoutEffect, useEffect } from "react";
 import { createPortal } from "react-dom";
+import { PlusIcon } from "./icons";
 import { useEscapeKey } from "./use-escape-key";
 import { PaneHeader, GroupHeader } from "./pane-header";
 import { useRemoteClientContext, aiSetupLocked, SHARED_SERVER_ADMIN_LINE, SHARED_SERVER_NO_PROVIDERS, NEW_ADMIN_HINT, sharedServerRemoveLine, sharedServerRole } from "../remote-client-context";
-import { useProviderLogin, ApiKeyForm, CopilotSignInForm, COPILOT_PROVIDER_ID, AddProviderPanel, ConfigureProfileModal, GatewayConfigModal, GatewayApproveModelsModal } from "./add-provider-panel";
+import { useProviderLogin, ApiKeyForm, CopilotSignInForm, COPILOT_PROVIDER_ID, AddProviderPanel, ConfigureProfileModal, removeProviderLine } from "./add-provider-panel";
+import { GatewayApproveModelsModal, GatewayConfigModal } from "./provider-windows";
 import { AiDefaultsGroup } from "./ai-defaults-group";
 import { useSettingsLookNext } from "../settings-look";
 import { ModelsRunInLabel } from "./room-model-picker";
@@ -149,6 +151,36 @@ export function AiProfileRowMenu({ anchorRef, onDismiss, children }: { anchorRef
 			window.removeEventListener("scroll", measure, true);
 		};
 	}, [anchorRef]);
+	// It stands outside the window that keeps Tab inside it, so the keyboard comes in with it: focus on its first item
+	// once it is placed (hidden while it measures, an item can't take it), the arrows between its items, Tab closes it,
+	// and focus goes back to the button that opened it unless what it opened took it.
+	const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)") ?? [])];
+	useEffect(() => {
+		const anchor = anchorRef.current;
+		const menu = menuRef.current;
+		const frame = requestAnimationFrame(() => { if (!menu?.contains(document.activeElement)) items()[0]?.focus(); });
+		return () => {
+			cancelAnimationFrame(frame);
+			const active = document.activeElement;
+			if (!active || active === document.body || menu?.contains(active)) anchor?.focus();
+		};
+	}, [anchorRef]);
+	// Its items swap (the Remove question and back), taking the focused one with them: the focus stays in the menu.
+	useEffect(() => { if (pos && document.activeElement === document.body) items()[0]?.focus(); });
+	function keys(event: React.KeyboardEvent): void {
+		const all = items();
+		const at = all.indexOf(event.target as HTMLElement);
+		if (event.key === "Tab") {
+			event.preventDefault();
+			onDismiss();
+		} else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			event.preventDefault();
+			all[(at + (event.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
+		} else if (event.key === "Home" || event.key === "End") {
+			event.preventDefault();
+			all[event.key === "Home" ? 0 : all.length - 1]?.focus();
+		}
+	}
 	return createPortal(
 		<>
 			<span className="ai-profile-menu-backdrop" onClick={onDismiss} />
@@ -156,6 +188,7 @@ export function AiProfileRowMenu({ anchorRef, onDismiss, children }: { anchorRef
 				className="ai-profile-menu"
 				role="menu"
 				ref={menuRef}
+				onKeyDown={keys}
 				style={pos ? { top: pos.top, bottom: pos.bottom, left: pos.left } : { visibility: "hidden" }}
 			>
 				{children}
@@ -372,12 +405,12 @@ function AiProfileSwitcherSection({ status, authStatus, onRefresh, onRefreshAuth
 		</div>
 	);
 	return (
-		<section className="ai-setup-section ai-profile-switcher-section" aria-label="AI setup">
+		<section className="ai-setup-section ai-profile-switcher-section" aria-label="AI models">
 			<PaneHeader
-				title="AI setup"
-				line="Your providers, and the models rooms use until they set their own."
+				title="AI models"
+				line={lookNext ? "The AI your rooms use. Each room can pick its own." : "Your providers, and the models rooms use until they set their own."}
 				actions={!remoteSetupLocked && (
-					<button className={lookNext ? "rs-btn rs-btn-sm add-provider-toggle" : "rs-btn add-provider-toggle"} type="button" aria-expanded={addProviderOpen} onClick={() => setAddProviderOpen((value) => !value)}>Add provider</button>
+					<button className={lookNext ? "rs-btn rs-btn-sm add-provider-toggle" : "rs-btn add-provider-toggle"} type="button" aria-expanded={addProviderOpen} onClick={() => { setAddProviderOpen((value) => !value); if (lookNext && !addProviderOpen) requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(".add-provider-block")?.scrollIntoView({ block: "start", behavior: "smooth" }))); }}>{lookNext && <PlusIcon size={14} />}Add provider</button>
 				)}
 			/>
 			<AiDefaultsGroup serviceBack={serviceBack} onSaved={onRefreshAuth} refreshKey={(status?.profiles ?? []).map((profile) => `${profile.id}:${profile.ready ? 1 : 0}:${[...profile.requiredModels, ...(profile.processes?.persistentRoom.models ?? [])].map((model) => `${model.provider}/${model.model}`).join("+")}`).join(",")} />
@@ -389,7 +422,7 @@ function AiProfileSwitcherSection({ status, authStatus, onRefresh, onRefreshAuth
 						<div className="ai-profile-rows">
 							{status.profiles.map((profile) => {
 								const roomModelCount = profile.processes?.persistentRoom.models.length ?? 0;
-								const roomModelsLabel = `${roomModelCount} room model${roomModelCount === 1 ? "" : "s"}`;
+								const roomModelsLabel = `${roomModelCount} ${lookNext ? "" : "room "}model${roomModelCount === 1 ? "" : "s"}`;
 								const signingIn = login.signingInProvider === profile.provider.id;
 								// One quiet subline per row, describing the row's own state.
 								// "Setup needed" is reserved for signed-in-but-still-broken.
@@ -468,25 +501,24 @@ function AiProfileSwitcherSection({ status, authStatus, onRefresh, onRefreshAuth
 															<AiProfileRowMenu anchorRef={menuAnchorRef} onDismiss={closeMenu}>
 																{confirmRemoveId === profile.id ? (
 																	<>
-																		<span className="ai-profile-menu-confirm">{remoteClient.sharedServer ? sharedServerRemoveLine(profile.label) : `Remove ${profile.label}? This ${profile.provider.configured ? "signs out and deletes" : "deletes"} its models.`}</span>
+																		<span className="ai-profile-menu-confirm">{remoteClient.sharedServer ? sharedServerRemoveLine(profile.label) : removeProviderLine(profile.label, profile.provider)}</span>
 																		{/* On a shared server Remove takes everyone's models away, and the question opens where "Remove…" was just clicked, above or below the row: a click that is the second of a double click never answers it. */}
 																		<button className="ai-profile-menu-item danger" role="menuitem" disabled={removing} onClick={(e) => { if (remoteClient.sharedServer && e.detail > 1) return; void removeProfile(profile); }}>{removing ? "Removing…" : "Remove"}</button>
-																		<button className="ai-profile-menu-item" role="menuitem" disabled={removing} onClick={() => setConfirmRemoveId(null)} title="Cancel: keep this profile">Keep it</button>
+																		{/* The focused "Remove…" has just gone: the focus comes here, where Enter removes nothing. */}
+																		<button className="ai-profile-menu-item" role="menuitem" autoFocus disabled={removing} onClick={() => setConfirmRemoveId(null)} title="Cancel: keep this profile">Keep it</button>
 																	</>
 																) : (
 																	<>
-																		{/* A toggle, not an opener: a 0-room-model profile renders no
-																		    "N room models" collapse control, so without the Hide branch
-																		    the opened panel would be uncloseable. */}
-																		<button className="ai-profile-menu-item" role="menuitem" onClick={() => { setModelsOpenId(modelsOpen ? null : profile.id); closeMenu(); }}>{modelsOpen ? "Hide models" : "View models"}</button>
+																		{/* A built-in provider's models are only read; a gateway's or an own provider's are chosen, below. */}
+																		{profile.kind === "builtin" && <button className="ai-profile-menu-item" role="menuitem" onClick={() => { setModelsOpenId(modelsOpen ? null : profile.id); closeMenu(); }}>{modelsOpen ? "Hide models" : "Models"}</button>}
 																		{profile.kind === "custom" && (
-																			<button className="ai-profile-menu-item" role="menuitem" onClick={() => { setEditProfile(profile); closeMenu(); }} title="Choose which models rooms may use">Approve models</button>
+																			<button className="ai-profile-menu-item" role="menuitem" onClick={() => { setEditProfile(profile); closeMenu(); }} title="Choose which models rooms may use">Models</button>
 																		)}
 																		{profile.kind === "gateway" && (
 																			<>
 																				{/* Approve models edits the model set only; Edit gateway
 																				    owns the base URL and API key. */}
-																				<button className="ai-profile-menu-item" role="menuitem" onClick={() => { setGatewayApproveId(profile.id); closeMenu(); }} title="Choose which models rooms may use">Approve models</button>
+																				<button className="ai-profile-menu-item" role="menuitem" onClick={() => { setGatewayApproveId(profile.id); closeMenu(); }} title="Choose which models rooms may use">Models</button>
 																				<button className="ai-profile-menu-item" role="menuitem" onClick={() => { setGatewayEdit({ id: profile.id, label: profile.label }); closeMenu(); }} title="Change the gateway URL or API key">Edit gateway</button>
 																			</>
 																		)}
@@ -495,7 +527,7 @@ function AiProfileSwitcherSection({ status, authStatus, onRefresh, onRefreshAuth
 																		    out, then Add key. */}
 																		{profile.provider.configured && authStatus?.providers.find((provider) => provider.id === profile.provider.id)?.signedInWithOAuth ? (
 																			!subscriptionsHidden && <button className="ai-profile-menu-item" role="menuitem" onClick={() => { closeMenu(); void signIn(profile); }}>Sign in again</button>
-																		) : providerAcceptsApiKey(profile.provider.id) && profile.provider.configured && (
+																		) : profile.kind !== "gateway" && providerAcceptsApiKey(profile.provider.id) && profile.provider.configured && (
 																			<button className="ai-profile-menu-item" role="menuitem" onClick={() => { setKeyProfileId(profile.id); closeMenu(); }}>Replace API key</button>
 																		)}
 																		{/* No credential stored → nothing to sign out of. */}
@@ -581,7 +613,8 @@ function AiProfileSwitcherSection({ status, authStatus, onRefresh, onRefreshAuth
 					gatewayId={gatewayEdit.id}
 					knownLabel={gatewayEdit.label}
 					onClose={() => setGatewayEdit(null)}
-					onSaved={() => { onRefresh(); onRefreshAuth(); }}
+					// Another address may have other models: they are asked for next.
+					onSaved={(_label, newAddress) => { onRefresh(); onRefreshAuth(); if (newAddress) setGatewayApproveId(gatewayEdit.id); }}
 				/>
 			)}
 			{gatewayApproveId && (

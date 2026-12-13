@@ -66,18 +66,10 @@
 	border-radius: 50%;
 	background: var(--error-text);
 }
-
-/* --- Sections on a skill's page: 24 under the identity, 32 apart. */
-.settings-dialog.settings-look-next .skill-detail > :is(.skill-review-banner, .settings-group:not(.skill-update-group)) {
-	margin-top: 32px;
-}
-.settings-dialog.settings-look-next .skill-detail > .pane-top + :is(.skill-review-banner, .settings-group:not(.skill-update-group)) {
-	margin-top: 24px;
-}
 /* Skill updates' group keeps its own rules; the identity leaves 12 above it,
    so its line doesn't read as the description's next sentence. The identity's
    box lays its parts straight into the page, so the space goes on its last part. */
-.settings-dialog.settings-look-next .skill-detail > .pane-top:has(+ .skill-update-group) > :last-child {
+.settings-dialog.settings-look-next .skill-detail > .pane-top:has(+ .skill-update-group) > :is(.pane-head, .pane-lead):last-child {
 	margin-bottom: 12px;
 }
 
@@ -251,16 +243,16 @@
    all instructions" under it, its words on the content's left edge. */
 .settings-dialog.settings-look-next :is(.skill-detail > .settings-group:not(.skill-update-group), .skill-review-section) > .skill-doc {
 	box-sizing: border-box;
-	padding: 16px;
-	border: 1px solid var(--exx-border-card);
-	border-radius: 12px;
-	background: var(--exx-surface-card);
 	font-size: 14px;
 	line-height: 22px;
 }
 .settings-dialog.settings-look-next :is(.skill-detail > .settings-group:not(.skill-update-group), .skill-review-section) > .skill-doc :is(p, li, td, th) {
 	font-size: 14px;
 	line-height: 22px;
+}
+/* A column keeps a readable width beside a long unbroken word in the next one; the table scrolls instead. */
+.settings-dialog.settings-look-next :is(.skill-detail > .settings-group:not(.skill-update-group), .skill-review-section) > .skill-doc :is(td, th) {
+	min-width: 10em;
 }
 /* Today's fold masks the whole element, which here is the card: its edge and
    corners would fade too. The card stays whole and only the words fade, into
@@ -458,7 +450,7 @@
 }
 /* While a review shows, its foot holds the screen's one ink button: the
    repository page's lead, field and Scan step aside. */
-.settings-dialog.settings-look-next .skill-import-from-repo:has(.skill-review) > :not(.skill-import-found) {
+.settings-dialog.settings-look-next .skill-import-from-repo:has(.skill-review) > :is(.skill-import-help, .skill-import-row, .settings-needed-line, .checkpoint-proposal-error) {
 	display: none;
 }
 
@@ -512,7 +504,8 @@
    then the address with Scan 8 after it, or the sources. */
 .settings-dialog.settings-look-next .skills-page > .ai-setup-section:has(> .skill-import-from-repo, > .skill-browse-directory, > .skill-browse-retry) {
 	display: block;
-	margin: 0;
+	margin-block: 10px 0;
+	margin-inline: 0;
 	padding: 0;
 	border: 0;
 }
@@ -703,12 +696,9 @@
 }
 .settings-dialog.settings-look-next .skill-browse-row {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) 128px 64px;
 	align-items: center;
 	column-gap: 12px;
 	box-sizing: border-box;
-	min-height: 64px;
-	padding: 12px 0;
 }
 .settings-dialog.settings-look-next .skill-browse-row > .settings-row-main {
 	display: flex;
@@ -723,10 +713,7 @@
 }
 .settings-dialog.settings-look-next .skill-browse-row .settings-row-clamp {
 	display: block;
-	overflow: hidden;
-	color: var(--muted);
 	text-overflow: ellipsis;
-	white-space: nowrap;
 	-webkit-line-clamp: none;
 }
 .settings-dialog.settings-look-next .skill-browse-license {
@@ -1016,4 +1003,26 @@
 	.settings-dialog.settings-look-next .skill-review-actions {
 		transition: none;
 	}
+}
+
+:root:root:root .settings-dialog.settings-look-next {
+	/* A skill's page: one kind of card, one kind of row, and the same distance above each. */
+	& :is(.skill-detail, .skill-review) .skill-doc { padding: 16px 20px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	& .skill-detail > .skill-update-group { margin-top: 24px; }
+	& .skill-update-group > .group-head-line { margin: 0 0 12px; }
+	& .skill-update-group > .group-head:has(+ .group-head-line) { margin-bottom: 4px; }
+	& .skill-update-group .settings-row:has(> .skill-fact-value) { display: grid; grid-template-columns: 160px minmax(0, 1fr); align-items: start; gap: 0 12px; min-height: 44px; padding: 13px 0; }
+	& .skill-update-group .settings-row:has(> .skill-fact-value) > .settings-row-label { color: var(--exx-text-muted); font-size: 13px; line-height: 18px; font-weight: 400; }
+	& .skill-update-group .settings-row > .skill-fact-value { max-width: none; color: var(--exx-text); font-size: 13px; line-height: 18px; text-align: start; overflow-wrap: anywhere; }
+
+	/* Adding from a repository: what it found is a card like the rest, and what went wrong stands clear of the field. */
+	& .skill-import-rows { border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
+	& .settings-dialog-pane .skill-import-from-repo > .checkpoint-proposal-error.skill-message-failed { margin-top: 16px; }
+	/* While a skill is looked at before it's added, its name is the page's only one. */
+	& .skills-page:has(.skill-review) > .pane-top { display: none; }
+	& .skills-page:has(.skill-review) > .pane-top + .ai-setup-section { margin-top: 0; }
+	& .settings-dialog-pane .skill-review > .skill-message.skill-message:not(.configure-profile-overlay *) { margin-top: 16px; }
+	& .skill-review-replace { margin: 20px 0 4px; color: var(--exx-text); font-size: 14.5px; font-weight: 600; line-height: 20px; }
+	& :is(.skill-detail, .skill-review) > .skill-review-banner { padding: 16px 20px 16px 40px; border: 1px solid var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); &::before { top: 21px; left: 20px; } }
+	& .skill-file-kinds { padding: 0 12px; border-color: var(--exx-settings-line); border-radius: 16px; background: var(--exx-settings-card); }
 }

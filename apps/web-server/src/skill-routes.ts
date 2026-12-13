@@ -2,12 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { agentSkillsDir, isSkillId, writeSkillProvenance, sha256, localSkillProvenance, isNotPlainOrAbsent, installedSkillFilesSha256, readSkillFileText, readSkillIdentity, writeSkillFileText, reserveSkillIdentity, readSkillProvenance, removeManagedSkillDir, replaceSkillDir, restoreCutReplaces, SKILL_PROVENANCE_FILENAME, type SkillProvenance } from "./skills-store.js";
 import { keptFileMode, scanInvisibleUnicode, skillOverLimit, SkillTooBigError } from "./skills-import.js";
-import { repositoryFailedLine, SKILL_CHANGED_SINCE_REVIEW, SKILL_NAME_TAKEN, SKILL_REPLACE_FAILED_LINE, SKILL_TOO_BIG, SKILL_UPLOAD_GONE, SKILL_UPLOAD_MAX_BYTES, skillChangedSinceReviewLine, skillNameTakenLine, type SkillTooBig } from "../../web-ui/src/skill-source-copy.js";
+import { repositoryFailedLine, SKILL_CHANGED_SINCE_REVIEW, SKILL_NAME_TAKEN, SKILL_REPLACE_FAILED_LINE, SKILL_TOO_BIG, SKILL_UPLOAD_CONTENT_TYPE, SKILL_UPLOAD_GONE, SKILL_UPLOAD_MAX_BYTES, SKILL_UPLOAD_NAME_HEADER, SKILL_UPLOAD_NAME_MAX_CHARS, skillChangedSinceReviewLine, skillNameTakenLine, type SkillTooBig } from "../../web-ui/src/skill-source-copy.js";
 import { getCheckout, removeCheckout, parseSkillFrontmatter as parseFrontmatter, installCheckoutCleanup, resolveRepoSource, fetchRepoCheckout, fitSkillName, offeredRepoSkills, registerCheckout, repoFailureOf, scanRepoSkills, readRepoCandidate, repoSkillFiles, fileModeAndHead, vendorRepoSkill, resolveFeaturedSources, loadFeaturedSource, skillVersion, type RepoOrigin } from "./skills-repo-fetch.js";
 import { checkSkillLibrary, checkSkillUpdates, closeSkillUpdateNotices, setSkillAutoUpdate, skillUpdatesReader, SKILLS_ALLOW_LOCAL_REPO, updateSkill, type SkillNoticeShown, type SkillUpdateRequest } from "./skill-updates.js";
 import { app } from "./server-app.js";
 import { viewerOf } from "./persistent-agent-status.js";
-import { buildSkillCandidateFromUpload, buildUserSkillMarkdown, frontmatterFlagTrue, getUserSkillFile, librarySkillFiles, librarySkillFilesReader, librarySkillView, listSkills, skillExistsAnySource, skillRoomsByName, validateSkillWritePayload } from "./skills-library.js";
+import { buildSkillCandidateFromUpload, buildUserSkillMarkdown, frontmatterFlagTrue, getUserSkillFile, keptSkillId, keptUploadManifest, librarySkillFiles, librarySkillFilesReader, librarySkillView, listSkills, skillExistsAnySource, skillRoomsByName, validateSkillWritePayload } from "./skills-library.js";
 
 app.get("/api/skills", async (req) => {
 	const roomsByName = skillRoomsByName(await viewerOf(req), req);
@@ -77,30 +77,48 @@ function nameTakenAnswer(name: string) {
 	return { error: skillNameTakenLine(name), code: SKILL_NAME_TAKEN, details: { name } };
 }
 
-// The file travels as base64 (4 bytes for every 3) inside a small JSON body.
-app.post("/api/skills/upload", { bodyLimit: Math.ceil((SKILL_UPLOAD_MAX_BYTES * 4) / 3) + 64 * 1024 }, async (req, reply) => {
-	const raw = (req.body ?? {}) as { filename?: unknown; contentBase64?: unknown };
-	const filename = typeof raw.filename === "string" ? raw.filename : "";
-	const contentBase64 = typeof raw.contentBase64 === "string" ? raw.contentBase64 : "";
-	if (!contentBase64) return reply.code(400).send({ error: "no file content" });
-	const buffer = Buffer.from(contentBase64, "base64");
-	if (buffer.byteLength === 0) return reply.code(400).send({ error: "the file is empty or not valid base64" });
-	let candidate: Awaited<ReturnType<typeof buildSkillCandidateFromUpload>>;
+/**
+ * The uploaded file's name, from its header (`SKILL_UPLOAD_NAME_HEADER`), which only
+ * names a skill that names itself nowhere else; empty when there is none, it can't be
+ * read, or it is longer than any file's name (`SKILL_UPLOAD_NAME_MAX_CHARS`). Never logged.
+ */
+function uploadedFileName(value: string | string[] | undefined): string {
+	// Each character takes at most nine when encoded: bounded before it is decoded.
+	if (typeof value !== "string" || value.length > SKILL_UPLOAD_NAME_MAX_CHARS * 9) return "";
+	let name: string;
 	try {
-		candidate = await buildSkillCandidateFromUpload(filename, buffer);
-	} catch (e) {
-		if (e instanceof SkillTooBigError) return reply.code(413).send(tooBigAnswer(e.refusal));
-		return reply.code(400).send({ error: (e as Error).message });
+		name = decodeURIComponent(value);
+	} catch {
+		return "";
 	}
-	// A name the library holds: a skill of the person's own is replaced only after
-	// they say so at the review; one exxperts does not own can't be, so it is
-	// refused now, before the review.
-	if (getUserSkillFile(candidate.id)) return reply.send({ ...candidate, ...replacesAnswer(candidate.id, candidate.writtenName) });
-	if (skillExistsAnySource(candidate.id)) {
-		if (candidate.token) removeCheckout(candidate.token);
-		return reply.code(409).send(nameTakenAnswer(candidate.id));
-	}
-	return reply.send(candidate);
+	return name.length > SKILL_UPLOAD_NAME_MAX_CHARS ? "" : name;
+}
+
+// The upload's body is the file's own bytes. Its parser lives in a scope of its own,
+// so no other route takes a body of that type. The scope loads when the server starts,
+// after every hook of the server's own, which it takes with it.
+void app.register(async (scope) => {
+	scope.addContentTypeParser(SKILL_UPLOAD_CONTENT_TYPE, { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+	scope.post("/api/skills/upload", { bodyLimit: SKILL_UPLOAD_MAX_BYTES }, async (req, reply) => {
+		const buffer = Buffer.isBuffer(req.body) ? req.body : null;
+		if (!buffer || buffer.byteLength === 0) return reply.code(400).send({ error: "no file content" });
+		let candidate: Awaited<ReturnType<typeof buildSkillCandidateFromUpload>>;
+		try {
+			candidate = await buildSkillCandidateFromUpload(uploadedFileName(req.headers[SKILL_UPLOAD_NAME_HEADER]), buffer);
+		} catch (e) {
+			if (e instanceof SkillTooBigError) return reply.code(413).send(tooBigAnswer(e.refusal));
+			return reply.code(400).send({ error: (e as Error).message });
+		}
+		// A name the library holds: a skill of the person's own is replaced only after
+		// they say so at the review; one exxperts does not own can't be, so it is
+		// refused now, before the review.
+		if (getUserSkillFile(candidate.id)) return reply.send({ ...candidate, ...replacesAnswer(candidate.id, candidate.writtenName) });
+		if (skillExistsAnySource(candidate.id)) {
+			if (candidate.token) removeCheckout(candidate.token);
+			return reply.code(409).send(nameTakenAnswer(candidate.id));
+		}
+		return reply.send(candidate);
+	});
 });
 
 app.post("/api/skills/accept", async (req, reply) => {
@@ -109,7 +127,25 @@ app.post("/api/skills/accept", async (req, reply) => {
 	// `replace`, a skill of that name in the person's own store is replaced whole,
 	// keeping its identity, so the rooms that have it on keep it on.
 	const raw = (req.body ?? {}) as Record<string, unknown>;
-	const validation = validateSkillWritePayload(raw);
+	// A token minted by the UPLOAD endpoint holds the SKILL.md as it came (`keptUploadManifest`):
+	// its instructions are the ones added, never the page's copy of them. Flow-bound: a
+	// repo/featured checkout token also resolves in the shared cache but points at a
+	// whole repository clone; pairing one with a reviewed upload would vendor a tree the
+	// review screen never showed. A token that no longer names an upload (expired, a
+	// restart, or spent by an accept whose answer was lost) is refused before anything is
+	// written: as a Replace it would swap a whole skill for what the page sent.
+	const uploadToken = typeof raw.token === "string" ? raw.token : "";
+	const checkout = uploadToken ? getCheckout(uploadToken) : null;
+	if (uploadToken && checkout?.source !== "upload") return reply.code(410).send({ error: "the uploaded file has expired; upload it again", code: SKILL_UPLOAD_GONE });
+	let asCame: string | null = null;
+	if (checkout) {
+		try {
+			asCame = readSkillFileText(checkout.dir, "SKILL.md");
+		} catch {
+			return reply.code(410).send({ error: "the uploaded file has expired; upload it again", code: SKILL_UPLOAD_GONE });
+		}
+	}
+	const validation = validateSkillWritePayload(asCame === null ? raw : { ...raw, instructions: parseFrontmatter(asCame).body });
 	if (!validation.ok) return reply.code(validation.code).send({ error: validation.error });
 	const value = validation.value;
 	const source = typeof raw.source === "string" && raw.source.trim() ? raw.source.trim() : "upload";
@@ -117,22 +153,11 @@ app.post("/api/skills/accept", async (req, reply) => {
 	const version = typeof raw.version === "string" ? raw.version : null;
 	// An upload's written name goes back in its name line as it came, when it fits onto the id (`buildUserSkillMarkdown`).
 	const writtenName = typeof raw.writtenName === "string" ? raw.writtenName : undefined;
-	const acceptedManifest = buildUserSkillMarkdown({ ...value, writtenName, disableModelInvocation: raw.disableModelInvocation === true, version });
+	const acceptedManifest = asCame === null ? buildUserSkillMarkdown({ ...value, writtenName, disableModelInvocation: raw.disableModelInvocation === true, version }) : keptUploadManifest(asCame, { ...value, writtenName });
 	const skillDir = path.join(agentSkillsDir(), value.id);
 	const replacing = raw.replace === true ? getUserSkillFile(value.id) : null;
 	if (!replacing && skillExistsAnySource(value.id)) return reply.code(409).send(nameTakenAnswer(value.id));
-	// A zip upload retained its bundled files under a checkout token (see
-	// buildSkillCandidateFromUpload): they are written beside the accepted SKILL.md.
-	// Flow-bound: only a token minted by the UPLOAD endpoint vendors files here. A
-	// repo/featured checkout token also resolves in the shared cache but points at a
-	// whole repository clone; pairing one with a reviewed upload manifest would vendor
-	// a tree the review screen never showed. A token that no longer names an upload
-	// (expired, a restart, or spent by an accept whose answer was lost) is refused
-	// before anything is written: the manifest alone would drop the files the person
-	// reviewed, and as a Replace it would swap a whole skill for its SKILL.md.
-	const uploadToken = typeof raw.token === "string" ? raw.token : "";
-	const checkout = uploadToken ? getCheckout(uploadToken) : null;
-	if (uploadToken && checkout?.source !== "upload") return reply.code(410).send({ error: "the uploaded file has expired; upload it again", code: SKILL_UPLOAD_GONE });
+	// The upload's other files are kept beside its SKILL.md (buildSkillCandidateFromUpload): they are written beside the accepted one.
 	const bundledFrom = checkout ? checkout.dir : null;
 	// The limit holds for what is written: the SKILL.md rebuilt from the review (whose
 	// description may have grown there) and the files the upload kept.
@@ -174,10 +199,12 @@ app.post("/api/skills/accept", async (req, reply) => {
 	return reply.code(replacing ? 200 : 201).send({ ...payload, bundledCopied });
 });
 
-/** Each plain file an upload retained, with its path below `fromDir`: the one walk the accept both measures and copies. */
+/** Each plain file an upload retained beside its SKILL.md, with its path below `fromDir`: the one walk the accept both measures and copies. */
 function walkBundledTree(fromDir: string, visit: (from: string, rel: string) => void, rel = ""): void {
 	for (const entry of fs.readdirSync(fromDir, { withFileTypes: true })) {
 		if (entry.isSymbolicLink()) continue;
+		// The kept SKILL.md is the accepted one's source, written on its own.
+		if (!rel && entry.name === "SKILL.md") continue;
 		const from = path.join(fromDir, entry.name);
 		const childRel = rel ? path.join(rel, entry.name) : entry.name;
 		if (entry.isDirectory()) walkBundledTree(from, visit, childRel);
@@ -331,7 +358,8 @@ app.post("/api/skills/repo/candidate", async (req, reply) => {
 	}
 	if (!candidate) return reply.code(404).send({ error: "skill not found in the fetched repository" });
 	// A skill of the person's own under that name: the review asks to replace it, as an upload's does.
-	return reply.send({ ...candidate, ...replacesAnswer(candidate.id, candidate.writtenName) });
+	const id = keptSkillId(candidate.id);
+	return reply.send({ ...candidate, id, ...replacesAnswer(id, candidate.writtenName) });
 });
 
 app.post("/api/skills/repo/import", async (req, reply) => {
@@ -347,11 +375,11 @@ app.post("/api/skills/repo/import", async (req, reply) => {
 		throw error;
 	}
 	if (!candidate) return reply.code(404).send({ error: "skill not found in the fetched repository" });
-	// The store folder is the written name fitted (`candidate.id`): the library names
+	// The store folder is the written name fitted (`candidate.id`), or the folder a skill of that name was kept in before (`keptSkillId`): the library names
 	// a skill of the person's own by its folder, so delete, edit, switching on and an
 	// update all find it there, while its files, SKILL.md included, are copied as they
 	// came and the pages show its written name.
-	const id = candidate.id;
+	const id = keptSkillId(candidate.id);
 	// A skill of the person's own under that name is replaced only once they said so
 	// at the review (`replaces`), keeping its identity, so the rooms that have it on
 	// keep it on; one exxperts does not own is refused, as before.

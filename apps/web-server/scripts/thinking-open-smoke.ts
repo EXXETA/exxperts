@@ -332,8 +332,9 @@ try {
 		// The room's socket, passed through, to know when its connection is ready and to hand the page a frame of its own.
 		let readies = 0;
 		let toPage = (_frame: unknown) => {};
-		// While set, a turn's end and every frame after it are held until the message it hands back, then handed to the
-		// page in one task, in order, as a busy page takes frames that arrived together; later frames wait for that.
+		// While set, a turn's end and every frame after it are held until the room's word that it took its message back
+		// (returned_prompt_outcome), then handed to the page in one task, in order, as a busy page takes frames that
+		// arrived together; later frames wait for that.
 		const together = { on: false, held: null as string[] | null, pending: null as string[] | null };
 		await page.routeWebSocket(/\/ws\?/, (ws) => {
 			const upstream = ws.connectToServer();
@@ -348,7 +349,7 @@ try {
 				}
 				if (together.held) {
 					together.held.push(text);
-					if (!text.includes('"type":"prompt_returned"')) return;
+					if (!text.includes('"type":"returned_prompt_outcome"')) return;
 					const frames = together.held;
 					const after: string[] = [];
 					together.held = null;
@@ -371,13 +372,13 @@ try {
 			upstream.onClose((code, reason) => ws.close({ code, reason }));
 			ws.onClose(() => upstream.close());
 		});
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");
 		const enterRoom = async (on: Page) => {
 			const before = readies;
 			const dismiss = on.locator(".whats-new-close");
 			if (await dismiss.count()) await dismiss.click();
-			await on.locator(".persistent-agent-card").filter({ hasText: "Thinking Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await on.locator(".persistent-agent-card").filter({ hasText: "Thinking Room" }).getByRole("link").click();
 			await on.locator(".composer-box textarea").waitFor({ timeout: 15_000 });
 			await waitUntil(() => readies > before, "the room's connection is ready");
 		};
@@ -400,6 +401,8 @@ try {
 		};
 		const textOf = async (selector: string) => squash(await page.locator(selector).last().innerText().catch(() => ""));
 		// One question's turn: its bubble and all that answers it, so a scene never reads an earlier scene's rows.
+		// The message shown once below, not sent, its bubble gone from the conversation, and the box empty.
+		const notSentOnce = async (question: string) => (await page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: question }) }).count()) === 1 && (await page.locator(".bubble-row.user:not(.queued)").filter({ hasText: question }).count()) === 0 && (await composer.inputValue()) === "";
 		const turnOf = (question: string) => page.locator(".transcript-turn").filter({ has: page.locator(".bubble.user", { hasText: question }) }).last();
 		// The open box's scroll: how far it is from its end, and how much it holds.
 		const scrollOf = (selector: string) => page.locator(selector).last().evaluate((box) => ({ fromEnd: Math.round(box.scrollHeight - box.scrollTop - box.clientHeight), top: Math.round(box.scrollTop), overflows: box.scrollHeight > box.clientHeight + 8 }));
@@ -602,7 +605,7 @@ try {
 			const shown = await page.locator(".wk-card").last().getAttribute("data-open");
 			expect(shown === "1" && (await page.locator(".wk-card .wk-out-thought").last().isVisible()), `work card: the answer does not fold the card over the open thought (card open: ${shown})`);
 			// Away and back: the room is drawn anew from the saved conversation, which keeps no thinking, as after a reload.
-			await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+			await page.getByRole("button", { name: "All rooms", exact: true }).first().click();
 			await page.locator(".persistent-agent-card").filter({ hasText: "Thinking Room" }).waitFor({ timeout: 10_000 });
 			await enterRoom(page);
 			await page.locator(".wk-card").last().waitFor({ timeout: 10_000 });
@@ -854,18 +857,17 @@ try {
 			await done("after a reload");
 		});
 
-		// A message whose turn thought, or began the provider's search, and then failed before any text goes back to the box, its bubble gone, with one line.
+		// A message whose turn thought, or began the provider's search, and then failed before any text shows below, not sent, its bubble gone, with one line.
 		await scene("handed-back", async () => {
 			for (const [question, did] of [["Please think, then fail.", "thought"], ["Please search, then fail.", "began the provider's search"]]) {
 				await ask(question);
-				await waitUntil(async () => endpointState.open === 0 && (await idle()) && (await composer.inputValue()) === question, "the message is back in the box", 20_000).catch(() => {});
-				const bubbles = await page.locator(".bubble.user").filter({ hasText: question }).count();
-				expect((await composer.inputValue()) === question && bubbles === 0, `a message whose turn ${did}, then failed before any text, is back in the box and its bubble is gone (box ${JSON.stringify(await composer.inputValue())}, bubbles ${bubbles})`);
-				await composer.fill("");
+				await waitUntil(async () => endpointState.open === 0 && (await idle()) && (await notSentOnce(question)), "the message shows not sent", 20_000).catch(() => {});
+				const bubbles = await page.locator(".bubble-row.user:not(.queued)").filter({ hasText: question }).count();
+				expect(await notSentOnce(question), `a message whose turn ${did}, then failed before any text, shows once below, not sent, its bubble gone and the box empty (box ${JSON.stringify(await composer.inputValue())}, bubbles ${bubbles})`);
 			}
 		});
 
-		// The same, with the turn's end and the handed-back message reaching the page together: no search row is left behind.
+		// The same, with the turn's end and the room's word that it took the message back reaching the page together: no search row is left behind.
 		await scene("handed-back-together", async () => {
 			const question = "Please search, then fail, all at once.";
 			const searchRows = () => page.locator(".wk-row").filter({ hasText: /the web/ }).count();
@@ -873,14 +875,13 @@ try {
 			together.on = true;
 			try {
 				await ask(question);
-				await waitUntil(async () => endpointState.open === 0 && (await idle()) && (await composer.inputValue()) === question, "the message is back in the box", 20_000).catch(() => {});
+				await waitUntil(async () => endpointState.open === 0 && (await idle()) && (await notSentOnce(question)), "the message shows not sent", 20_000).catch(() => {});
 			} finally {
 				together.on = false;
 			}
-			const bubbles = await page.locator(".bubble.user").filter({ hasText: question }).count();
+			const bubbles = await page.locator(".bubble-row.user:not(.queued)").filter({ hasText: question }).count();
 			const left = (await searchRows()) - before;
-			expect((await composer.inputValue()) === question && bubbles === 0 && left === 0, `a message handed back in the same moment its turn ends goes back to the box with nothing of its turn left above (box ${JSON.stringify(await composer.inputValue())}, bubbles ${bubbles}, search rows left ${left})`);
-			await composer.fill("");
+			expect((await notSentOnce(question)) && left === 0, `a message taken back in the same moment its turn ends shows once below, not sent, with nothing of its turn left above (box ${JSON.stringify(await composer.inputValue())}, bubbles ${bubbles}, search rows left ${left})`);
 		});
 
 		// The provider fails while its own search runs, after the words before it: the search's row stops with its turn.

@@ -747,11 +747,7 @@
 .room-skill-switch:has(input:disabled) {
 	cursor: default;
 }
-/* As on the Folder pane: an off switch's edge in the muted ink, and no busy
-   cursor on one that can't be used. */
-.room-skills-section .workspaces-tool-switch:not(:checked) {
-	border-color: var(--muted);
-}
+/* No busy cursor on a switch that can't be used. */
 .room-skills-section .workspaces-tool-switch:disabled {
 	cursor: default;
 }

@@ -1,34 +1,40 @@
-// A failed message goes back in the box, and Send waits while a retry runs,
-// in the browser against one synthetic Anthropic endpoint on a Claude API key
-// (the scenes that end while nobody is in the room are in
+// A failed message is not sent, and Send waits while a retry runs, in the
+// browser against one synthetic Anthropic endpoint on a Claude API key (the
+// scenes that end while nobody is in the room are in
 // room-failed-message-returns-away-smoke.ts; the setup both share is in
 // room-failed-message-returns-setup.ts):
 //
 // - a message the model could not answer leaves the conversation: its bubble
-//   goes, its text is back in the box, and the next request no longer
-//   carries it;
-// - it is back in the box after a reload; left there, it comes back on every
-//   open with its one line, a model switch after the line included;
+//   goes, it shows once above the box as not sent, never back in the box,
+//   and the next request no longer carries it;
+// - it stays so after a reload and on every open, with its one line, a model
+//   switch after the line included; removed, it never comes back;
 // - while the runtime retries, the box shows Stop, and Stop ends the retry;
 // - Stop while it retries, a reload while it retries, and something typed in
-//   the box meanwhile each end true: back in the box, or still above;
+//   the box meanwhile each end with the message not sent, the box as typed;
+// - a message with a file that fails is not sent with its file, and its Try
+//   again asks again with the file's note, once;
 // - an answer cut off mid-way stays above with the message, one line, and
 //   the box as the person left it, when the room is left and opened again,
 //   any number of times; Try again has the model answer the message again,
 //   which reaches it once, and its answer lands below the line; cut off
 //   while nobody was there, the partial lands once and its turn ends failed:
 //   Home never says a response is ready;
-// - a message with a file stays above when it fails, and Try again asks
-//   again with its file's note, never sending it twice;
-// - cut off in a step while nobody was there, a message back in the box lands
-//   no step and no question; one that stays above (a file note) still lands
-//   its steps.
+// - cut off in a step while nobody was there, a message not sent lands no
+//   step and no question, with a file too;
+// - past the person's held limit a new message is refused at Send, its words
+//   in the box, and nothing is sent, also after a reload.
+import { linesSince, markLines } from "./smoke-failure-lines.js";
+import fs from "node:fs";
+import path from "node:path";
 import { authedFetch } from "./smoke-server-process.js";
+import { MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
+import { HELD_FULL_WORDS, MAX_HELD_MESSAGES } from "../src/held-message-limits.js";
 import { answerNow, assert, closeFailureRoom, MODEL_NAME, ON_KEY, openFailureRoom, requestUserTexts, SECOND, waitUntil } from "./room-failed-message-returns-setup.js";
 
-const { page, composer, agentId, baseUrl, retryWaits, sendToPage, continueAnswer, holdAnswers, open, stepOut, errorTexts, causes, answerBelowNewestLine, bubbles, status, settled, send, ask, isReturned, retryNotes, returnedSaved } = await openFailureRoom();
+const { page, composer, agentId, agentsRoot, baseUrl, retryWaits, sendToPage, continueAnswer, holdAnswers, open, stepOut, errorTexts, causes, answerBelowNewestLine, bubbles, status, settled, send, ask, notSent, notSentOnce: isReturned, tryAgainOn, removeNotSent, retryNotes, returnedSaved } = await openFailureRoom();
 try {
-	// A message the model could not answer goes back in the box, and the next request no longer carries it.
+	// A message the model could not answer is not sent, and the next request no longer carries it.
 	await send("An odd request, please.");
 	await isReturned("An odd request, please.", "a failed message");
 	await settled();
@@ -37,17 +43,17 @@ try {
 	await settled();
 	const fineRequest = requestUserTexts.at(-1) ?? [];
 	assert(fineRequest.some((text) => text.includes("And now a fine question.")) && !fineRequest.some((text) => text.includes("odd request")), `the next request no longer carries the failed message, got ${JSON.stringify(fineRequest)}`);
-	console.log("  ok  a failed message goes back in the box, and the next request no longer carries it");
+	console.log("  ok  a failed message is not sent, once, never back in the box, and the next request no longer carries it");
 
-	// After a reload it is still in the box.
+	// After a reload it is still not sent, once.
 	await send("An odd request again.");
 	await isReturned("An odd request again.", "before the reload");
 	await settled();
 	await open();
 	await isReturned("An odd request again.", "after the reload");
-	console.log("  ok  after a reload the failed message is back in the box");
+	console.log("  ok  after a reload the failed message shows once, not sent");
 
-	// Left in the box, it comes back on every open with one line that says so: never one more per open.
+	// Left, it shows on every open with one line that says so: never one more per open.
 	// Two messages failed so far (the first scene's and this one), each with its own line: the older one folded to its cause.
 	const backInBox = async () => (await causes()).filter((text) => text === `${MODEL_NAME} could not answer this message.`).length;
 	const savedBackInBox = async () => {
@@ -61,12 +67,12 @@ try {
 	assert(otherRoom.status === 201, `another room is made, got ${otherRoom.status}`);
 	const enter = async (name: string) => {
 		const readies = continueAnswer.readies;
-		await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await page.locator(".persistent-agent-card").filter({ hasText: name }).getByRole("link").click();
 		await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15000 });
 		await waitUntil(() => continueAnswer.readies > readies, `${name}: the room's connection is ready`);
 	};
 	const home = async () => {
-		await page.evaluate(() => { window.location.hash = "#/"; });
+		await page.evaluate(() => { window.location.hash = "#/rooms"; });
 		await page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).waitFor({ timeout: 10000 });
 	};
 	await home();
@@ -102,27 +108,38 @@ try {
 	await page.waitForTimeout(1500);
 	assert((await savedBackInBox()) === 2, `after a model switch, the saved conversation keeps one such line each, got ${await savedBackInBox()}`);
 	await switchTo(ON_KEY, "Claude Haiku 5.5");
-	console.log("  ok  a message left in the box comes back on every open with one line, never one more per open, after a model switch too");
+	console.log("  ok  a message not sent shows once on every open with one line, never one more per open, after a model switch too");
 
-	// Cleared from the box, it does not come back on the next open.
-	await composer.fill("");
+	// Removed, it does not come back on the next open, and the line that said it is below goes with it.
+	const failureLinesShown = () => page.locator(".failure-line").count();
+	const withBoth = await failureLinesShown();
+	await removeNotSent("An odd request again.");
+	await waitUntil(async () => (await notSent("An odd request again.")) === 0, "Remove takes the message away");
+	await waitUntil(async () => (await failureLinesShown()) === withBoth - 1, `Remove takes its line, which said it is below, got ${await failureLinesShown()} of ${withBoth}`);
 	await page.waitForTimeout(500);
 	await open();
-	assert((await composer.inputValue()) === "" && (await bubbles("An odd request again.")) === 0, `a message cleared from the box stays gone after a reload, got ${JSON.stringify(await composer.inputValue())}`);
-	console.log("  ok  a message cleared from the box is not handed back again on the next open");
+	// The same ready lists the other one not sent: once it shows, the reload's held list is drawn.
+	await waitUntil(async () => (await notSent("An odd request, please.")) === 1, "after the reload the other message not sent shows once");
+	assert((await composer.inputValue()) === "" && (await bubbles("An odd request again.")) === 0 && (await notSent("An odd request again.")) === 0, `a message removed stays gone after a reload, got box ${JSON.stringify(await composer.inputValue())}, ${await notSent("An odd request again.")} not sent`);
+	assert((await failureLinesShown()) === withBoth - 1, `after a reload the removed message's line stays gone and the other's shows, got ${await failureLinesShown()} of ${withBoth}`);
+	await removeNotSent("An odd request, please.");
+	await waitUntil(async () => (await failureLinesShown()) === withBoth - 2 && (await errorTexts()).every((text) => !text.includes(MESSAGE_NOT_SENT_BELOW)), `with no message not sent, no line says one is below, got ${JSON.stringify(await errorTexts())}`);
+	await open();
+	await page.getByText("And now a fine question.").first().waitFor({ timeout: 15000 });
+	assert((await failureLinesShown()) === withBoth - 2, `after a reload no line says a removed message is below, got ${JSON.stringify(await errorTexts())}`);
+	console.log("  ok  a message not sent, removed, does not come back on the next open, and its line goes with it, after a reload too");
 
-	// While the runtime retries, the box shows Stop; Stop ends the retry, and the message goes back in the box.
+	// While the runtime retries, the box shows Stop; Stop ends the retry, and the message is not sent.
 	retryWaits(1000);
 	await open();
 	await send("Always busy, sorry.");
 	await page.getByText(`${MODEL_NAME} is busy. Trying again…`).waitFor({ timeout: 15000 });
 	assert((await page.locator(".stop-btn").count()) === 1 && (await page.locator('button.send-btn[aria-label="Send"]').count()) === 0, "while the runtime retries, the box shows Stop, not Send");
-	// A refusal for a message sent in the moment before this window saw the retry: Stop stays while the retry runs.
+	// A refusal for a message sent in the moment before this window saw the retry: it names no message of this page's, so
+	// nothing moves into the box, and Stop stays while the retry runs.
 	sendToPage(JSON.stringify({ type: "error", code: "turn_running", message: "persistent-agent activeThread is still running" }));
-	// The message is back in the box, so the button is Send; with the box emptied, Stop is back while the retry runs.
-	await waitUntil(async () => (await composer.inputValue()) !== "", "the refused message is back in the box");
-	assert((await page.locator('button.send-btn[aria-label="Send"]').count()) === 1 && (await page.locator(".stop-btn").count()) === 0, "with the message back in the box, the button is Send");
-	await composer.fill("");
+	await page.waitForTimeout(500);
+	assert((await composer.inputValue()) === "" && (await bubbles("Always busy, sorry.")) === 1, `a refusal naming no message changes neither the box nor the message, got box ${JSON.stringify(await composer.inputValue())}`);
 	await waitUntil(async () => (await page.locator(".stop-btn").count()) === 1, "after the still-finishing line, Stop stays while the retry runs");
 	const stopLines = async () => (await page.locator(".answer-stop-line, .system-line-text").allInnerTexts()).filter((text) => text.trim().startsWith("You stopped this answer.")).length;
 	const stopsBefore = await stopLines();
@@ -131,13 +148,12 @@ try {
 	await settled();
 	assert((await retryNotes()) === 0, "Stop ends the retry and its note");
 	await waitUntil(async () => (await stopLines()) > stopsBefore, "Stop leaves its line", 5000);
-	assert((await stopLines()) === stopsBefore + 1, `one Stop, one line, after a refusal already put the message back in the box, got ${(await stopLines()) - stopsBefore}`);
-	await composer.fill("");
+	assert((await stopLines()) === stopsBefore + 1, `one Stop, one line, got ${(await stopLines()) - stopsBefore}`);
 	await ask("A fine question after the stop.");
 	assert(!(requestUserTexts.at(-1) ?? []).some((text) => text.includes("Always busy, sorry.")), `the next request no longer carries the stopped message, got ${JSON.stringify(requestUserTexts.at(-1))}`);
-	console.log("  ok  while the runtime retries, the box shows Stop; Stop ends the retry and hands the message back");
+	console.log("  ok  while the runtime retries, the box shows Stop; Stop ends the retry and the message is not sent");
 
-	// A later Stop on a message the room keeps (it carries a file, so it is not handed back) still says it stopped.
+	// A later Stop on a message with a file: it says it stopped, and the message is not sent with its file.
 	await page.locator(".composer-attach-input").setInputFiles({ name: "busy-notes.txt", mimeType: "text/plain", buffer: Buffer.from("Notes.\n") });
 	await page.locator(".composer-staged-card:not(.uploading)").waitFor({ timeout: 15000 });
 	const stopsBeforeFile = await stopLines();
@@ -146,11 +162,12 @@ try {
 	await page.locator(".stop-btn").click();
 	await settled();
 	await waitUntil(async () => (await stopLines()) > stopsBeforeFile, `a later Stop says so too, got ${(await stopLines()) - stopsBeforeFile} new Stop line(s)`, 5000);
-	assert((await stopLines()) === stopsBeforeFile + 1 && (await bubbles("Always busy, with a file.")) === 1, `a later Stop on a kept message: one Stop line, the message above, got ${(await stopLines()) - stopsBeforeFile} line(s), ${await bubbles("Always busy, with a file.")} bubble(s)`);
-	await composer.fill("");
-	console.log("  ok  a later Stop on a message the room keeps says it stopped, after an earlier Stop handed one back");
+	await isReturned("Always busy, with a file.", "a later Stop on a message with a file");
+	assert((await stopLines()) === stopsBeforeFile + 1, `a later Stop on a message with a file: one Stop line, got ${(await stopLines()) - stopsBeforeFile} line(s)`);
+	assert((await page.locator("[data-not-sent] .user-attachment-chip").filter({ hasText: "busy-notes.txt" }).count()) === 1, "the message not sent shows its file");
+	console.log("  ok  a later Stop on a message with a file says it stopped, and the message is not sent with its file");
 
-	// Something typed in the box while it retries: the failed message stays where it was, and the model still sees it.
+	// Something typed in the box while it retries: the failed message is not sent, the box keeps what was typed, and the model no longer sees it.
 	await send("Always busy, while I type.");
 	await page.getByText(`${MODEL_NAME} is busy. Trying again…`).waitFor({ timeout: 15000 });
 	await composer.fill("A new question I typed.");
@@ -163,10 +180,11 @@ try {
 		return items.filter((item) => item?.kind === "system").at(-1)?.text;
 	};
 	await waitUntil(async () => (await newestSavedLine())?.startsWith(`${MODEL_NAME} is still busy after several tries.`) ?? false, "the page saved the line for a message that failed while something was typed", 10000).catch(() => {});
-	assert((await bubbles("Always busy, while I type.")) === 1 && (await composer.inputValue()) === "A new question I typed.", `the failed message stays and the box keeps what was typed, got ${await bubbles("Always busy, while I type.")} bubble(s), box ${JSON.stringify(await composer.inputValue())}`);
+	await waitUntil(async () => (await notSent("Always busy, while I type.")) === 1, "the failed message is not sent");
+	assert((await bubbles("Always busy, while I type.")) === 0 && (await composer.inputValue()) === "A new question I typed.", `the failed message is not sent and the box keeps what was typed, got ${await bubbles("Always busy, while I type.")} bubble(s), box ${JSON.stringify(await composer.inputValue())}`);
 	await ask("A new question I typed.");
-	assert((requestUserTexts.at(-1) ?? []).some((text) => text.includes("Always busy, while I type.")), `the model still sees the message the room still shows, got ${JSON.stringify(requestUserTexts.at(-1))}`);
-	console.log("  ok  something typed while it retries: the failed message stays above, and the model still sees it");
+	assert(!(requestUserTexts.at(-1) ?? []).some((text) => text.includes("Always busy, while I type.")), `the model no longer sees the message not sent, got ${JSON.stringify(requestUserTexts.at(-1))}`);
+	console.log("  ok  something typed while it retries: the failed message is not sent, and the box keeps what was typed");
 
 	// A reload while it retries: one retry note at most, and none once the turn ends.
 	await send("Always busy, then a reload.");
@@ -177,32 +195,30 @@ try {
 		mostNotes = Math.max(mostNotes, await retryNotes());
 		await page.waitForTimeout(200);
 	}
-	// The turn's end shows once the message is back in the box and its bubble has gone.
-	await waitUntil(async () => (await composer.inputValue()) === "Always busy, then a reload." && (await bubbles("Always busy, then a reload.")) === 0, "a failure after a reload: the message is back in the box", 15000).catch(() => {});
 	await isReturned("Always busy, then a reload.", "a failure after a reload");
 	assert(mostNotes <= 1 && (await retryNotes()) === 0, `one retry note at most, none after, got ${mostNotes} then ${await retryNotes()}`);
-	await composer.fill("");
 	retryWaits(50);
 	await open();
 	console.log("  ok  a reload while it retries shows one retry note at most, and none once the turn ends");
 
-	// A message with a file that stays above when it fails: Try again has the model answer it again, its file's note included, and never sends it twice.
-	await composer.fill("");
+	// A message with a file that fails is not sent with its file: its Try again has the model answer it again, its file's note included, and never sends it twice.
 	await page.locator(".composer-attach-input").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Monday: export finished.\nTuesday: import checked.\n") });
 	await page.locator(".composer-staged-card:not(.uploading)").waitFor({ timeout: 15000 });
 	await send("An odd request about the notes, please.");
 	await settled();
 	await waitUntil(async () => (await errorTexts()).at(-1)?.startsWith(`${MODEL_NAME} could not answer this message.`) ?? false, `a message with a file fails with its own line, got ${JSON.stringify((await errorTexts()).at(-1))}`, 10000);
-	assert((await bubbles("An odd request about the notes, please.")) === 1 && (await composer.inputValue()) === "", "the message with its file stays above, and the box is empty");
+	await isReturned("An odd request about the notes, please.", "a message with a file that failed");
+	const fileChips = page.locator("[data-not-sent]").filter({ hasText: "An odd request about the notes, please." }).locator(".user-attachment-chip").filter({ hasText: "notes.txt" });
+	assert((await fileChips.count()) === 1 && (await page.locator(".composer-staged-card").count()) === 0, `the message not sent keeps its file, and the box has none, got ${await fileChips.count()} chip(s) on it, ${await page.locator(".composer-staged-card").count()} in the box`);
 	const fileRequestsBefore = requestUserTexts.length;
-	await page.locator(".failure-line:not(.is-folded)").getByRole("button", { name: "Try again" }).click();
+	answerNow.add("An odd request about the notes, please.");
+	await tryAgainOn("An odd request about the notes, please.");
 	await waitUntil(() => requestUserTexts.slice(fileRequestsBefore).some((texts) => texts.at(-1)?.includes("An odd request about the notes, please.") ?? false), "Try again asks the model again", 15000);
 	await settled();
 	const askedAgain = requestUserTexts.slice(fileRequestsBefore).find((texts) => texts.at(-1)?.includes("An odd request about the notes, please.")) ?? [];
 	assert(askedAgain.filter((text) => text.includes("An odd request about the notes, please.")).length === 1 && (askedAgain.at(-1) ?? "").includes("[FILE ATTACHED: notes.txt"), `Try again asks with the message once, its file's note included, got ${JSON.stringify(askedAgain)}`);
-	assert((await bubbles("An odd request about the notes, please.")) === 1, `the message is not shown twice, got ${await bubbles("An odd request about the notes, please.")} bubble(s)`);
-	await composer.fill("");
-	console.log("  ok  a message with a file that stays above: Try again asks again with its file's note, and never sends it twice");
+	assert((await bubbles("An odd request about the notes, please.")) === 1 && (await notSent("An odd request about the notes, please.")) === 0, `the message is shown once, got ${await bubbles("An odd request about the notes, please.")} bubble(s), ${await notSent("An odd request about the notes, please.")} not sent`);
+	console.log("  ok  a message with a file not sent: its Try again asks again with its file's note, and never sends it twice");
 
 	// An answer cut off mid-way: the question and its partial answer stay above, with one line, and the box is left as it was.
 	await send("Cut off midway, please.");
@@ -263,7 +279,7 @@ try {
 	assert(heldTurn, "the held turn has an id while it runs");
 	await stepOut();
 	await settled();
-	const readyBadge = page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).locator(".persistent-agent-badge.ready");
+	const readyBadge = page.locator(".persistent-agent-card").filter({ hasText: "Failure Room" }).locator(".door-handle.is-answer-ready");
 	await waitUntil(() => homeSawTurnEnd, "Home's look at the room after the turn ended", 15000);
 	page.off("response", homeReads);
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -293,13 +309,12 @@ try {
 	await isReturned("Cut off in a step, while I step out.", "cut off in a step while nobody was in the room");
 	const stepsAfter = await landedSteps();
 	assert(stepsAfter.length === stepsBefore, `a message handed back lands no step, got ${JSON.stringify(stepsAfter.slice(stepsBefore).map((item) => ({ name: item.name, status: item.status })))}`);
-	// The page's save after the hand-back takes the question out of the saved conversation, and it can land after the box shows the message.
+	// The page's save after the hand-back takes the question out of the saved conversation, and it can land after the message shows not sent.
 	await waitUntil(async () => !(await savedItems()).some((item) => item?.kind === "user" && String(item?.text ?? "").includes("Cut off in a step, while I step out.")), "a message handed back lands no question in the transcript", 15000);
 	assert((await errorTexts()).length === linesBeforeStep + 1 && !/back in the box/.test((await errorTexts()).at(-1) ?? ""), `cut off in a step: one line, and it does not say the message is back in the box, got ${JSON.stringify((await errorTexts()).slice(linesBeforeStep))}`);
-	await composer.fill("");
-	console.log("  ok  an attempt cut off in a step while nobody was in the room: no stopped step, no question, the message in the box, one line");
+	console.log("  ok  an attempt cut off in a step while nobody was in the room: no stopped step, no question, the message not sent, one line");
 
-	// The same with a file, whose message stays above: its turn still lands its steps.
+	// The same with a file: not sent with its file, and its turn lands no step either.
 	await page.locator(".composer-attach-input").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Monday: export finished.\n") });
 	await page.locator(".composer-staged-card:not(.uploading)").waitFor({ timeout: 15000 });
 	holdAnswers();
@@ -307,11 +322,70 @@ try {
 	await stepOut();
 	await settled();
 	await open();
-	await page.waitForTimeout(800);
-	assert((await bubbles("Cut off in a step about the notes, while I step out.")) === 1 && (await composer.inputValue()) === "", `a message with a file cut off in a step stays above, got ${await bubbles("Cut off in a step about the notes, while I step out.")} bubble(s), box ${JSON.stringify(await composer.inputValue())}`);
-	const keptSteps = (await landedSteps()).slice(stepsAfter.length);
-	assert(keptSteps.length > 0 && keptSteps.every((item) => item.status === "stopped"), `a turn not handed back still lands its steps, got ${JSON.stringify(keptSteps.map((item) => ({ name: item.name, status: item.status })))}`);
-	console.log("  ok  the same with a message that stays above: its turn still lands its steps");
+	await isReturned("Cut off in a step about the notes, while I step out.", "a message with a file cut off in a step while nobody was in the room");
+	const fileSteps = (await landedSteps()).slice(stepsAfter.length);
+	assert(fileSteps.length === 0, `a message with a file not sent lands no step, got ${JSON.stringify(fileSteps.map((item) => ({ name: item.name, status: item.status })))}`);
+	console.log("  ok  the same with a file: not sent with its file, and no step lands");
+
+	// One line per message: a not-sent message sent again takes its line with it, and a try that fails draws its own.
+	const marker = "Words before the one-line rows, please.";
+	const answersAtMarker = await page.getByText("Answer from claude-haiku-5-5.").count();
+	await send(marker);
+	await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersAtMarker, "the marker is answered", 20000);
+	await settled();
+	const storedAfterMarker = async () => {
+		const threadId = String((await status())?.activeThread?.threadId ?? "");
+		const thread = await (await authedFetch(`${baseUrl}/api/persistent-agents/${agentId}/threads/${encodeURIComponent(threadId)}`)).json();
+		const items: any[] = thread?.thread?.items ?? thread?.items ?? [];
+		const at = items.findIndex((item) => item?.kind === "user" && String(item?.text ?? "").includes(marker));
+		return at < 0 ? [] : items.slice(at + 1);
+	};
+	const storedLines = async () => (await storedAfterMarker()).filter((item) => item?.kind === "system" && item?.level === "error");
+	const linesShown = async () => page.locator(".failure-line").count();
+	const baseline = await linesShown();
+	// (a) Try again fails twice: one line, and the message once, not sent, live and after a reload.
+	const twice = "An odd request that fails twice.";
+	await send(twice);
+	await isReturned(twice, "(a) the first failure");
+	await settled();
+	await waitUntil(async () => (await linesShown()) === baseline + 1, `(a) the first failure shows one line, got ${await linesShown() - baseline}`, 15000);
+	await waitUntil(async () => (await storedLines()).length === 1, "(a) the first failure's line is saved", 15000);
+	const firstLine = String((await storedLines())[0]?.id ?? "");
+	await tryAgainOn(twice);
+	await waitUntil(async () => (await storedLines()).some((item) => String(item.id) !== firstLine), "(a) the second failure's line is saved", 15000);
+	await settled();
+	await isReturned(twice, "(a) the second failure");
+	await waitUntil(async () => (await linesShown()) === baseline + 1, `(a) after the second failure one line shows, got ${await linesShown() - baseline}`, 15000);
+	assert((await storedLines()).length === 1, `(a) the saved conversation keeps one line for the message, got ${JSON.stringify((await storedLines()).map((item) => item.id))}`);
+	await open();
+	await isReturned(twice, "(a) after a reload");
+	assert((await linesShown()) === baseline + 1, `(a) after a reload one line shows, got ${await linesShown() - baseline}`);
+	console.log("  ok  (a) a not-sent message whose Try again fails again: one line and the message once, not sent, live and after a reload");
+	await removeNotSent(twice);
+	await waitUntil(async () => (await notSent(twice)) === 0, "(a) Remove takes the message away");
+	// (b) Try again works: no line above its answer, no "it's below", live and after a reload; none saved.
+	const works = "An odd request that works the second time.";
+	const shownBefore = await linesShown();
+	const storedBefore = (await storedLines()).length;
+	await markLines(page);
+	await send(works);
+	await isReturned(works, "(b) the failure");
+	await settled();
+	await waitUntil(async () => (await linesSince(page)).length === 1, `(b) [control] the failure shows its line, got ${JSON.stringify(await linesSince(page))}`, 15000);
+	assert((await errorTexts()).some((text) => text.includes(MESSAGE_NOT_SENT_BELOW)), `(b) [control] the failure line says the message is below, got ${JSON.stringify(await errorTexts())}`);
+	await waitUntil(async () => (await storedLines()).length === storedBefore + 1, "(b) [control] the failure's line is saved", 15000);
+	answerNow.add(works);
+	const answersBefore = await page.getByText("Answer from claude-haiku-5-5.").count();
+	await tryAgainOn(works);
+	await waitUntil(async () => (await page.getByText("Answer from claude-haiku-5-5.").count()) > answersBefore, "(b) the second try is answered", 20000);
+	await settled();
+	await waitUntil(async () => (await linesShown()) === shownBefore, `(b) after the answer no line for the message shows, got ${await linesShown() - shownBefore}`, 15000);
+	assert((await notSent(works)) === 0 && (await bubbles(works)) === 1, `(b) the message is in the conversation once and not sent nowhere, got ${await bubbles(works)} and ${await notSent(works)}`);
+	assert((await storedLines()).length === storedBefore, `(b) the saved conversation keeps no line for the answered message, got ${JSON.stringify((await storedLines()).map((item) => ({ id: item.id, text: item.text })))}`);
+	await open();
+	await page.getByText(works).first().waitFor({ timeout: 15000 });
+	assert((await linesShown()) === shownBefore && (await notSent(works)) === 0, `(b) after a reload no line for the message and nothing not sent, got ${await linesShown() - shownBefore} lines and ${await notSent(works)} not sent`);
+	console.log("  ok  (b) a not-sent message whose Try again works: no line above its answer and no \"it's below\", live and after a reload, none saved");
 
 	// Stop in the middle of an answer says so.
 	const partialsBeforeSlow = await partials();
@@ -322,6 +396,32 @@ try {
 	await page.locator(".answer-stop-line").filter({ hasText: "You stopped this answer." }).last().waitFor({ timeout: 5000 });
 	assert((await bubbles("A slow answer, please.")) === 1, "a message answered in part stays where it was");
 	console.log("  ok  Stop in the middle of an answer says the answer was interrupted");
+
+	// A new message while the person's held messages are at their limit is refused at Send, visibly: its words stay in
+	// the box, and nothing is sent, through a reload too, which empties the box as it does any typed words [control: one
+	// held message fewer, the same Send goes].
+	const threadId = String((await status())?.activeThread?.threadId ?? "");
+	const heldFile = path.join(agentsRoot, agentId, "runtime", "held-messages", `${threadId}.json`);
+	const seedHeld = (count: number) => {
+		fs.mkdirSync(path.dirname(heldFile), { recursive: true });
+		fs.writeFileSync(heldFile, JSON.stringify({ schemaVersion: 1, messages: Array.from({ length: count }, (_, at) => ({ id: `k_full_${at}`, text: `Held words ${at}.` })) }));
+	};
+	seedHeld(MAX_HELD_MESSAGES);
+	await open();
+	const over = "One message over the held limit.";
+	const asked = requestUserTexts.length;
+	await send(over, false);
+	await page.getByText(HELD_FULL_WORDS).first().waitFor({ timeout: 10000 });
+	assert((await composer.inputValue()).includes(over), `past the held limit the words stay in the box, got ${JSON.stringify(await composer.inputValue())}`);
+	assert((await bubbles(over)) === 0 && (await notSent(over)) === 0, `past the held limit nothing shows as sent or not sent, got ${await bubbles(over)} and ${await notSent(over)}`);
+	await open();
+	assert((await bubbles(over)) === 0 && (await notSent(over)) === 0, `past the held limit nothing shows as sent or not sent after a reload, got ${await bubbles(over)} and ${await notSent(over)}`);
+	assert(!requestUserTexts.slice(asked).some((texts) => texts.some((typed) => typed.includes(over))), "past the held limit the message reached the model");
+	seedHeld(MAX_HELD_MESSAGES - 1);
+	await open();
+	await send(over);
+	await settled();
+	console.log("  ok  past the held limit a new message is refused at Send, its words in the box, nothing sent, also after a reload [control] one held fewer, it goes");
 	console.log("room-failed-message-returns smoke: ok");
 } catch (error) {
 	await closeFailureRoom(error);

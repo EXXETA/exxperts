@@ -16,7 +16,7 @@
 import * as path from "node:path";
 import { installConnectorStartCheck } from "../../../apps/web-server/src/connector-start-check.js";
 import { stateHome } from "../../product-state-paths.js";
-import { type ConnectorFormNotes, connectorFormNotes, type ConnectorPlaces, connectorPlacesReader, ensureRoomScopedMcpGrantsMigration, prepareRoomScopedMcpSessionCache, roomConnectorConfigCwd, roomFormAsk, roomScopedMcpToolRegistration, type RegisteredToolLike, type RoomScopeRegistrationOptions } from "./room-scope.js";
+import { type ConnectorFormNotes, connectorFormNotes, type ConnectorPlaces, connectorPlacesReader, type RoomConnectorPrints, roomConnectorPrintsReader, ensureRoomScopedMcpGrantsMigration, prepareRoomScopedMcpSessionCache, roomConnectorConfigCwd, roomFormAsk, roomScopedMcpToolRegistration, type RegisteredToolLike, type RoomScopeRegistrationOptions } from "./room-scope.js";
 
 // Kept non-literal so tsc never resolves the specifiers into raw .ts sources,
 // and so no tsconfig `paths` remap is needed — a remap would also be applied
@@ -138,17 +138,21 @@ async function registerMcpExtension(pi: unknown, roomScopeId: string, scopeOptio
 	// of the settings its session start makes (pi-mcp-adapter's init.ts:
 	// `loadMcpConfig(configPath, ctx.cwd)`; lazyConnect and the call path use
 	// that state's config), and it keeps only the newest session start's state.
-	// Reading `cwd` is the first step of that read, so the places are read
+	// Reading `cwd` is the first step of that read, so the settings are read
 	// there, in the same step, with the same arguments, and kept only for the
 	// newest session start: the gate offers a lasting yes only while a
-	// connector is still where this session connected it.
+	// connector is still where this session connected it, a failed call says
+	// when the connector changed since, and the room is built again before its
+	// next answer once its connectors changed (onStartedConnectors).
 	const readConnectorPlaces = await connectorPlacesReader();
+	const readConnectorPrints = await roomConnectorPrintsReader();
 	// This session's connector calls, for the line a connector's form leaves for the model on the call it belongs to.
 	const formNotes = connectorFormNotes();
 	const roomUi = roomFormUis(formNotes);
 	const flags = pi as { getFlag?: (name: string) => unknown };
 	let sessionStarts = 0;
 	let placesAtSessionStart: ConnectorPlaces | undefined;
+	let printsAtSessionStart: RoomConnectorPrints | null | undefined;
 	const originalOn = api.on?.bind(pi);
 	if (originalOn) {
 		api.on = (event: string, handler: EventHandlerLike) => {
@@ -156,8 +160,12 @@ async function registerMcpExtension(pi: unknown, roomScopeId: string, scopeOptio
 				if (event !== "session_start") return handler(eventValue, withRoomConnectorConfigCwd(ctx, roomUi));
 				const started = ++sessionStarts;
 				placesAtSessionStart = undefined;
+				printsAtSessionStart = undefined;
 				return handler(eventValue, withRoomConnectorConfigCwd(ctx, roomUi, () => {
-					if (started === sessionStarts) placesAtSessionStart = readConnectorPlaces(flags.getFlag?.("mcp-config") as string | undefined);
+					if (started !== sessionStarts) return;
+					placesAtSessionStart = readConnectorPlaces(flags.getFlag?.("mcp-config") as string | undefined);
+					printsAtSessionStart = readConnectorPrints(roomScopeId);
+					scopeOptions.onStartedConnectors?.(printsAtSessionStart?.room ?? null);
 				}));
 			});
 		};
@@ -180,6 +188,7 @@ async function registerMcpExtension(pi: unknown, roomScopeId: string, scopeOptio
 			...scopeOptions,
 			...(getAllTools ? { getAllTools } : {}),
 			connectedPlaces: () => placesAtSessionStart,
+			connectedPrints: () => printsAtSessionStart?.prints,
 			formNotes,
 		};
 		for (const tool of deferredRoomScopedTools) {

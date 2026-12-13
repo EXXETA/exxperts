@@ -180,33 +180,110 @@ export function mentionHighlightLength(displayName: string, query: string): numb
 	return displayName.toLowerCase().startsWith(query.toLowerCase()) ? query.length : 0;
 }
 
-function relativeTime(ms: number): string {
-	const seconds = Math.floor(ms / 1000);
-	if (seconds < 45) return "moments ago";
-	const minutes = Math.round(seconds / 60);
-	if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-	const hours = Math.round(minutes / 60);
-	if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-	const days = Math.round(hours / 24);
-	if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
-	if (days < 30) {
-		const weeks = Math.round(days / 7);
-		return `${weeks} week${weeks === 1 ? "" : "s"} ago`;
-	}
-	if (days < 365) {
-		const months = Math.round(days / 30);
-		return `${months} month${months === 1 ? "" : "s"} ago`;
-	}
-	const years = Math.round(days / 365);
-	return `${years} year${years === 1 ? "" : "s"} ago`;
+// People a note names (a shared room's box, room-additions.ts addNoteBox). A
+// person is offered by name, and picked: the draft then holds "@Name " and,
+// beside the text, who it is and where those words are. Only picks name
+// anyone: a typed or pasted name names nobody. A message that starts with a
+// pick is a note (startsWithPick).
+
+// Someone in the room the @ list offers, or everyone in it.
+export interface MentionPerson {
+	id: string;
+	name: string;
+	// Shown under the name where two people share it.
+	email?: string;
+	everyone?: true;
 }
 
-// The right-aligned memory-freshness hint, e.g. "remembered 2 days ago".
-// Returns null when the checkpoint time is unknown or unparseable — the row then
-// omits the hint (spec §4.3).
-export function memoryFreshnessHint(lastCheckpointAt: string | null | undefined, now: number = Date.now()): string | null {
-	if (!lastCheckpointAt) return null;
-	const parsed = Date.parse(lastCheckpointAt);
-	if (Number.isNaN(parsed)) return null;
-	return `remembered ${relativeTime(Math.max(0, now - parsed))}`;
+// Everyone in the room, offered first among its people. No person's id is empty, so it is never one of theirs.
+export const EVERYONE: MentionPerson = Object.freeze({ id: "", name: "everyone", everyone: true });
+
+// A person picked into the draft, or everyone: who, and where "@Name" is in the text.
+export interface MentionPick {
+	person: string;
+	name: string;
+	at: number;
+	length: number;
+	everyone?: true;
+}
+
+// The @ for people: at the draft's start or after a space or a line break,
+// the word typed so far, up to the caret.
+const PERSON_TRIGGER = /(?:^|\s)@([^\s@]*)$/u;
+
+// The open @ for people before the caret: where its '@' is and the word after it.
+export function detectPersonQuery(text: string, caretIndex: number): MentionQueryMatch | null {
+	const caret = Math.max(0, Math.min(caretIndex, text.length));
+	const match = PERSON_TRIGGER.exec(text.slice(0, caret));
+	if (!match) return null;
+	return { start: caret - match[1].length - 1, caret, query: match[1] };
+}
+
+// The people whose name has a word that starts with the query, or whose email does, by name.
+export function filterMentionPeople(people: readonly MentionPerson[], query: string): MentionPerson[] {
+	const needle = query.toLowerCase();
+	return people
+		.filter((person) => !needle || person.name.toLowerCase().split(/\s+/).some((word) => word.startsWith(needle)) || person.name.toLowerCase().startsWith(needle) || (person.email ?? "").toLowerCase().startsWith(needle))
+		.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// What a pick writes where its '@' word was.
+export const pickWords = (person: { name: string }): string => `@${person.name}`;
+
+// The draft after picking a person for the @ word at `match`: "@Name " in its place, the caret after it, and the picks, each where its words now are.
+export function draftAfterPersonPick(text: string, match: MentionQueryMatch, person: MentionPerson, picks: readonly MentionPick[]): { text: string; caret: number; picks: MentionPick[] } {
+	const words = pickWords(person);
+	const next = `${text.slice(0, match.start)}${words} ${text.slice(match.caret)}`;
+	const pick: MentionPick = { person: person.id, name: person.name, at: match.start, length: words.length, ...(person.everyone ? { everyone: true as const } : {}) };
+	const caret = match.start + words.length + 1;
+	return { text: next, caret, picks: [...picksAfterEdit(picks, text, next, caret), pick].sort((a, b) => a.at - b.at) };
+}
+
+// The picks after the draft changed from `before` to `after`: one before the change moves with it, one after it stays,
+// and one the change touches is dropped, as typing inside a name or deleting part of it names nobody. `caret`, the box's
+// caret after the edit, places the change where the words alone can't: of two same names, the one deleted.
+export function picksAfterEdit(picks: readonly MentionPick[], before: string, after: string, caret?: number): MentionPick[] {
+	if (before === after) return [...picks];
+	// The words after the caret are the same before the edit and after it, so the change ends where they start.
+	const kept = caret !== undefined && caret >= 0 && caret <= after.length && after.length - caret <= before.length && before.endsWith(after.slice(caret)) ? after.length - caret : null;
+	const startLimit = kept === null ? Math.min(before.length, after.length) : Math.min(before.length - kept, caret!);
+	let start = 0;
+	while (start < startLimit && before[start] === after[start]) start++;
+	let end = kept ?? 0;
+	if (kept === null) while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+	const changedEnd = before.length - end;
+	const shift = after.length - before.length;
+	return picks.flatMap((pick) => {
+		if (changedEnd <= pick.at && start <= pick.at) return [{ ...pick, at: pick.at + shift }];
+		if (start >= pick.at + pick.length) return [pick];
+		return [];
+	});
+}
+
+// The picks left once a sent note's words leave the box's start, moved with what follows them. Null unless the box still
+// starts with the sent words and exactly the picks the note carried still sit in them: of two same names the words alone
+// can't tell the sent one, and the box never guesses a recipient.
+export function picksAfterSent(carried: readonly MentionPick[], text: string, picks: readonly MentionPick[], now: string): MentionPick[] | null {
+	if (!now.startsWith(text)) return null;
+	const place = (pick: MentionPick): string => `${pick.at}:${pick.length}:${pick.everyone ? "everyone" : pick.person}`;
+	const inSent = (list: readonly MentionPick[]): string[] => list.filter((pick) => pick.at < text.length).map(place).sort();
+	const [was, still] = [inSent(carried), inSent(picks)];
+	if (was.length !== still.length || was.some((key, i) => key !== still[i])) return null;
+	return picks.filter((pick) => pick.at >= text.length).map((pick) => ({ ...pick, at: pick.at - text.length }));
+}
+
+// The picks still in the text as picked, each "@Name" where it was put: a person picked twice counts once, at the first.
+export function picksInText(picks: readonly MentionPick[], text: string): MentionPick[] {
+	const seen = new Set<string>();
+	return [...picks].sort((a, b) => a.at - b.at).filter((pick) => text.slice(pick.at, pick.at + pick.length) === pickWords(pick) && !seen.has(pick.person) && seen.add(pick.person));
+}
+
+// Where a draft's own words start: after the spaces and line breaks before them.
+export const draftStart = (text: string): number => text.length - text.trimStart().length;
+
+// Whether the draft is a note: its first words are a person picked from the @ list, or everyone. A name typed or
+// pasted, or a pick after other words, leaves it a message to the assistant.
+export function startsWithPick(text: string, picks: readonly MentionPick[]): boolean {
+	const start = draftStart(text);
+	return picksInText(picks, text).some((pick) => pick.at === start);
 }

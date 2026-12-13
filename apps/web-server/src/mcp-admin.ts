@@ -14,6 +14,7 @@ import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { stateHome } from "../../../pi-package/product-state-paths.js";
 import { CONNECTOR_COMMAND_LINES, readConnectorCommand, SETTING_LINES, SETTING_NAME } from "./connector-command.js";
 import { declareRoomAbilities } from "./connector-abilities.js";
+import { endConnectorQuestions } from "../../../pi-package/extensions/mcp/room-scope.js";
 import { closeConnectorConnections, closeConnectorEverywhere } from "./connector-close-all.js";
 import { connectorSearchPath } from "./connector-search-path.js";
 import { installConnectorStartCheck, programFile, programMissingOnWindows, startRefusalOf, type ConnectorStartRefusal } from "./connector-start-check.js";
@@ -25,6 +26,7 @@ import type { ConnectorToolChoice } from "./room-approval-titles.js";
 import { rereadWindowsSearchPath } from "./room-box/windows/windows-search-path.js";
 import { isSharedServer, serverHooks } from "./server-hooks.js";
 import { connectorAddressGone, openedConnectorEntry, sealedConnectorEntry } from "./stored-values.js";
+import { withinLimit } from "./time-limit.js";
 import { discoverOAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
 
 // Non-literal specifiers so tsc never resolves into the adapter's raw .ts
@@ -851,13 +853,10 @@ async function checkMcpServer(name: string, signal: AbortSignal | undefined, pla
 		// A program's limits are the adapter's own (its first answer, an install before it), so a stop or a limit ends the program too.
 		const connection = program
 			? await manager.connect(name, entry, { timeout: programAnswerLimitMs(entry.command), signal })
-			: await Promise.race([
-					manager.connect(name, entry),
-					new Promise<never>((_, reject) => setTimeout(() => {
-						outOfTime = true;
-						reject(new Error("Connection timed out after 20s."));
-					}, 20_000)),
-				]);
+			: await withinLimit(manager.connect(name, entry), 20_000, () => {
+					outOfTime = true;
+					throw new Error("Connection timed out after 20s.");
+				});
 		// Stopped after it answered, while its tools were listed: nothing is kept either.
 		if (signal?.aborted) return { ok: false, cancelled: true };
 		const toolNames = (connection.tools ?? []).map((tool: { name: string }) => tool.name);
@@ -1056,6 +1055,8 @@ export async function changeMcpServerAddress(name: string, input: ChangeMcpServe
 		const saved = authStore.getAuthEntry(name);
 		if (saved?.serverUrl === own.url) authStore.saveAuthEntry(name, saved, address.url);
 	}
+	// A question asked of the old address closes at once: its yes would be refused as moved anyway.
+	endConnectorQuestions(name);
 	// A connection to the old address closes, so its conversation's end saves no entry for it.
 	await closeConnectorConnections(name);
 	await dropMetadataCacheEntry(name);

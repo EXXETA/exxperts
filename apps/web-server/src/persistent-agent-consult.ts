@@ -1,13 +1,21 @@
 import fs from "node:fs";
-import { CONSULT_WORKER_TYPE, type ConsultPromptTelemetry, type ConsultPriorExchange, CONSULT_MAX_STACK_EXCHANGES, CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS, CONSULT_QUESTION_MAX_CHARS, buildConsultPrompt } from "./consult.js";
+import { CONSULT_WORKER_TYPE, type ConsultChatMessage, type ConsultPromptTelemetry, type ConsultPriorExchange, CONSULT_MAX_STACK_EXCHANGES, CONSULT_PRIOR_ANSWER_BOUNDARY_MAX_CHARS, CONSULT_QUESTION_MAX_CHARS, buildConsultPrompt } from "./consult.js";
 import { composePersistentRoomInstructions, buildPersistentRoomInstructionsLayer } from "./persistent-room-instructions.js";
 import { fingerprintL1bSource, type PersistentAgentId } from "./persistent-agent-types.js";
 import type { CheckpointModelWindow, L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
 import { createPersistentAgentInstance, PERSISTENT_AGENTS_ROOT, validatePersistentAgentId } from "./persistent-agent-store.js";
-import { persistentAgentPlatformKernel } from "./persistent-agent-constitution.js";
+import { memoryRulesFor, persistentAgentPlatformKernel, withMemoryRules } from "./persistent-agent-constitution.js";
 import { settleRoom } from "./room-settle.js";
+import { isSharedServer } from "./server-hooks.js";
 import { checkpointPromptTokenBudget, persistentAgentBootInstructionsParts } from "./persistent-agent-boot.js";
 import { maintenanceDiagnosticsRecorder, refuseTruncatedWorkerOutput } from "./persistent-agent-maintenance-worker.js";
+import { checkpointContentText } from "./persistent-agent-transcript.js";
+import { userAuthoredPromptText } from "./persistent-room-delegate-tool.js";
+import { leftOutOfLearning } from "./memory-learn.js";
+import { consultHandoffBlocksIn } from "./consult-handoff.js";
+import { sentMessageText } from "./edit-last-message.js";
+import { readSessionPathEntries, type SessionPathSource } from "./session-path-reader.js";
+import { readMarks } from "./room-segment-marks.js";
 
 export interface ConsultGenerateResult {
 	text: string;
@@ -27,6 +35,51 @@ export interface ConsultAnswerOptions {
 	 * ConsultPromptOverflowError instead of sending an elided prompt.
 	 */
 	resolveModelWindow?: (model: ConsultModelLock) => CheckpointModelWindow;
+	/** The chat the question was asked in, oldest first (consultChatOf): its newest part goes along. */
+	chat?: readonly ConsultChatMessage[];
+	/** A room the asker may not see: named as the asking room, it answers as a missing room does. */
+	hiddenRoom?: (roomId: string) => boolean;
+}
+
+/**
+ * The chat on a conversation's path, oldest first; none without one: the person's words, the assistant's, and the
+ * answers other rooms gave in it, each from the handoff block that brought it in front of the person's message. The
+ * person's words are what they typed: the server's notes in front of a message stay out. A forgotten message never goes;
+ * the entries learning never reads (leftOutOfLearning) stay out too: a prompt the app sent by itself or a scheduled run's,
+ * with the run's steps (its answer stays), a failed attempt, the room's own state copy. `pending`: answers that joined
+ * the chat and wait for the person's next message, newest of all. A marks file that can't be read throws.
+ *
+ * `heldKeptOut`: true when a message that goes is one learning's own reader (readSessionPathEntries) keeps out, as one
+ * sent with Memory off. The chat still works with Memory off, so it goes, and the answer it brings is to join kept out
+ * of learning too. Any mark that reader honours counts, so a new one reaches this flag as it reaches learning.
+ */
+export function consultChatOf(session: SessionPathSource | undefined, pending: readonly string[] = []): { chat: ConsultChatMessage[]; heldKeptOut: boolean } {
+	const leftOut = leftOutOfLearning(session?.getBranch() ?? []);
+	const file = session?.getSessionFile?.();
+	const forgotten = file ? readMarks(file).forgotten : new Set<string>();
+	const learned = new Set((session ? readSessionPathEntries(session) : []).map((entry) => entry.entryId));
+	let heldKeptOut = false;
+	const rooms = (text: string): ConsultChatMessage[] => consultHandoffBlocksIn(text).map((block) => ({ who: "room", text: block }));
+	const messagesOf = (read: unknown): ConsultChatMessage[] => {
+		const message = read as { role?: unknown; content?: unknown } | null;
+		if (message?.role === "assistant") {
+			const text = checkpointContentText(message.content).trim();
+			return text ? [{ who: "assistant", text }] : [];
+		}
+		if (message?.role !== "user") return [];
+		const wire = checkpointContentText(message.content);
+		// The room's notes in front of a message (a cut, a Stop, an edit, a picked skill, who sent it) come off first, as for
+		// the box (sentMessageText); then the answers and file notes the person didn't type.
+		const typed = userAuthoredPromptText(sentMessageText(message.content) ?? wire).trim();
+		return [...rooms(wire), ...(typed ? [{ who: "person" as const, text: typed }] : [])];
+	};
+	const said = (session ? readSessionPathEntries(session, { withMarked: true }) : []).flatMap(({ entryId, message }) => {
+		if (leftOut.has(entryId) || forgotten.has(entryId)) return [];
+		const goes = messagesOf(message);
+		if (goes.length && !learned.has(entryId)) heldKeptOut = true;
+		return goes;
+	});
+	return { chat: [...said, ...pending.flatMap(rooms)], heldKeptOut };
 }
 
 export interface ConsultAnswerResponse {
@@ -94,7 +147,7 @@ export async function buildConsultAnswer(raw: any, model: ConsultModelLock, gene
 		if (fromRoomId === targetAgentId) throw new Error("a room cannot consult itself");
 		askingRoomId = fromRoomId;
 		const fromInstance = createPersistentAgentInstance(fromRoomId);
-		const fromMeta = fromInstance.readAgentJson();
+		const fromMeta = options?.hiddenRoom?.(fromRoomId) ? null : fromInstance.readAgentJson();
 		if (!fromMeta) throw new Error(`consulting room not found: ${fromRoomId}`);
 		fromRoomDisplayName = String(fromMeta.displayName ?? "").trim() || fromRoomId;
 	}
@@ -107,8 +160,10 @@ export async function buildConsultAnswer(raw: any, model: ConsultModelLock, gene
 	const l1bPath = instance.l1bCurrentPath(meta);
 	if (!fs.existsSync(l1aPath)) throw new Error("L1a.md is missing");
 	if (!fs.existsSync(l1bPath)) throw new Error("L1b/current.md is missing");
-	const l1a = fs.readFileSync(l1aPath, "utf-8");
+	// The memory lines as the room's own chat reads them.
+	const memoryRules = memoryRulesFor(instance.agentId);
 	const l1b = fs.readFileSync(l1bPath, "utf-8");
+	const l1a = withMemoryRules(fs.readFileSync(l1aPath, "utf-8"), memoryRules, l1b);
 	const targetDisplayName = String(meta.displayName ?? "").trim() || instance.agentId;
 	// A consulted room answers as itself, standing instructions included.
 	const composedInstructions = composePersistentRoomInstructions(instance.agentId, { persistentAgentsRoot: PERSISTENT_AGENTS_ROOT });
@@ -125,7 +180,8 @@ export async function buildConsultAnswer(raw: any, model: ConsultModelLock, gene
 		fromRoomDisplayName,
 		question,
 		...(priorExchanges.length ? { priorExchanges } : {}),
-		l0: persistentAgentPlatformKernel(),
+		...(options?.chat?.length ? { chat: options.chat } : {}),
+		l0: withMemoryRules(persistentAgentPlatformKernel(), memoryRules, l1b),
 		l1a,
 		...(instructions ? { instructions } : {}),
 		...(instructionsParts?.includesGlobal ? { instructionsParts: { roomEstimatedTokens: instructionsParts.roomEstimatedTokens, globalEstimatedTokens: instructionsParts.globalEstimatedTokens } } : {}),
@@ -137,15 +193,17 @@ export async function buildConsultAnswer(raw: any, model: ConsultModelLock, gene
 	// was read: the consulted room is promised it records no trace of having
 	// been consulted, and a diagnostics file in its own events would be one. A
 	// consult with no asking room leaves no record at all rather than breaking
-	// that promise.
-	const diagnostics = askingRoomId ? maintenanceDiagnosticsRecorder(askingRoomId, "consult", generate, { roomText: l1b }) : undefined;
+	// that promise. A sentence that quotes the memory is redacted; with the chat sent along, a provider's error sentence is
+	// not kept at all, only the failure's kind: a short piece of the person's words in it can't be told from other text.
+	const diagnostics = askingRoomId ? maintenanceDiagnosticsRecorder(askingRoomId, "consult", generate, { roomText: l1b, ...(options?.chat?.length ? { errorSentence: false } : {}) }) : undefined;
 	const generated = await (diagnostics ? diagnostics.generate(assembly.prompt, model) : generate(assembly.prompt, model));
 	refuseTruncatedWorkerOutput({ agentId: instance.agentId, processLabel: "consult", model, generated });
 	const answerMarkdown = generated.text.trim();
 	if (!answerMarkdown) throw new Error("consult worker produced no text");
 
 	const warnings = ["no memory has been written", "the consulted room was not activated and records no trace of this consult"];
-	if (String(raw?.targetLifecycleStatus ?? "") === "needs_absorb") {
+	// Only where Memorize stays (a shared server): on the desktop nothing waits for it.
+	if (isSharedServer() && String(raw?.targetLifecycleStatus ?? "") === "needs_absorb") {
 		warnings.unshift("the consulted room has recent context awaiting Memorize; its stable memory may lag its latest sessions");
 	}
 	return {

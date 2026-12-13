@@ -8,8 +8,11 @@
 extends: electron-builder.yml
 win:
   # Sign only our own binaries (exxperts.exe, the NSIS installer and its
-  # uninstaller). The server payload rides third-party executables that are
-  # already Authenticode-signed by their publishers (the vendored OpenJS
+  # uninstaller) and the bundled uv.exe, which ships unsigned upstream and
+  # downloads the app's own Python: signed, antivirus programs leave it be, and
+  # package.mjs verifies its signature after the build. The server payload
+  # rides third-party executables that are already Authenticode-signed by
+  # their publishers (the vendored OpenJS
   # node.exe, esbuild.exe, recheck.exe); Azure Trusted Signing rejects
   # re-signing them (SignerSign() 0x80004005), so each is excluded via a
   # signExts negative pattern (str.endsWith semantics) and keeps its original

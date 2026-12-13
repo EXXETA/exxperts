@@ -2,13 +2,17 @@
 // with the cursor in the composer. The create answer carries the room's model
 // rows the way GET .../status does; Home enters only when the conversation
 // row has a model that can run, so without them the new card just waited.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+// The dialog asks for the room's name and the person's, nothing else: the room
+// it makes has the default working style, and a room in another keeps its own.
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -40,6 +44,12 @@ const agentDir = path.join(tempHome, ".exxperts", "agent");
 const appDir = path.join(tempHome, ".exxperts", "app");
 for (const dir of [agentsRoot, agentDir]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
+/** The working style a room's constitution on disk names, or null without one. */
+function styleOf(displayName: string): string | null {
+	const constitution = path.join(agentsRoot, displayName.toLowerCase().replaceAll(" ", "-"), "L1a.md");
+	return /<!-- exxeta:persistent-agent:l1a-mode-begin id=(\S+) -->/.exec(fs.readFileSync(constitution, "utf-8"))?.[1] ?? null;
+}
+
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
@@ -56,10 +66,7 @@ try {
 	] }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "custom-fake-claude" }, null, 2), { mode: 0o600 });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -74,20 +81,24 @@ try {
 	assert(effective?.provider === "fake-claude" && effective.model === "claude-fake", `the create answer carries the conversation model, got ${JSON.stringify(created.status?.models)}`);
 	assert(created.status?.models?.memory, "the create answer carries the memory row too");
 
+	// A room made in another working style, before the dialog made any.
+	const mentorRes = await authedFetch(`${baseUrl}/api/persistent-agents`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ displayName: "Mentor Room", userName: "Synthetic User", mode: "learning" }) });
+	assert(mentorRes.status === 201, `create answers 201, got ${mentorRes.status}`);
+	assert(styleOf("Mentor Room") === "learning", `the existing room is in its own style, got ${styleOf("Mentor Room")}`);
+
 	const browser = await chromium.launch();
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 
-		await page.getByRole("button", { name: "Create a new room" }).click();
+		await page.locator(".home-new-room").click();
 		const form = page.locator(".create-room-overlay .create-room-form");
 		await form.waitFor({ timeout: 10000 });
 		await form.locator(".create-room-field").filter({ hasText: "Room name" }).locator("input").fill("Browser Room");
 		await form.locator(".create-room-field").filter({ hasText: "Your name" }).locator("input").fill("Synthetic User");
+		const asked = await form.locator(".create-room-field > strong").allInnerTexts();
+		assert(JSON.stringify(asked) === JSON.stringify(["Room name", "Your name"]) && await form.getByRole("radio").count() === 0, `the dialog asks for the room's name and the person's, nothing else, got ${JSON.stringify(asked)} and ${await form.getByRole("radio").count()} choices`);
 		await form.getByRole("button", { name: "Create room" }).click();
 
 		// The room opens: its composer is there and holds the cursor.
@@ -96,6 +107,8 @@ try {
 		await waitUntil(() => composer.evaluate((el) => document.activeElement === el), "the composer holds the cursor", 10_000);
 		assert(await page.locator(".create-room-overlay").count() === 0, "the create dialog is closed");
 		assert(await page.getByText("Browser Room").count() > 0, "the open room is the new one");
+		assert(styleOf("Browser Room") === "default", `a room made in the dialog has the default style, got ${styleOf("Browser Room")}`);
+		assert(styleOf("Mentor Room") === "learning", `the existing room keeps its style, got ${styleOf("Mentor Room")}`);
 		await ctx.close();
 	} finally {
 		await browser.close();

@@ -28,10 +28,14 @@
 				"model": "gpt-fake",
 				"provider": "fake-gpt"
 			},
+			"pendingTransfers": [],
 			"persistentAgentId": "kill-room",
 			"persona": "business",
 			"reattaching": false,
-			"taken": [],
+			"taken": [
+				"k_first"
+			],
+			"takesMessages": true,
 			"type": "ready",
 			"waiting": [],
 			"withdrawn": []
@@ -55,14 +59,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "A desktop question",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_start"
 			},
@@ -72,14 +69,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "A desktop question",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_end"
 			},
@@ -146,23 +136,6 @@
 		},
 		{
 			"event": {
-				"message": {
-					"api": "openai-completions",
-					"content": [
-						{
-							"text": "A fresh answer.",
-							"type": "text"
-						}
-					],
-					"model": "gpt-fake",
-					"provider": "fake-gpt",
-					"responseId": "cmpl_kill",
-					"role": "assistant",
-					"stopReason": "stop",
-					"timestamp": "<varies>",
-					"usage": "<varies>"
-				},
-				"toolResults": [],
 				"type": "turn_end"
 			},
 			"seq": "<varies>",
@@ -170,34 +143,6 @@
 		},
 		{
 			"event": {
-				"messages": [
-					{
-						"content": [
-							{
-								"text": "A desktop question",
-								"type": "text"
-							}
-						],
-						"role": "user",
-						"timestamp": "<varies>"
-					},
-					{
-						"api": "openai-completions",
-						"content": [
-							{
-								"text": "A fresh answer.",
-								"type": "text"
-							}
-						],
-						"model": "gpt-fake",
-						"provider": "fake-gpt",
-						"responseId": "cmpl_kill",
-						"role": "assistant",
-						"stopReason": "stop",
-						"timestamp": "<varies>",
-						"usage": "<varies>"
-					}
-				],
 				"type": "agent_end"
 			},
 			"seq": "<varies>",
@@ -251,14 +196,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "The edited desktop question",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_start"
 			},
@@ -268,14 +206,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "The edited desktop question",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_end"
 			},
@@ -342,23 +273,6 @@
 		},
 		{
 			"event": {
-				"message": {
-					"api": "openai-completions",
-					"content": [
-						{
-							"text": "A fresh answer.",
-							"type": "text"
-						}
-					],
-					"model": "gpt-fake",
-					"provider": "fake-gpt",
-					"responseId": "cmpl_kill",
-					"role": "assistant",
-					"stopReason": "stop",
-					"timestamp": "<varies>",
-					"usage": "<varies>"
-				},
-				"toolResults": [],
 				"type": "turn_end"
 			},
 			"seq": "<varies>",
@@ -366,34 +280,6 @@
 		},
 		{
 			"event": {
-				"messages": [
-					{
-						"content": [
-							{
-								"text": "The edited desktop question",
-								"type": "text"
-							}
-						],
-						"role": "user",
-						"timestamp": "<varies>"
-					},
-					{
-						"api": "openai-completions",
-						"content": [
-							{
-								"text": "A fresh answer.",
-								"type": "text"
-							}
-						],
-						"model": "gpt-fake",
-						"provider": "fake-gpt",
-						"responseId": "cmpl_kill",
-						"role": "assistant",
-						"stopReason": "stop",
-						"timestamp": "<varies>",
-						"usage": "<varies>"
-					}
-				],
 				"type": "agent_end"
 			},
 			"seq": "<varies>",
@@ -442,14 +328,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "A desktop question hold-answer-desk-queue",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_start"
 			},
@@ -459,14 +338,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "A desktop question hold-answer-desk-queue",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_end"
 			},
@@ -549,23 +421,6 @@
 		},
 		{
 			"event": {
-				"message": {
-					"api": "openai-completions",
-					"content": [
-						{
-							"text": "A held answer begins.",
-							"type": "text"
-						}
-					],
-					"model": "gpt-fake",
-					"provider": "fake-gpt",
-					"responseId": "cmpl_kill",
-					"role": "assistant",
-					"stopReason": "stop",
-					"timestamp": "<varies>",
-					"usage": "<varies>"
-				},
-				"toolResults": [],
 				"type": "turn_end"
 			},
 			"seq": "<varies>",
@@ -588,6 +443,7 @@
 			"type": "event"
 		},
 		{
+			"afterAnswer": true,
 			"id": "s_desk",
 			"seq": "<varies>",
 			"text": "queued on the desktop",
@@ -596,14 +452,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "queued on the desktop",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_start"
 			},
@@ -613,14 +462,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "queued on the desktop",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_end"
 			},
@@ -687,23 +529,6 @@
 		},
 		{
 			"event": {
-				"message": {
-					"api": "openai-completions",
-					"content": [
-						{
-							"text": "A fresh answer.",
-							"type": "text"
-						}
-					],
-					"model": "gpt-fake",
-					"provider": "fake-gpt",
-					"responseId": "cmpl_kill",
-					"role": "assistant",
-					"stopReason": "stop",
-					"timestamp": "<varies>",
-					"usage": "<varies>"
-				},
-				"toolResults": [],
 				"type": "turn_end"
 			},
 			"seq": "<varies>",
@@ -711,60 +536,6 @@
 		},
 		{
 			"event": {
-				"messages": [
-					{
-						"content": [
-							{
-								"text": "A desktop question hold-answer-desk-queue",
-								"type": "text"
-							}
-						],
-						"role": "user",
-						"timestamp": "<varies>"
-					},
-					{
-						"api": "openai-completions",
-						"content": [
-							{
-								"text": "A held answer begins.",
-								"type": "text"
-							}
-						],
-						"model": "gpt-fake",
-						"provider": "fake-gpt",
-						"responseId": "cmpl_kill",
-						"role": "assistant",
-						"stopReason": "stop",
-						"timestamp": "<varies>",
-						"usage": "<varies>"
-					},
-					{
-						"content": [
-							{
-								"text": "queued on the desktop",
-								"type": "text"
-							}
-						],
-						"role": "user",
-						"timestamp": "<varies>"
-					},
-					{
-						"api": "openai-completions",
-						"content": [
-							{
-								"text": "A fresh answer.",
-								"type": "text"
-							}
-						],
-						"model": "gpt-fake",
-						"provider": "fake-gpt",
-						"responseId": "cmpl_kill",
-						"role": "assistant",
-						"stopReason": "stop",
-						"timestamp": "<varies>",
-						"usage": "<varies>"
-					}
-				],
 				"type": "agent_end"
 			},
 			"seq": "<varies>",
@@ -813,14 +584,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "A desktop question hold-answer-desk-stop",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_start"
 			},
@@ -830,14 +594,7 @@
 		{
 			"event": {
 				"message": {
-					"content": [
-						{
-							"text": "A desktop question hold-answer-desk-stop",
-							"type": "text"
-						}
-					],
-					"role": "user",
-					"timestamp": "<varies>"
+					"role": "user"
 				},
 				"type": "message_end"
 			},
@@ -899,24 +656,6 @@
 		},
 		{
 			"event": {
-				"message": {
-					"api": "openai-completions",
-					"content": [
-						{
-							"text": "A held answer begins.",
-							"type": "text"
-						}
-					],
-					"errorMessage": "Request was aborted",
-					"model": "gpt-fake",
-					"provider": "fake-gpt",
-					"responseId": "cmpl_kill",
-					"role": "assistant",
-					"stopReason": "aborted",
-					"timestamp": "<varies>",
-					"usage": "<varies>"
-				},
-				"toolResults": [],
 				"type": "turn_end"
 			},
 			"seq": "<varies>",
@@ -925,35 +664,6 @@
 		{
 			"event": {
 				"endedBy": "stop",
-				"messages": [
-					{
-						"content": [
-							{
-								"text": "A desktop question hold-answer-desk-stop",
-								"type": "text"
-							}
-						],
-						"role": "user",
-						"timestamp": "<varies>"
-					},
-					{
-						"api": "openai-completions",
-						"content": [
-							{
-								"text": "A held answer begins.",
-								"type": "text"
-							}
-						],
-						"errorMessage": "Request was aborted",
-						"model": "gpt-fake",
-						"provider": "fake-gpt",
-						"responseId": "cmpl_kill",
-						"role": "assistant",
-						"stopReason": "aborted",
-						"timestamp": "<varies>",
-						"usage": "<varies>"
-					}
-				],
 				"type": "agent_end"
 			},
 			"seq": "<varies>",

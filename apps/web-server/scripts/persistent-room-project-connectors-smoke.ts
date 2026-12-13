@@ -16,7 +16,7 @@
 //  - a connector from the person's settings still starts in the folder it
 //    always started in (the server's own working folder, or its `cwd`);
 //  - a bounded room's write tool cannot create `.mcp.json` or `.pi/mcp.json`.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -42,7 +42,8 @@ process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 delete process.env.EXXETA_PERSISTENT_ROOM_AGENT;
 delete process.env.MCP_DIRECT_TOOLS;
 
-const { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } = await import("./smoke-server-process.js");
+const { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } = await import("./smoke-server-process.js");
+const { startSmokeServer } = await import("./smoke-server-start.js");
 type AuthedFetchInit = Parameters<typeof authedFetch>[1];
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -200,7 +201,7 @@ async function openRoom(agentId: string, conversationId: string, prompt?: string
 		await waitForTurnSettled(requestJson, agentId, `${conversationId}: the turn has settled before the next seed`);
 		for (const frame of frames) {
 			const event = frame?.event;
-			if (frame?.type === "event" && event?.type === "tool_execution_end") toolResults.push(JSON.stringify(event?.result ?? "").slice(0, 400));
+			if (frame?.type === "event" && event?.type === "message_end" && event.message?.role === "toolResult") toolResults.push(JSON.stringify({ content: event.message.content, details: event.message.details }).slice(0, 400));
 		}
 	}
 	try { socket.close(); } catch {}
@@ -246,10 +247,7 @@ try {
 	fs.writeFileSync(path.join(productAppRoot, "openai-compatible-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible", providerId: "openai-compatible", label: "Synthetic Gateway", roomModels: [{ modelId: "room-model", label: "Room Model" }], maintenanceModel: "room-model" }, null, 2), { mode: 0o600 });
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2), { mode: 0o600 });
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, {
 			PORT: String(port),
 			...SMOKE_SERVER_AUTH_ENV,

@@ -15,6 +15,8 @@
 // sentence takes a second line, and a folded turn is the same card; a
 // refusal reads calm and apart from a failure; a declined command is
 // said once on the screen; a screen reader hears each step's state in words;
+// a finished step's card keeps its time after a reload, whether the page or
+// the server saved its turn, and one saved with no start shows none;
 // and a running command counts on from when it began, after a reload too,
 // even with the browser's clock ahead of the server's.
 // Offline: no provider. The last section starts a real server with a
@@ -26,7 +28,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, type AuthedFetchInit, putRunWithoutAsking } from "./smoke-server-process.js";
-import { BOX_FAULT_SENTENCE } from "../src/room-box/card-text.js";
+import { BOX_FAULT_SENTENCE, RUN_OUTSIDE_BOX_TOOL_NAME, waitingForAsker } from "../src/room-box/card-text.js";
 import { skillsFolderRefusal } from "../src/room-files.js";
 import { STOP_QUESTIONS_SENTENCE } from "../src/server-stop.js";
 import { STOPPED_BEFORE_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
@@ -208,7 +210,7 @@ await check("a question nobody was there to answer never offers its buttons or c
 	}
 	assert(card("Run this command?", true).includes("<button"), "a question still open keeps its buttons");
 	const app = fs.readFileSync(new URL("../../web-ui/src/App.tsx", import.meta.url), "utf8");
-	assert(/items=\{shownItems\}/.test(app) && /withUnansweredApprovals\(items, liveApprovalIds\)/.test(app), "the room's chat shows its items with ended questions resolved");
+	assert(/\{ seq: -1, items: shownItems \}/.test(app) && /afterCleared\(chatParts,/.test(app) && /withUnansweredApprovals\(items, liveApprovalIds\)/.test(app), "the room's chat shows its items with ended questions resolved");
 	const resolve = app.slice(app.indexOf("const resolveApproval = useCallback"), app.indexOf("const openApprovalPreview"));
 	assert(/if \(!liveApprovalIdsRef\.current\.has\(requestId\)\) return;/.test(resolve), "an answer to a question that ended is never sent or recorded");
 });
@@ -361,7 +363,8 @@ await check("a refusal is calm and reads apart from a failure", () => {
 		["a connector that is off", { name: "mcp", args: { connect: "deepwiki" }, details: { error: "connector_not_enabled", server: "deepwiki" }, result: "Connector \"deepwiki\" is not enabled for this room. Room settings control which connectors this room can use." }, "This connector is not on for this room. You can turn it on in Room settings, Connectors."],
 		["a file that is already there", { name: "write", args: { path: "notes.txt" }, result: "File already exists in selected workspace. Set overwrite=true to replace it." }, "That file is already there; the room did not overwrite it."],
 		["a specialist over the limit", { name: "delegate_task", args: { template: "diagram-svg" }, result: "The specialist limit (2 at a time) is reached. Wait for a running task to finish or ask the user to stop one." }, "2 specialists are already working. Try again when one finishes."],
-		["web search switched off in AI setup", { name: "web_search", args: { query: "export guide weekly csv" }, details: { configured: false, provider: "disabled" }, result: "Web search is switched off in AI setup under Web search. Turn it back on there to use it." }, "Web search is switched off in AI setup under Web search. Turn it back on there to use it."],
+		["web search switched off in Settings", { name: "web_search", args: { query: "export guide weekly csv" }, details: { configured: false, provider: "disabled" }, result: "Web search is switched off in Settings. Turn it back on there to use it." }, "Web search is switched off in Settings. Turn it back on there to use it."],
+		["web search switched off, in a conversation from before the page was renamed", { name: "web_search", args: { query: "export guide weekly csv" }, details: { configured: false, provider: "disabled" }, result: "Web search is switched off in AI setup under Web search. Turn it back on there to use it." }, "Web search is switched off in AI setup under Web search. Turn it back on there to use it."],
 		["web search off on a shared server", { name: "web_search", args: { query: "export guide weekly csv" }, details: { configured: false, provider: "disabled" }, result: "Web search is off on this server. Your admin can turn it on under Web search." }, "Web search is off on this server. Your admin can turn it on under Web search."],
 	];
 	for (const [what, item, line] of refusals) {
@@ -427,7 +430,7 @@ await check("a screen reader hears the state in words, not the mark's name", () 
 });
 
 await check("a group of steps that were all refused reads as a refusal; a real failure or a step that worked keeps the group's look", () => {
-	const off = "Web search is switched off in AI setup under Web search. Turn it back on there to use it.";
+	const off = "Web search is switched off in Settings. Turn it back on there to use it.";
 	const search = (id: string, result: string, status = "error") => ({ kind: "tool", id, name: "web_search", args: { query: `query ${id}` }, status, result, details: status === "error" ? { configured: false, provider: "disabled" } : {} });
 	const page = (id: string, result: string, status = "error") => ({ kind: "tool", id, name: "fetch_url", args: { url: `https://${id}.example.com` }, status, result, details: status === "done" ? { title: id } : {} });
 	const blocked = "Content policy blocked tool 'fetch_url': blocked GitHub token-looking value. Do not try this file or value again another way.";
@@ -591,6 +594,15 @@ await check("a chained command is named by itself, in code, wherever its step sh
 	assert(running[0]?.state === "running" && running[0].html.includes(`<span class="wk-sweep">Running ${code}</span>`), `a running row sweeps over the command too, got ${JSON.stringify(running)}`);
 	const dated = rowsOf(card([toolItem("c10", { name: "bash", status: "done", args: { command: 'echo "$(date)"' }, result: "x" }), toolItem("c11", { name: "bash", status: "done", args: { command: "echo '$(date)'" }, result: "x" })], { endTs: 3_000 }));
 	assert(dated[0]?.html.includes('<code class="wk-code">echo "$(date)"</code>') && dated[1]?.words.startsWith("Ran echo") && !dated[1].html.includes("wk-code"), `a second program in double quotes is named in code, one in single quotes is not, got ${JSON.stringify(dated)}`);
+});
+
+await check("a running command whose question to run outside the room is another person's says it waits for them, never for the reader", () => {
+	const items = (more: Record<string, unknown>) => [toolItem("w1", { name: RUN_OUTSIDE_BOX_TOOL_NAME, status: "running", args: { command: "npm test" } }), { kind: "approval", id: "wa", requestId: "wr", uiKind: "outside", title: "Run this outside the room?", command: "npm test", ...more }];
+	const read = (html: string) => ({ head: /class="wk-lbl[^"]*">([\s\S]*?)<\/span>/.exec(html)?.[1], rows: cardRows(html).length, line: /<p class="ask-waiting-line"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] });
+	const theirs = read(card(items({ waitingFor: { name: "Anna Berg" } }), { live: true }));
+	assert(theirs.head === "Waiting" && theirs.line === waitingForAsker("Anna Berg") && theirs.rows === 0, `another person's question: the card waits, its line names them, and no row asks, got ${JSON.stringify(theirs)}`);
+	const own = read(card(items({}), { live: true }));
+	assert(own.head === undefined && own.line === undefined && own.rows === 0, `[control] the reader's own question stands in the panel alone, got ${JSON.stringify(own)}`);
 });
 
 // One command waiting for the person, its question as the room's server asks it (`asked`: the server's text, when it differs).
@@ -1012,7 +1024,7 @@ await check("with two connector calls running at once, each question sits on its
 	const runningCall = (id: string, callId: string, tool: string, use: string) => toolItem(id, { name: "mcp", callId, args: { tool }, status: "running", startedAt: 3_000, details: { connector: "Asana", connectorId: "asana", use } });
 	const first = runningCall("c1", "call-1", "asana_delete_project", "Delete project in Asana");
 	const second = runningCall("c2", "call-2", "asana_archive_board", "Archive board in Asana");
-	const askFor = (id: string, title: string, toolCallId?: string) => ({ kind: "approval", id, requestId: id, uiKind: "connector", title, connector: "Asana", sent: "{}", cut: 0, lasting: false, ...(toolCallId ? { toolCallId } : {}) });
+	const askFor = (id: string, title: string, toolCallId?: string) => ({ kind: "approval", id, requestId: id, uiKind: "connector", title, connector: "Asana", sent: "{}", lasting: false, ...(toolCallId ? { toolCallId } : {}) });
 	// The first call's question, asked while the second call is the newest step.
 	const pieces = look.workPieces([first, second, askFor("q1", "Use Delete project in Asana?", "call-1")]);
 	const owner = pieces.find((piece: any) => piece.kind === "step" && piece.ask?.id === "q1");
@@ -1021,7 +1033,7 @@ await check("with two connector calls running at once, each question sits on its
 	const owners = Object.fromEntries(both.filter((piece: any) => piece.kind === "step").map((piece: any) => [piece.item.id, piece.ask?.id ?? null]));
 	assert(owners.c1 === "q1" && owners.c2 === "q2", `each question on its own step, whichever came first, got ${JSON.stringify(owners)}`);
 	const shown = await draw(stretch([first, second, askFor("q1", "Use Delete project in Asana?", "call-1")], 3_500));
-	assert((shown.textContent ?? "").includes("Archive board in Asana") && (shown.textContent ?? "").includes("Delete project in Asana"), `the other step keeps its own name while one asks, got ${shown.textContent}`);
+	assert((shown.textContent ?? "").includes("Archive board in Asana") && (shown.textContent ?? "").includes("Waiting for your OK"), `the other step keeps its own name while one asks, got ${shown.textContent}`);
 	// Saved before questions named their call: the newest running step, as before.
 	const older = look.workPieces([first, second, askFor("q3", "Use Delete project in Asana?")]);
 	assert(older.find((piece: any) => piece.kind === "step" && piece.ask?.id === "q3")?.item.id === "c2", "a question without its call's id is placed as before");
@@ -1049,8 +1061,8 @@ await check("a connector step and the card it asked fold to the step's own line,
 	const sameRows = await openCard(act, sameWords);
 	assert(JSON.stringify(sameRows) === JSON.stringify(["row done: Used Delete project in Asana", connectorOut(`{"project":"Q3"}`, connectorDeclined.result), "row done: Allowed · Use Delete project in Asana?"]), `a reply that worked shows what came back, got ${JSON.stringify(sameRows)}`);
 	// The question in the panel: each of its three answers, as the server's closing frame names it, on the first reply and sent again after a reconnect.
-	const { answeredLabel }: any = await import(new URL("../../web-ui/src/components/box-ask-rows.tsx", import.meta.url).href);
-	const panelCard = (id: string, taken: string) => ({ kind: "approval", id, requestId: id, uiKind: "connector", title: "Use Delete project in Asana?", connector: "Asana", sent: "{}", cut: 0, lasting: true, done: answeredLabel({ uiKind: "connector" } as any, taken) });
+	const { answeredLabel }: any = await import(new URL("../../web-ui/src/card-answers.ts", import.meta.url).href);
+	const panelCard = (id: string, taken: string) => ({ kind: "approval", id, requestId: id, uiKind: "connector", title: "Use Delete project in Asana?", connector: "Asana", sent: "{}", lasting: true, done: answeredLabel({ uiKind: "connector" } as any, taken) });
 	for (const [taken, row] of [["once", "row done: Allowed · Use Delete project in Asana?"], ["room", "row done: Always allowed · Use Delete project in Asana?"]] as const) {
 		const answered = await draw(stretch([connectorStep(`p-${taken}`, { status: "done", result: "ok", details: { mode: "call", server: "asana", tool: "delete_project" } }), panelCard(`p-${taken}-ask`, taken)]));
 		const answeredRows = await openCard(act, answered);
@@ -1059,6 +1071,25 @@ await check("a connector step and the card it asked fold to the step's own line,
 	const notNow = await draw(stretch([connectorStep("p-decline", connectorDeclined), panelCard("p-decline-ask", "decline")]));
 	const notNowRows = await openCard(act, notNow);
 	assert(JSON.stringify(notNowRows) === JSON.stringify(["row denied: You declined this, so nothing changed in Asana."]), `Not now: the step's row says the no once, got ${JSON.stringify(notNowRows)}`);
+	// A card the server closed with the value it took reads as the button that gives it, live and when a shared
+	// server's conversation is loaded with the card still open in it.
+	const { closedCardLabel }: any = await import(new URL("../../web-ui/src/card-answers.ts", import.meta.url).href);
+	const { loadedThreadItems }: any = await import(new URL("../../web-ui/src/room-thread-items.ts", import.meta.url).href);
+	const asks = { confirm: { uiKind: "confirm", title: "Overwrite the report?" }, select: { uiKind: "select", title: "Which one?", options: ["Q3", "Q4"] }, input: { uiKind: "input", title: "Its name?" } };
+	for (const [ask, closing, want] of [
+		[asks.confirm, { reason: "answered", value: true }, "Yes"],
+		[asks.confirm, { reason: "answered", value: false }, "No"],
+		[asks.select, { reason: "answered", value: "Q4" }, "Q4"],
+		[asks.input, { reason: "answered", value: "Budget" }, "Submitted"],
+		[asks.input, { reason: "answered", value: false }, "(empty)"],
+		[{ uiKind: "connector", title: "Use Delete project in Asana?" }, { reason: "answered", taken: "once" }, answeredLabel({ uiKind: "connector" } as any, "once")],
+	] as const) {
+		assert(closedCardLabel({ kind: "approval", id: "c", requestId: "c", ...ask }, closing) === want, `${ask.uiKind} closed with ${JSON.stringify(closing)} reads ${want}, got ${closedCardLabel({ kind: "approval", id: "c", requestId: "c", ...ask }, closing)}`);
+		const [loaded] = loadedThreadItems([{ kind: "approval", id: "c", requestId: "c", ...ask, stopped: true, closed: closing }]);
+		assert(loaded.done === want && loaded.stopped === undefined, `a loaded ${ask.uiKind} card closed with ${JSON.stringify(closing)} reads ${want}, got ${JSON.stringify(loaded)}`);
+	}
+	const [stillOpen] = loadedThreadItems([{ kind: "approval", id: "c", requestId: "c", ...asks.confirm }]);
+	assert(stillOpen.done === undefined, `a loaded card with no closing still asks, got ${JSON.stringify(stillOpen)}`);
 	// Without its card, the step keeps the words it has: its tool's own name, and no connector's key where its name isn't known.
 	const bare = await draw(stretch([connectorStep("a2", { status: "done", result: "ok", details: { mode: "call", server: "asana", tool: "delete_project" } })]));
 	assert(headOf(bare).label === "Used Delete project", `no card: the step's own words, got ${JSON.stringify(headOf(bare))}`);
@@ -1146,6 +1177,52 @@ await check("a connector look-up step (connect, list, search, describe, status, 
 		await act(() => (folded.querySelector(".wk-in .wk-row button") as HTMLButtonElement).click());
 		assert(JSON.stringify(shownRows(folded).slice(3)) === JSON.stringify([connectorOut(`{"customer":"Ada"}`, `{"sent":true}`)]) && !MODEL_WORDS.test((folded.textContent ?? "").replace(`{"customer":"Ada"}`, "")), `${when}: the call opens to what it sent and what came back, got ${JSON.stringify(shownRows(folded))}`);
 	}
+}));
+
+const { createTurnStepLog } = await import("../src/persistent-room-turn-steps.js");
+await check("two turns with a connector step each show their time live and after a reload, whether the page or the server saved the turn; a step saved with no start, or in a turn saved without a key, shows none; one followed by a long answer shows its own time, not the answer's", () => onLivePage(async (draw) => {
+	const timeOf = (card: HTMLElement) => card.querySelector(".wk-head .wk-time")?.textContent ?? "";
+	const used = { status: "done", result: "April sales.pdf", args: { tool: "report_desk_list_reports", server: "report-desk" }, details: { mode: "call", server: "report-desk", connector: "Report desk", use: "List reports in Report desk" } };
+	// Each card ends where its answer begins, as the room draws it (in-room-chat.tsx): 400 ms after the step began.
+	const card = (items: Record<string, unknown>[], live = false) => draw(createElement(workCard.WorkStretch, { items, live, endTs: 3_400, elsewhere: false, keyboardApprovalId: null, onResolve: () => undefined }));
+	const watched = (id: string) => connectorStep(id, used);
+	const live = [await card([watched("st-1")]), await card([watched("st-2")])];
+	assert(live.every((one) => timeOf(one) === "0.4 s"), `live, each step's card shows its time, got ${JSON.stringify(live.map(timeOf))}`);
+	const running = await card([connectorStep("st-run", { status: "running", endedAt: undefined, startedAt: Date.now() - 5_000 })], true);
+	assert(/^\d+ s$/.test(timeOf(running)), `a running step's card counts on, got ${JSON.stringify(timeOf(running))}`);
+	// Turn 1 as the page saves it; turn 2 as the server saves a turn nobody watched to its end (persistent-room-turn-steps.ts), under its message's key, its call written at 3 000.
+	const byPage = reloaded([watched("st-1")]);
+	const serverSaved = (key?: string) => {
+		const log = createTurnStepLog(key);
+		if (key) log.frame({ type: "message_start", message: { role: "assistant" } });
+		log.note({ role: "assistant", content: [{ type: "toolCall", id: "c2", name: "mcp", arguments: used.args }] }, { now: 3_000 });
+		log.note({ role: "toolResult", toolCallId: "c2", toolName: "mcp", content: [{ type: "text", text: used.result }], isError: false, details: used.details });
+		return JSON.parse(JSON.stringify(key ? log.keyedItems() : log.items("st-2")));
+	};
+	const landed = serverSaved("k2");
+	const shown = [await card(byPage), await card(loadedThreadItems(landed))];
+	assert(shown.every((one) => (one.textContent ?? "").includes("Used List reports in Report desk")), `after a reload, both are the connector's step, got ${JSON.stringify(shown.map((one) => one.textContent))}`);
+	assert(shown.every((one) => timeOf(one) === "0.4 s"), `after a reload, both steps' cards show their time, got ${JSON.stringify(shown.map(timeOf))}`);
+	// A turn the server saved before it kept a step's start.
+	const older = await card(loadedThreadItems(landed.map(({ startedAt: _startedAt, ...item }: Record<string, unknown>) => item)));
+	assert((older.textContent ?? "").includes("Used List reports in Report desk") && timeOf(older) === "", `a step saved with no start shows no time, got ${JSON.stringify(timeOf(older))}`);
+	// A turn the server saves with no key (a message sent without one, a scheduled run): its answer is dated when the turn settles, so its step keeps no start and its card no time.
+	const unkeyed = await card(loadedThreadItems(serverSaved()));
+	assert((unkeyed.textContent ?? "").includes("Used List reports in Report desk") && timeOf(unkeyed) === "", `a step of a turn the server saved without a key shows no time, got ${JSON.stringify(timeOf(unkeyed))}`);
+	// A turn the server saves under its message's key: a 0.3 s step, then an answer that takes 15 s to write. The card ends at the answer's first words, as the page ends it.
+	const keyed = createTurnStepLog("k1");
+	const wordsAt = Date.now();
+	keyed.frame({ type: "message_start", message: { role: "assistant" } });
+	keyed.note({ role: "assistant", content: [{ type: "toolCall", id: "c3", name: "mcp", arguments: used.args }] }, { now: wordsAt - 300 });
+	keyed.note({ role: "toolResult", toolCallId: "c3", toolName: "mcp", content: [{ type: "text", text: used.result }], isError: false, details: used.details });
+	keyed.frame({ type: "message_start", message: { role: "assistant" } });
+	keyed.frame({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } });
+	keyed.frame({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "The report desk lists" } });
+	keyed.note({ role: "assistant", content: [{ type: "text", text: "The report desk lists April sales." }] }, { now: wordsAt + 15_000 });
+	const keyedLanded = loadedThreadItems(JSON.parse(JSON.stringify(keyed.keyedItems())));
+	const answerAt = keyedLanded.findIndex((item: Record<string, unknown>) => item.kind === "assistant");
+	const longAnswer = await draw(createElement(workCard.WorkStretch, { items: keyedLanded.slice(0, answerAt), live: false, endTs: keyedLanded[answerAt]?.ts, elsewhere: false, keyboardApprovalId: null, onResolve: () => undefined }));
+	assert(/^0\.\d s$/.test(timeOf(longAnswer)), `a step the server saved, followed by a long answer, shows its own time after a reload, not the answer's, got ${JSON.stringify(timeOf(longAnswer))}`);
 }));
 
 // A sign-in the assistant started that worked: the adapter's manual instructions (proxy-modes.ts, formatManualAuthInstructions) hold the address the person opens.
@@ -1396,10 +1473,10 @@ await check("a running command counts on from when it began, after a reload too"
 		assert((await putRunWithoutAsking(`${baseUrl}/api/persistent-agents/${encodeURIComponent(roomId)}/bash-settings`, true)).status === 200, "commands run without asking");
 		const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 		const enter = async () => {
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await page.waitForLoadState("networkidle");
 			if (await page.locator(".whats-new-close").count()) await page.locator(".whats-new-close").click();
-			await page.locator(".persistent-agent-card").filter({ hasText: "Long Command Desk" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.locator(".persistent-agent-card").filter({ hasText: "Long Command Desk" }).getByRole("link").click();
 			await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15_000 });
 			await page.waitForTimeout(800);
 		};
@@ -1429,10 +1506,10 @@ await check("a running command counts on from when it began, after a reload too"
 		assert(skewedRoom.status === 201 && (await api(`/api/persistent-agents/${encodeURIComponent(skewedId)}/workspace-default`, { method: "PUT", body: JSON.stringify({ root: workspaceRoot, workspaceAccessMode: "localFiles", bashEnabled: true }) })).status === 200 && (await putRunWithoutAsking(`${baseUrl}/api/persistent-agents/${encodeURIComponent(skewedId)}/bash-settings`, true)).status === 200, "a second room with Bash on, commands run without asking");
 		const skewed = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 		await skewed.addInitScript(() => { const real = Date.now.bind(Date); Date.now = () => real() + 130_000; });
-		await skewed.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await skewed.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await skewed.waitForLoadState("networkidle");
 		if (await skewed.locator(".whats-new-close").count()) await skewed.locator(".whats-new-close").click();
-		await skewed.locator(".persistent-agent-card").filter({ hasText: "Skewed Clock Desk" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await skewed.locator(".persistent-agent-card").filter({ hasText: "Skewed Clock Desk" }).getByRole("link").click();
 		await skewed.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15_000 });
 		await sendInRoom(skewed, "Run the long check.");
 		const shownTime = skewed.locator('.wk-row[data-s="running"] .wk-meta').first();
@@ -1441,10 +1518,10 @@ await check("a running command counts on from when it began, after a reload too"
 		assert(/^\d s$/.test(firstShown), `with the browser's clock ahead, a command that just began counts from 0 s, got ${JSON.stringify(firstShown)}`);
 		// After a reload the running command is replayed before any live step: it still counts in seconds, not from 2 min 10 s.
 		const replayed = new Promise<void>((resolve) => skewed.on("websocket", (ws) => ws.on("framereceived", (frame) => { if (String(frame.payload).includes('"turn_reattach_replay_done"')) resolve(); })));
-		await skewed.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+		await skewed.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await skewed.waitForLoadState("networkidle");
 		if (await skewed.locator(".whats-new-close").count()) await skewed.locator(".whats-new-close").click();
-		await skewed.locator(".persistent-agent-card").filter({ hasText: "Skewed Clock Desk" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await skewed.locator(".persistent-agent-card").filter({ hasText: "Skewed Clock Desk" }).getByRole("link").click();
 		// The card can show before the replay dates it; its next tick shows the replayed start.
 		await replayed;
 		await skewed.waitForTimeout(1_500);

@@ -8,7 +8,6 @@
 	border-radius: var(--exx-radius-card);
 	background: var(--exx-surface);
 	width: 100%;
-	max-width: 760px;
 	animation: wk-rise 200ms cubic-bezier(.2, 0, 0, 1);
 }
 .wk-head {
@@ -64,17 +63,16 @@ button.wk-head:hover:not(:disabled) { color: var(--exx-text-soft); }
 .wk-open .wk-caret { margin-left: 4px; vertical-align: middle; }
 .wk-dot {
 	display: inline-block;
-	width: 7px;
-	height: 7px;
+	width: 8px;
+	height: 8px;
 	border-radius: 50%;
-	background: var(--exx-working);
+	background: var(--exx-text-muted);
 	animation: wk-breathe 1.6s ease-in-out infinite;
 }
-.wk-card.waiting .wk-head { color: var(--exx-warning); }
-.wk-card.waiting .wk-dot { background: var(--exx-warning); animation: none; }
-/* Waiting on the room's question above the message box, or on another person's answer: the head stays quiet, its dot still. */
-.wk-card.asks .wk-dot { background: var(--exx-text-muted); animation: none; }
-.wk-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 280ms cubic-bezier(.2, 0, 0, 1), opacity 200ms; }
+/* A question stays calm: the dot says it needs the person. */
+.wk-card.waiting .wk-head { color: var(--exx-text); }
+.wk-card:is(.waiting, .asks) .wk-dot { background: var(--exx-input-needed); animation: none; }
+.wk-body { display: grid; grid-template-rows: 1fr; transition: opacity var(--move-small) var(--move-ease); }
 .wk-card[data-open="0"] .wk-body { grid-template-rows: 0fr; opacity: 0; }
 .wk-in { overflow: hidden; min-height: 0; }
 .wk-rows { border-top: 1px solid var(--exx-divider); padding: 4px 0; }
@@ -125,10 +123,10 @@ button.wk-tx:hover { color: var(--exx-text); }
 	display: inline-block;
 	width: 11px;
 	height: 11px;
-	border: 1.5px solid var(--exx-border);
-	border-top-color: var(--exx-text-soft);
+	border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+	border-top-color: currentColor;
 	border-radius: 50%;
-	animation: wk-spin 0.9s linear infinite;
+	animation: spin .7s linear infinite;
 }
 .wk-line { padding: 0 12px 6px 37px; color: var(--exx-text-muted); font-size: 13px; }
 .wk-more { display: block; padding: 4px 12px 4px 37px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -159,11 +157,10 @@ button.wk-tx:hover { color: var(--exx-text); }
 	column-gap: 10px;
 	row-gap: 8px;
 	align-items: start;
-	margin: 4px 6px;
-	padding: 9px 10px;
-	border: 1px solid color-mix(in srgb, var(--exx-warning) 45%, transparent);
+	margin: 6px 8px;
+	padding: 10px 12px;
 	border-radius: 10px;
-	background: color-mix(in srgb, var(--exx-warning) 7%, transparent);
+	background: color-mix(in srgb, var(--exx-text) 5%, transparent);
 	animation: wk-fade 200ms both;
 }
 .wk-ask > .wk-row-ic { grid-area: 1 / 1; }
@@ -178,21 +175,24 @@ button.wk-tx:hover { color: var(--exx-text); }
 /* In a card's head the command keeps the head's quiet colour, as the head's other words do. */
 .wk-head .wk-code { color: inherit; }
 /* Six whole lines at the line height the box inherits: counted in ems, a six-line script overflowed by a sliver and showed a scrollbar. */
-.wk-ask-sub { color: var(--exx-text-muted); font-family: var(--exx-font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6lh; overflow: auto; }
+.wk-ask-sub { color: var(--exx-text-muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6lh; overflow: auto; }
 .wk-ask-meta { color: var(--exx-text-muted); font-size: 12px; }
+/* How long a quiet row's question has waited: a line of its own under the question, so the question keeps its width. */
 .wk-ask-more { justify-self: start; padding: 2px 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
 .wk-ask-more:hover { color: var(--exx-text); }
 .wk-ask-facts { color: var(--exx-text-muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.wk-ask-input { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--exx-border); border-radius: var(--exx-radius-control); background: var(--exx-surface-inset); color: var(--exx-text); font: inherit; font-size: 13px; resize: vertical; }
+.wk-ask-input { margin-top: 6px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--exx-text); font: inherit; font-size: 13px; resize: vertical; }
+.wk-ask-input:focus { outline: none; border-color: color-mix(in srgb, var(--exx-text) 45%, transparent); box-shadow: none; }
 .wk-ask-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-self: end; }
 /* A question in another person's answer: the same card, quiet, with whom it waits for where its answers would be. */
-.wk-ask[data-s="waiting"] { border-color: var(--exx-border); background: var(--exx-surface-inset); }
 .wk-ask-wait { grid-column: 2; justify-self: end; color: var(--exx-text-muted); font-size: 12.5px; }
 /* An answer's key sits after its word, the gap the words of a row keep. */
 .wk-btn kbd { margin-inline-start: 7px; padding: 1px 5px; border: 1px solid currentColor; border-radius: 5px; background: transparent; color: inherit; font-family: inherit; font-size: 11px; line-height: 1.2; opacity: 0.7; animation: wk-fade 150ms both; }
 
 /* Thinking with no steps beside it: one line, opening to the whole thought. */
 .wk-thought { display: grid; gap: 2px; animation: wk-rise 200ms cubic-bezier(.2, 0, 0, 1); }
+.wk-thought .wk-time:empty { display: none; }
+.wk-thought .wk-lead { min-width: 0; }
 .wk-thought .wk-head { width: auto; justify-self: start; padding: 2px 0; }
 .wk-full { max-height: calc(12 * 1.55em); overflow: auto; padding: 10px 0 10px 23px; color: var(--exx-text-muted); font-size: 14px; animation: wk-fade 200ms both; }
 .wk-full .md, .wk-out-thought .md { color: inherit; }
@@ -216,7 +216,6 @@ button.wk-tx:hover { color: var(--exx-text); }
 [data-offscreen] .wk-sweep, [data-offscreen] .wk-dot, [data-offscreen] .wk-spin { animation-play-state: paused; }
 
 @keyframes wk-sweep { from { background-position: 100% 0; } to { background-position: 0% 0; } }
-@keyframes wk-spin { to { transform: rotate(360deg); } }
 @keyframes wk-breathe { 0%, 100% { opacity: 0.45; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
 @keyframes wk-rise { from { opacity: 0; transform: translateY(4px); } }
 @keyframes wk-fade { from { opacity: 0; } }
@@ -225,7 +224,7 @@ button.wk-tx:hover { color: var(--exx-text); }
 @media (prefers-reduced-motion: reduce) {
 	.wk-sweep { animation: none; background: none; color: var(--exx-text-muted) !important; }
 	.wk-sweep b, .wk-sweep .wk-code { color: var(--exx-text); }
-	.wk-dot, .wk-spin { animation: none; }
+	.wk-dot { animation: none; }
 	.wk-card, .wk-row, .wk-thought, .wk-lbl, .wk-out, .wk-ask, .wk-full, .wk-ok, .wk-btn kbd { animation-duration: 120ms; animation-name: wk-fade; }
 	.wk-body, .wk-caret { transition-duration: 120ms; }
 }

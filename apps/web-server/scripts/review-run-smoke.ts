@@ -61,9 +61,12 @@ const { flushMemoryUse, readMemoryUse } = await import("../src/memory-use.js");
 setReviewTidyRetryPauseForTests(0);
 const { beginPersistentAgentTurn, buildPersistentAgentCheckpointTranscriptSource, createPersistentAgentFromScaffoldInput, createPersistentAgentPiSessionJsonlThreadRuntime, finishPersistentAgentTurn, parseCheckpointApprovalRequest, writeApprovedCheckpoint, writePersistentAgentThread } = await import("../src/persistent-agents.js");
 const { IsolatedPersistentAgentWorkerTurnError } = await import("../src/persistent-agent-worker-runtime.js");
-const { appendArchive, readArchive } = await import("../src/memory-entries-store.js");
+const { appendArchive, loadMemoryDocument, readArchive, writeMemoryDocument } = await import("../src/memory-entries-store.js");
+const { applyUserEdit, findEntryLocation, parseMemoryDocument } = await import("../src/memory-entries.js");
 const { readPersistentRoomMaintenanceSettings, writePersistentRoomMaintenanceSettings } = await import("../src/persistent-room-maintenance-settings.js");
 const { undoMemorySave } = await import("../src/memory-undo.js");
+const { answerHeldChange, readHeldChanges } = await import("../src/memory-apply.js");
+const { registerServerHooks } = await import("../src/server-hooks.js");
 const { ModelUnreachableError } = await import("../src/model-call-causes.js");
 const { buildRoomMemoryHistory, readMemoryEventDiff } = await import("../src/memory-api.js");
 
@@ -663,6 +666,8 @@ try {
 	assert(new RegExp(`id=${entryId(901)}\\b`).test(written), `the note ${entryId(901)} should still carry its id, and it does not`);
 	assert(/from=RC-0002/.test(written), "the notes still say which conversation they came from");
 	const shortenedMeta = written.slice(written.indexOf(`id=${shortened.id} `), written.indexOf(`id=${shortened.id} `) + 160);
+	const shortenedNote = parseMemoryDocument(written).topics.flatMap((topic) => topic.entries).find((entry) => entry.id === shortened.id);
+	assert(shortenedNote?.origin === "you" && shortenedNote.source === undefined, `her edit in the card makes the note hers, as an edit in Room settings does, got ${JSON.stringify(shortenedNote)}`);
 	assert(!/updated=/.test(shortenedMeta), `a note the review reworded is not stamped as touched — the budget ranks by that stamp, and a tidy's wording is not new information — but ${shortened.id} is: ${JSON.stringify(shortenedMeta)}`);
 	// The topic the doomed group held is untouched by the TIDY, note for note:
 	// nothing of it was reworded, merged or judged stale. The limit rule still
@@ -1000,6 +1005,73 @@ try {
 	assert(!fs.readFileSync(roomStarter.l1bPath, "utf-8").includes("- Get to know Synthetic User"), "after Save the room no longer reads the starter goal");
 	resetReviewRunsForTests();
 
+	// Her card edits decide whose a note is by its words: words she puts back as memory holds them leave the note where
+	// they came from, even after an edit in between; new words make it hers.
+	const roomBack = createRoom("Review Words Back Room", (agentId) => [
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Chronos", "", `- Persistent agent id: ${agentId}`, "- Last checkpoint: none", "",
+		"## Deep Memory", "", "<!-- entries: next=900 -->", "",
+		"### Ways of working", "",
+		"<!-- e: id=m-0601 kind=practice saved=2026-06-01 learned=2026-06-01 origin=chat -->", "- Release notes go out on Fridays.", "",
+		"<!-- e: id=m-0604 kind=practice saved=2026-06-01 learned=2026-06-01 origin=web source=docs.example -->", "- Status calls are held on Mondays at nine.", "",
+		"## Active Items", "",
+		"## Recent Context", "",
+	].join("\n"));
+	const startedBack = startReviewRun(roomBack.agentId, { depth: "wording", model: MODEL, generate: async () => reply("Shortened two notes.", [{ op: "update", id: "m-0601", text: "- Release notes: Fridays." }, { op: "update", id: "m-0604", text: "- Status calls: Mondays, nine." }]), resolveModelWindow: () => MODEL_WINDOW, now: RUN_CLOCK });
+	const runBack = await settle(roomBack.agentId, startedBack.runId, "room words back");
+	assert(runBack.state === "ready" && runBack.changes.filter((change) => change.kind === "shortened").length === 2, `the review shortens both notes, got ${runBack.state} ${JSON.stringify(runBack.changes.map((change) => `${change.kind}:${change.id}`))}`);
+	editReviewRunEntry(roomBack.agentId, startedBack.runId, "m-0601", "Release notes go out on Thursdays.");
+	editReviewRunEntry(roomBack.agentId, startedBack.runId, "m-0601", "Release notes go out on Fridays.");
+	editReviewRunEntry(roomBack.agentId, startedBack.runId, "m-0604", "Status calls are held on Tuesdays at nine.");
+	approveReviewRun(roomBack.agentId, startedBack.runId, new Date(`${RUN_DAY}T09:01:00.000Z`));
+	const notesBack = parseMemoryDocument(fs.readFileSync(roomBack.l1bPath, "utf-8")).topics.flatMap((topic) => topic.entries);
+	const putBack = notesBack.find((entry) => entry.id === "m-0601");
+	const reworded = notesBack.find((entry) => entry.id === "m-0604");
+	assert(putBack?.text === "- Release notes go out on Fridays." && putBack.origin === "chat", `words she put back as they were stay from the chat, after an edit in between, got ${JSON.stringify(putBack)}`);
+	assert(reworded?.text === "- Status calls are held on Tuesdays at nine." && reworded.origin === "you" && reworded.source === undefined, `her new words make the note hers, got ${JSON.stringify(reworded)}`);
+	resetReviewRunsForTests();
+
+	// A merge keeps a note hers when a member was; her card Save on the survivor's own words keeps what the merge made.
+	const SAME = "- The venue holds two hundred guests.";
+	const roomMergeBack = createRoom("Review Merge Words Back Room", (agentId) => [
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Chronos", "", `- Persistent agent id: ${agentId}`, "- Last checkpoint: none", "",
+		"## Deep Memory", "", "<!-- entries: next=900 -->", "",
+		"### Venue", "",
+		"<!-- e: id=m-0701 kind=fact saved=2026-06-01 learned=2026-06-01 origin=email source=\"Venue Office\" parts=\"pi_1:a1b2c3d4..e5f6a7b8\" -->", SAME, "",
+		"<!-- e: id=m-0702 kind=fact saved=2026-06-02 learned=2026-06-02 origin=you -->", SAME, "",
+		"## Active Items", "",
+		"## Recent Context", "",
+	].join("\n"));
+	const startedMergeBack = startReviewRun(roomMergeBack.agentId, { depth: "tidy", model: MODEL, generate: async () => reply("Merged the twin notes.", [{ op: "merge", ids: ["m-0701", "m-0702"], text: SAME }]), resolveModelWindow: () => MODEL_WINDOW, now: RUN_CLOCK });
+	const runMergeBack = await settle(roomMergeBack.agentId, startedMergeBack.runId, "room merge words back");
+	assert(runMergeBack.state === "ready" && runMergeBack.changes.some((change) => change.kind === "merged" && change.id === "m-0701"), `the review merges the two notes, got ${runMergeBack.state} ${runMergeBack.error ?? ""} ${JSON.stringify(runMergeBack.changes.map((change) => `${change.kind}:${change.id}`))}`);
+	editReviewRunEntry(roomMergeBack.agentId, startedMergeBack.runId, "m-0701", SAME.slice(2));
+	approveReviewRun(roomMergeBack.agentId, startedMergeBack.runId, new Date(`${RUN_DAY}T09:01:00.000Z`));
+	const merged = parseMemoryDocument(fs.readFileSync(roomMergeBack.l1bPath, "utf-8")).topics.flatMap((topic) => topic.entries).find((entry) => entry.id === "m-0701");
+	assert(merged?.text === SAME && merged.origin === "you" && merged.source === undefined && merged.learned === "2026-06-02" && merged.parts === "pi_1:a1b2c3d4..e5f6a7b8", `the survivor's words typed back keep what the merge made: hers, every member's parts, the newest day, got ${JSON.stringify(merged)}`);
+	resetReviewRunsForTests();
+
+	// A file with no note ids yet gets them in memory for the run: the words typed back are still found as memory holds them.
+	const roomNoIds = createRoom("Review No Ids Words Back Room", (agentId) => [
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Chronos", "", `- Persistent agent id: ${agentId}`, "- Last checkpoint: none", "",
+		"## Deep Memory", "",
+		"### Ways of working", "",
+		"- Invoices are checked by two people.", "",
+		"## Active Items", "",
+		"## Recent Context", "",
+	].join("\n"));
+	let noIdsId = "";
+	const startedNoIds = startReviewRun(roomNoIds.agentId, { depth: "wording", model: MODEL, generate: async (prompt: string) => {
+		noIdsId = /\[(m-\d{4})[^\]]*\] Invoices are checked/.exec(prompt)?.[1] ?? noIdsId;
+		return noIdsId ? reply("Shortened it.", [{ op: "update", id: noIdsId, text: "- Two people check invoices." }]) : reply("Nothing to do.", []);
+	}, resolveModelWindow: () => MODEL_WINDOW, now: RUN_CLOCK });
+	const runNoIds = await settle(roomNoIds.agentId, startedNoIds.runId, "room no ids words back");
+	assert(runNoIds.state === "ready" && runNoIds.migration?.pending === true && runNoIds.changes.some((change) => change.kind === "shortened" && change.id === noIdsId), `the review of a file with no ids shortens its note, got ${runNoIds.state} ${noIdsId} ${JSON.stringify(runNoIds.changes.map((change) => `${change.kind}:${change.id}`))}`);
+	editReviewRunEntry(roomNoIds.agentId, startedNoIds.runId, noIdsId, "Invoices are checked by two people.");
+	approveReviewRun(roomNoIds.agentId, startedNoIds.runId, new Date(`${RUN_DAY}T09:01:00.000Z`));
+	const noIdsNote = parseMemoryDocument(fs.readFileSync(roomNoIds.l1bPath, "utf-8")).topics.flatMap((topic) => topic.entries).find((entry) => entry.text.includes("Invoices are checked by two people."));
+	assert(noIdsNote && noIdsNote.origin === undefined, `the words typed back in a file with no ids yet stay as memory held them, never hers, got ${JSON.stringify(noIdsNote)}`);
+	resetReviewRunsForTests();
+
 	// =====================================================================
 	// Room rebase: a Remember while the card is open does not stale the save.
 	// =====================================================================
@@ -1027,15 +1099,129 @@ try {
 	const undoneR = undoMemorySave(roomR.agentId, approvedR.saveId, new Date(`${RUN_DAY}T09:10:00.000Z`));
 	assert(undoneR.undone.saveId === approvedR.saveId, "the undo names the rebased save");
 	assert(fs.readFileSync(roomR.l1bPath, "utf-8") === afterRememberR, "undo puts back the file as the Remember left it, byte for byte");
-	// Any other change still makes the run stale: a note edited by hand under a Remember.
+	// Any other change: on the desktop the save goes note by note, and the change the tidy made to a note edited by hand
+	// under a Remember waits for her, with her words kept.
 	resetReviewRunsForTests();
-	const startedR2 = startReviewRun(roomR.agentId, { depth: "wording", model: MODEL, generate, resolveModelWindow: () => MODEL_WINDOW, now: RUN_CLOCK });
-	await settle(roomR.agentId, startedR2.runId, "room rebase, second run");
-	fs.writeFileSync(roomR.l1bPath, fs.readFileSync(roomR.l1bPath, "utf-8").replace(/^- (?=[^\n]*\.$)/m, "- Edited by hand: "), { mode: 0o600 });
+	// It reads memory after the Undo above, so that Undo is not a change made while it ran.
+	const startedR2 = startReviewRun(roomR.agentId, { depth: "wording", model: MODEL, generate, resolveModelWindow: () => MODEL_WINDOW, now: () => new Date(`${RUN_DAY}T09:11:00.000Z`) });
+	const runR2 = await settle(roomR.agentId, startedR2.runId, "room rebase, second run");
+	const HAND_R = "Edited by hand: ";
+	fs.writeFileSync(roomR.l1bPath, fs.readFileSync(roomR.l1bPath, "utf-8").replace(/^- (?=[^\n]*\.$)/m, `- ${HAND_R}`), { mode: 0o600 });
 	rememberMeanwhile(roomR.agentId, "TIDY-REMEMBERED-AGAIN", new Date(`${RUN_DAY}T09:12:00.000Z`));
-	expectThrows(() => approveReviewRun(roomR.agentId, startedR2.runId, APPROVED_AT), /stale/i, "approving over a note edited by hand, with a Remember on top");
-	cancelReviewRun(roomR.agentId, startedR2.runId, new Date(`${RUN_DAY}T09:13:00.000Z`));
+	const noteTextR2 = (id: string) => findEntryLocation(loadMemoryDocument(roomR.agentId, { migrate: false }).doc, id)?.entry.text;
+	const textsBeforeR2 = new Map(runR2.changes.map((change) => [change.id, noteTextR2(change.id)]));
+	const approvedR2 = approveReviewRun(roomR.agentId, startedR2.runId, new Date(`${RUN_DAY}T09:13:00.000Z`));
+	const writtenR2 = fs.readFileSync(roomR.l1bPath, "utf-8");
+	const heldR2 = approvedR2.held ?? [];
+	assert(heldR2.length === 1 && heldR2[0].hers?.entry.text.includes(HAND_R) && heldR2[0].run !== null && !heldR2[0].run.entry.text.includes(HAND_R), `the tidy's change to the note edited by hand waits with both versions, got ${JSON.stringify(heldR2.map((change) => [change.noteId, change.why]))}`);
+	assert(writtenR2.includes(HAND_R) && writtenR2.includes("TIDY-REMEMBERED-AGAIN"), "her words stay, and so does the conversation remembered meanwhile");
+	const otherR2 = runR2.changes.filter((change) => change.id !== heldR2[0].noteId);
+	assert(approvedR2.saveId && otherR2.length > 0 && otherR2.every((change) => noteTextR2(change.id) !== textsBeforeR2.get(change.id)), "every other change saves, under one save with its id");
+	assert(approvedR2.notesChanged === otherR2.length, `the saved screen counts the notes that changed, not the one waiting for her, got ${approvedR2.notesChanged} of ${runR2.changes.length}`);
+	const historyR2 = buildRoomMemoryHistory(roomR.agentId).find((event) => event.kind === "review" && event.id === approvedR2.saveId);
+	assert(historyR2?.notesChanged === otherR2.length, `History counts the notes that changed, not the one waiting for her, got ${historyR2?.notesChanged} of ${runR2.changes.length}`);
 	resetReviewRunsForTests();
+
+	// A merge saves whole or waits whole: when she changed one of its notes after the review read memory, no note of the
+	// merge leaves memory and the merged words wait with hers. Her change elsewhere leaves the merge to save whole.
+	const TWIN = "- The client portal closes for upkeep on Sundays.";
+	const MERGED = "- The client portal closes for upkeep every Sunday.";
+	const HER_WORDS = "- The client portal closes for upkeep on Saturdays now.";
+	const mergeRoom = (name: string) => createRoom(name, (agentId) => [
+		"<!-- exxeta:l1b schema_version=1 -->", "", "## Chronos", "", `- Persistent agent id: ${agentId}`, "- Last checkpoint: none", "",
+		"## Deep Memory", "", "<!-- entries: next=900 -->", "",
+		"### Client portal", "",
+		"<!-- e: id=m-0801 kind=fact saved=2026-06-01 learned=2026-06-01 origin=chat -->", TWIN, "",
+		"<!-- e: id=m-0802 kind=fact saved=2026-06-02 learned=2026-06-02 origin=chat -->", TWIN, "",
+		"<!-- e: id=m-0803 kind=fact saved=2026-06-03 learned=2026-06-03 origin=chat -->", "- Portal accounts are issued by the service desk.", "",
+		"## Active Items", "",
+		"## Recent Context", "",
+	].join("\n"));
+	const notesOf = (agentId: string) => loadMemoryDocument(agentId, { migrate: false }).doc.topics.flatMap((topic) => topic.entries);
+	for (const [label, edited] of [["survivor", "m-0801"], ["member", "m-0802"], ["note beside it", "m-0803"]] as const) {
+		const room = mergeRoom(`Review Merge Held ${label} Room`);
+		const started = startReviewRun(room.agentId, { depth: "tidy", model: MODEL, generate: async () => reply("Merged the twin notes.", [{ op: "merge", ids: ["m-0801", "m-0802"], text: MERGED }]), resolveModelWindow: () => MODEL_WINDOW, now: RUN_CLOCK });
+		const ran = await settle(room.agentId, started.runId, `room merge, her edit on the ${label}`);
+		assert(ran.state === "ready" && ran.changes.some((change) => change.kind === "merged" && change.id === "m-0801"), `the review merges the twins, got ${ran.state} ${JSON.stringify(ran.changes.map((change) => `${change.kind}:${change.id}`))}`);
+		const load = loadMemoryDocument(room.agentId);
+		writeMemoryDocument(room.agentId, applyUserEdit(load.doc, { op: "edit", id: edited, text: HER_WORDS }).doc, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: edited });
+		const approved = approveReviewRun(room.agentId, started.runId, new Date(`${RUN_DAY}T09:05:00.000Z`));
+		const notes = notesOf(room.agentId);
+		const archivedIds = readArchive(room.agentId).map((row) => row.id);
+		const heldIds = (approved.held ?? []).map((change) => change.noteId);
+		if (edited === "m-0803") {
+			assert(!notes.some((entry) => entry.id === "m-0802") && archivedIds.includes("m-0802") && notes.find((entry) => entry.id === "m-0801")?.text === MERGED && heldIds.length === 0, `her change beside the merge leaves the merge to save whole, got notes ${JSON.stringify(notes.map((entry) => entry.id))}, archive ${JSON.stringify(archivedIds)}, held ${JSON.stringify(heldIds)}`);
+		} else {
+			assert(notes.some((entry) => entry.id === "m-0801") && notes.some((entry) => entry.id === "m-0802") && !archivedIds.includes("m-0802"), `her edit on the merge's ${label} keeps every note of the merge in memory, got notes ${JSON.stringify(notes.map((entry) => entry.id))}, archive ${JSON.stringify(archivedIds)}`);
+			assert(notes.find((entry) => entry.id === edited)?.text === HER_WORDS && heldIds.includes(edited), `her words stay on the ${label} and its change waits for her, got held ${JSON.stringify(heldIds)}`);
+			assert(!notes.some((entry) => entry.text === MERGED), `the merged words wait with hers, not saved by themselves, got ${JSON.stringify(notes.map((entry) => [entry.id, entry.text]))}`);
+			assert(approved.notesChanged === 0, `the saved screen counts no merge while one of its notes waits, got ${approved.notesChanged}`);
+			const other = edited === "m-0801" ? "m-0802" : "m-0801";
+			const together = approved.held!.find((change) => change.noteId === edited)?.together ?? [];
+			assert(together.length === 1 && together[0].noteId === other && (other === "m-0801" ? together[0].run?.entry.text === MERGED : together[0].run === null && together[0].hers?.entry.text === TWIN), `the card shows the merge's other note with the change, as the review leaves it, got ${JSON.stringify(together)}`);
+			// Her pick answers the whole merge: "Use Review's" on either note lands the merged words and takes the other
+			// note out, in one save; "Keep yours" leaves both notes as they are. Nothing of the merge waits after either.
+			const pick = edited === "m-0802" ? "run" : "hers";
+			const memoryBeforePick = fs.readFileSync(room.l1bPath, "utf-8");
+			await answerHeldChange(room.agentId, approved.held!.find((change) => change.noteId === edited)!.id, pick);
+			const picked = notesOf(room.agentId);
+			if (pick === "run") {
+				assert(picked.find((entry) => entry.id === "m-0801")?.text === MERGED && !picked.some((entry) => entry.id === "m-0802") && readArchive(room.agentId).some((row) => row.id === "m-0802"), `Review's version picked on a merged note lands the whole merge, got ${JSON.stringify(picked.map((entry) => [entry.id, entry.text]))}`);
+			} else {
+				assert(fs.readFileSync(room.l1bPath, "utf-8") === memoryBeforePick, "Keep yours on a merged note leaves memory as it is");
+			}
+			assert(!readHeldChanges(room.agentId).some((change) => change.runId === started.runId), `nothing of the merge waits after her pick, got ${JSON.stringify(readHeldChanges(room.agentId).map((change) => change.noteId))}`);
+		}
+		resetReviewRunsForTests();
+	}
+	// A merge that keeps its survivor as it was, or changes only the app's own marks on it, still waits whole when she
+	// took that survivor out.
+	for (const [label, marks] of [["unchanged", ""], ["marks only", " disagrees=m-0802"]] as const) {
+		const room = createRoom(`Review Merge ${label} Survivor Room`, (agentId) => [
+			"<!-- exxeta:l1b schema_version=1 -->", "", "## Chronos", "", `- Persistent agent id: ${agentId}`, "- Last checkpoint: none", "",
+			"## Deep Memory", "", "<!-- entries: next=900 -->", "",
+			"### Client portal", "",
+			`<!-- e: id=m-0801 kind=fact saved=2026-06-01 learned=2026-06-01 origin=chat${marks} -->`, TWIN, "",
+			"<!-- e: id=m-0802 kind=fact saved=2026-06-01 learned=2026-06-01 origin=chat -->", TWIN, "",
+			"## Active Items", "",
+			"## Recent Context", "",
+		].join("\n"));
+		const started = startReviewRun(room.agentId, { depth: "tidy", model: MODEL, generate: async () => reply("Merged the twin notes.", [{ op: "merge", ids: ["m-0801", "m-0802"], text: TWIN }]), resolveModelWindow: () => MODEL_WINDOW, now: RUN_CLOCK });
+		const ran = await settle(room.agentId, started.runId, `room merge, ${label} survivor`);
+		assert(ran.state === "ready" && ran.changes.some((change) => change.kind === "merged" && change.id === "m-0801"), `the review merges the twins, got ${ran.state} ${JSON.stringify(ran.changes.map((change) => `${change.kind}:${change.id}`))}`);
+		const load = loadMemoryDocument(room.agentId);
+		const taken = applyUserEdit(load.doc, { op: "delete", id: "m-0801" });
+		const survivorAt = findEntryLocation(load.doc, "m-0801")!;
+		writeMemoryDocument(room.agentId, taken.doc, { why: "user_edit", snapshotLabel: "edit", operation: "delete", entryId: "m-0801", archiveAppend: [{ entry: taken.archived!, why: "user", topic: survivorAt.topic.title, section: survivorAt.topic.section }] });
+		const approved = approveReviewRun(room.agentId, started.runId, new Date(`${RUN_DAY}T09:05:00.000Z`));
+		const notes = notesOf(room.agentId);
+		assert(notes.some((entry) => entry.id === "m-0802") && (approved.held ?? []).some((change) => change.noteId === "m-0801"), `her delete of a merge's ${label} survivor keeps the other note and holds the merge, got notes ${JSON.stringify(notes.map((entry) => entry.id))}, held ${JSON.stringify((approved.held ?? []).map((change) => change.noteId))}`);
+		assert(approved.heldOnly === true && !readArchive(room.agentId).some((row) => row.id.startsWith("m-0801-")), `nothing of the waiting merge lands, its archive version of the survivor included, got heldOnly ${approved.heldOnly}, archive ${JSON.stringify(readArchive(room.agentId).map((row) => row.id))}`);
+		await answerHeldChange(room.agentId, approved.held!.find((change) => change.noteId === "m-0801")!.id, "run");
+		const picked = notesOf(room.agentId);
+		assert(picked.find((entry) => entry.id === "m-0801")?.text === TWIN && !picked.some((entry) => entry.id === "m-0802") && readArchive(room.agentId).some((row) => row.id === "m-0802"), `Review's version picked brings the survivor back and takes the other note out, got ${JSON.stringify(picked.map((entry) => entry.id))}`);
+		resetReviewRunsForTests();
+	}
+	{
+		// Her edit on the other note of a merge that leaves its survivor as it was: the card names only what the pick changes.
+		const room = createRoom("Review Merge Unchanged Survivor Other Edited Room", (agentId) => [
+			"<!-- exxeta:l1b schema_version=1 -->", "", "## Chronos", "", `- Persistent agent id: ${agentId}`, "- Last checkpoint: none", "",
+			"## Deep Memory", "", "<!-- entries: next=900 -->", "",
+			"### Client portal", "",
+			"<!-- e: id=m-0801 kind=fact saved=2026-06-01 learned=2026-06-01 origin=chat -->", TWIN, "",
+			"<!-- e: id=m-0802 kind=fact saved=2026-06-01 learned=2026-06-01 origin=chat -->", TWIN, "",
+			"## Active Items", "",
+			"## Recent Context", "",
+		].join("\n"));
+		const started = startReviewRun(room.agentId, { depth: "tidy", model: MODEL, generate: async () => reply("Merged the twin notes.", [{ op: "merge", ids: ["m-0801", "m-0802"], text: TWIN }]), resolveModelWindow: () => MODEL_WINDOW, now: RUN_CLOCK });
+		await settle(room.agentId, started.runId, "room merge, unchanged survivor, other note edited");
+		const load = loadMemoryDocument(room.agentId);
+		writeMemoryDocument(room.agentId, applyUserEdit(load.doc, { op: "edit", id: "m-0802", text: HER_WORDS }).doc, { why: "user_edit", snapshotLabel: "edit", operation: "edit", entryId: "m-0802" });
+		const approved = approveReviewRun(room.agentId, started.runId, new Date(`${RUN_DAY}T09:05:00.000Z`));
+		const change = (approved.held ?? []).find((held) => held.noteId === "m-0802");
+		assert(change && !(change.together ?? []).some((other) => other.noteId === "m-0801"), `the card leaves out the survivor Review keeps as it is, got ${JSON.stringify(change?.together)}`);
+		resetReviewRunsForTests();
+	}
 
 	// The Memory model cannot be reached: the run stops starting groups, what
 	// finished can be saved, the rest is left as it was with the reason, and the
@@ -1058,6 +1244,18 @@ try {
 	assert(runNoModel.wait === undefined, "no wait line is left on a stopped run");
 	assert(fs.readFileSync(roomNoModel.l1bPath, "utf-8") === roomNoModelBytes, "a stopped run writes nothing");
 	cancelReviewRun(roomNoModel.agentId, startedNoModel.runId);
+	resetReviewRunsForTests();
+
+	// On a shared server a save over a note edited since keeps the refusal (last: the hooks stay registered).
+	const roomShared = createRoom("Review Shared Server Room");
+	const startedShared = startReviewRun(roomShared.agentId, { depth: "wording", model: MODEL, generate, resolveModelWindow: () => MODEL_WINDOW, now: RUN_CLOCK });
+	await settle(roomShared.agentId, startedShared.runId, "room shared server");
+	fs.writeFileSync(roomShared.l1bPath, fs.readFileSync(roomShared.l1bPath, "utf-8").replace(/^- (?=[^\n]*\.$)/m, "- Edited by hand: "), { mode: 0o600 });
+	const sharedBytes = fs.readFileSync(roomShared.l1bPath, "utf-8");
+	registerServerHooks({});
+	expectThrows(() => approveReviewRun(roomShared.agentId, startedShared.runId, APPROVED_AT), /stale/i, "approving over a note edited by hand, on a shared server");
+	assert(fs.readFileSync(roomShared.l1bPath, "utf-8") === sharedBytes && getReviewRun(roomShared.agentId, startedShared.runId).state === "ready", "the refused save writes nothing and leaves the run ready");
+	cancelReviewRun(roomShared.agentId, startedShared.runId);
 	resetReviewRunsForTests();
 
 	console.log(`review-run-smoke: OK (${calls.length + callsD.length + callsE.length + callsF.length} scripted model calls)`);

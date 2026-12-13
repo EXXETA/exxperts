@@ -12,7 +12,7 @@
 // buttons' box divided by the zoom. In the Windows app, at 80%, 100% and 125%
 // zoom, no header text sits under the arrows on the same screens. Offline: one
 // synthetic provider.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -20,7 +20,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(150);
@@ -209,12 +211,10 @@ try {
 	createRoom("Review on Windows", ["### Renewals", "", note("m-0401", "- The Nordwind contract renews in May, and the renewal is in May."), ""].join("\n"), [conversationPage("RC-0001", "2026-09-09", "The renewal call", "We went through the renewals.", "- The Nordwind renewal is in May.")]);
 	createRoom("Memorize on Windows", ["### Billing", "", note("m-0501", "- Invoices are sent by email."), ""].join("\n"), [conversationPage("RC-0001", "2026-09-11", "The venue plan", "We settled the venue.", "- The venue is Lueneburg.")]);
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	// A shared server, the one place Maintain stays (the desktop learns from the chat).
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
@@ -222,13 +222,10 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const open = async (userAgent?: string): Promise<Page> => {
-			const page = await (await browser.newContext({ viewport: { width: 1440, height: 920 }, ...(userAgent ? { userAgent } : {}) })).newPage();
+			const page = await (await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 920 }, ...(userAgent ? { userAgent } : {}) })).newPage();
 			// A browser tab has no title bar overlay; the mac app's window has one outside fullscreen.
 			if (userAgent === MAC_APP_UA) await page.addInitScript(() => Object.defineProperty(navigator, "windowControlsOverlay", { value: Object.assign(new EventTarget(), { visible: true }) }));
-			await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
+			await openAppHome(page, baseUrl);
 			return page;
 		};
 		const openChooser = async (page: Page, room: string) => {

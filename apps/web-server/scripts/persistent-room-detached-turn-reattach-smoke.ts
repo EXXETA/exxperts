@@ -1,4 +1,7 @@
-import { assert, BIG_ANSWER_CHUNKS, BIG_MARKER, countOccurrences, createRoom, deltaText, expectedText, FAST_ANSWER_CHUNKS, type Frame, gatewayRequests, getStatus, getThread, joinedDeltas, putThread, releaseHeldStreams, reportDetachedFailure, requestJson, SLOW_ANSWER_CHUNKS, SLOW_MARKER, startDetachedServer, stopDetachedServer, waitDetached, waitUntil, WsHarness } from "./persistent-room-detached-turn-setup.js";
+import fs from "node:fs";
+import path from "node:path";
+import { AFTER_TOOL_TEXT, assert, BIG_ANSWER_CHUNKS, BIG_MARKER, baseUrl, countOccurrences, createRoom, deltaText, expectedText, FAST_ANSWER_CHUNKS, type Frame, gatewayRequests, getStatus, getThread, joinedDeltas, letStepsGo, PRINT_TOOL_MARKER, printToolCommand, putThread, releaseHeldStreams, reportDetachedFailure, requestJson, SLOW_ANSWER_CHUNKS, SLOW_MARKER, STEP_COUNT, STEPS_MARKER, stepWords, tempHome, startDetachedServer, stopDetachedServer, waitDetached, waitUntil, WsHarness } from "./persistent-room-detached-turn-setup.js";
+import { putRunWithoutAsking } from "./smoke-server-process.js";
 
 // End to end, the rest of persistent-room-detached-turn-smoke.ts (its header
 // says what the run proves; the rig is persistent-room-detached-turn-setup.ts):
@@ -21,13 +24,21 @@ import { assert, BIG_ANSWER_CHUNKS, BIG_MARKER, countOccurrences, createRoom, de
 //  14. settle during bind, made deterministic via the test-only bind delay:
 //      the reattach frame arrives settled with the whole answer replayed
 //      once, and the settle leaves the mid-bind claimant's room lock HELD;
-//  15. replay-buffer lifecycle: an ordinary completed turn releases its
-//      buffer at settle (probe: frames 0), and a turn that overflows the
-//      byte cap frees the buffer immediately, bounces reattaches honestly
-//      instead of replaying a gap, and still lands the whole answer;
-//  16. overflow AND settle inside the claim-to-adopt window: the raced bind
-//      is bounced rather than handed an empty settled replay, and the landed
-//      answer survives in the thread file;
+//  15. the record's lifecycle: an ordinary completed turn releases it at
+//      settle (probe: frames 0); an answer of several steps past the limit
+//      restarts it at each step after the turn's opening frames (probe:
+//      `overflowed`, past the limit), a page that can't follow it gets
+//      room_cooking, and a page that can (follow=1) gets the reattach marked
+//      fromMessage, the opening frames, the newest step's, then live ones,
+//      none missed or doubled, its card asked again and Stop working, and the
+//      answer lands once;
+//      with one message past the limit and nothing left out yet, a page that
+//      can't follow is turned away all the same, and one that can gets the
+//      whole record unmarked;
+//  16. past the limit AND settled inside the claim-to-adopt window: a page
+//      that can't follow is bounced and the landed answer survives; a page
+//      that can gets the settled replay marked fromMessage, and the landing
+//      holds every step once;
 //  17. a claim takeover during another claimant's bind: the displaced
 //      mid-bind claimant receives room_displaced and never a silent ordinary
 //      bind, while the takeover adopts and streams the whole answer;
@@ -59,7 +70,37 @@ import { assert, BIG_ANSWER_CHUNKS, BIG_MARKER, countOccurrences, createRoom, de
 //      copy a Stop cut, with its note;
 //  25. a reload during a question with only files: the reattach carries its
 //      id and both chips, with empty words.
+// A long job:
+//  26. a page that leaves while a command prints, and steps back in: the
+//      record stays small, and flat however long the command prints, so the
+//      room lets it back in; it gets what a page that stayed got, then the
+//      rest, with the step's start, end and result once each.
 
+// How long room 26's job prints on while nobody watches.
+const LONG_JOB_PRINTS_ON_MS = 3_000;
+
+/** The model call that writes step `step` of the answer of several steps tagged `tag`. */
+const stepRequest = (tag: string, step: number) => gatewayRequests.find((row) => row.played === `${STEPS_MARKER}:${tag}` && row.step === step);
+
+/** A record that restarted at a message, as replayed: the turn's opening frames from seq 1, with no assistant message among them, then the newest assistant message's frames from its start, none missed or doubled; the earlier steps between them left out. */
+function assertRestartedReplay(replay: Frame[], label: string): void {
+	const startsMessage = (frame: Frame) => frame.type === "event" && frame.event?.type === "message_start" && frame.event.message?.role === "assistant";
+	const opening = replay.findIndex(startsMessage);
+	assert(opening > 0, `${label}: the replay opens with the turn's opening frames, then a message, got ${JSON.stringify(replay.map((frame) => frame.event?.type ?? frame.type).slice(0, 20))}`);
+	assert(replay.slice(0, opening).every((frame, index) => frame.seq === index + 1), `${label}: the opening frames are the turn's first, got ${JSON.stringify(replay.slice(0, opening).map((frame) => frame.seq))}`);
+	assert(replay[opening].seq > opening + 1, `${label}: the earlier steps are left out, got seq ${replay[opening].seq} after ${opening} opening frames`);
+	assert(replay.slice(opening).every((frame, index) => frame.seq === replay[opening].seq + index), `${label}: from the newest message on, no frame is missed or doubled, got ${JSON.stringify(replay.slice(opening).map((frame) => frame.seq).slice(0, 40))}`);
+	assert(!replay.slice(opening + 1).some(startsMessage), `${label}: the replay holds one message, the newest`);
+}
+
+/** Every step's words, as an answer of several steps says them. */
+const stepsSaid = Array.from({ length: STEP_COUNT }, (_, index) => stepWords(index + 1).trim());
+
+/** The conversation file holds each of `parts` once, across its answers. */
+function assertLandedOnce(items: any[], parts: string[], label: string): void {
+	const said = items.filter((item) => item.kind === "assistant").map((item) => String(item.text ?? "")).join("\n");
+	for (const part of parts) assert(countOccurrences(said, part) === 1, `${label}: the conversation holds ${JSON.stringify(part.slice(0, 12))} once, got ${countOccurrences(said, part)} in ${JSON.stringify(items.map((item) => `${item.kind}:${item.id}:${String(item.text ?? "").length}`))}`);
+}
 
 try {
 	await startDetachedServer();
@@ -283,7 +324,7 @@ try {
 	ws14b.close();
 	await waitUntil(async () => !(await getStatus(room14)).activeLock, "room14 lock released after the session left", 20_000);
 
-	// --- 15. Replay-buffer lifecycle: released at settle, capped on overflow --
+	// --- 15. The record: released at settle, restarted at each step past the limit
 	const room15 = await createRoom("Reattach Buffer Room");
 	const conv15 = `smokeconv15_${Date.now().toString(36)}`;
 	await putThread(room15, conv15, []);
@@ -306,50 +347,108 @@ try {
 	assert(statsMidBuffer.overflowed === false, `an ordinary turn must not mark overflow, got ${JSON.stringify(statsMidBuffer)}`);
 	ws15a.close();
 	await waitUntil(async () => !(await getStatus(room15)).activeLock, "room15 lock released", 20_000);
-	// 15b: a turn that overflows the cap frees the buffer immediately, and a
-	// reattach degrades to the honest bounce instead of a truncated replay;
-	// the landing still carries the whole answer.
+	// 15b: an answer of several steps past the limit. The record restarts at each step, after the turn's opening frames:
+	// a page that can't follow such a record is turned away as today, and one that can (follow=1) steps in with the
+	// mark, the opening frames, the newest step's frames, then live ones, each once. Its card is asked again there and
+	// Stop ends the answer, which lands whole, once.
 	const room15b = await createRoom("Reattach Overflow Room");
 	const conv15b = `smokeconv15b_${Date.now().toString(36)}`;
 	await putThread(room15b, conv15b, []);
+	const workspace15b = path.join(tempHome, "steps-workspace");
+	fs.mkdirSync(workspace15b, { recursive: true, mode: 0o700 });
+	const setUp15b = await requestJson(`/api/persistent-agents/${room15b}/workspace-default`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ root: workspace15b, displayLabel: "Steps", workspaceAccessMode: "localFiles", bashEnabled: true }) });
+	assert(setUp15b.status === 200, `room15b commands are on, got ${setUp15b.status} ${JSON.stringify(setUp15b.body)}`);
+	assert((await putRunWithoutAsking(`${baseUrl}/api/persistent-agents/${room15b}/bash-settings`, false)).status === 200, "room15b commands ask first");
+	const tag15 = "steps15";
 	const ws15b = await WsHarness.connect(room15b, conv15b);
 	await ws15b.waitFor((frame) => frame.type === "ready", "room15b ready frame");
-	const requestsBefore15 = gatewayRequests.length;
-	ws15b.send({ type: "prompt", text: `Stream something enormous. ${BIG_MARKER}` });
-	await ws15b.waitFor((frame) => deltaText(frame).length > 0, "room15b first big delta");
+	ws15b.send({ type: "prompt", text: `Work through it step by step. ${STEPS_MARKER}:${tag15}` });
+	await ws15b.waitFor((frame) => deltaText(frame).length > 0, "room15b the first step's words");
 	ws15b.close();
-	const request15 = gatewayRequests.slice(requestsBefore15).find((row) => row.slow)!;
-	request15.release(5);
-	await waitUntil(async () => (await bufferStats(room15b)).overflowed === true, "room15b replay buffer overflowed the cap", 15_000);
-	const overflowStats = await bufferStats(room15b);
-	assert(overflowStats.frames === 0, `overflow must free the buffer immediately, got ${JSON.stringify(overflowStats)}`);
-	assert(!request15.finished, "the overflow assertion must land while the big turn still cooks");
-	// A capable reattach now bounces honestly rather than replaying a gap.
-	const ws15c = await WsHarness.connect(room15b, conv15b);
-	const bounce15 = await ws15c.waitFor((frame) => frame.type === "error", "room15b overflow bounce");
-	assert(ws15c.frames[bounce15].code === "room_cooking", `the overflow bounce should carry code room_cooking, got ${JSON.stringify(ws15c.frames[bounce15])}`);
-	assert(!ws15c.frames.some((frame) => frame.type === "turn_reattach" || frame.type === "event"), `an overflow reattach must replay nothing, got ${JSON.stringify(ws15c.frames.map((frame) => frame.type))}`);
-	ws15c.close();
-	// The answer still lands whole, and the buffer stays free after settle.
-	request15.release();
-	const expectedBig = BIG_ANSWER_CHUNKS.join("").trim();
+	await waitDetached(room15b, "room15b");
+	for (let step = 1; step < STEP_COUNT; step++) {
+		await waitUntil(() => !!stepRequest(tag15, step), `room15b step ${step} is written`, 20_000);
+		stepRequest(tag15, step)!.release();
+	}
+	await waitUntil(() => !!stepRequest(tag15, STEP_COUNT), "room15b the last step is written", 20_000);
+	// The record holds the last step's first words and none of the earlier steps' (each about 28 KB, twice).
+	const lastHalf = stepWords(STEP_COUNT).slice(0, Math.floor(stepWords(STEP_COUNT).length / 2));
 	await waitUntil(async () => {
-		const thread = await getThread(room15b, conv15b);
-		return (thread.items ?? []).some((item: any) => String(item.id ?? "").startsWith("detached-assistant-"));
-	}, "room15b landing written despite the overflow", 30_000);
-	const thread15 = await getThread(room15b, conv15b);
-	const landed15 = (thread15.items ?? []).find((item: any) => String(item.id ?? "").startsWith("detached-assistant-"));
-	assert(landed15?.text === expectedBig, `the overflow landing must carry the whole big answer, got ${JSON.stringify(String(landed15?.text ?? "").slice(0, 60))}... (${String(landed15?.text ?? "").length} chars)`);
+		const stats = await bufferStats(room15b);
+		return stats.overflowed && stats.bytes > lastHalf.length && stats.bytes < 2 * lastHalf.length;
+	}, "room15b the record restarted at the last step", 15_000);
+	const restartedStats = await bufferStats(room15b);
+	// A page that can't follow a restarted record is turned away as today, and shown nothing of it.
+	const ws15n = await WsHarness.connect(room15b, conv15b);
+	const bounce15 = await ws15n.waitFor((frame) => frame.type === "error", "room15b the bounce for a page that can't follow");
+	assert(ws15n.frames[bounce15].code === "room_cooking", `a page that can't follow gets room_cooking, got ${JSON.stringify(ws15n.frames[bounce15])}`);
+	assert(!ws15n.frames.some((frame) => frame.type === "ready" || frame.type === "turn_reattach" || frame.type === "event"), `a page that can't follow is turned away at once and replayed nothing, got ${JSON.stringify(ws15n.frames.map((frame) => frame.type))}`);
+	ws15n.close();
+	// A page that can follow steps in.
+	const ws15f = await WsHarness.connect(room15b, conv15b, { extraParams: "&follow=1" });
+	const back15 = await ws15f.waitFor((frame) => frame.type === "turn_reattach" || frame.type === "error", "room15b the page that follows steps in");
+	assert(ws15f.frames[back15].type === "turn_reattach" && ws15f.frames[back15].settled === false && ws15f.frames[back15].fromMessage === true, `room15b the reattach is live and marked as starting at a message, got ${JSON.stringify(ws15f.frames[back15])}`);
+	const replayDone15 = await ws15f.waitFor((frame) => frame.type === "turn_reattach_replay_done", "room15b the replay ends", back15);
+	const replay15 = ws15f.frames.slice(back15 + 1, replayDone15).filter((frame) => typeof frame.seq === "number");
+	assertRestartedReplay(replay15, "room15b");
+	assert(replay15.length === restartedStats.frames, `room15b the replay is the record, got ${replay15.length} frames for ${JSON.stringify(restartedStats)}`);
+	assert(joinedDeltas(replay15, 0) === lastHalf, `room15b the replay holds the last step's first words and no earlier step's, got ${JSON.stringify(joinedDeltas(replay15, 0).slice(0, 80))}`);
+	// Live from the seam on: the rest of the step's words, then its command's card, asked again here.
+	stepRequest(tag15, STEP_COUNT)!.release();
+	const card15 = ws15f.frames[await ws15f.waitFor((frame) => frame.type === "ui_request" && frame.kind === "run", "room15b the command's card shows", replayDone15, 20_000)];
+	assert(joinedDeltas(ws15f.frames, back15) === stepWords(STEP_COUNT), `room15b the last step's words show whole, once, got ${joinedDeltas(ws15f.frames, back15).length} chars`);
+	ws15f.send({ type: "abort" });
+	const end15 = await ws15f.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "room15b Stop ends the answer", replayDone15, 20_000);
+	const seqs15 = ws15f.frames.slice(replayDone15 + 1, end15 + 1).filter((frame) => typeof frame.seq === "number").map((frame) => frame.seq);
+	const lastReplayed15 = replay15[replay15.length - 1].seq;
+	assert(seqs15.length > 0 && seqs15.every((seq, index) => seq === lastReplayed15 + 1 + index), `room15b the live frames follow the replay with none missed or doubled, after ${lastReplayed15} got ${JSON.stringify(seqs15.slice(0, 40))}`);
+	assert(!ws15f.frames.some((frame) => frame.type === "error"), `room15b the page that follows is told no error, got ${JSON.stringify(ws15f.frames.filter((frame) => frame.type === "error"))}`);
+	assert(!fs.existsSync(path.join(workspace15b, `ran-${tag15}`)), `room15b the stopped command never ran (card ${card15.id})`);
+	ws15f.close();
+	// The landing is the one writer: every step's words once.
+	await waitUntil(async () => !(await getStatus(room15b)).activeLock, "room15b lock released after the stopped answer", 20_000);
+	assertLandedOnce((await getThread(room15b, conv15b)).items ?? [], stepsSaid, "room15b");
 	const settledStats15 = await bufferStats(room15b);
-	assert(settledStats15.frames === 0 && settledStats15.bytes === 0, `the buffer must stay free after the overflow turn settled, got ${JSON.stringify(settledStats15)}`);
-	await waitUntil(async () => !(await getStatus(room15b)).activeLock, "room15b lock released after the landing", 20_000);
+	assert(settledStats15.frames === 0 && settledStats15.bytes === 0, `the record is let go once the answer settled, got ${JSON.stringify(settledStats15)}`);
 
-	// --- 16. Overflow AND settle inside the claim-to-adopt window -------------
-	// The claim passes while the turn is under the cap and still cooking; the
-	// widened bind window then sees the turn BOTH overflow the cap and settle.
-	// A settled adoption would replay the freed (empty) buffer, superseding
-	// the client's partial with nothing, so the phase-two guard must degrade
-	// to the honest bounce and the thread file must keep the landed answer.
+	// 15c: one message past the limit, so nothing is left out yet: a page that can't follow is turned away all the same,
+	// and one that can steps in with the whole record, unmarked, and sees the message whole, once.
+	const room15c = await createRoom("Reattach Big Message Room");
+	const conv15c = `smokeconv15c_${Date.now().toString(36)}`;
+	await putThread(room15c, conv15c, []);
+	const ws15c = await WsHarness.connect(room15c, conv15c);
+	await ws15c.waitFor((frame) => frame.type === "ready", "room15c ready frame");
+	const requestsBefore15c = gatewayRequests.length;
+	ws15c.send({ type: "prompt", text: `Stream something enormous. ${BIG_MARKER}` });
+	await ws15c.waitFor((frame) => deltaText(frame).length > 0, "room15c first big delta");
+	ws15c.close();
+	await waitDetached(room15c, "room15c");
+	const request15c = gatewayRequests.slice(requestsBefore15c).find((row) => row.slow)!;
+	request15c.release(5);
+	await waitUntil(async () => (await bufferStats(room15c)).overflowed === true, "room15c the record passed the limit", 15_000);
+	const ws15d = await WsHarness.connect(room15c, conv15c);
+	const bounce15c = await ws15d.waitFor((frame) => frame.type === "error", "room15c the bounce for a page that can't follow");
+	assert(ws15d.frames[bounce15c].code === "room_cooking" && !ws15d.frames.some((frame) => frame.type === "ready" || frame.type === "turn_reattach" || frame.type === "event"), `room15c a page that can't follow gets room_cooking at once and nothing else, got ${JSON.stringify(ws15d.frames.map((frame) => frame.code ?? frame.type))}`);
+	ws15d.close();
+	const ws15e = await WsHarness.connect(room15c, conv15c, { extraParams: "&follow=1" });
+	const back15c = await ws15e.waitFor((frame) => frame.type === "turn_reattach" || frame.type === "error", "room15c the page that follows steps in");
+	assert(ws15e.frames[back15c].type === "turn_reattach" && ws15e.frames[back15c].settled === false && !("fromMessage" in ws15e.frames[back15c]), `room15c the reattach is live and unmarked, got ${JSON.stringify(ws15e.frames[back15c])}`);
+	assert(!request15c.finished, "room15c the page stepped in while the big message was still written");
+	request15c.release();
+	const end15c = await ws15e.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "room15c the answer ends", back15c, 30_000);
+	const seqs15c = ws15e.frames.slice(back15c + 1, end15c + 1).filter((frame) => typeof frame.seq === "number").map((frame) => frame.seq);
+	assert(seqs15c.every((seq, index) => seq === index + 1), `room15c the page gets every frame of the turn once, in order, got ${JSON.stringify(seqs15c.slice(0, 40))}`);
+	assert(joinedDeltas(ws15e.frames, back15c).trim() === BIG_ANSWER_CHUNKS.join("").trim(), `room15c the message shows whole, once, got ${joinedDeltas(ws15e.frames, back15c).length} chars`);
+	ws15e.close();
+	await waitUntil(async () => !(await getStatus(room15c)).activeLock, "room15c lock released", 20_000);
+	assertLandedOnce((await getThread(room15c, conv15c)).items ?? [], [BIG_ANSWER_CHUNKS.join("").trim()], "room15c");
+
+	// --- 16. Past the limit AND settled inside the claim-to-adopt window ------
+	// 16a: a page that can't follow. The claim passes while the turn is under
+	// the limit and still cooking; the widened bind window then sees the turn
+	// BOTH pass the limit and settle. That page would save its partial view
+	// over the landing, so the phase-two guard turns it away as today and the
+	// thread file keeps the landed answer.
 	const room16 = await createRoom("Reattach Overflow Race Room");
 	const conv16 = `smokeconv16_${Date.now().toString(36)}`;
 	await putThread(room16, conv16, []);
@@ -369,8 +468,8 @@ try {
 	request16.release();
 	const bounce16 = await ws16b.waitFor((frame) => frame.type === "error", "room16 overflow-then-settle bounce", 0, 20_000);
 	assert(ws16b.frames[bounce16].code === "room_cooking", `the overflow-then-settle window should bounce with room_cooking, got ${JSON.stringify(ws16b.frames[bounce16])}`);
-	assert(!ws16b.frames.some((frame) => frame.type === "turn_reattach"), `no reattach frame may ride an unreplayable settled turn, got ${JSON.stringify(ws16b.frames.map((frame) => frame.type))}`);
-	assert(!ws16b.frames.some((frame) => frame.type === "event"), `an empty settled replay must never be delivered, got ${JSON.stringify(ws16b.frames.map((frame) => frame.type))}`);
+	assert(!ws16b.frames.some((frame) => frame.type === "turn_reattach"), `no reattach frame goes to a page that can't follow a record past the limit, got ${JSON.stringify(ws16b.frames.map((frame) => frame.type))}`);
+	assert(!ws16b.frames.some((frame) => frame.type === "event"), `a page that can't follow is replayed nothing, got ${JSON.stringify(ws16b.frames.map((frame) => frame.type))}`);
 	ws16b.close();
 	assert(request16.finished && !request16.aborted, "room16's big turn must have finished on its own");
 	// The landing survived the whole dance.
@@ -379,6 +478,38 @@ try {
 	const landed16 = (thread16.items ?? []).find((item: any) => String(item.id ?? "").startsWith("detached-assistant-"));
 	assert(landed16?.text === expectedBig16, `the landed answer must survive the bounced raced bind, got ${String(landed16?.text ?? "").length} chars`);
 	await waitUntil(async () => !(await getStatus(room16)).activeLock, "room16 lock released after the bounced bind closed", 20_000);
+
+	// 16b: a page that can follow claims while the record is whole, and inside its bind the record restarts at each step
+	// and the answer settles. The settled replay is marked as starting at a message: the opening frames, then the last
+	// message's to the answer's end. The landing holds every step once.
+	const room16b = await createRoom("Reattach Follow Race Room");
+	const conv16b = `smokeconv16b_${Date.now().toString(36)}`;
+	await putThread(room16b, conv16b, []);
+	const tag16 = "steps16";
+	const ws16c = await WsHarness.connect(room16b, conv16b);
+	await ws16c.waitFor((frame) => frame.type === "ready", "room16b ready frame");
+	ws16c.send({ type: "prompt", text: `Race through the steps. ${STEPS_MARKER}:${tag16}` });
+	await ws16c.waitFor((frame) => deltaText(frame).length > 0, "room16b the first step's words");
+	ws16c.close();
+	await waitDetached(room16b, "room16b");
+	assert(!(await bufferStats(room16b)).overflowed, "room16b the claim comes while the record is whole");
+	const ws16d = await WsHarness.connect(room16b, conv16b, { extraParams: "&follow=1&testBindDelayMs=8000" });
+	await ws16d.waitFor((frame) => frame.type === "ready", "room16b raced ready frame");
+	// The room has no commands, so the last step's command fails and the answer ends after it. Three steps and the
+	// closing call run inside the bind's delay: step 1 can't go before the claim, as step 2's first words would pass
+	// the limit then, so the delay is wide instead.
+	letStepsGo(tag16);
+	const back16 = await ws16d.waitFor((frame) => frame.type === "turn_reattach" || frame.type === "error", "room16b the raced bind steps in", 0, 20_000);
+	assert(ws16d.frames[back16].type === "turn_reattach" && ws16d.frames[back16].settled === true && ws16d.frames[back16].fromMessage === true, `room16b the settled replay is marked as starting at a message, got ${JSON.stringify(ws16d.frames[back16])}`);
+	const replayDone16 = await ws16d.waitFor((frame) => frame.type === "turn_reattach_replay_done", "room16b the replay ends", back16);
+	const replay16 = ws16d.frames.slice(back16 + 1, replayDone16).filter((frame) => typeof frame.seq === "number");
+	assertRestartedReplay(replay16, "room16b");
+	assert(replay16.some((frame) => frame.type === "event" && frame.event?.type === "agent_end") && joinedDeltas(replay16, 0) === AFTER_TOOL_TEXT, `room16b the replay is the last message to the answer's end, got ${JSON.stringify(joinedDeltas(replay16, 0).slice(0, 80))} in ${JSON.stringify(replay16.map((frame) => frame.event?.type ?? frame.type))}`);
+	const status16b = await getStatus(room16b);
+	assert(status16b.activeThread?.inFlight === false && status16b.activeLock, `room16b the raced session holds the room once the answer settled, got ${JSON.stringify({ inFlight: status16b.activeThread?.inFlight, lock: !!status16b.activeLock })}`);
+	assertLandedOnce((await getThread(room16b, conv16b)).items ?? [], [...stepsSaid, AFTER_TOOL_TEXT.trim()], "room16b");
+	ws16d.close();
+	await waitUntil(async () => !(await getStatus(room16b)).activeLock, "room16b lock released after the session left", 20_000);
 
 	// --- 17. A claim takeover during another claimant's bind is told ----------
 	// The third displacement variant: C2 claims and is still binding (widened
@@ -600,6 +731,8 @@ try {
 	ws22a.send({ type: "prompt", text: `Tell me about the waiting room. ${SLOW_MARKER}` });
 	await ws22a.waitFor((frame) => deltaText(frame).length > 0, "room22 first delta");
 	const waiting22 = [{ id: "w22-1", text: "Only the short version." }, { id: "w22-2", text: "And in English." }];
+	// Listed back with Memory on, as they were sent.
+	const waitingShown22 = waiting22.map((message) => ({ ...message, memoryOff: false }));
 	for (const message of waiting22) ws22a.send({ type: "steer", ...message });
 	for (const message of waiting22) await ws22a.waitFor((frame) => frame.type === "steer_waiting" && frame.id === message.id, `room22 ${message.id} waits`);
 	ws22a.close();
@@ -607,8 +740,8 @@ try {
 	const ws22b = await WsHarness.connect(room22, conv22);
 	const ready22b = ws22b.frames[await ws22b.waitFor((frame) => frame.type === "ready", "room22 reload ready")];
 	const reattach22b = ws22b.frames[await ws22b.waitFor((frame) => frame.type === "turn_reattach", "room22 reload reattach")];
-	assert(JSON.stringify(ready22b.waiting) === JSON.stringify(waiting22) && ready22b.reattaching === true, `room22 the reload's ready lists both waiting messages, got ${JSON.stringify({ waiting: ready22b.waiting, taken: ready22b.taken, reattaching: ready22b.reattaching })}`);
-	assert(JSON.stringify(reattach22b.waiting) === JSON.stringify(waiting22), `room22 turn_reattach lists both waiting messages, got ${JSON.stringify(reattach22b.waiting)}`);
+	assert(JSON.stringify(ready22b.waiting) === JSON.stringify(waitingShown22) && ready22b.reattaching === true, `room22 the reload's ready lists both waiting messages, got ${JSON.stringify({ waiting: ready22b.waiting, taken: ready22b.taken, reattaching: ready22b.reattaching })}`);
+	assert(JSON.stringify(reattach22b.waiting) === JSON.stringify(waitingShown22), `room22 turn_reattach lists both waiting messages, got ${JSON.stringify(reattach22b.waiting)}`);
 	// The answer ends, the room takes both, and its answer to them is held.
 	gatewayRequests.slice(requestsBefore22).find((row) => row.slow)!.release();
 	for (const message of waiting22) await ws22b.waitFor((frame) => frame.type === "steer_taken" && frame.id === message.id, `room22 ${message.id} taken`);
@@ -737,6 +870,59 @@ try {
 	releaseHeldStreams();
 	await ws25b.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "room25 the answer ends", 0, 40_000);
 	ws25b.close();
+
+	// --- 26. A long job that prints, left and stepped back into: the record keeps only what the page reads, so it stays small
+	// and the room lets the page back in; the page gets the frames a page that stayed got, byte for byte, then the rest live, and
+	// the step's start, end and result once each.
+	const room26 = await createRoom("Long Job Room");
+	const conv26 = `smokeconv26_${Date.now().toString(36)}`;
+	await putThread(room26, conv26, []);
+	const workspace26 = path.join(tempHome, "long-job-workspace");
+	fs.mkdirSync(workspace26, { recursive: true, mode: 0o700 });
+	const setUp26 = await requestJson(`/api/persistent-agents/${room26}/workspace-default`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ root: workspace26, displayLabel: "Long Job", workspaceAccessMode: "localFiles", bashEnabled: true }) });
+	assert(setUp26.status === 200, `room26 commands are on, got ${setUp26.status} ${JSON.stringify(setUp26.body)}`);
+	assert((await putRunWithoutAsking(`${baseUrl}/api/persistent-agents/${room26}/bash-settings`, true)).status === 200, "room26 commands run without asking");
+	const ws26a = await WsHarness.connect(room26, conv26);
+	await ws26a.waitFor((frame) => frame.type === "ready", "room26 ready frame");
+	ws26a.send({ type: "prompt", text: `Run the long job. ${PRINT_TOOL_MARKER}:job26` });
+	const started26 = ws26a.frames[await ws26a.waitFor((frame) => frame.type === "event" && frame.event?.type === "tool_execution_start", "room26 the job starts")];
+	await waitUntil(() => fs.existsSync(path.join(workspace26, "printed-job26")), "room26 the job has printed 40 lines", 20_000);
+	ws26a.close();
+	await waitDetached(room26, "room26");
+	const stats26 = await bufferStats(room26);
+	assert(!stats26.overflowed && stats26.bytes < 16 * 1024, `room26 a printing job keeps the record small, got ${JSON.stringify(stats26)}`);
+	// The job prints a line every 50 ms and the command sends its progress every 100 ms, which used to add about 1 KB a second.
+	await new Promise((resolve) => setTimeout(resolve, LONG_JOB_PRINTS_ON_MS));
+	const later26 = await bufferStats(room26);
+	assert(later26.bytes === stats26.bytes && later26.frames === stats26.frames, `room26 the record stays flat while the job prints on for ${LONG_JOB_PRINTS_ON_MS} ms, got ${JSON.stringify(stats26)} then ${JSON.stringify(later26)}`);
+	const ws26b = await WsHarness.connect(room26, conv26);
+	const back26 = await ws26b.waitFor((frame) => frame.type === "turn_reattach" || frame.type === "error", "room26 the page steps back in");
+	assert(ws26b.frames[back26].type === "turn_reattach" && ws26b.frames[back26].settled === false, `room26 the room lets the page back in mid-job, got ${JSON.stringify(ws26b.frames[back26])}`);
+	const replayDone26 = await ws26b.waitFor((frame) => frame.type === "turn_reattach_replay_done", "room26 the replay ends", back26);
+	const replayed26 = new Map(ws26b.frames.slice(back26 + 1, replayDone26).filter((frame) => typeof frame.seq === "number").map((frame) => [frame.seq, JSON.stringify(frame)]));
+	const stayed26 = ws26a.frames.filter((frame) => typeof frame.seq === "number");
+	assert(stayed26.length > 0 && stayed26.every((frame) => replayed26.get(frame.seq) === JSON.stringify(frame)), `room26 the replay is what the page that stayed got, got ${String(JSON.stringify(stayed26.find((frame) => replayed26.get(frame.seq) !== JSON.stringify(frame)))).slice(0, 300)} of ${stayed26.length} (${JSON.stringify(ws26a.frames.map((frame) => frame.type))})`);
+	fs.writeFileSync(path.join(workspace26, "release-job26"), "");
+	const end26 = await ws26b.waitFor((frame) => frame.type === "event" && frame.event?.type === "agent_end", "room26 the answer ends", replayDone26, 40_000);
+	const seqs26 = ws26b.frames.slice(back26 + 1, end26 + 1).filter((frame) => typeof frame.seq === "number").map((frame) => frame.seq);
+	assert(seqs26.every((seq, index) => seq === index + 1), `room26 the page gets every frame of the turn once, in order, got ${JSON.stringify(seqs26.slice(0, 40))}`);
+	const callId26 = started26.event.toolCallId;
+	const ofCall26 = (type: string) => ws26b.frames.slice(back26 + 1, end26 + 1).filter((frame) => frame.type === "event" && frame.event?.type === type && (frame.event.toolCallId ?? frame.event.message?.toolCallId) === callId26);
+	const starts26 = ofCall26("tool_execution_start");
+	assert(starts26.length === 1 && JSON.stringify(starts26[0]) === JSON.stringify(started26), `room26 the step starts at the time the page that stayed saw, got ${JSON.stringify(starts26)} for ${JSON.stringify(started26)}`);
+	const ends26 = ofCall26("tool_execution_end");
+	assert(ends26.length === 1 && ends26[0].event.endedAt >= started26.event.startedAt, `room26 the step ends once, after it started, got ${JSON.stringify(ends26)}`);
+	const results26 = ofCall26("message_end");
+	assert(results26.length === 1 && results26[0].event.message.isError === false && String(results26[0].event.message.content?.[0]?.text ?? "").includes("job job26 printed"), `room26 the step's result comes once, whole, got ${JSON.stringify(results26.map((frame) => String(frame.event.message.content?.[0]?.text ?? "").slice(-80)))}`);
+	// The job printed on while the record stayed flat: at least a quarter of the lines its pause allows, past the 40 it had printed.
+	const printed26 = Number(/job job26 printed (\d+) lines/.exec(String(results26[0].event.message.content?.[0]?.text ?? ""))?.[1] ?? 0);
+	assert(printed26 >= 40 + LONG_JOB_PRINTS_ON_MS / 50 / 4, `room26 the job printed on while away, got ${printed26} lines`);
+	const called26 = ws26b.frames.slice(back26 + 1, end26 + 1).find((frame) => frame.type === "event" && frame.event?.type === "message_end" && frame.event.message?.role === "assistant" && frame.event.message.content?.some((block: any) => block?.type === "toolCall"));
+	const call26 = called26?.event.message.content.find((block: any) => block?.type === "toolCall");
+	assert(call26?.id === callId26 && call26.arguments?.command === printToolCommand("job26"), `room26 the assistant's message carries the whole call, got ${JSON.stringify(call26).slice(0, 300)}`);
+	assert(joinedDeltas(ws26b.frames, back26).includes(AFTER_TOOL_TEXT), `room26 the answer after the job shows, got ${JSON.stringify(joinedDeltas(ws26b.frames, back26).slice(0, 120))}`);
+	ws26b.close();
+	await waitUntil(async () => !(await getStatus(room26)).activeLock, "room26 lock released", 20_000);
 
 	console.log("persistent-room detached turn reattach smoke passed");
 } catch (error) {

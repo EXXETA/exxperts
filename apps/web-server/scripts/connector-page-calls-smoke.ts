@@ -92,7 +92,7 @@ try {
 	const choicesStore = await import("../src/connector-tool-choices.js");
 	const { connectorAwayNote } = await import("../src/thread-items-by-id.js");
 	const { createWebUiContext } = await import("../src/web-ui-context.js");
-	const { createHeadlessUiContext } = await import("../src/persistent-room-background-execution.js");
+	const { openScheduledRunQuestions } = await import("../src/scheduled-run-questions.js");
 	const { connectorPlacesReader, roomScopedMcpToolRegistration } = await import("../../../pi-package/extensions/mcp/room-scope.js");
 
 	const room = "page-calls-room";
@@ -196,7 +196,7 @@ try {
 	// ── NOBODY ───────────────────────────────────────────────────────────────
 	const before = ranCount("move_card");
 	refusedAs(await call("move_card", away().ctx, unmarked), "connector_call_unanswered", connectorAwayNote("Move card in board"), "with nobody there");
-	refusedAs(await call("move_card", { ...fakeCtx, ui: createHeadlessUiContext(undefined, () => {}) }, unmarked), "connector_call_unanswered", connectorAwayNote("Move card in board"), "in a scheduled run");
+	refusedAs(await call("move_card", { ...fakeCtx, ui: openScheduledRunQuestions({ roomId: room, runId: "page-calls-run", onAutoDecline: () => {} }).ui }, unmarked), "connector_call_unanswered", connectorAwayNote("Move card in board"), "in a scheduled run");
 	refusedAs(await call("move_card", fakeCtx, unmarked), "connector_call_unanswered", connectorAwayNote("Move card in board"), "with no way to ask at all");
 	assert(ranCount("move_card") === before, "nobody could be asked: it never reached the connector");
 

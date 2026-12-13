@@ -309,7 +309,7 @@ export function ConnectorPage({ server, work, readOnly, sharedFile, edit, onEdit
 	const next = useSettingsLookNext();
 	const name = shownName(server);
 	const state = work.state(server);
-	const look = rowLook(state, readOnly);
+	const look = rowLook(state);
 	const busy = work.busy(server.name);
 	const failure = work.failure(server.name);
 	const wentWrong = wentWrongLine(server, state, readOnly);
@@ -673,10 +673,12 @@ function AddressEdit({ server, focus, addressFixed, onCancel, onSaved, onOutOfDa
 	const moves = !otherSite || server.movesToAnotherSite;
 	// On another site the key is typed again, and Save waits for it.
 	const keyAgain = otherSite && moves && server.key !== "none";
-	const asksKey = focus === "key" || keyAgain;
+	// On the same site a new address keeps the key, and another can be typed with it.
+	const keyKept = !otherSite && server.key === "replaceable" && url.trim() !== server.target;
+	const asksKey = focus === "key" || keyAgain || keyKept;
 	const signedIn = isSignedIn(server);
 	const lines = CONNECTOR_FORM_LINES;
-	const hint = !otherSite ? null : !moves ? lines.cantMoveSite : keyAgain ? (signedIn ? lines.anotherSiteKeyAndSignIn : lines.anotherSiteKey) : signedIn ? lines.anotherSiteSignIn : null;
+	const hint = !otherSite ? (keyKept ? lines.sameSiteKey : null) : !moves ? lines.cantMoveSite : keyAgain ? (signedIn ? lines.anotherSiteKeyAndSignIn : lines.anotherSiteKey) : signedIn ? lines.anotherSiteSignIn : null;
 	// Save, by its button or Enter, waits until the address or the key changes, and for a key that is needed.
 	const canSave = !saving && moves && Boolean(url.trim()) && (keyAgain ? Boolean(key.trim()) : url.trim() !== server.target || Boolean(key.trim()));
 
@@ -720,8 +722,10 @@ function AddressEdit({ server, focus, addressFixed, onCancel, onSaved, onOutOfDa
 			{addressFixed
 				? <span className="connector-address">{server.target}</span>
 				: <input ref={addressRef} type="text" className="connector-edit-input" aria-label={WORDS.details.address} value={url} onChange={(e) => setUrl(e.target.value)} />}
+			{/* The same site's line points down to the key field, so it goes above it; the others say what the move needs, under it. */}
+			{keyKept && hint && <p className="connector-edit-hint">{hint}</p>}
 			{asksKey && <input ref={keyRef} type="password" className="connector-edit-input" aria-label={WORDS.details.key} placeholder={WORDS.details.key} value={key} onChange={(e) => setKey(e.target.value)} />}
-			{hint && <p className="connector-edit-hint">{hint}</p>}
+			{!keyKept && hint && <p className="connector-edit-hint">{hint}</p>}
 			{!moves && onRemove && <button type="button" className="rs-btn connector-way" onClick={onRemove}>{WORDS.button.remove}</button>}
 			{error && <p className="connector-row-error" role="alert">{error}</p>}
 			<div className="settings-form-foot connector-edit-foot">

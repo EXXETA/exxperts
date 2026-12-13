@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { chromium } from "playwright";
 import { assert, baseUrl, copiesIn, openRoom, rename, requests, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
 import { SMOKE_AUTH_TOKEN } from "./smoke-server-process.js";
+import { openAppHome } from "./smoke-open-app.js";
 import { sendFromBox } from "./smoke-wait.js";
 
 {
@@ -17,7 +18,7 @@ import { sendFromBox } from "./smoke-wait.js";
 	}
 }
 
-const COPY_WORDS = ["Room state", "Live runtime state", "Your name is now", "Attachments in this room", "Current workspace", "replaces every earlier"];
+const COPY_WORDS = ["Room state", "Live runtime state", "Your name is now", "Files in this room", "Current workspace", "replaces every earlier"];
 let passes = 0;
 const pass = (label: string) => { passes++; console.log(`  ok ${label}`); };
 
@@ -29,11 +30,8 @@ try {
 	browser = await chromium.launch();
 	const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
 	const enter = async () => {
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
-		await page.locator(".persistent-agent-card").filter({ hasText: "Page Room" }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await openAppHome(page, baseUrl);
+		await page.locator(".persistent-agent-card").filter({ hasText: "Page Room" }).getByRole("link").click();
 		await page.locator('button[title="Send"], .stop-btn').first().waitFor({ timeout: 15_000 });
 	};
 	const composer = page.locator("textarea").first();
@@ -61,7 +59,6 @@ try {
 	pass("the live chat shows the messages and answers, and no copy");
 
 	await page.reload();
-	await page.waitForLoadState("networkidle");
 	await page.getByText("And again.").first().waitFor({ timeout: 15_000 }).catch(async () => { await enter(); await page.getByText("And again.").first().waitFor({ timeout: 15_000 }); });
 	assert(await page.getByText("Hello from the page.").count() > 0, "the history shows the earlier message after a reload");
 	const history = await shownCopyWords();

@@ -11,7 +11,7 @@
 //
 // HAND_EDIT_SHOTS=<folder> also writes the screenshots for the guide.
 // Offline: one synthetic provider.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -19,9 +19,14 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium, type Locator, type Page, type Route } from "playwright";
-import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { openAppHome, openAllRooms } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { routePageSocket } from "./page-socket.js";
 import { closeBrowser } from "./smoke-close-context.js";
+import { OPEN_EVERY_TOPIC, ADD_LINE, noteRow, openNote, toMemory, toView } from "./memory-panel-smoke-parts.js";
+import { archiveDeleteCopy, ARCHIVE_PRESS_FAILED_LINE } from "../../web-ui/src/memory-surface-copy.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -183,6 +188,7 @@ try {
 		rememberTyped: createRoom("Typed Keep Room"),
 		openPane: createRoom("Conversation Open Room"),
 		pane: createRoom("Pane Room"),
+		archive: createRoom("Archive Room"),
 	};
 	// A started conversation is open in this room: it keeps the memory it started with.
 	agents.writePersistentAgentThread(rooms.openPane.agentId, "pi_started_0001", { state: "active", origin: "home", model: MODEL, items: [{ kind: "user", id: "u1", text: "A question." }, { kind: "assistant", id: "a1", text: "An answer." }] }, {
@@ -191,19 +197,19 @@ try {
 	const fileOf = (room: { l1bPath: string }) => fs.readFileSync(room.l1bPath, "utf-8");
 	const count = (text: string, needle: string) => text.split(needle).length - 1;
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	// A shared server, the one place Memorize, Review and Remember stay (the desktop learns from the chat).
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	}, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready", 60_000);
 
 	const browser = await chromium.launch();
 	try {
-		const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await context.addInitScript(OPEN_EVERY_TOPIC);
+		const page: Page = await context.newPage();
 		debugPage = page;
 		if (debugDir) {
 			page.on("requestfailed", (request) => { if (/\/memory\/|\/checkpoint\//.test(request.url())) console.log(`    [net] failed ${request.method()} ${request.url().replace(baseUrl, "")} ${request.failure()?.errorText}`); });
@@ -216,12 +222,13 @@ try {
 		// one-shot `lose` lets the matching request reach the server, which saves,
 		// then loses its answer: an abort, or a proxy's 502 with no body.
 		let offline = false;
-		const losses: Array<{ method: string; url: RegExp; how: "abort" | "502" | { respond: { status: number; body: unknown } }; hit?: () => void }> = [];
+		/** `keep`: the answer stands for every matching request until the test takes it away. */
+		const losses: Array<{ method: string; url: RegExp; how: "abort" | "502" | { respond: { status: number; body: unknown } }; hit?: () => void; keep?: true }> = [];
 		await page.route("**/api/**", async (route: Route) => {
 			const request = route.request();
 			const loss = losses.find((candidate) => candidate.method === request.method() && candidate.url.test(request.url()));
 			if (loss) {
-				losses.splice(losses.indexOf(loss), 1);
+				if (!loss.keep) losses.splice(losses.indexOf(loss), 1);
 				if (typeof loss.how === "object") {
 					await route.fulfill({ status: loss.how.respond.status, contentType: "application/json", body: JSON.stringify(loss.how.respond.body) });
 					loss.hit?.();
@@ -265,10 +272,7 @@ try {
 			offline = false;
 		};
 
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 		const card = (name: string) => page.locator(".persistent-agent-card").filter({ hasText: name });
 		const openMaintain = async (room: string, flow: "Memorize" | "Review") => {
 			if (!(await page.locator('[aria-label="Memory maintenance chooser"]').count())) await card(room).getByRole("button", { name: "Maintain", exact: true }).click();
@@ -280,7 +284,7 @@ try {
 			offline = false;
 			losses.length = 0;
 			await page.goto("about:blank");
-			await page.goto(`${baseUrl}/#/`);
+			await openAllRooms(page, baseUrl);
 			await page.locator(".persistent-agent-card").first().waitFor({ timeout: 15_000 });
 		};
 		/** A change row found by its words, held by its place: an open editor's words are not the row's text. */
@@ -439,7 +443,7 @@ try {
 		let proposalReady = false;
 		await check("Remember: the proposal opens", async () => {
 			await home();
-			await card(rooms.remember.name).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await card(rooms.remember.name).getByRole("link").click();
 			const composer = page.locator("textarea").first();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
 			await page.waitForTimeout(800);
@@ -510,7 +514,7 @@ try {
 
 		await check("Remember: a lost Save whose What to keep the person typed over an empty one shows the saved page, saved once, with no refusal", async () => {
 			await home();
-			await card(rooms.rememberTyped.name).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await card(rooms.rememberTyped.name).getByRole("link").click();
 			const composer = page.locator("textarea").first();
 			await page.locator('button[title="Send"]').first().waitFor({ timeout: 15_000 });
 			await page.waitForTimeout(800);
@@ -536,79 +540,100 @@ try {
 			assert(count(fileOf(rooms.rememberTyped), "The person typed this keep by hand.") === 1, "saved once, with the typed words");
 		});
 
-		// --- 4. The Memory pane ------------------------------------------------------------
-		const pane = page.locator(".room-settings-section:not([hidden])");
+		// --- 4. The room's Memory tab and its Archived notes -------------------------
+		const pane = page.locator(".memory-panel");
+		const fold = pane.locator(".note-archive-fold");
+		/** Archived notes, at the end of the notes, opened. */
+		const openArchived = async () => {
+			const name = fold.locator(".note-topic-name");
+			await name.waitFor({ timeout: 10_000 });
+			if (await name.getAttribute("aria-expanded") !== "true") await name.click();
+		};
 		let paneReady = false;
-		await check("Pane: Room settings shows the room's memory", async () => {
+		/** A room's Memory tab on its Notes, opened from Home as a person does. */
+		const openNotes = async (room: string) => {
 			await home();
-			await card(rooms.pane.name).getByRole("button", { name: "Room settings" }).click({ timeout: 10_000 });
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Memory$/ }).first().click({ timeout: 10_000 });
-			await pane.getByRole("button", { name: "Add note" }).waitFor({ timeout: 10_000 });
+			await card(room).getByRole("link").click({ timeout: 10_000 });
+			await page.locator(".attachments-entry").click({ timeout: 15_000 });
+			await page.locator(".attachments-browser").first().waitFor({ timeout: 10_000 });
+			await toMemory(page);
+			await toView(page, "notes");
+		};
+		const addBox = () => pane.getByRole("textbox", { name: ADD_LINE, exact: true });
+		const saveAdd = () => pane.locator(".note-add").getByRole("button", { name: "Save", exact: true });
+		const added = () => waitUntil(async () => (await addBox().inputValue()) === "", "the line is empty again once the note is saved", 20_000);
+		const NOTE_NOT_SAVED = "That wasn't saved. Try again.";
+		/** While a save's answer is lost the notes say neither that it was saved nor that it wasn't, and show no raw error. */
+		const quietWhileLost = (): (() => Promise<void>) => {
+			const askedInVain = page.waitForEvent("requestfailed", { predicate: (request) => request.method() === "GET" && /\/memory\/entries$/.test(request.url()), timeout: 10_000 });
+			return async () => {
+				await askedInVain;
+				const text = await pane.innerText();
+				assert(!NOTHING_SAVED.test(text) && !text.includes(NOTE_NOT_SAVED), `no line says the note wasn't saved and no raw error shows, got ${JSON.stringify(text.slice(0, 300))}`);
+				offline = false;
+			};
+		};
+		await check("Pane: the room's Memory tab shows the room's memory", async () => {
+			await openNotes(rooms.pane.name);
+			await addBox().waitFor({ timeout: 10_000 });
 			paneReady = true;
 		});
 
-		await check("Pane: the add form says what it waits for and the 20,000 limit", async () => {
+		await check("Pane: the line that adds a note says the 20,000 limit, and Save waits for words within it", async () => {
 			assert(paneReady, "the pane is open");
-			await pane.getByRole("button", { name: "Add note" }).click();
-			const save = pane.getByRole("button", { name: "Save note" });
-			await pane.getByText("Choose a topic, or name a new one, before saving.").waitFor({ timeout: 5_000 });
-			assert(!(await save.isEnabled()), "Save waits for a topic");
-			await pane.locator("#memory-add-topic").selectOption("Billing");
-			await pane.getByText("Write the note before saving.").waitFor({ timeout: 5_000 });
-			await pane.getByLabel("Note text").fill("x".repeat(20_001));
+			assert(await saveAdd().count() === 0, "no Save without a note's words");
+			await addBox().fill("x".repeat(20_001));
 			await pane.getByText("20,001 of 20,000 characters. Shorten it to save.").waitFor({ timeout: 5_000 });
-			assert(!(await save.isEnabled()), "Save waits past the limit");
+			assert(!(await saveAdd().isEnabled()), "Save waits past the limit");
 		});
 
-		await check("Pane: an add whose answer is lost says so, then shows the note once", async () => {
+		await check("Pane: an add whose answer is lost shows the note once, and never says it wasn't saved", async () => {
 			assert(paneReady, "the pane is open");
-			if (!(await pane.getByLabel("Note text").count())) await pane.getByRole("button", { name: "Add note" }).click();
-			await pane.locator("#memory-add-topic").selectOption("Billing");
-			await pane.getByLabel("Note text").fill("Receipts:\n## Kept\nThe receipts go to finance.");
+			await addBox().fill("Receipts:\n## Kept\nThe receipts go to finance.");
 			const sent = loseNext("POST", /\/memory\/entries$/, "abort");
-			await pane.getByRole("button", { name: "Save note" }).click();
+			const quiet = quietWhileLost();
+			await saveAdd().click();
 			await sent;
-			await honestWhileLost(pane, "pane-add-lost");
-			await waitUntil(async () => (await pane.getByRole("button", { name: "Add note" }).count()) === 1 && !(await pane.innerText()).includes(LOST), "the form closes once the note is found, and the line comes down", 20_000);
+			await quiet();
+			await added();
 			const after = fileOf(rooms.pane);
 			assert(count(after, "The receipts go to finance.") === 1 && after.includes("**Kept**"), "the note is saved once, the heading as bold words");
-			await shot("pane-typed-heading", pane.locator(".memory-entry").filter({ hasText: "The receipts go to finance." }));
+			await shot("pane-typed-heading", pane.locator(".note[data-note]").filter({ hasText: "The receipts go to finance." }));
 		});
 
 		await check("Pane: the same note sent again after a lost answer is added once", async () => {
 			assert(paneReady, "the pane is open");
-			await pane.getByRole("button", { name: "Add note" }).click();
-			await pane.locator("#memory-add-topic").selectOption("Billing");
-			await pane.getByLabel("Note text").fill("The second note, sent twice.");
-			// The answer is lost and the list read after it is one from before the save: the page says it was not saved, and the person saves again.
+			await addBox().fill("The second note, sent twice.");
+			// The answer is lost and every list read after it is one from before the save, the read the save's own
+			// memory_changed frame starts included: the page says it was not saved, and the person saves again.
 			const staleList = await page.evaluate(async (id) => (await fetch(`/api/persistent-agents/${encodeURIComponent(id)}/memory/entries`)).json(), rooms.pane.agentId);
-			losses.push({ method: "GET", url: /\/memory\/entries$/, how: { respond: { status: 200, body: staleList } } });
+			const stale = { method: "GET", url: /\/memory\/entries$/, how: { respond: { status: 200, body: staleList } }, keep: true as const };
+			losses.push(stale);
 			const sent = loseNext("POST", /\/memory\/entries$/, "abort");
-			await pane.getByRole("button", { name: "Save note" }).click();
+			await saveAdd().click();
 			await sent;
-			await pane.getByText("It was not saved. Save again.").waitFor({ timeout: 10_000 });
+			await pane.getByText(NOTE_NOT_SAVED).waitFor({ timeout: 10_000 });
+			losses.splice(losses.indexOf(stale), 1);
 			offline = false;
-			await pane.getByRole("button", { name: "Save note" }).click();
-			await waitUntil(async () => (await pane.getByRole("button", { name: "Add note" }).count()) === 1, "the form closes", 20_000);
+			await saveAdd().click();
+			await added();
 			assert(count(fileOf(rooms.pane), "The second note, sent twice.") === 1, "the note is in the file once");
 		});
 
 		await check("Pane: a note shows its lines as written, points only where a line starts with one, and a blank line as a gap", async () => {
 			assert(paneReady, "the pane is open");
 			const add = async (text: string, words: string) => {
-				await pane.getByRole("button", { name: "Add note" }).click();
-				await pane.locator("#memory-add-topic").selectOption("Billing");
-				await pane.getByLabel("Note text").fill(text);
-				await pane.getByRole("button", { name: "Save note" }).click();
-				await waitUntil(async () => (await pane.getByRole("button", { name: "Add note" }).count()) === 1, "the form closes", 20_000);
-				const note = pane.locator(".memory-entry").filter({ hasText: words }).locator(".memory-entry-text");
+				await addBox().fill(text);
+				await saveAdd().click();
+				await added();
+				const note = pane.locator(".note[data-note]").filter({ hasText: words }).locator(".memory-entry-text");
 				await note.waitFor({ timeout: 10_000 });
 				return note;
 			};
 			const typed = await add("Cueta is wrogly pronnounced\n#Plan\nPizza\nremind me in May", "Cueta is wrogly pronnounced");
 			const pointed = await add("Budget review\n- the rate holds\n- renewal in April\n\nAsk finance first.", "Budget review");
 			if (shotsDir) {
-				const notes = pane.locator(".memory-entry").filter({ has: page.locator(".memory-entry-text") }).filter({ hasText: /Cueta is wrogly|Budget review/ });
+				const notes = pane.locator(".note[data-note]").filter({ has: page.locator(".memory-entry-text") }).filter({ hasText: /Cueta is wrogly|Budget review/ });
 				const both = async (name: string) => { await notes.first().scrollIntoViewIfNeeded(); await shot(name); };
 				await both("notes-light-desktop");
 				await page.emulateMedia({ colorScheme: "dark" });
@@ -626,101 +651,240 @@ try {
 			assert(pointedShape === "line:Budget review / points:the rate holds|renewal in April / gap / line:Ask finance first.", `the first line is plain, the two points one list, the blank line a gap (got ${pointedShape})`);
 		});
 
-		await check("Pane: after a note that was not saved and Cancel, the next note is its own, even when the first arrives late", async () => {
+		await check("Pane: after a note that was not saved and Escape, the next note is its own, even when the first arrives late", async () => {
 			assert(paneReady, "the pane is open");
 			const bodies: string[] = [];
 			const listen = (request: import("playwright").Request) => { if (request.method() === "POST" && /\/memory\/entries$/.test(request.url())) bodies.push(request.postData() ?? ""); };
 			page.on("request", listen);
 			try {
-				await pane.getByRole("button", { name: "Add note" }).click();
-				await pane.locator("#memory-add-topic").selectOption("Billing");
-				await pane.getByLabel("Note text").fill("The first note, held up on the way.");
+				await addBox().fill("The first note, held up on the way.");
 				// The proxy answers 502 and the note has not reached the room yet.
 				losses.push({ method: "POST", url: /\/memory\/entries$/, how: { respond: { status: 502, body: {} } } });
-				await pane.getByRole("button", { name: "Save note" }).click();
-				await pane.getByText("It was not saved. Save again.").waitFor({ timeout: 10_000 });
-				await pane.getByRole("button", { name: "Cancel", exact: true }).click();
+				await saveAdd().click();
+				await pane.getByText(NOTE_NOT_SAVED).waitFor({ timeout: 10_000 });
+				await addBox().press("Escape");
 				// The held-up request arrives now, as it was sent.
 				const late = await page.evaluate(async ({ id, body }) => (await fetch(`/api/persistent-agents/${encodeURIComponent(id)}/memory/entries`, { method: "POST", headers: { "content-type": "application/json" }, body })).status, { id: rooms.pane.agentId, body: bodies[0] });
 				assert(late === 200, `the first note lands late, got ${late}`);
-				await pane.getByRole("button", { name: "Add note" }).click();
-				await pane.locator("#memory-add-topic").selectOption("Billing");
-				await pane.getByLabel("Note text").fill("The second note, written after Cancel.");
-				await pane.getByRole("button", { name: "Save note" }).click();
-				await waitUntil(async () => (await pane.getByRole("button", { name: "Add note" }).count()) === 1, "the form closes", 20_000);
+				await addBox().fill("The second note, written after Escape.");
+				await saveAdd().click();
+				await added();
 			} finally {
 				page.off("request", listen);
 			}
 			const ids = bodies.map((body) => JSON.parse(body || "{}").requestId);
 			assert(ids.length >= 3 && ids[0] !== ids[ids.length - 1], `the second note goes with an id of its own, got ${JSON.stringify(ids)}`);
 			const after = fileOf(rooms.pane);
-			assert(count(after, "The first note, held up on the way.") === 1 && count(after, "The second note, written after Cancel.") === 1, "both notes are in the file, once each");
+			assert(count(after, "The first note, held up on the way.") === 1 && count(after, "The second note, written after Escape.") === 1, "both notes are in the file, once each");
 		});
 
-		await check("Pane: an edit answered by a 502 with no body says so, then shows the saved words", async () => {
+		await check("Pane: an edit answered by a 502 with no body shows the saved words, and never says they weren't saved", async () => {
 			assert(paneReady, "the pane is open");
-			const billing = pane.getByRole("button", { name: /Billing/ }).first();
-			if (!(await pane.getByText("Invoices go out on the first.").isVisible().catch(() => false))) await billing.click();
-			const entry = await heldRow(pane, "Invoices go out on the first.", ".memory-entry");
-			await entry.getByRole("button", { name: "Edit", exact: true }).click();
-			await entry.getByLabel("Note text").fill("Invoices go out on the first working day.");
+			const entry = await openNote(page, "Invoices go out on the first.");
+			await entry.getByLabel("Note", { exact: true }).fill("Invoices go out on the first working day.");
 			const sent = loseNext("PUT", /\/memory\/entries\/m-0011$/, "502");
-			await entry.getByRole("button", { name: "Save", exact: true }).click();
+			const quiet = quietWhileLost();
+			await page.keyboard.press("Enter");
 			await sent;
-			await honestWhileLost(pane, "pane-edit-lost");
-			await waitUntil(async () => (await pane.getByText("Invoices go out on the first working day.").count()) === 1 && !(await pane.innerText()).includes(LOST), "the pane shows the saved words", 20_000);
+			await quiet();
+			await waitUntil(async () => (await noteRow(page, "Invoices go out on the first working day.").count()) === 1 && (await pane.locator(".note-problem").count()) === 0, "the notes show the saved words", 20_000);
 			assert(count(fileOf(rooms.pane), "Invoices go out on the first working day.") === 1, "saved once");
 		});
 
-		await check("Pane: a delete for good that never reached the room says it was not done, and one that did takes the row away", async () => {
-			assert(paneReady, "the pane is open");
+		await check("Pane: a delete for good in Archived notes that never reached the room says it didn't work, and one that did, or a Delete all that did, takes the rows away and never says it didn't work", async () => {
 			const room = `/api/persistent-agents/${encodeURIComponent(rooms.pane.agentId)}/memory`;
 			const archived = (): Promise<string[]> => page.evaluate(async (url) => ((await (await fetch(`${url}/archive?limit=200`)).json()).entries as Array<{ id: string }>).map((row) => row.id), room);
+			await home();
 			const status = await page.evaluate(async (url) => (await fetch(`${url}/entries/m-0012`, { method: "DELETE" })).status, room);
 			assert(status === 200, `the note goes to the archive first, got ${status}`);
-			// Archived behind the open page's back: the page reads the archive again when Room settings opens.
-			await home();
-			await card(rooms.pane.name).getByRole("button", { name: "Room settings" }).click({ timeout: 10_000 });
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Memory$/ }).first().click({ timeout: 10_000 });
-			await pane.getByRole("button", { name: "Show", exact: true }).click();
-			const row = pane.locator(".memory-archive-entries .memory-entry").filter({ hasText: "Late invoices get a reminder." });
+			// Two more archived notes keep Archived notes on screen once the first has gone, for Delete all after it.
+			for (const text of ["Old invoices are kept for ten years.", "Credit notes go to Dana."]) {
+				const stays = await page.evaluate(async ([url, words]) => {
+					const made = await (await fetch(`${url}/entries`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ topic: "Billing", kind: "fact", text: words }) })).json();
+					return (await fetch(`${url}/entries/${made.entry.id}`, { method: "DELETE" })).status;
+				}, [room, text] as const);
+				assert(stays === 200, `"${text}" goes to the archive, got ${stays}`);
+			}
+			await openNotes(rooms.pane.name);
+			await openArchived();
+			const row = fold.locator(".note").filter({ hasText: "Late invoices get a reminder." });
 			await row.waitFor({ timeout: 10_000 });
-			await row.getByRole("button", { name: "Delete", exact: true }).click();
+			const press = async () => {
+				await row.hover();
+				// This server is a shared one: its Archived notes' delete has a shared server's words.
+				await row.getByRole("button", { name: archiveDeleteCopy(true).label, exact: true }).click();
+				await row.locator(".note-sure").getByRole("button", { name: "Delete", exact: true }).click();
+			};
 			// The proxy answers 502 and the delete has not reached the room.
-			losses.push({ method: "DELETE", url: /\/memory\/archive\/m-0012$/, how: { respond: { status: 502, body: {} } } });
-			await row.getByRole("button", { name: "Delete", exact: true }).click();
-			await pane.getByText("It was not saved. Save again.").waitFor({ timeout: 10_000 }).catch(async () => {
-				throw new Error(`the page says it was not done, got ${JSON.stringify((await pane.innerText()).slice(-300))}`);
+			losses.push({ method: "POST", url: /\/memory\/archive\/delete$/, how: { respond: { status: 502, body: {} } } });
+			await press();
+			await fold.getByText(ARCHIVE_PRESS_FAILED_LINE).waitFor({ timeout: 10_000 }).catch(async () => {
+				throw new Error(`the page says it didn't work, got ${JSON.stringify((await fold.innerText()).slice(-300))}`);
 			});
-			assert((await archived()).includes("m-0012"), "the row is still in the archive");
-			// Now it lands and its answer is lost: the row goes.
-			if (!(await row.getByRole("button", { name: "Keep it" }).count())) await row.getByRole("button", { name: "Delete", exact: true }).click();
-			const sent = loseNext("DELETE", /\/memory\/archive\/m-0012$/, "abort");
-			await row.getByRole("button", { name: "Delete", exact: true }).click();
+			assert((await archived()).includes("m-0012") && await row.count() === 1, "the row is still in the archive, and shown");
+			// Now it lands and its answer is lost: once the connection is back, the row goes, and nothing says it didn't work.
+			const sent = loseNext("POST", /\/memory\/archive\/delete$/, "abort");
+			await press();
 			await sent;
-			await honestWhileLost(pane, "pane-delete-for-good-lost");
-			await waitUntil(async () => (await row.count()) === 0 && !(await pane.innerText()).includes(LOST), "the row leaves the list", 20_000);
+			offline = false;
 			assert(!(await archived()).includes("m-0012"), "the row is gone from the archive");
+			await waitUntil(async () => (await row.count()) === 0, "the row leaves the list", 20_000);
+			await fold.locator(".note").filter({ hasText: "Old invoices are kept for ten years." }).waitFor({ timeout: 10_000 });
+			const said = await pane.innerText();
+			assert(!said.includes(ARCHIVE_PRESS_FAILED_LINE) && !NOTHING_SAVED.test(said), `a delete that went through never says it didn't work, got ${JSON.stringify(said.slice(-300))}`);
+			// Delete all goes the same way: landed with its answer lost, its rows leave and nothing says it didn't work.
+			await fold.locator("h3 > .note-act").filter({ hasText: "Delete all" }).click();
+			const sentAll = loseNext("POST", /\/memory\/archive\/delete$/, "abort");
+			await fold.locator(".note-sure").getByRole("button", { name: "Delete all", exact: true }).click();
+			await sentAll;
+			offline = false;
+			assert((await archived()).length === 0, "Delete all leaves no row in the archive");
+			await waitUntil(async () => (await fold.locator(".note").count()) === 0, "Delete all's rows leave the list", 20_000);
+			const saidAll = await pane.innerText();
+			assert(!saidAll.includes(ARCHIVE_PRESS_FAILED_LINE) && !NOTHING_SAVED.test(saidAll), `a Delete all that went through never says it didn't work, got ${JSON.stringify(saidAll.slice(-300))}`);
 		});
 
-		await check("Pane: an edit with a started conversation open says it keeps its memory, and the room without one says nothing", async () => {
-			assert(paneReady, "the pane is open");
-			const openLine = "Your open conversation keeps the memory it started with. The changes apply from your next conversation.";
-			assert(await pane.getByText(openLine).count() === 0, "no line in the room without an open conversation");
+		await check("Pane: a delete for good of a done item, or a Delete all with one, that never reached the room says it didn't work; one that landed with its answer lost takes it away and says nothing", async () => {
+			const room = `/api/persistent-agents/${encodeURIComponent(rooms.pane.agentId)}/memory`;
+			const made = await page.evaluate(async ([url, archived]) => {
+				const json = { "content-type": "application/json" };
+				const item = (await (await fetch(`${url}/entries`, { method: "POST", headers: json, body: JSON.stringify({ topic: "Billing", kind: "item", text: "Send the March invoices." }) })).json()).entry.id as string;
+				const ticked = (await fetch(`${url}/entries/${item}`, { method: "PUT", headers: json, body: JSON.stringify({ status: "done" }) })).status;
+				const other = (await (await fetch(`${url}/entries`, { method: "POST", headers: json, body: JSON.stringify({ topic: "Billing", kind: "fact", text: archived }) })).json()).entry.id as string;
+				const gone = (await fetch(`${url}/entries/${other}`, { method: "DELETE" })).status;
+				return { item, ticked, gone };
+			}, [room, "Refunds go out within a week."] as const);
+			assert(made.ticked === 200 && made.gone === 200, `[setup] a done item and an archived note, got ${JSON.stringify(made)}`);
+			const doneHeld = async () => page.evaluate(async ([url, id]) => ((await (await fetch(`${url}/entries`)).json()).topics as Array<{ entries: Array<{ id: string }> }>).some((topic) => topic.entries.some((entry) => entry.id === id)), [room, made.item] as const);
 			await home();
-			await card(rooms.openPane.name).getByRole("button", { name: "Room settings" }).click({ timeout: 10_000 });
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Memory$/ }).first().click({ timeout: 10_000 });
-			const billing = pane.getByRole("button", { name: /Billing/ }).first();
-			await billing.click({ timeout: 10_000 });
-			const entry = await heldRow(pane, "Late invoices get a reminder.", ".memory-entry");
-			await entry.getByRole("button", { name: "Edit", exact: true }).click();
-			await entry.getByLabel("Note text").fill("Late invoices get a reminder after two weeks.");
-			await entry.getByRole("button", { name: "Save", exact: true }).click();
-			await pane.getByText(openLine).waitFor({ timeout: 10_000 }).catch(async () => {
-				await shot("pane-open-conversation-before", pane);
-				throw new Error("the line shows after the edit");
+			await openNotes(rooms.pane.name);
+			await openArchived();
+			const row = fold.locator(".note").filter({ hasText: "Send the March invoices." });
+			await row.waitFor({ timeout: 10_000 });
+			// The proxy answers 502 and the delete has not reached the room: the done item stays, and the page says so.
+			losses.push({ method: "POST", url: /\/memory\/archive\/delete$/, how: { respond: { status: 502, body: {} } } });
+			await row.hover();
+			await row.getByRole("button", { name: archiveDeleteCopy(true).label, exact: true }).click();
+			await row.locator(".note-sure").getByRole("button", { name: "Delete", exact: true }).click();
+			await fold.getByText(ARCHIVE_PRESS_FAILED_LINE).waitFor({ timeout: 10_000 }).catch(async () => {
+				throw new Error(`a done item's delete that never reached the room says it didn't work, got ${JSON.stringify((await fold.innerText()).slice(-300))}`);
 			});
-			await shot("pane-open-conversation", pane);
+			assert(await doneHeld() && await row.count() === 1, "the done item is still among the notes, and shown");
+			// Delete all with the done item and an archived note, not reached: it says so, and both stay.
+			await fold.locator("h3 > .note-act").filter({ hasText: "Delete all" }).click();
+			losses.push({ method: "POST", url: /\/memory\/archive\/delete$/, how: { respond: { status: 502, body: {} } } });
+			await fold.locator(".note-sure").getByRole("button", { name: "Delete all", exact: true }).click();
+			await fold.getByText(ARCHIVE_PRESS_FAILED_LINE).waitFor({ timeout: 10_000 }).catch(async () => {
+				throw new Error(`a Delete all that never reached the room says it didn't work, got ${JSON.stringify((await fold.innerText()).slice(-300))}`);
+			});
+			assert(await doneHeld() && await row.count() === 1 && await fold.locator(".note").filter({ hasText: "Refunds go out within a week." }).count() === 1, "both rows are still there, and shown");
+			// Now it lands and its answer is lost: the done item goes, and nothing says it didn't work.
+			const sent = loseNext("POST", /\/memory\/archive\/delete$/, "abort");
+			await row.hover();
+			await row.getByRole("button", { name: archiveDeleteCopy(true).label, exact: true }).click();
+			await row.locator(".note-sure").getByRole("button", { name: "Delete", exact: true }).click();
+			await sent;
+			offline = false;
+			assert(!(await doneHeld()), "the done item is gone from the notes");
+			await waitUntil(async () => (await row.count()) === 0, "the done item leaves the list", 20_000);
+			const said = await pane.innerText();
+			assert(!said.includes(ARCHIVE_PRESS_FAILED_LINE) && !NOTHING_SAVED.test(said), `a done item's delete that went through never says it didn't work, got ${JSON.stringify(said.slice(-300))}`);
+		});
+
+		await check("Pane: a read of Archived notes overtaken by a later one never brings back a note deleted for good in between", async () => {
+			const room = `/api/persistent-agents/${encodeURIComponent(rooms.archive.agentId)}/memory`;
+			const call = (method: string, url: string, body?: unknown) => page.evaluate(async ([m, u, b]) => {
+				const res = await fetch(u, { method: m, headers: b ? { "content-type": "application/json" } : {}, body: b ? JSON.stringify(b) : undefined });
+				return { status: res.status, body: await res.json().catch(() => null) as any };
+			}, [method, url, body] as const);
+			const GONE = "The old supplier list is kept in the archive.";
+			// The server sends each open page of the room a frame when its memory changes; the smoke also sends one through
+			// the room's connection, routed before the page loads, so the read is asked for however the server's frame is timed.
+			const socket = await routePageSocket(page);
+			const told = () => socket.send({ type: "memory_changed", agentId: rooms.archive.agentId });
+			await home();
+			const made = await call("POST", `${room}/entries`, { topic: "Suppliers", kind: "fact", text: GONE, newTopic: true });
+			const goneId = String(made.body?.entry?.id ?? "");
+			assert(made.status === 200 && goneId, `[setup] the note is added, got ${made.status}`);
+			assert((await call("DELETE", `${room}/entries/${goneId}`)).status === 200, "[setup] the note goes to the archive");
+			await openNotes(rooms.archive.name);
+			await openArchived();
+			const row = fold.locator(".note").filter({ hasText: GONE });
+			await row.waitFor({ timeout: 10_000 });
+			// The next archive read is answered as the archive stood when it was sent, and that answer is held back.
+			const archiveRead = /\/memory\/archive(\?[^/]*)?$/;
+			let held: { request: ReturnType<Route["request"]>; release: () => Promise<void> } | undefined;
+			// Taken before the fetch: a second read that comes while the first is out goes through, so only one is held.
+			let holding = false;
+			const hold = async (route: Route) => {
+				if (route.request().method() !== "GET" || holding) return route.fallback();
+				holding = true;
+				const then = await route.fetch();
+				held = { request: route.request(), release: () => route.fulfill({ response: then }) };
+			};
+			await page.route(archiveRead, hold);
+			try {
+				// A change to the room's memory: Archived notes is read again, and that read is held.
+				assert((await call("POST", `${room}/entries`, { topic: "Suppliers", kind: "fact", text: "A note added meanwhile." })).status === 200, "[setup] a note is added");
+				told();
+				await waitUntil(() => held !== undefined, "[setup] the archive is read again after the change");
+				// The note is deleted for good, and the read after that takes its row away.
+				assert((await call("DELETE", `${room}/archive/${goneId}`)).status === 200, "[setup] the note is deleted for good");
+				told();
+				await waitUntil(async () => (await row.count()) === 0, "the read after the delete takes the row away");
+				const answered = page.waitForEvent("requestfinished", (request) => request === held!.request);
+				await held!.release();
+				await answered;
+				await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+				assert(await row.count() === 0, "the older read's answer does not bring the deleted note back");
+			} finally {
+				await page.unroute(archiveRead, hold);
+			}
+		});
+
+		await check("Pane: Archived notes reads the archive page after page, so every archived note shows, and again after a change, skipping nothing", async () => {
+			const room = `/api/persistent-agents/${encodeURIComponent(rooms.archive.agentId)}/memory`;
+			const call = (method: string, url: string, body?: unknown) => page.evaluate(async ([m, u, b]) => {
+				const res = await fetch(u, { method: m, headers: b ? { "content-type": "application/json" } : {}, body: b ? JSON.stringify(b) : undefined });
+				return { status: res.status, body: await res.json().catch(() => null) as any };
+			}, [method, url, body] as const);
+			// Routed before the page loads again, as the room's connection is made then.
+			const socket = await routePageSocket(page);
+			const told = () => socket.send({ type: "memory_changed", agentId: rooms.archive.agentId });
+			await home();
+			for (const n of [1, 2, 3, 4, 5]) {
+				const made = await call("POST", `${room}/entries`, { topic: "Paging", kind: "fact", text: `Archived note number ${n}.`, newTopic: n === 1 });
+				assert(made.status === 200 && (await call("DELETE", `${room}/entries/${made.body.entry.id}`)).status === 200, `[setup] note ${n} goes to the archive`);
+			}
+			const stored = async () => ((await call("GET", `${room}/archive?limit=200`)).body.entries as Array<{ text: string }>).map((row) => row.text.replace(/^- /, "")).sort();
+			const shown = async () => (await fold.locator(".note .memory-entry-text").allTextContents()).map((text) => text.trim()).sort();
+			// The page's archive reads, two notes a page, so a few notes make several pages.
+			const pageRead = /\/memory\/archive\?(.*&)?limit=50(&|$)/;
+			const small = (route: Route) => route.continue({ url: route.request().url().replace("limit=50", "limit=2") });
+			await page.route(pageRead, small);
+			try {
+				await openNotes(rooms.archive.name);
+				await openArchived();
+				assert((await stored()).length >= 5, "[setup] the archive holds more than two pages");
+				await waitUntil(async () => JSON.stringify(await shown()) === JSON.stringify(await stored()), "every archived note shows, read page after page");
+				// A change elsewhere: Archived notes is read again, every page.
+				const made = await call("POST", `${room}/entries`, { topic: "Paging", kind: "fact", text: "Archived note number 6." });
+				assert(made.status === 200 && (await call("DELETE", `${room}/entries/${made.body.entry.id}`)).status === 200, "[setup] note 6 goes to the archive");
+				told();
+				await waitUntil(async () => JSON.stringify(await shown()) === JSON.stringify(await stored()), "the change reads every page again, skipping nothing");
+			} finally {
+				await page.unroute(pageRead, small);
+			}
+		});
+
+		await check("Pane: an edit with a started conversation open is saved as any other, and asks nothing", async () => {
+			assert(paneReady, "the pane is open");
+			await openNotes(rooms.openPane.name);
+			const entry = await openNote(page, "Late invoices get a reminder.");
+			await entry.getByLabel("Note", { exact: true }).fill("Late invoices get a reminder after two weeks.");
+			await page.keyboard.press("Enter");
+			await waitUntil(async () => count(fileOf(rooms.openPane), "Late invoices get a reminder after two weeks.") === 1, "the edit is saved", 20_000);
+			assert(await pane.locator(".note-problem").count() === 0, "nothing asks for anything");
 		});
 	} finally {
 		await closeBrowser(browser);

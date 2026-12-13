@@ -31,7 +31,17 @@ function subfolders(folder: string): string[] {
 	}
 }
 
-/** The newest Python that python.org's installer or its install manager put in one of its three places: 64-bit, not free-threaded. */
+/** PATH's folders with `folder` just before the first stand-in folder, or last: a Python the person has answers before it, Windows' Store stand-in never does. */
+export function beforeStandIns(pathFolders: readonly string[], folder: string): string[] {
+	const standIn = pathFolders.findIndex(isStandIn);
+	const at = standIn === -1 ? pathFolders.length : standIn;
+	return [...pathFolders.slice(0, at), folder, ...pathFolders.slice(at)];
+}
+
+// Older Pythons are past their end of life, and newer scripts need 3.10.
+const OLDEST_MINOR = 10;
+
+/** The newest Python 3.10 or newer that python.org's installer or its install manager put in one of its three places: 64-bit, not free-threaded. */
 function installedPython(environment: Readonly<Record<string, string | undefined>>): string | undefined {
 	const place = (name: string, ...inside: string[]) => {
 		const value = variable(environment, name);
@@ -47,7 +57,7 @@ function installedPython(environment: Readonly<Record<string, string | undefined
 		folder === undefined ? [] : subfolders(folder).flatMap((entry) => {
 			const minor = name.exec(entry)?.[1];
 			const python = win.join(folder, entry);
-			return minor !== undefined && isProgram(win.join(python, "python.exe")) ? [{ python, minor: Number(minor) }] : [];
+			return minor !== undefined && Number(minor) >= OLDEST_MINOR && isProgram(win.join(python, "python.exe")) ? [{ python, minor: Number(minor) }] : [];
 		}),
 	);
 	return found.sort((a, b) => b.minor - a.minor)[0]?.python;

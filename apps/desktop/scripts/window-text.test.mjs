@@ -111,7 +111,7 @@ class StandInWindow {
 }
 const load = Module._load;
 Module._load = function (request, ...rest) {
-  if (request === "electron") return { app: { isPackaged: false, getVersion: () => "0.0.0" }, BrowserWindow: StandInWindow };
+  if (request === "electron") return { app: { isPackaged: false, getVersion: () => "0.0.0", getPath: () => scratch }, BrowserWindow: StandInWindow };
   return load.call(this, request, ...rest);
 };
 const { showHealthCheck, showTextWindow } = createRequire(import.meta.url)("../src/health.ts");
@@ -131,4 +131,27 @@ test("the health check shows its output without a token", async () => {
   assert.ok(shown.includes("Node ok") && shown.includes("Everything required is healthy."), shown);
   assert.ok(shown.includes("last sign-in: http://localhost:8787/auth/session?token=[redacted]"), shown);
   assert.ok(!shown.includes(TOKEN));
+});
+
+test("the health check shows the last update problem without a token", async () => {
+  const record = path.join(scratch, "update-problem.json");
+  fs.writeFileSync(record, JSON.stringify({ at: "2026-11-28T18:03:00.000Z", version: "9.9.9", step: "check", code: "HTTP_ERROR_504", status: 504, detail: `504 Gateway Timeout ${link}` }));
+  try {
+    const shown = (await showHealthCheck()).shown.join("\n");
+    assert.ok(shown.includes("Reason: HTTP_ERROR_504, HTTP 504: 504 Gateway Timeout http://localhost:8787/auth/session?token=[redacted]"), shown);
+    assert.ok(!shown.includes(TOKEN));
+  } finally {
+    fs.rmSync(record, { force: true });
+  }
+});
+
+test("a problem with no code of its own shows its reason without one", async () => {
+  const record = path.join(scratch, "update-problem.json");
+  fs.writeFileSync(record, JSON.stringify({ at: "2026-11-28T18:09:00.000Z", version: "9.9.9", step: "download", code: "UNKNOWN", status: null, detail: "net::ERR_CONNECTION_RESET" }));
+  try {
+    const shown = (await showHealthCheck()).shown.join("\n");
+    assert.ok(shown.includes("\\nReason: net::ERR_CONNECTION_RESET\\n"), shown);
+  } finally {
+    fs.rmSync(record, { force: true });
+  }
 });

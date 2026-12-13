@@ -56,11 +56,11 @@ for (const folder of SOURCES) scan(path.join(repoRoot, folder));
 if (reaching.length > 0) failures.push(`the server or the runtime reaches Node's internal bindings, around the recorder: ${reaching.join(", ")}`);
 else console.log("  ok   no server or runtime code reaches process.binding or internalBinding");
 
-// --- The runs, one after the other: each holds a server.
+// --- The runs, side by side: each has a process, a folder and a port of its own.
 const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm")).href;
 const recorder = pathToFileURL(path.join(import.meta.dirname, "tripwire", "recorder.mjs")).href;
 const recorded: RunSites[] = [];
-for (const run of RUNS) {
+await Promise.all(RUNS.map(async (run) => {
 	// Under /tmp, not the system's long temp folder: the box's socket in the test's shared temp must fit a socket path's 104 bytes.
 	const root = fs.realpathSync(fs.mkdtempSync(path.join("/tmp", `exxperts-tw-${run}-`)));
 	const folders = recorderFolders(root, run);
@@ -76,7 +76,8 @@ for (const run of RUNS) {
 	if (code !== 0) failures.push(`the ${run} run`);
 	if (fs.existsSync(sitesFile)) recorded.push({ run, sites: JSON.parse(fs.readFileSync(sitesFile, "utf8")) });
 	fs.rmSync(root, { recursive: true, force: true });
-}
+}));
+recorded.sort((a, b) => RUNS.indexOf(a.run as (typeof RUNS)[number]) - RUNS.indexOf(b.run as (typeof RUNS)[number]));
 
 if (process.env.TRIPWIRE_INVENTORY) {
 	fs.writeFileSync(process.env.TRIPWIRE_INVENTORY, inventory(recorded));

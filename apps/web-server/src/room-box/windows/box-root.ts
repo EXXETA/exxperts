@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { makeRoomCaches } from "../room-caches.js";
 import { variable, type WindowsRoomRules } from "./box-request.js";
 import { gitIdentityText, readGitIdentity } from "./git-identity.js";
 
@@ -243,6 +244,7 @@ export function makeTurnPlaces(root: BoxRoot, roomData: string, curlFailed: (why
 	}
 	const caches = path.join(room, CACHES);
 	ownCaches(caches, cachesReplaced);
+	makeRoomCaches(caches);
 	const temp = path.join(room, `${TEMP_PREFIX}${randomBytes(8).toString("hex")}`);
 	fs.mkdirSync(temp);
 	return { temp, caches, ...(curl === undefined ? {} : { curlHome: curl }) };

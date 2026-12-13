@@ -868,7 +868,7 @@ await check("on a shared server, a connector that needs a sign-in says to tell t
 		globalThis.fetch = sharedFetch;
 	}
 	const remoteLine = bodyText(chip(placedKeyRefusal));
-	assert(remoteLine === "Toy key turned down its key. Change the key on the computer itself, in Settings, Connectors, then open the room again.", `remote: the chip's line, got ${remoteLine}`);
+	assert(remoteLine === "Toy key turned down its key. Change the key on the computer itself, in Settings, Connectors.", `remote: the chip's line, got ${remoteLine}`);
 });
 
 console.log("answer display smoke passed");

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
+import { contentRoomOf, refuseContentWriteOf } from "./room-content-source.js";
 
 /**
  * Per-room memory-maintenance preferences.
@@ -112,8 +113,9 @@ export function persistentRoomMaintenanceSettingsPath(agentIdRaw: string, option
 	return path.join(persistentAgentRootPath(agentId, options.persistentAgentsRoot ?? DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT), "runtime", "maintenance-settings.json");
 }
 
+/** The room's settings; a linked room reads those of the room whose content it reads (room-content-source.ts). */
 export function readPersistentRoomMaintenanceSettings(agentIdRaw: string, options: PersistentRoomMaintenanceSettingsStorageOptions = {}): PersistentRoomMaintenanceSettings {
-	const settingsPath = persistentRoomMaintenanceSettingsPath(agentIdRaw, options);
+	const settingsPath = persistentRoomMaintenanceSettingsPath(contentRoomOf(String(agentIdRaw ?? "").trim()), options);
 	try {
 		if (!fs.existsSync(settingsPath)) return { ...DEFAULT_SETTINGS };
 		const raw = JSON.parse(fs.readFileSync(settingsPath, "utf-8"));
@@ -135,6 +137,7 @@ export function readPersistentRoomMaintenanceSettings(agentIdRaw: string, option
 }
 
 export function writePersistentRoomMaintenanceSettings(agentIdRaw: string, input: { fastPathSecondApproval?: unknown; quickCheckpointAutoApply?: unknown; memoryBudgetTokens?: unknown; memoryBudgetSettled?: unknown; memoryBudgetSettledTo?: unknown }, options: PersistentRoomMaintenanceSettingsStorageOptions = {}, now = new Date()): PersistentRoomMaintenanceSettings {
+	refuseContentWriteOf(String(agentIdRaw ?? "").trim());
 	if (input?.fastPathSecondApproval !== undefined && typeof input.fastPathSecondApproval !== "boolean") throw new Error("fastPathSecondApproval must be a boolean");
 	if (input?.quickCheckpointAutoApply !== undefined && typeof input.quickCheckpointAutoApply !== "boolean") throw new Error("quickCheckpointAutoApply must be a boolean");
 	if (input?.memoryBudgetTokens !== undefined && (typeof input.memoryBudgetTokens !== "number" || !Number.isFinite(input.memoryBudgetTokens))) throw new Error("memoryBudgetTokens must be a number");

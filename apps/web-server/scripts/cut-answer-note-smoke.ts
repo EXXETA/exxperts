@@ -4,7 +4,7 @@
 // words. Pure: no server.
 //
 // Run: npm run smokes -- cut-answer-note   (or tsx this file)
-import { answerNoteText, defangNoteMarkers, sentWhileYouWorked, serverStopNote, shownPart, withAnswerNote, withoutAnswerNote } from "../src/cut-answer-note.js";
+import { answerNoteText, defangNoteMarkers, LEARN_TOOL_LEFT_WITH_SWITCH, MEMORY_CHANGED_CLOSE, memoryChangedText, sentWhileYouWorked, serverStopNote, shownPart, withAnswerNote, withoutAnswerNote } from "../src/cut-answer-note.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
 import { answerPhase, readSteerRequest, steerWay } from "../src/steer-route.js";
 import { userAuthoredPromptText } from "../src/persistent-room-delegate-tool.js";
@@ -211,9 +211,50 @@ const markerLeft = /\[\s*\/?\s*(?:consult\s+handoff|specialist\s+result|answer\s
 	eq(steerWay("question", readSteerRequest({ id: "a", text: "x", declines: true, now: true })), "cut", "Cmd/Ctrl+Enter during a question cuts");
 	eq(steerWay("ending", plain), "steer", "the answer finished: taken right after it");
 	eq(steerWay("ending", now), "steer", "the answer finished: nothing left to cut");
-	eq(readSteerRequest({ id: 1, text: "x", shown: -3, textWay: "finish", stepNote: false }), { id: "1", text: "x", declines: false, now: false }, "the frame is read once, junk and old lab switches dropped");
-	eq(readSteerRequest({ id: "b", text: "y", shown: 7.9, now: true, declines: true }), { id: "b", text: "y", shown: 7, declines: true, now: true }, "a fractional count is floored");
+	eq(readSteerRequest({ id: 1, text: "x", shown: -3, textWay: "finish", stepNote: false }), { id: "1", text: "x", declines: false, now: false, memoryOff: false }, "the frame is read once, junk and old lab switches dropped");
+	eq(readSteerRequest({ id: "b", text: "y", shown: 7.9, now: true, declines: true }), { id: "b", text: "y", shown: 7, declines: true, now: true, memoryOff: false }, "a fractional count is floored");
 	console.log("ok 7 Enter lets thinking and text finish and Cmd/Ctrl+Enter cuts, on every model");
+}
+
+// --- 8. After Undo, the line in front of her next message quotes notes up to a total, whole, and counts the rest, so many
+// long notes brought back never make her message too large for the model.
+{
+	const long = Array.from({ length: 30 }, (_, at) => `Note ${at + 1}: ${`the clause on deposit ${at + 1} `.repeat(2_000)}`.slice(0, 19_999) + ".");
+	const line = memoryChangedText({ back: long });
+	assert(line.length < 21_000, `the line stays short, got ${line.length} characters`);
+	assert(line.includes(JSON.stringify(long[0])), "the first note is quoted whole");
+	assert(!line.includes("Note 2:") && !line.includes("deposit 30 "), "no other note is quoted, not even in part");
+	assert(line.includes("29 more notes"), `the rest are counted, got ${line.slice(-400)}`);
+	const short = ["The export runs on Fridays.", "Anna leads the audit.", "The budget is 4,000 euros."];
+	const all = memoryChangedText({ back: short });
+	assert(short.every((note) => all.includes(JSON.stringify(note))) && !all.includes("more note"), `a few short notes are all quoted, and nothing is counted, got ${all}`);
+	console.log("ok 8 after Undo, notes are quoted whole up to a total and the rest are counted");
+}
+
+// --- 9. Notes she added or changed by hand in the Memory tab: the same line says memory holds them now, quoted under the
+// same total as the notes Undo brought back, the rest counted.
+{
+	const one = memoryChangedText({ back: [], byHand: ["The export runs on Fridays."] });
+	assert(one.includes("by hand") && one.includes(JSON.stringify("The export runs on Fridays.")) && one.includes("memory holds it now, whatever this chat said before"), `one note by hand is quoted, got ${one}`);
+	const two = memoryChangedText({ back: [], byHand: ["The export runs on Fridays.", "Anna leads the audit."] });
+	assert(two.includes("these notes") && two.includes(JSON.stringify("Anna leads the audit.")), `two notes by hand are both quoted, got ${two}`);
+	const big = `The clause on the deposit ${"and its terms ".repeat(1_500)}`.slice(0, 19_990) + ".";
+	const shared = memoryChangedText({ back: [big], byHand: ["The export runs on Fridays."] });
+	assert(shared.includes(JSON.stringify(big)) && !shared.includes("The export runs on Fridays.") && shared.includes("1 note was added or changed by hand too, too long to quote here"), `the notes brought back and the notes by hand share one total, got ${shared.slice(-400)}`);
+	assert(memoryChangedText({ back: [], byHand: [] }) === "", "nothing changed by hand: no line");
+	console.log("ok 9 notes she added or changed by hand are quoted on the same line, under the same total");
+}
+
+// --- 10. The Memory switch moved: the learn tool leaves the model's tools with Learning off, so the switch-off line ends
+// saying its earlier learn was real and stays; the switch-on line has no such sentence, since the tool is back.
+{
+	const off = memoryChangedText({ back: [], switched: false });
+	assert(off.startsWith("[MEMORY CHANGED] The person switched Learning off: what is said from now on is not learned, and what was learned before stays in memory. An answer about memory given before this was true when it was given. "), `the switch-off line keeps its words, got ${off}`);
+	assert(off.endsWith(` ${LEARN_TOOL_LEFT_WITH_SWITCH} ${MEMORY_CHANGED_CLOSE}`), `the switch-off line ends saying the learn tool left only with the switch, got ${off}`);
+	assert(LEARN_TOOL_LEFT_WITH_SWITCH.startsWith("`memory_learn_now` "), `the sentence names the tool the chat shows, got ${LEARN_TOOL_LEFT_WITH_SWITCH}`);
+	const on = memoryChangedText({ back: [], switched: true });
+	assert(on === "[MEMORY CHANGED] The person switched Learning on again: the room learns from the chat again from now on, and what was said while it was off is not learned. An answer about memory given before this was true when it was given. [/MEMORY CHANGED]", `the switch-on line is unchanged, got ${on}`);
+	console.log("ok 10 after the switch off, the line says the learn tool left only with it and its learns stay; the switch-on line is unchanged");
 }
 
 console.log("cut-answer-note-smoke: OK");

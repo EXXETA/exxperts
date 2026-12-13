@@ -36,19 +36,22 @@ export function inventory(runs: RunSites[]): string {
 			rows.set(key, row);
 		}
 	}
-	const rowOf = (row: Row) => KNOWN_SITES.find((known) => known.tree === row.tree && known.file === row.file && known.fn === row.fn);
+	const knownOf = (row: Row) => KNOWN_SITES.filter((known) => known.tree === row.tree && known.file === row.file && known.fn === row.fn);
+	const rowOf = (row: Row) => knownOf(row)[0];
+	// A site can have a row's line and a NEW line for a call that row doesn't explain; the NEW line puts it in the NEW section.
+	const newOf = (row: Row) => knownOf(row).find((known) => known.row === "NEW");
 	const lines = ["# The tripwire's inventory", "", `Runs: ${runs.map((one) => RUN_NAMES[one.run]).join(", ")}. A site is file and function; paths are relative to the test computer.`, ""];
 	const listed = [...rows.values()].filter((row) => row.listed);
-	const fresh = listed.filter((row) => rowOf(row)?.row === "NEW" || !rowOf(row));
+	const fresh = listed.filter((row) => newOf(row) || !rowOf(row));
 	lines.push("## NEW: touches no row of 5.1 explains", "");
-	for (const row of fresh) lines.push(`- **${row.tree}**: \`${row.file}\` ${row.fn}: ${[...row.calls].join(", ")} (${[...row.runs].map((run) => RUN_NAMES[run]).join(", ")}). ${rowOf(row)?.why ?? "not on the known list"}`);
+	for (const row of fresh) lines.push(`- **${row.tree}**: \`${row.file}\` ${row.fn}: ${(newOf(row)?.calls ?? [...row.calls]).join(", ")} (${[...row.runs].map((run) => RUN_NAMES[run]).join(", ")}). ${newOf(row)?.why ?? "not on the known list"}`);
 	if (fresh.length === 0) lines.push("None.");
 	for (const tree of [...new Set([...rows.values()].map((row) => row.tree))].sort()) {
 		const inTree = [...rows.values()].filter((row) => row.tree === tree).sort((a, b) => `${a.file} ${a.fn}`.localeCompare(`${b.file} ${b.fn}`));
 		lines.push("", `## ${tree}`, "", `${inTree[0].listed ? "On 5.1's list" : "Outside the rule"}: ${inTree[0].why}.`, "", "| Site | Calls | Runs | 5.1 row | Paths, routes |", "|---|---|---|---|---|");
 		for (const row of inTree) {
-			const known = rowOf(row);
-			const matched = !row.listed ? "outside" : known ? (known.row === "NEW" ? "**NEW**" : String(known.row)) : "**not listed**";
+			const known = knownOf(row);
+			const matched = !row.listed ? "outside" : known.length ? [...new Set(known.map((one) => (one.row === "NEW" ? "**NEW**" : String(one.row))))].join(", ") : "**not listed**";
 			lines.push(`| \`${row.file}\` ${row.fn.replace(/\|/g, "\\|")} | ${[...row.calls].join(", ")} | ${[...row.runs].map((run) => RUN_NAMES[run]).join(", ")} | ${matched} | ${[...row.paths, ...row.routes].join("; ").replace(/\|/g, "\\|")} |`);
 		}
 	}

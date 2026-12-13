@@ -7,7 +7,9 @@
 // is signed out, or whose model is no longer offered, is kept as it was stored
 // and the room waits for it (every caller refuses with the reason and the way
 // out) until it is ready again or another is chosen. The same holds for a row
-// on the default. Only when nothing was ever chosen (a first run, before any
+// on the default, and for a room whose models file is there but can't be read:
+// it waits with no model until both rows are chosen again (one pick on the
+// desktop, where it takes both), and only a room with no file follows the default. Only when nothing was ever chosen (a first run, before any
 // default is stored) does the first model of the first ready provider serve,
 // and it is then stored as the default.
 //
@@ -24,11 +26,12 @@ import { ANTHROPIC_API_KEY_PROVIDER, AuthStorage, getAgentDir, ModelRegistry } f
 import { PERSISTENT_AGENT_AI_PROFILES, getAvailablePersistentAgentAiProfiles, getPersistentAgentAiProfile, isBuiltInPersistentAgentAiProfileId, isPersistentAgentAiProfileId, isPersistentRoomModelForProfile, persistentAgentModelLocksEqual, type PersistentAgentAiProfile, type PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
 import { PERSISTENT_AGENT_AI_PROFILE_FILE, readPersistentAgentAiProfileState, readSavedPersistentAgentAiProfileId } from "./persistent-agent-ai-profile-state.js";
 import { DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT, persistentAgentRootPath } from "./persistent-room-workspace-policy.js";
+import { contentRoomOf, linkedRoomUnresolved, refuseContentWriteOf } from "./room-content-source.js";
 import { formatTokenLimit } from "./persistent-room-maintenance-settings.js";
 import { minimumMemoryWindow } from "./token-estimate.js";
 import { productAppStatePath } from "../../../pi-package/product-state-paths.js";
 import { canonicalModelName, modelOnProvider } from "../../web-ui/src/model-names.js";
-import { roomModelUnavailableLine, type RoomModelRefusalOf } from "./model-not-offered.js";
+import { roomModelsDamagedLine, roomModelUnavailableLine, type RoomModelRefusalOf } from "./model-not-offered.js";
 import { isSharedServer } from "./server-hooks.js";
 
 export type RoomModelTask = "conversation" | "memory";
@@ -87,20 +90,53 @@ export function roomModelsPath(agentIdRaw: string, options: RoomModelsStorageOpt
 	return path.join(persistentAgentRootPath(safeRoomId(agentIdRaw), options.persistentAgentsRoot ?? DEFAULT_PERSISTENT_ROOM_AGENTS_ROOT), "runtime", "models.json");
 }
 
-/** The room's stored picks, or null when it has none (a missing or unreadable file reads as none). */
+/**
+ * What the room's models file holds: nothing (no file: the room follows the
+ * defaults), its picks, or something that can't be read as picks. Damaged is
+ * any read error but a missing file, text that isn't JSON, a schema this
+ * version does not know, or a row that is there but is no {provider, model}:
+ * what it chose is unknown, so the room never runs on the default instead.
+ */
+export type RoomModelsRead = { state: "missing" } | { state: "picks"; record: RoomModelsRecord } | { state: "damaged" };
+
+export function readRoomModelsState(agentIdRaw: string, options: RoomModelsStorageOptions = {}): RoomModelsRead {
+	let text: string;
+	try {
+		// A linked room reads the picks of the room whose content it reads (room-content-source.ts).
+		text = fs.readFileSync(roomModelsPath(contentRoomOf(String(agentIdRaw ?? "").trim()), options), "utf-8");
+	} catch (error) {
+		return (error as NodeJS.ErrnoException | null)?.code === "ENOENT" ? { state: "missing" } : { state: "damaged" };
+	}
+	let raw: unknown;
+	try {
+		raw = JSON.parse(text);
+	} catch {
+		return { state: "damaged" };
+	}
+	if (!raw || typeof raw !== "object" || Array.isArray(raw) || (raw as { schemaVersion?: unknown }).schemaVersion !== 1) return { state: "damaged" };
+	const fields = raw as Record<string, unknown>;
+	const record: RoomModelsRecord = { schemaVersion: 1, updatedAt: typeof fields.updatedAt === "string" ? fields.updatedAt : "" };
+	for (const task of ROOM_MODEL_TASKS) {
+		if (fields[task] === undefined) continue;
+		const lock = readLock(fields[task]);
+		if (!lock) return { state: "damaged" };
+		record[task] = lock;
+	}
+	return { state: "picks", record };
+}
+
+/** The room's stored picks, or null when it has none or they can't be read (readRoomModelsState tells the two apart). */
 export function readRoomModels(agentIdRaw: string, options: RoomModelsStorageOptions = {}): RoomModelsRecord | null {
 	try {
-		const file = roomModelsPath(agentIdRaw, options);
-		if (!fs.existsSync(file)) return null;
-		const raw = JSON.parse(fs.readFileSync(file, "utf-8"));
-		if (!raw || typeof raw !== "object" || raw.schemaVersion !== 1) return null;
-		const conversation = readLock(raw.conversation);
-		const memory = readLock(raw.memory);
-		return { schemaVersion: 1, ...(conversation ? { conversation } : {}), ...(memory ? { memory } : {}), updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "" };
+		const read = readRoomModelsState(agentIdRaw, options);
+		return read.state === "picks" ? read.record : null;
 	} catch {
 		return null;
 	}
 }
+
+/** Refused: a save over a models file that can't be read names both rows, since what the other row chose is unknown. */
+export const ROOM_MODELS_DAMAGED_SAVE = "Choose both models, Conversation and Memory, to save this room's model choices again.";
 
 function writeJsonReadBack(file: string, payload: unknown): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -116,7 +152,18 @@ function writeJsonReadBack(file: string, payload: unknown): void {
  * row inherits the default again), an absent key leaves it as it is.
  */
 export function writeRoomModels(agentIdRaw: string, patch: Partial<Record<RoomModelTask, PersistentAgentModelLock | null>>, options: RoomModelsStorageOptions = {}, now = new Date()): RoomModelsRecord {
-	const current = readRoomModels(agentIdRaw, options);
+	refuseContentWriteOf(String(agentIdRaw ?? "").trim());
+	const read = readRoomModelsState(agentIdRaw, options);
+	// On the desktop a room has one model: picked again over a file that can't be read, it takes both rows, the default's
+	// model where Default was picked, so Ask your rooms never sends the room's memory to another account than that one.
+	if (read.state === "damaged" && !isSharedServer() && "conversation" in patch) {
+		const byDefault = patch.conversation ? null : resolveAiDefault("conversation");
+		const picked = patch.conversation ?? byDefault?.chosen ?? byDefault?.effective;
+		if (picked) patch = { memory: picked, ...patch };
+	}
+	// Merged with a file that can't be read, a row left out would fall to the default.
+	if (read.state === "damaged" && ROOM_MODEL_TASKS.some((task) => !(task in patch))) throw Object.assign(new Error(ROOM_MODELS_DAMAGED_SAVE), { statusCode: 409, code: "room_models_damaged" });
+	const current = read.state === "picks" ? read.record : null;
 	const next: RoomModelsRecord = { schemaVersion: 1, updatedAt: now.toISOString() };
 	for (const task of ROOM_MODEL_TASKS) {
 		const value = task in patch ? patch[task] : current?.[task];
@@ -131,14 +178,14 @@ export function writeRoomModels(agentIdRaw: string, patch: Partial<Record<RoomMo
  * room's conversation model from then on: Room settings shows it, new
  * conversations and scheduled runs start on it. A room on the default stays
  * on it when the pick is the model the default resolves to. The Memory row is
- * left as it is, so a models file that is there but cannot be read is never
- * written over: what it holds is unknown, not empty. Callers come here only
- * after the pick fully took effect.
+ * left as it is, so a models file that can't be read is never written over:
+ * what it holds is unknown, not empty. Callers come here only after the pick
+ * fully took effect.
  */
 export function keepChatPickAsRoomModel(agentId: string, pick: PersistentAgentModelLock, catalog: RoomModelCatalog, options: RoomModelsStorageOptions = {}): void {
-	const record = readRoomModels(agentId, options);
-	if (!record && fs.existsSync(roomModelsPath(agentId, options))) return;
-	const own = record?.conversation;
+	const read = readRoomModelsState(agentId, options);
+	if (read.state === "damaged") return;
+	const own = read.state === "picks" ? read.record.conversation : undefined;
 	const aiDefault = own ? null : resolveAiDefault("conversation", catalog);
 	const current = own ?? aiDefault?.effective ?? aiDefault?.chosen;
 	if (current && persistentAgentModelLocksEqual(current, pick)) return;
@@ -213,7 +260,8 @@ export function derivedAiDefault(task: RoomModelTask): { lock: PersistentAgentMo
 
 // --- What can run -----------------------------------------------------------------
 
-export type RoomModelUnavailableReason = "signed-out" | "not-offered";
+/** Why a row has no model to run: its chosen model's provider is signed out, the model is no longer offered, or the room's model choices can't be read (readRoomModelsState). */
+export type RoomModelUnavailableReason = "signed-out" | "not-offered" | "damaged";
 
 export interface RoomModelProvider {
 	providerId: string;
@@ -356,13 +404,13 @@ export function isRoomModelOffered(lock: PersistentAgentModelLock, task: RoomMod
 export interface RoomModelResolution {
 	/** What was stored (the room's pick, or for a default row the default); null when nothing is. */
 	stored: PersistentAgentModelLock | null;
-	/** The model the row is set to: the room's pick, else the default. Null only when nothing was ever chosen. */
+	/** The model the row is set to: the room's pick, else the default. Null when nothing was ever chosen, or when the room's choices can't be read. */
 	chosen: PersistentAgentModelLock | null;
 	/** What runs: the chosen model when it can run, else null (see `reason`); when nothing was chosen, the first ready model, or null when no provider is ready. */
 	effective: PersistentAgentModelLock | null;
 	/** Where the row's model comes from: the room's pick, the default, the first ready model (nothing chosen), or nothing at all. */
 	source: "room" | "default" | "fallback" | "none";
-	/** Why the chosen model cannot run; the row then has no effective model. */
+	/** Why the row has no effective model: its chosen model cannot run, or ("damaged") what it chose can't be read. */
 	reason?: RoomModelUnavailableReason;
 }
 
@@ -406,12 +454,18 @@ export function resolveAiDefaults(catalog: RoomModelCatalog = createRoomModelCat
  * The model a room runs a task on: its own pick, else the default, and only
  * when it can run. A pick or a default that cannot run leaves the row with no
  * effective model and the reason: the room waits for it rather than run on
- * another. The stored pick is reported either way. `aiDefault` is the task's
+ * another. The stored pick is reported either way. A models file that can't
+ * be read leaves every row with no model and nothing chosen: only a room with
+ * no file follows the default. `aiDefault` is the task's
  * default already resolved in this request (resolveAiDefaults); without it the
  * default is resolved here.
  */
 export function resolveRoomModel(agentId: string, task: RoomModelTask, catalog: RoomModelCatalog = createRoomModelCatalog(), options: RoomModelsStorageOptions = {}, aiDefault?: RoomModelResolution): RoomModelResolution {
-	const stored = readRoomModels(agentId, options)?.[task] ?? null;
+	// A linked room whose other room can't be found has no model: it never runs on the server's default instead.
+	if (linkedRoomUnresolved(agentId)) return { stored: null, chosen: null, effective: null, source: "none" };
+	const read = readRoomModelsState(agentId, options);
+	if (read.state === "damaged") return { stored: null, chosen: null, effective: null, source: "room", reason: "damaged" };
+	const stored = read.state === "picks" ? read.record[task] ?? null : null;
 	if (!stored) {
 		const byDefault = aiDefault ?? resolveAiDefault(task, catalog);
 		return { stored: null, chosen: byDefault.chosen, effective: byDefault.effective, source: byDefault.source, ...(byDefault.reason ? { reason: byDefault.reason } : {}) };
@@ -506,34 +560,38 @@ export function catalogModelNames(catalog: RoomModelCatalog): RoomModelNames {
 export class RoomModelUnavailableError extends Error {
 	readonly statusCode = 409;
 	readonly code: "provider_signed_out" | "room_model_unavailable";
-	/** The provider, for the notice's Sign in button; `key` when a key connection has no key saved. */
-	readonly details: { provider: string; key?: "missing" };
+	/** The provider, for the notice's Sign in button; `key` when a key connection has no key saved; `reason` when the room's choices can't be read, which names no provider. */
+	readonly details: { provider?: string; key?: "missing"; reason?: "damaged" };
 	/** `model`: the refused model's name, as the room's Model picker shows it, so a notice names that model. */
-	constructor(message: string, readonly reason: RoomModelUnavailableReason, readonly provider: string, readonly model?: string) {
+	constructor(message: string, readonly reason: RoomModelUnavailableReason, readonly provider: string | undefined, readonly model?: string) {
 		super(message);
 		this.name = "RoomModelUnavailableError";
 		this.code = reason === "signed-out" ? "provider_signed_out" : "room_model_unavailable";
-		this.details = { provider, ...(reason === "signed-out" && !providerSignsIn(provider) ? { key: "missing" as const } : {}) };
+		this.details = reason === "damaged" ? { reason } : { provider, ...(reason === "signed-out" && provider && !providerSignsIn(provider) ? { key: "missing" as const } : {}) };
 	}
 }
 
 /**
  * The refusal for a row whose chosen model cannot run: the model, its
- * provider, why, and the way out. Null when the row can run, or when nothing
- * was chosen (each caller keeps its own "no provider is signed in" line).
+ * provider, why, and the way out; for a room whose choices can't be read,
+ * that. Null when the row can run, or when nothing was chosen (each caller
+ * keeps its own "no provider is signed in" line).
  * `of` is "room" for the room at hand, `{ room }` for another room by name (a
  * consult), "defaults" for AI setup's Default models.
  */
 export function roomModelUnavailableError(resolution: RoomModelResolution, task: RoomModelTask, names: RoomModelNames, of: RoomModelRefusalOf = "room"): RoomModelUnavailableError | null {
 	const chosen = resolution.chosen;
-	if (resolution.effective || !chosen || !resolution.reason) return null;
+	if (resolution.effective || !resolution.reason) return null;
+	// On a shared server only the room's editors can choose them again, and a linked room never can: the plain sentence, and the page adds the way on for whoever can take it.
+	if (resolution.reason === "damaged") return new RoomModelUnavailableError(roomModelsDamagedLine(typeof of === "object" ? of : "room", !isSharedServer()), "damaged", undefined);
+	if (!chosen) return null;
 	return new RoomModelUnavailableError(roomModelUnavailableSentence(chosen, resolution.reason, task, names, of), resolution.reason, chosen.provider, names.model(chosen));
 }
 
 export type { RoomModelRefusalOf };
 
 /** That refusal's sentence (draft wording), also for a call the provider refused because it no longer serves the model. */
-export function roomModelUnavailableSentence(chosen: PersistentAgentModelLock, reason: RoomModelUnavailableReason, task: RoomModelTask, names: RoomModelNames, of: RoomModelRefusalOf = "room"): string {
+export function roomModelUnavailableSentence(chosen: PersistentAgentModelLock, reason: Exclude<RoomModelUnavailableReason, "damaged">, task: RoomModelTask, names: RoomModelNames, of: RoomModelRefusalOf = "room"): string {
 	const bare = { model: names.model(chosen), provider: names.provider(chosen.provider) };
 	return roomModelUnavailableLine(modelOnProvider(bare.model, bare.provider), reason, task, of, providerSignsIn(chosen.provider), bare, isSharedServer());
 }
@@ -577,7 +635,7 @@ export function memoryModelHoldsBudget(lock: PersistentAgentModelLock, budgetTok
  */
 export function memoryModelTooSmallSentence(model: string, of: "room" | "maintenance" | "default" | { room?: string } = "room"): string {
 	// On a shared server the defaults are the admin's.
-	if (of === "default") return `The default, ${model}, is too small for this room's memory. Keep this room's own Memory model, or ${isSharedServer() ? "ask your admin for a larger default" : "choose a larger default in Settings, AI setup"}.`;
+	if (of === "default") return `The default, ${model}, is too small for this room's memory. Keep this room's own Memory model, or ${isSharedServer() ? "ask your admin for a larger default" : "choose a larger default in Settings, AI models"}.`;
 	if (typeof of === "object") return of.room === undefined ? `${model} is too small for the memory of a room that uses the default. Choose a larger default.` : `${model} is too small for ${of.room}'s memory. Choose a larger default, or give ${of.room} its own Memory model in its Room settings.`;
 	// Memorize, Remember and Review say it outside Room settings, so they say where the budget is.
 	return `${model} is too small for this room's memory. Choose another Memory model, or lower the memory budget in ${of === "maintenance" ? "Room settings, Memory" : "Memory"}.`;
@@ -597,12 +655,13 @@ export function memoryBudgetNeedsLargerModelSentence(budgetTokens: number, model
  * (its provider signed out, or a listed model the registry does not know) is
  * named, and the readiness check blocks it with that reason. With nothing
  * chosen and nothing ready the derived default is named for the same check.
- * Throws when there is no model to name at all.
+ * A room whose choices can't be read is refused here, and never runs on the
+ * derived default. Throws when there is no model to name at all.
  */
 export function resolveScheduledRoomModel(agentId: string, catalog: RoomModelCatalog = createRoomModelCatalog()): PersistentAgentModelLock {
 	const resolved = resolveRoomModel(agentId, "conversation", catalog);
-	const delisted = resolved.reason === "not-offered" && resolved.chosen && !isRoomModelOffered(resolved.chosen, "conversation");
-	const refusal = delisted ? roomModelUnavailableError(resolved, "conversation", catalogModelNames(catalog)) : null;
+	const refused = resolved.reason === "damaged" || (resolved.reason === "not-offered" && resolved.chosen && !isRoomModelOffered(resolved.chosen, "conversation"));
+	const refusal = refused ? roomModelUnavailableError(resolved, "conversation", catalogModelNames(catalog)) : null;
 	if (refusal) throw refusal;
 	const lock = resolved.effective ?? resolved.chosen ?? derivedAiDefault("conversation").lock;
 	if (!lock) throw new Error("no AI provider is set up, so this room has no model to run on");

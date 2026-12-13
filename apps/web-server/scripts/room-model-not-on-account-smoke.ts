@@ -9,20 +9,20 @@
 //   it has no access to, never a 400 about a parameter or a model at capacity;
 // - the runtime reads the words out of a `detail` body, and asks only once;
 // - a chat turn shows the one line, the cause, then that the message is
-//   back in the box, then Choose another model in Room settings, Model, which
-//   the line's button takes the place of; the next message no longer
-//   carries it;
+//   below, not sent, then Choose another model in Room settings, Model, which
+//   the line's button takes the place of; the message shows once below, never
+//   in the box, and the next message no longer carries it;
 // - Remember, Memorize and Review end in the shared notice, which names the
 //   model and the account and says nothing was lost; nothing is written to
 //   memory, nothing goes to Unsorted, and the conversation still waits;
 // - a scheduled run fails with the same sentence, in the conversation and in
-//   the Scheduled tasks pane, read from the run the scheduler records;
+//   the Scheduled pane, read from the run the scheduler records;
 // - a specialist task's line, a consult's card and HiveMind's reply say the
-//   same, with the way out that fits: the room's Memory model, the consulted
-//   or asked room's Memory model, or AI setup's default for several rooms;
+//   same, with the way out that fits: the room's model, or the consulted
+//   room's; HiveMind names none, since the desktop offers it no model to choose;
 // - a model the provider no longer serves (a 404 in OpenAI's own words,
 //   "The model `gpt-6.1-sol` does not exist.", the dotted id inside) gives
-//   those three the sentence a Memory model
+//   those three the sentence a model
 //   no longer offered gets before any call, Remember, Memorize and Review
 //   the shared notice, and a chat turn the line the room's model row says,
 //   never the provider's words.
@@ -35,6 +35,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
 import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 
@@ -82,15 +83,14 @@ const WORDS = "The 'gpt-6.1-sol' model is not supported when using Codex with a 
 const RAW = /not supported when using Codex/i;
 const NOTICE = "GPT-6.1 Sol isn't available on your ChatGPT account. Nothing was lost.";
 const LINE = "GPT-6.1 Sol isn't available on your ChatGPT account. Choose another model in Room settings, Model.";
-const roomLine = (room: string) => `GPT-6.1 Sol isn't available on your ChatGPT account. Choose another Memory model in ${room}'s Room settings, Model.`;
-const MEMORY_LINE = "GPT-6.1 Sol isn't available on your ChatGPT account. Choose another Memory model in Room settings, Model.";
-const DEFAULTS_LINE = "GPT-6.1 Sol isn't available on your ChatGPT account. Choose another default in Settings, AI setup.";
+const roomLine = (room: string) => `GPT-6.1 Sol isn't available on your ChatGPT account. Open ${room} and choose another model.`;
+const ASK_LINE = "GPT-6.1 Sol isn't available on your ChatGPT account.";
 const GONE_WORDS = "The model `gpt-6.1-sol` does not exist.";
 const GONE_NOTICE = "GPT-6.1 Sol is no longer offered. Nothing was lost.";
-const GONE_ROOM_LINE = "This room's memory model, GPT-6.1 Sol on ChatGPT Plus/Pro, is no longer offered. Choose another Memory model in Room settings, Model.";
-const goneLine = (room: string) => `The memory model of ${room}, GPT-6.1 Sol on ChatGPT Plus/Pro, is no longer offered. Choose another Memory model in its Room settings, Model.`;
+const GONE_ROOM_LINE = "This room's model, GPT-6.1 Sol on ChatGPT Plus/Pro, is no longer offered. Choose another model in Room settings, Model.";
+const goneLine = (room: string) => `The model of ${room}, GPT-6.1 Sol on ChatGPT Plus/Pro, is no longer offered. Open ${room} and choose another model.`;
 const GONE_RAW = /does not exist/i;
-const GONE_DEFAULTS_LINE = "The default memory model, GPT-6.1 Sol on ChatGPT Plus/Pro, is no longer offered. Choose another default in Settings, AI setup.";
+const GONE_ASK_LINE = "Ask your rooms can't answer: GPT-6.1 Sol on ChatGPT Plus/Pro is no longer offered.";
 
 // The ChatGPT backend, as far as this refusal goes: every request is refused
 // with the 400 in the shape the section asks for. A WebSocket upgrade finds
@@ -102,6 +102,8 @@ type Shape = "detail" | "error" | "gone" | "gone-detail";
 // rooms' names, its question or its prompt), so the sections that wait out the
 // provider's retries run side by side. The first marker found wins: HiveMind's
 // question comes first, since its request across rooms carries every room's name.
+/** The model picked in Ask your rooms is picked anew right there. */
+const PICKED_LINE = "This model can't answer right now. Pick another one.";
 const HIVE_QUESTION = "What did we settle about the invoices?";
 const shapes = new Map<string, Shape>([[HIVE_QUESTION, "detail"]]);
 // A request that carries no section's words would get a shape no section chose.
@@ -260,7 +262,7 @@ try {
 		assert(scheduled?.code === "model_not_on_account", `a scheduled run fails with its own code, got ${scheduled?.code} ${JSON.stringify(scheduled?.message)}`);
 		const failureLines = (agents.getPersistentAgentThread(scheduledRoom, "c_scheduled_on_sol")?.items ?? []).filter((item: any) => item.kind === "system" && item.level === "error").map((item: any) => String(item.text));
 		assert(failureLines.includes(LINE) && !failureLines.some((text) => RAW.test(text)), `the run's conversation carries the sentence, never the words, got ${JSON.stringify(failureLines)}`);
-		// The run the scheduler itself makes and records, read back as the Scheduled tasks pane reads it.
+		// The run the scheduler itself makes and records, read back as the Scheduled pane reads it.
 		const { addPersistentRoomScheduleJob } = await import("../../../pi-package/extensions/schedule-prompt/index.js");
 		const { createScheduledPromptBackgroundRunPreflight } = await import("../src/scheduled-prompt-runs.js");
 		const { processScheduledPromptBackgroundRunExecutionOnce } = await import("../src/scheduled-prompt-background-execution.js");
@@ -272,8 +274,8 @@ try {
 		assert(recorded.status === "failed" && recorded.reason === "model_not_on_account", `the scheduler's own run record carries the reason, got ${recorded.status} ${recorded.reason}`);
 		const { formatFriendlyRunReason } = await import("../../web-ui/src/scheduled-run-reason.js");
 		const shownReason = formatFriendlyRunReason(recorded as any);
-		assert(shownReason === LINE, `the Scheduled tasks pane says the sentence for the recorded run, got ${JSON.stringify(shownReason)}`);
-		pass("a scheduled run fails with the sentence in its conversation and in the Scheduled tasks pane");
+		assert(shownReason === LINE, `the Scheduled pane says the sentence for the recorded run, got ${JSON.stringify(shownReason)}`);
+		pass("a scheduled run fails with the sentence in its conversation and in the Scheduled pane");
 	});
 
 	// --- A specialist task ----------------------------------------------------------------------
@@ -292,8 +294,7 @@ try {
 				failed = error;
 			}
 			// The launch puts this message on the task's line as it is.
-			// A specialist runs on the room's Memory model: the way out points there.
-			assert(failed?.message === MEMORY_LINE, `a ${body} body ends the task with the sentence, got ${JSON.stringify(failed?.message)}`);
+			assert(failed?.message === LINE, `a ${body} body ends the task with the sentence, got ${JSON.stringify(failed?.message)}`);
 			assert(failed.providerMessage === WORDS, "the provider's words ride along for the log only");
 		}
 		for (const body of ["gone", "gone-detail"] as const) {
@@ -419,43 +420,50 @@ try {
 		} finally {
 			try { socket.close(); } catch {}
 		}
-		pass("a consult's card says the consulted room's Memory model is not on the account, or no longer offered, never the provider's words");
+		pass("a consult's card says the consulted room's model is not on the account, or no longer offered, never the provider's words");
 	}));
 
 	// --- HiveMind -----------------------------------------------------------------------------
 	sideBySide.push(section("HiveMind", async () => {
 		for (const body of ["detail", "error"] as const) {
 			shapes.set(HIVE_QUESTION, body);
+			const picked = await api("/api/memory/ask", { method: "POST", body: { question: HIVE_QUESTION, rooms: [hiveRoom], model: SOL }, timeoutMs: 70_000 });
+			assert(picked.body?.ok === false && picked.body.message === PICKED_LINE, `asked with the model picked there, a ${body} body says the sentence, got ${JSON.stringify(picked.body)}`);
 			const one = await api("/api/memory/ask", { method: "POST", body: { question: HIVE_QUESTION, rooms: [hiveRoom] }, timeoutMs: 70_000 });
-			assert(one.body?.ok === false && one.body.message === roomLine("Hive On Sol"), `asked about one room, a ${body} body says the sentence, got ${JSON.stringify(one.body)}`);
+			assert(one.body?.ok === false && one.body.message === ASK_LINE, `asked about one room, a ${body} body says the sentence, got ${JSON.stringify(one.body)}`);
 			const all = await api("/api/memory/ask", { method: "POST", body: { question: HIVE_QUESTION }, timeoutMs: 70_000 });
-			assert(all.body?.ok === false && all.body.message === DEFAULTS_LINE, `asked across all rooms, a ${body} body says the sentence, got ${JSON.stringify(all.body)}`);
+			assert(all.body?.ok === false && all.body.message === ASK_LINE, `asked across all rooms, a ${body} body says the sentence, got ${JSON.stringify(all.body)}`);
 		}
 		for (const body of ["gone", "gone-detail"] as const) {
 			shapes.set(HIVE_QUESTION, body);
+			const picked = await api("/api/memory/ask", { method: "POST", body: { question: HIVE_QUESTION, rooms: [hiveRoom], model: SOL }, timeoutMs: 70_000 });
+			assert(picked.body?.ok === false && picked.body.message === PICKED_LINE, `asked with the model picked there, a model the provider no longer serves (${body}) says the sentence, got ${JSON.stringify(picked.body)}`);
 			const one = await api("/api/memory/ask", { method: "POST", body: { question: HIVE_QUESTION, rooms: [hiveRoom] }, timeoutMs: 70_000 });
-			assert(one.body?.ok === false && one.body.message === goneLine("Hive On Sol"), `asked about one room, a model the provider no longer serves (${body}) says the sentence, got ${JSON.stringify(one.body)}`);
+			assert(one.body?.ok === false && one.body.message === GONE_ASK_LINE, `asked about one room, a model the provider no longer serves (${body}) says the sentence, got ${JSON.stringify(one.body)}`);
 			const all = await api("/api/memory/ask", { method: "POST", body: { question: HIVE_QUESTION }, timeoutMs: 70_000 });
-			assert(all.body?.ok === false && all.body.message === GONE_DEFAULTS_LINE, `asked across all rooms, a model the provider no longer serves (${body}) says the sentence, got ${JSON.stringify(all.body)}`);
+			assert(all.body?.ok === false && all.body.message === GONE_ASK_LINE, `asked across all rooms, a model the provider no longer serves (${body}) says the sentence, got ${JSON.stringify(all.body)}`);
 		}
-		pass("HiveMind says the asked room's Memory model, or the Memory default, is not on the account, or no longer offered, never the provider's words");
+		pass("HiveMind says to pick another model, or that its model is not on the account, or no longer offered, never the provider's words");
 	}));
 
 	// --- A chat turn -------------------------------------------------------------------------
 	// The room's chat: send one message, and the line the turn ends in must be
 	// `line`, with `raw` (the provider's words) nowhere on the page, only in the console.
 	// `line` is what the newest failure line shows; `saved`, the line the conversation keeps.
-	async function chatTurnEndsIn(browser: Awaited<ReturnType<typeof chromium.launch>>, room: string, line: string, saved: string, raw: RegExp): Promise<void> {
+	async function chatTurnEndsIn(browser: Awaited<ReturnType<typeof chromium.launch>>, room: string, cause: string, way: string, raw: RegExp): Promise<void> {
+		// The message is held for its sender: the line says it is below, not sent, between the cause and the way on (the button's, on screen).
+		const line = `${cause} ${MESSAGE_NOT_SENT_BELOW}`;
+		const saved = `${line} ${way}`;
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 		try {
 			const ui = await ctx.newPage();
 			const consoleLines: string[] = [];
 			ui.on("console", (message) => consoleLines.push(message.text()));
-			await ui.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
+			await ui.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 			await ui.waitForLoadState("networkidle");
 			const dismiss = ui.locator(".whats-new-close");
 			if (await dismiss.count()) await dismiss.click();
-			await ui.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: "Resume" }).click();
+			await ui.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			const composer = ui.locator("textarea").first();
 			await ui.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 			await ui.waitForTimeout(800);
@@ -480,7 +488,9 @@ try {
 			assert(requestBodies.slice(bodiesBeforeTurn).some((body) => body.includes(room) && body.includes("Still there?")), `${room}: the turn reached the backend`);
 			assert(!raw.test(await ui.locator("body").innerText()), `${room}: the provider's words are nowhere on the page`);
 			assert(consoleLines.some((consoleLine) => raw.test(consoleLine)), `${room}: the provider's words go to the console`);
-			assert((await composer.inputValue()) === "Still there?" && (await ui.getByText("Earlier answer.").count()) === 1, `${room}: the message is back in the box and the earlier turn is kept, got ${JSON.stringify(await composer.inputValue())}`);
+			const notSent = ui.locator("[data-queued-id][data-not-sent]").filter({ has: ui.locator(".bubble.user.queued", { hasText: "Still there?" }) });
+			await waitUntil(async () => (await notSent.count()) === 1, `${room}: the message shows once below, not sent`, 10000);
+			assert((await composer.inputValue()) === "" && (await ui.getByText("Earlier answer.").count()) === 1, `${room}: the message is never put in the box and the earlier turn is kept, got ${JSON.stringify(await composer.inputValue())}`);
 			await waitUntil(async () => (await api(`/api/persistent-agents/${room.toLowerCase().replace(/\s+/g, "-")}/status`)).body?.activeThread?.inFlight === false, `${room}: the failed turn settled`);
 			const bodiesBefore = requestBodies.length;
 			await composer.fill("Another question.");
@@ -506,7 +516,7 @@ try {
 			shapes.set("Chat On Sol", "detail");
 			const browser = await chromium.launch();
 			try {
-				await chatTurnEndsIn(browser, "Chat On Sol", "GPT-6.1 Sol isn't available on your ChatGPT account.", "GPT-6.1 Sol isn't available on your ChatGPT account. Choose another model in Room settings, Model.", RAW);
+				await chatTurnEndsIn(browser, "Chat On Sol", "GPT-6.1 Sol isn't available on your ChatGPT account.", "Choose another model in Room settings, Model.", RAW);
 				pass("a chat turn shows the one line with the way out, never the provider's words");
 			} finally {
 				await browser.close();
@@ -522,7 +532,7 @@ try {
 			try {
 				for (const body of ["gone", "gone-detail"] as const) {
 					shapes.set(chatGoneRooms[body], body);
-					await chatTurnEndsIn(browser, chatGoneRooms[body], "This room's model, GPT-6.1 Sol on ChatGPT Plus/Pro, is no longer offered.", "This room's model, GPT-6.1 Sol on ChatGPT Plus/Pro, is no longer offered. Choose another model in Room settings, Model.", GONE_RAW);
+					await chatTurnEndsIn(browser, chatGoneRooms[body], "This room's model, GPT-6.1 Sol on ChatGPT Plus/Pro, is no longer offered.", "Choose another model in Room settings, Model.", GONE_RAW);
 				}
 				pass("a chat turn on a model no longer offered says so with the way out, never the provider's words, in either body shape");
 			} finally {

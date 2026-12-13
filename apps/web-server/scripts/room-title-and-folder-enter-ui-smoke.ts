@@ -6,13 +6,15 @@
 // saves nothing); and where the computer can't open a folder window, Room
 // settings' Folder pane takes a typed path, and Enter there is Use this folder.
 // Offline: a synthetic model that is never called. Throwaway HOME.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { CHANGE_FOLDER, LOCATION, TYPE_THE_PATH, USE_THIS_FOLDER } from "../src/room-box/card-text.js";
 
@@ -60,10 +62,7 @@ const waitUntil = waitEvery(150, 15_000);
 let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -88,17 +87,11 @@ try {
 		const ghostRecord = path.join(agentsRoot, ghostIds.at(-1)!, "agent.json");
 		fs.writeFileSync(ghostRecord, JSON.stringify({ ...JSON.parse(fs.readFileSync(ghostRecord, "utf-8")), displayName: invisible }, null, 2));
 	}
-	// A memory edit, so Maintain has something to offer the first one.
-	const ghostMemory = path.join(agentsRoot, ghostIds[0], "L1b", "current.md");
-	fs.writeFileSync(ghostMemory, fs.readFileSync(ghostMemory, "utf-8").replace(/^## Chronos[ \t]*$/m, "## Chronos\n- Last edit at: 2026-10-01T10:00:00.000Z"));
 
 	const browser = await chromium.launch();
 	try {
 		const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		await openAppHome(page, baseUrl);
 		const card = page.locator(".persistent-agent-card").filter({ hasText: "Client Desk" });
 		await card.waitFor({ timeout: 10_000 });
 		const title = () => page.title();
@@ -109,14 +102,14 @@ try {
 		// 1. The window title follows the room; Home and Settings keep the app's name.
 		if (!only || only === "title") {
 			assert(await title() === "exxperts", `Home is called exxperts, got ${await title()}`);
-			await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await card.getByRole("link").click();
 			await waitUntil(async () => (await title()) === "Client Desk - exxperts", `the room's title, got ${await title()}`);
 			await page.keyboard.press("ControlOrMeta+Comma");
 			await page.locator(".settings-dialog").first().waitFor({ timeout: 10_000 });
 			await waitUntil(async () => (await title()) === "exxperts", `Settings is called exxperts, got ${await title()}`);
 			await page.keyboard.press("Escape");
 			await waitUntil(async () => (await title()) === "Client Desk - exxperts", `back in the room, its title again, got ${await title()}`);
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			await card.waitFor({ timeout: 10_000 });
 			await waitUntil(async () => (await title()) === "exxperts", `Home again is called exxperts, got ${await title()}`);
 			console.log("  ok  the window title names the room; Home and Settings keep exxperts");
@@ -125,7 +118,7 @@ try {
 		// 3. A name of only invisible characters is refused like an empty one, in the page's words;
 		// a room named so before reads "Unnamed room" wherever its name shows.
 		if (!only || only === "unnamed") {
-			await page.getByRole("button", { name: "Create a new room" }).click();
+			await page.locator(".home-new-room").click();
 			const form = page.locator(".create-room-overlay .create-room-form");
 			await form.locator(".create-room-field").filter({ hasText: "Room name" }).locator("input").fill("\u200b");
 			await form.locator(".create-room-field").filter({ hasText: "Your name" }).locator("input").fill("Synthetic User");
@@ -138,11 +131,11 @@ try {
 			await waitUntil(async () => (await names()).filter((name) => name === "Unnamed room").length === 2, `two cards read Unnamed room, got ${JSON.stringify(await names())}`);
 			const order = await names();
 			assert(order.indexOf("Unnamed room") > order.indexOf("Client Desk"), `A to Z puts Unnamed room under U, after Client Desk, got ${JSON.stringify(order)}`);
-			const hints = await page.locator(".persistent-agent-card h2", { hasText: "Unnamed room" }).evaluateAll((heads) => heads.map((head) => head.getAttribute("title") ?? ""));
+			const hints = await page.locator(".persistent-agent-card").getByRole("link", { name: "Open Unnamed room" }).evaluateAll((doors) => doors.map((door) => door.getAttribute("title") ?? ""));
 			assert(hints.length === 2 && hints.every((hint) => hint.startsWith("Room id ")), `two Unnamed room cards each name their room id, got ${JSON.stringify(hints)}`);
 			// Room settings: the header, Rename starting empty, and the delete row.
 			const ghostCard = page.locator(".persistent-agent-card").filter({ hasText: "Unnamed room" }).first();
-			await ghostCard.locator(".card-gear-btn").click();
+			await openRoomSettings(ghostCard);
 			await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
 			const header = page.locator("#room-settings-title");
 			await header.waitFor({ state: "attached", timeout: 10_000 });
@@ -152,32 +145,32 @@ try {
 			await page.keyboard.press("Escape");
 			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Archive or delete$/ }).first().click();
 			// The pane's Delete asks by the room's shown name; Cancel keeps it.
-			await page.locator(".settings-dialog").getByRole("button", { name: "Delete room", exact: true }).click();
+			await page.locator(".settings-dialog").getByRole("button", { name: "Delete", exact: true }).click();
 			const deleteQuestion = page.getByRole("alertdialog", { name: "Delete Unnamed room?" });
 			await deleteQuestion.waitFor({ timeout: 10_000 });
 			await deleteQuestion.getByRole("button", { name: "Cancel", exact: true }).click();
 			await deleteQuestion.waitFor({ state: "detached", timeout: 10_000 });
 			await page.keyboard.press("Escape");
 			await page.locator(".settings-dialog").first().waitFor({ state: "detached", timeout: 10_000 });
-			// The room itself: the title.
-			await ghostCard.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			// The room itself, entered by its door: the title.
+			await ghostCard.getByRole("link").click();
 			await waitUntil(async () => (await title()) === "Unnamed room - exxperts", `the unnamed room's title, got ${JSON.stringify(await title())}`);
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			await card.waitFor({ timeout: 10_000 });
-			// Maintain, opened from its address, and the Memory page.
+			// An old Maintain address, which opens the room on the desktop, and Home.
+			await waitUntil(async () => (await title()) === "exxperts", `Home's title, got ${JSON.stringify(await title())}`);
 			await page.evaluate((id) => { window.location.hash = `#/maintain/${id}`; }, ghostIds[0]);
-			const kicker = page.locator(".maintain-workspace .card-kicker");
-			await kicker.waitFor({ timeout: 10_000 });
-			assert(await kicker.textContent() === "Unnamed room", `Maintain names the room Unnamed room, got ${JSON.stringify(await kicker.textContent())}`);
-			await page.evaluate(() => { window.location.hash = "#/"; });
+			await waitUntil(async () => (await title()) === "Unnamed room - exxperts", `an old Maintain address opens the unnamed room, got ${JSON.stringify(await title())}`);
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			await card.waitFor({ timeout: 10_000 });
-			await page.evaluate(() => { window.location.hash = "#/memory"; });
-			const memoryNames = async () => (await page.locator(".mem-card-name").allInnerTexts()).map((name) => name.trim());
-			await waitUntil(async () => (await memoryNames()).length === 3, "the Memory page lists the three rooms");
-			assert((await memoryNames()).filter((name) => name === "Unnamed room").length === 2, `the Memory page reads Unnamed room, got ${JSON.stringify(await memoryNames())}`);
 			await page.evaluate(() => { window.location.hash = "#/"; });
+			await page.getByRole("button", { name: /^Rooms to ask: / }).click();
+			const asked = (await page.getByRole("menu", { name: "Rooms to ask" }).getByRole("menuitemcheckbox").allInnerTexts()).map((name) => name.trim());
+			assert(asked.length === 3 && asked.filter((name) => name === "Unnamed room").length === 2, `Home's list of rooms reads Unnamed room, got ${JSON.stringify(asked)}`);
+			await page.keyboard.press("Escape");
+			await page.evaluate(() => { window.location.hash = "#/rooms"; });
 			await card.waitFor({ timeout: 10_000 });
-			console.log("  ok  an invisible name is refused in plain words; an old one reads Unnamed room on Home, in Room settings, in the room, Maintain and Memory");
+			console.log("  ok  an invisible name is refused in plain words; an old one reads Unnamed room on All rooms, in Room settings, in the room, from an old Maintain address and on Home");
 		}
 
 		// 4. Rename's Save: the name left as it is closes the field without a request; an empty name greys Save and says why.
@@ -185,7 +178,7 @@ try {
 			const renames: string[] = [];
 			const onRequest = (request: { method(): string; url(): string }) => { if (request.method() !== "GET" && /\/rename(\?|$)/.test(request.url())) renames.push(request.url()); };
 			page.on("request", onRequest);
-			await card.locator(".card-gear-btn").click();
+			await openRoomSettings(card);
 			await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
 			await page.getByRole("button", { name: "Rename room" }).click();
 			const input = page.locator(".room-settings-rename-input");
@@ -214,9 +207,9 @@ try {
 
 		// 2. Where no folder window opens, the path is typed; Enter in its box saves it, as Use this folder does.
 		if (!only || only === "enter") {
-			await card.locator(".card-gear-btn").click();
+			await openRoomSettings(card);
 			await page.waitForSelector(".settings-dialog", { timeout: 10_000 });
-			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Folder$/ }).first().click();
+			await page.locator(".settings-dialog-nav-item").filter({ hasText: /^Files and folders$/ }).first().click();
 			const pane = page.locator(".room-settings-section:not([hidden]) .room-workspace-section");
 			await page.route("**/api/system/choose-folder", (route) => route.fulfill({ status: 501, contentType: "application/json", body: JSON.stringify({ error: "No folder window here.", code: "unsupported_platform", supported: false, cancelled: false }) }));
 			try {

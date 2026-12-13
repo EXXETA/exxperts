@@ -32,16 +32,20 @@ import type { GatewayFind, QuotaWay, Unreached } from "../../web-ui/src/turn-fai
 import type { CredentialKey } from "./model-not-offered.js";
 import { recordMemoryUse } from "./memory-use.js";
 import { codeSorter, isUnsorted } from "./memory-placement.js";
-import { absorbRunStopCauseOf, hasActiveAbsorbRun, memoryOutageStop, memoryUseForRanking, savedRunRecord, dropRunJournal, readRunJournal, writeRunJournal, parseRunKeepRequest, rebaseOntoDisk, type AbsorbRunArchiveRow, type AbsorbRunBudget, type AbsorbRunDemotion, type AbsorbRunEntryCard, type RankedArchiveAppend } from "./absorb-run.js";
+import { absorbRunStopCauseOf, hasActiveAbsorbRun, memoryOutageStop, memoryUseForRanking, savedRunRecord, dropRunJournal, eraseRunJournal, readRunJournal, removeRunJournalLeftovers, writeRunJournal, writeRunJournalFile, parseRunKeepRequest, rebaseOntoDisk, type AbsorbRunArchiveRow, type AbsorbRunBudget, type AbsorbRunDemotion, type AbsorbRunEntryCard, type RankedArchiveAppend } from "./absorb-run.js";
 import { recordMaintenanceWorkerCalls } from "./maintenance-diagnostics.js";
 import {
 	applyUserEdit,
 	cloneDocument,
 	demoteToBudget,
+	entryBaseId,
 	entryTokens,
+	findEntryLocation,
+	takeHerEdit,
 	MEMORY_ACTIVE_ITEMS_TOPIC,
 	memoryTopicAddress,
 	memoryTopicAddressKey,
+	parseMemoryDocument,
 	renderMemoryDocument,
 	restoreEntry,
 	reviewTargetTokens,
@@ -54,9 +58,16 @@ import {
 	assertMemoryWriteAllowed,
 	loadMemoryDocument,
 	memoryRoomBusy,
+	readForgottenNotes,
 	settleMemoryBudget,
 	writeMemoryDocument,
+	type MemoryWriteResult,
 } from "./memory-entries-store.js";
+import { roomChangeCountAtStart, roomChangeCountMoved } from "./room-change-count.js";
+import { MEMORY_RUN_FORGOTTEN_SENTENCE } from "./forget-note-words.js";
+import { applyNoteChangesLocked, heldChangesOfRun, runChangeRowsOf, type ApplyEventRecordInput, type HeldChange } from "./memory-apply.js";
+import { noteNow, type NoteChangeRow } from "./memory-changes.js";
+import { isSharedServer } from "./server-hooks.js";
 import { conflictPromptLine, findLookAlikeTopics, findNotePairs, type DuplicateNotePair } from "./memory-duplicates.js";
 import {
 	assertAbsorbSourceFingerprintCurrent,
@@ -85,6 +96,7 @@ import {
 	reviewGroupTopic,
 	reviewReplySourceBudget,
 	keepValidReviewOps,
+	mergedProvenance,
 	type ReviewChange,
 	type ReviewChangeKind,
 	type ReviewConflictPair,
@@ -173,6 +185,8 @@ export interface ReviewRun {
 	stop?: { kind: "outage" | "restart" | "failing"; model: { provider: string; model: string }; cause: "not-answering" | "busy" | "signed-out" | "quota" | "not-offered" | "not-on-account" | "region-or-plan" | "gateway-refused" | "gateway-not-found" | "restarted" | "repeated"; key?: CredentialKey; unreached?: Unreached ; quotaWay?: QuotaWay; gateway?: string; gatewayFind?: GatewayFind };
 	/** A busy Memory model being waited out: the card says when the next try is. */
 	wait?: PatienceWait;
+	/** A Forget erased words this run may have read: it was discarded whole, and `error` says so. */
+	discardedByForget?: true;
 }
 
 export interface ReviewRunApprovalResponse {
@@ -195,6 +209,10 @@ export interface ReviewRunApprovalResponse {
 	/** Conversations remembered while the run was open: the save was rebased onto the file with them, and they stay waiting. Empty when none. */
 	rebasedOnto: string[];
 	warnings: string[];
+	/** The run's changes that met a note she changed after it read memory: each waits for her pick, hers kept meanwhile. Desktop only. */
+	held?: HeldChange[];
+	/** Every change met a note of hers: nothing was written, so there is nothing to undo. */
+	heldOnly?: true;
 }
 
 /** What a room says about Review before anything starts. */
@@ -381,6 +399,8 @@ interface RunSlot {
 	sourceFingerprint: L1bSourceFingerprint;
 	/** The file the run read, so an approve can tell a Remember that landed meanwhile from any other change. */
 	sourceL1b: string;
+	/** The notes as the run read them with the ids it gave them in memory, when the file had none yet: the save's rows pair against them. */
+	notesBefore?: MemoryDocument;
 	/** The document as it stands after the groups landed — what keep/budget/edit recompute from. */
 	postTidyDoc: MemoryDocument | null;
 	/** The document as it will be written: post-tidy, post-demotion, the kept notes back in. */
@@ -391,6 +411,8 @@ interface RunSlot {
 	/** The archive list, by note id, for the life of the run: rows are added and re-flagged, never removed. */
 	archiveRows: Map<string, ReviewRunArchiveRow>;
 	work: Promise<void> | null;
+	/** The work of a run a Forget discarded, still ending after its slot was replaced: only the tests wait on it. */
+	stoppedWork?: Promise<void> | null;
 	/** What the run was started with: a resume tidies the groups not done with the same depth and guidance. */
 	input: ReviewRunStartInput;
 	/** The ids the room's archive held when the run read the memory. */
@@ -402,7 +424,13 @@ interface RunSlot {
 	finished: Set<number>;
 	/** A resumed tidy's notes the person kept or this run already changed: the groups never see them. */
 	held?: string[];
+	/** The start-up pass continued this run once after a restart cut it: a second cut leaves the stopped card. */
+	continuedAfterRestart?: true;
+	/** This process revived the run from a cut mid-work: only then may the start-up pass continue it. Never journaled, so a card a start left stopped stays stopped at the next. */
+	revivedFromCut?: true;
 	usage: { input: number; output: number; totalTokens: number; cost: number };
+	/** The room's change count as the run started: a Forget since moves it, and the run never saves (room-change-count.ts). Absent on a run from before the count. */
+	changeCount?: number;
 }
 
 const RUNS = new Map<string, RunSlot>();
@@ -445,7 +473,7 @@ function writeJournal(slot: RunSlot): void {
 	// A replaced run's late work never touches its successor's journal.
 	if (RUNS.get(slot.run.agentId) !== slot) return;
 	writeRunJournal(journalPath(slot.run.agentId), isActive(slot.run.state), () => {
-		const { controller: _controller, work: _work, input: { generate: _generate, resolveModelWindow: _window, now: _now, ...input }, ...live } = slot;
+		const { controller: _controller, work: _work, revivedFromCut: _revived, input: { generate: _generate, resolveModelWindow: _window, now: _now, ...input }, ...live } = slot;
 		return { ...live, input };
 	});
 }
@@ -463,6 +491,7 @@ function reviveRun(agentId: string): RunSlot | undefined {
 	if (slot.workingDoc) {
 		for (const group of slot.planned) if (!slot.finished.has(group.index)) run.leftAsIs.push({ topics: group.titles, reason: REVIEW_TIDY_RESTARTED });
 		run.stop = { kind: "restart", model: { provider: slot.model.provider, model: slot.model.model }, cause: "restarted" };
+		slot.revivedFromCut = true;
 		settleTidy(slot, () => new Date());
 		return slot;
 	}
@@ -576,6 +605,7 @@ export function startReviewRun(agentIdRaw: string, input: ReviewRunStartInput): 
 		planned: [],
 		finished: new Set(),
 		usage: { input: 0, output: 0, totalTokens: 0, cost: 0 },
+		changeCount: roomChangeCountAtStart(agentId),
 	};
 	RUNS.set(agentId, slot);
 	// The work starts on the next tick: the caller gets the run back in its
@@ -606,12 +636,15 @@ async function performRun(slot: RunSlot, nowFn: () => Date): Promise<void> {
 	// The migration rides on the run as a note and is performed by the approval
 	// write, which is the run's one write either way.
 	const loaded = loadMemoryDocument(agentId, { migrate: "in-memory", now: nowFn() });
-	if (loaded.pendingMigration) run.migration = { pending: true, entriesAssigned: loaded.pendingMigration.entriesAssigned };
+	if (loaded.pendingMigration) {
+		run.migration = { pending: true, entriesAssigned: loaded.pendingMigration.entriesAssigned };
+		slot.notesBefore = cloneDocument(loaded.doc);
+	}
 	slot.workingDoc = loaded.doc;
 	// The ids the room's archive already holds, read once with the memory: a
 	// note tidied in an earlier save has its `-v1` row there, and this run's
 	// version of it must be `-v2`, or two rows would claim one address.
-	slot.archiveIdsOnDisk = loaded.archive.map((row) => row.id);
+	slot.archiveIdsOnDisk = [...loaded.archive.map((row) => row.id), ...readForgottenNotes(agentId).map((row) => row.id)];
 	slot.sourceL1b = createPersistentAgentInstance(agentId).readL1b();
 	slot.sourceFingerprint = fingerprintL1bSource(slot.sourceL1b);
 
@@ -827,6 +860,9 @@ async function tidyGroups(slot: RunSlot, titles: readonly string[], nowFn: () =>
 				}
 				break;
 			}
+			// A reply that lands after the run was stopped (a Cancel, or a Forget of words its prompt holds) is not read,
+			// so it never earns a retry: a retry sends again the prompt the stop was about.
+			if (slot.controller.signal.aborted) break;
 			slot.usage.input += generated.usage?.input ?? 0;
 			slot.usage.output += generated.usage?.output ?? 0;
 			slot.usage.totalTokens += generated.usage?.totalTokens ?? 0;
@@ -1145,6 +1181,15 @@ export function editReviewRunEntry(agentIdRaw: string, runId: string, entryIdRaw
 	// A topic written as bullets stays bullets: the person edits the words, not the markup.
 	const next = /^[-*]\s/.test(entry.text) && !/^[-*]\s/.test(text) ? `- ${text}` : text;
 	entry.text = next;
+	// Her words now: the note is hers, as an edit in Room settings makes it, unless they are the words memory holds. A
+	// merged note typed back to its words keeps what the merge made of its members. Ids given in memory for this run
+	// are found in the notes the run read.
+	const notesHeld = slot.notesBefore ?? parseMemoryDocument(slot.sourceL1b);
+	const heldOf = (id: string) => findEntryLocation(notesHeld, id)?.entry;
+	const held = heldOf(entryId);
+	const mergedFrom = slot.run.changes.find((change) => change.id === entryId && change.kind === "merged")?.mergedFrom;
+	const members = mergedFrom?.map(heldOf).filter((member): member is MemoryEntry => Boolean(member));
+	takeHerEdit(entry, held && members?.length ? { ...held, ...mergedProvenance(members) } : held);
 	for (const change of slot.run.changes) if (change.id === entryId) change.after = next;
 	recomputeDemotion(slot);
 	touch(slot, now);
@@ -1172,10 +1217,12 @@ export function setReviewRunBudget(agentIdRaw: string, runId: string, budgetToke
 
 /**
  * Try again on a card with topics left, whatever left them: the same run tidies
- * only those topics, on top of the card as the person left it, with the room's
- * Memory model as it is now.
+ * only those topics, on top of the card as the person left it, with the model
+ * passed in: the room's Memory model as it is now at Continue, the run's own at
+ * start-up. `atStartup`: on the desktop its save goes by note id, so memory
+ * changed meanwhile does not stop it; a clicked Continue keeps the check.
  */
-export function resumeReviewRun(agentIdRaw: string, runId: string, model: PersistentAgentModelLock, now = new Date(), calls: Partial<Pick<ReviewRunStartInput, "generate" | "resolveModelWindow">> = {}): ReviewRun {
+export function resumeReviewRun(agentIdRaw: string, runId: string, model: PersistentAgentModelLock, now = new Date(), calls: Partial<Pick<ReviewRunStartInput, "generate" | "resolveModelWindow">> = {}, { atStartup = false }: { atStartup?: boolean } = {}): ReviewRun {
 	const agentId = createPersistentAgentInstance(agentIdRaw).agentId;
 	const slot = slotFor(agentId, runId);
 	// A run stopped elsewhere is "not ready" here, not gone: the card watches it and says it stopped.
@@ -1187,7 +1234,8 @@ export function resumeReviewRun(agentIdRaw: string, runId: string, model: Persis
 	assertMemoryWriteAllowed(agentId);
 	// Save's staleness check, before any call.
 	const diskL1b = createPersistentAgentInstance(agentId).readL1b();
-	if (fingerprintL1bSource(diskL1b).value !== slot.sourceFingerprint.value && !rebaseOntoDisk(slot.sourceL1b, diskL1b)) assertAbsorbSourceFingerprintCurrent(slot.sourceFingerprint, diskL1b, "review");
+	const savesByNote = atStartup && !isSharedServer();
+	if (!savesByNote && fingerprintL1bSource(diskL1b).value !== slot.sourceFingerprint.value && !rebaseOntoDisk(slot.sourceL1b, diskL1b)) assertAbsorbSourceFingerprintCurrent(slot.sourceFingerprint, diskL1b, "review");
 	const nowFn = slot.input.now ?? (() => new Date());
 	// A run a restart left behind has no calls of its own: the route hands them in.
 	slot.input = { ...slot.input, ...calls, model };
@@ -1210,6 +1258,109 @@ export function resumeReviewRun(agentIdRaw: string, runId: string, model: Persis
 	return snapshotRun(slot);
 }
 
+/**
+ * Locked. A delete of a message raised the room's change count from `before` to `after`. A Tidy reads notes only, never
+ * the chat, so one that recorded `before` goes on as if it began after the delete. One that recorded an older count saw
+ * something else erased since, and stays stopped.
+ */
+export function carryReviewRunPastDeleteLocked(agentIdRaw: string, before: number, after: number): void {
+	const agentId = createPersistentAgentInstance(agentIdRaw).agentId;
+	const goesOn = (slot: { run: ReviewRun; changeCount?: number }) => isActive(slot.run.state) && !slot.run.discardedByForget && slot.changeCount === before;
+	const live = RUNS.get(agentId);
+	if (live && !goesOn(live)) return;
+	if (live) live.changeCount = after;
+	// Its journal moves with it, so a restart before the Save still lets it save; a run only the journal holds is read
+	// as it stands, never revived here.
+	const file = journalPath(agentId);
+	const saved = readRunJournal(file);
+	if (!saved || (live && saved.run.runId !== live.run.runId) || !goesOn(saved)) return;
+	writeRunJournalFile(file, { ...saved, changeCount: after });
+}
+
+/**
+ * A Forget erased words this run may have read: a working run stops at once, one waiting on its card is discarded, and
+ * either way nothing of it stays (its journal, its draft, its proposal). The card keeps only that it was discarded and
+ * why. Nothing starts it again.
+ */
+export function discardReviewRunForForget(agentIdRaw: string): void {
+	const agentId = createPersistentAgentInstance(agentIdRaw).agentId;
+	if (!removeRunJournalLeftovers(journalPath(agentId))) throw new Error("a copy of the Review journal a killed write left can't be removed");
+	// A run only its journal holds (the server restarted) is read as it stands, never revived: nothing of it resumes.
+	const saved = RUNS.has(agentId) ? undefined : readRunJournal(journalPath(agentId));
+	const slot: RunSlot | undefined = RUNS.get(agentId) ?? (saved ? { ...saved, controller: new AbortController(), work: null } : undefined);
+	// A journal a failed removal left (writeRunJournal) holds the words too, whatever the run in memory says.
+	if (!slot) return eraseRunJournal(journalPath(agentId), "Review");
+	// A run that is over may still show the words it read (a saved one, its changes): it goes, as a restart takes it.
+	// A card a Forget already discarded holds none of them and says why to everyone in the room, so it stays.
+	if (!isActive(slot.run.state)) {
+		if (!slot.run.discardedByForget) RUNS.delete(agentId);
+		return eraseRunJournal(journalPath(agentId), "Review");
+	}
+	slot.controller.abort();
+	const run: ReviewRun = {
+		runId: slot.run.runId,
+		agentId,
+		state: "cancelled",
+		depth: slot.run.depth,
+		startedAt: slot.run.startedAt,
+		updatedAt: new Date().toISOString(),
+		progress: { group: 0, groups: 0 },
+		topics: [],
+		changes: [],
+		leftAsIs: [],
+		budget: slot.run.budget,
+		demotion: { entries: [], keepIds: [], keepTopics: [], overageTokens: 0, protectedOpenItems: 0, counts: { leaving: 0, kept: 0, instead: 0, staying: 0 } },
+		candidate: null,
+		guidance: null,
+		migration: null,
+		warnings: [],
+		error: MEMORY_RUN_FORGOTTEN_SENTENCE,
+		discardedByForget: true,
+	};
+	// A new slot: the stopped run's late work writes to the old one, which nothing reads any more (writeJournal).
+	RUNS.set(agentId, {
+		...slot,
+		run,
+		savedAnswer: undefined,
+		sourceL1b: "",
+		notesBefore: undefined,
+		postTidyDoc: null,
+		candidateDoc: null,
+		workingDoc: null,
+		tidyArchive: [],
+		demotionArchive: [],
+		archiveRows: new Map(),
+		planned: [],
+		finished: new Set(),
+		held: undefined,
+		work: null,
+		stoppedWork: slot.work,
+		input: { ...slot.input, topics: [], guidance: undefined },
+	});
+	eraseRunJournal(journalPath(agentId), "Review");
+}
+
+/**
+ * The start-up pass's Review (memory-resume.ts): a run a restart cut mid-tidy continues once, on the model it started
+ * with, and ends on its card; over memory changed since its card, its Save goes note by note. A card, a run cut again
+ * after it continued, a run whose model can't run now, and a card an earlier start left stopped are left as they are.
+ * A page that read the card first revived the same run, so the pass decides by the run, not by who revived it.
+ */
+export async function continueCutReviewRun(agentIdRaw: string, calls: Pick<ReviewRunStartInput, "generate" | "resolveModelWindow">, canRun: (model: PersistentAgentModelLock) => boolean): Promise<void> {
+	const agentId = createPersistentAgentInstance(agentIdRaw).agentId;
+	const slot = RUNS.get(agentId) ?? reviveRun(agentId);
+	// Only this start's revive of a run cut mid-tidy marks it; a Continue clicked since takes the "restart" stop off.
+	if (!slot?.revivedFromCut || slot.run.stop?.kind !== "restart" || slot.continuedAfterRestart || !canRun(slot.model)) return;
+	slot.continuedAfterRestart = true;
+	try {
+		resumeReviewRun(agentId, slot.run.runId, slot.model, new Date(), calls, { atStartup: true });
+	} catch (error) {
+		delete slot.continuedAfterRestart;
+		throw error;
+	}
+	await slot.work;
+}
+
 /** Cancel: the groups in flight are aborted and nothing is written. */
 export function cancelReviewRun(agentIdRaw: string, runId: string, now = new Date()): ReviewRun {
 	const slot = slotFor(createPersistentAgentInstance(agentIdRaw).agentId, runId);
@@ -1225,7 +1376,16 @@ export function cancelReviewRun(agentIdRaw: string, runId: string, now = new Dat
 /** A Review save already made, told again: from the run while it is kept, from the room's history once it is gone. Null: this run never saved. */
 function savedReviewAnswer(agentId: string, runId: string): ReviewRunApprovalResponse | null {
 	const live = RUNS.get(agentId);
-	if (live?.run.runId === runId) return live.run.state === "saved" && live.savedAnswer ? { ...live.savedAnswer, alreadySaved: true } : null;
+	// The changes still waiting are read again: she may have picked some since.
+	const held = () => {
+		const waiting = isSharedServer() ? [] : heldChangesOfRun(agentId, runId);
+		return waiting.length > 0 ? { held: waiting } : {};
+	};
+	if (live?.run.runId === runId) {
+		if (live.run.state !== "saved" || !live.savedAnswer) return null;
+		const { held: _then, ...answer } = live.savedAnswer;
+		return { ...answer, ...held(), alreadySaved: true };
+	}
 	const record = savedRunRecord<ReviewEventRecord>(createPersistentAgentInstance(agentId).reviewEventDir(), runId);
 	if (!record?.run) return null;
 	const archived = record.run.archived;
@@ -1243,6 +1403,7 @@ function savedReviewAnswer(agentId: string, runId: string): ReviewRunApprovalRes
 		archivedForBudget: archived.filter((row) => row.why === "budget").length,
 		rebasedOnto: [],
 		warnings: [],
+		...held(),
 	};
 }
 
@@ -1250,8 +1411,9 @@ function savedReviewAnswer(agentId: string, runId: string): ReviewRunApprovalRes
  * ONE write: the candidate document (post-tidy, post-demotion, the kept notes back in),
  * everything that left the core appended to the archive with its reason,
  * Chronos stamped, and the run's own account in the review event record.
- * Anything else that changed the file since the run started makes the run
- * stale, and nothing is written.
+ * Anything else that changed the file since the run started: on the desktop the
+ * save goes note by note, on a shared server the run is stale and nothing is
+ * written.
  */
 export function approveReviewRun(agentIdRaw: string, runId: string, now = new Date()): ReviewRunApprovalResponse {
 	const agentId = createPersistentAgentInstance(agentIdRaw).agentId;
@@ -1259,6 +1421,11 @@ export function approveReviewRun(agentIdRaw: string, runId: string, now = new Da
 	const already = savedReviewAnswer(agentId, runId);
 	if (already) return already;
 	const slot = slotFor(agentId, runId);
+	// A Forget since the run started: the run read words that are gone, so nothing of it lands.
+	if (slot.run.discardedByForget || roomChangeCountMoved(agentId, slot.changeCount)) {
+		discardReviewRunForForget(agentId);
+		throw productError(MEMORY_RUN_FORGOTTEN_SENTENCE, "memory_run_forgotten", 409);
+	}
 	const run = slot.run;
 	// The staleness check comes first, and it is what refuses a second approve:
 	// the first one wrote the file, so the source this run was built on is no
@@ -1268,9 +1435,13 @@ export function approveReviewRun(agentIdRaw: string, runId: string, now = new Da
 	// the run's own notes, the same rebase a Memorize save makes.
 	const diskL1b = createPersistentAgentInstance(agentId).readL1b();
 	let rebase = null as ReturnType<typeof rebaseOntoDisk>;
+	// Any other change: on the desktop the save goes note by note (memory-apply.ts), holding each change that met
+	// hers; a shared server refuses as before.
+	let byNote = false;
 	if (fingerprintL1bSource(diskL1b).value !== slot.sourceFingerprint.value) {
 		rebase = rebaseOntoDisk(slot.sourceL1b, diskL1b);
-		if (!rebase) assertAbsorbSourceFingerprintCurrent(slot.sourceFingerprint, diskL1b, "review");
+		if (!rebase && isSharedServer()) assertAbsorbSourceFingerprintCurrent(slot.sourceFingerprint, diskL1b, "review");
+		byNote = !rebase;
 	}
 	requireReady(slot);
 	const candidateDoc = slot.candidateDoc;
@@ -1297,16 +1468,18 @@ export function approveReviewRun(agentIdRaw: string, runId: string, now = new Da
 	// the limit it was built to. A cancelled run never reaches this line.
 	const raisedFrom = run.budget.savedBudgetTokens;
 	const budgetRaisedTo = run.budget.budgetTokens !== run.budget.savedBudgetTokens ? run.budget.budgetTokens : undefined;
-	let written;
+	let written: MemoryWriteResult | null;
+	let held: HeldChange[] = [];
+	// The archive rows that landed: a held change's rows wait with it.
+	let savedArchive: typeof archiveAppend = archiveAppend;
 	try {
-		written = writeMemoryDocument(agentId, cloneDocument(candidate), {
-			why: "review",
+		const saveOptions = {
+			why: "review" as const,
 			snapshotLabel: "review",
-			archiveAppend,
 			...(budgetRaisedTo !== undefined ? { limitTo: budgetRaisedTo } : {}),
 			now,
-			stampChronos: (l1b, at, writeId) => updateChronosForReview(l1b, writeId, at),
-			eventRecord: (recorded) => buildReviewRunEventRecord({
+			stampChronos: (l1b: string, at: Date, writeId: string) => updateChronosForReview(l1b, writeId, at),
+			eventRecord: (recorded: ApplyEventRecordInput) => buildReviewRunEventRecord({
 				agentId,
 				reviewId: recorded.writeId,
 				now: recorded.now,
@@ -1320,15 +1493,37 @@ export function approveReviewRun(agentIdRaw: string, runId: string, now = new Da
 					runId: run.runId,
 					depth: run.depth,
 					topics: [...run.topics],
-					changes: run.changes.map((change) => ({ id: change.id, kind: change.kind, topic: change.topic, section: change.section, ...(change.why ? { why: change.why } : {}), ...(change.mergedFrom ? { mergedFrom: [...change.mergedFrom] } : {}), ...(change.reason ? { reason: change.reason } : {}), ...(change.conflictWith ? { conflictWith: { ...change.conflictWith } } : {}) })),
+					// The record counts what landed, as the saved screen does: a change that waits for her is not saved yet.
+					changes: run.changes.filter((change) => !recorded.heldNoteIds?.includes(change.id)).map((change) => ({ id: change.id, kind: change.kind, topic: change.topic, section: change.section, ...(change.why ? { why: change.why } : {}), ...(change.mergedFrom ? { mergedFrom: [...change.mergedFrom] } : {}), ...(change.reason ? { reason: change.reason } : {}), ...(change.conflictWith ? { conflictWith: { ...change.conflictWith } } : {}) })),
 					leftAsIs: run.leftAsIs.map((left) => ({ topics: [...left.topics], reason: left.reason })),
-					archived: archiveAppend.map((append) => ({ id: append.entry.id, why: append.why, topic: append.topic, section: append.section, ...(append.reason ? { reason: append.reason } : {}) })),
+					archived: archiveAppend.filter((append) => !recorded.archiveWrittenIds || recorded.archiveWrittenIds.includes(append.entry.id)).map((append) => ({ id: append.entry.id, why: append.why, topic: append.topic, section: append.section, ...(append.reason ? { reason: append.reason } : {}) })),
 					budget: { before: run.budget.before, after: run.budget.after, budgetTokens: run.budget.budgetTokens, overBudgetAfter: run.budget.overBudgetAfter, ...(budgetRaisedTo === undefined ? {} : { raisedFrom }) },
 					...(run.migration?.pending ? { migration: { entriesAssigned: run.migration.entriesAssigned } } : {}),
 				},
 				warnings: run.warnings,
 			}),
-		});
+		};
+		if (byNote) {
+			const rows = runChangeRowsOf(slot.sourceL1b, renderMemoryDocument(candidate, "storage"), { archiveAppend, ...(slot.notesBefore ? { notesBefore: slot.notesBefore } : {}) });
+			// A merge saves whole or waits whole: its notes never leave memory while its merged words wait. A note of a merge
+			// the run left as it read it has no row of its own, so it gets an unchanged one: her change to it holds the merge too.
+			const together = run.changes.flatMap((change) => (change.kind === "merged" && change.mergedFrom ? [change.mergedFrom] : []));
+			const read = slot.notesBefore ?? parseMemoryDocument(slot.sourceL1b);
+			for (const id of new Set(together.flat())) {
+				const side = noteNow(read, id);
+				if (side && !rows.some((row) => row.what === "note" && row.id === id)) rows.push({ what: "note", id, before: side, after: side });
+				// A merge keeps each note's earlier words as an archive version, changed or not: it waits with the note.
+				const row = rows.find((candidate): candidate is NoteChangeRow => candidate.what === "note" && candidate.id === id);
+				const versions = archiveAppend.filter((append) => entryBaseId(append.entry.id) === id).map((append) => append.entry.id);
+				if (row && versions.length > 0) row.archived = [...new Set([...(row.archived ?? []), ...versions])];
+			}
+			const applied = applyNoteChangesLocked(agentId, { runKind: "review", runId: run.runId, readAt: run.startedAt, rows, archiveAppend, together }, { ...saveOptions, unseen: false, whileAnswering: "refuse" });
+			written = applied.written;
+			savedArchive = archiveAppend.filter((append) => applied.archivedIds.includes(append.entry.id));
+			held = heldChangesOfRun(agentId, run.runId);
+		} else {
+			written = writeMemoryDocument(agentId, cloneDocument(candidate), { ...saveOptions, ...(slot.notesBefore ? { notesBefore: slot.notesBefore } : {}), archiveAppend });
+		}
 	} catch (error) {
 		// A save that did not land leaves the room the limit it had, and the
 		// failure says so. The error keeps its code and status.
@@ -1338,33 +1533,39 @@ export function approveReviewRun(agentIdRaw: string, runId: string, now = new Da
 		throw error;
 	}
 
-	if (budgetRaisedTo !== undefined) run.budget.savedBudgetTokens = budgetRaisedTo;
+	// Every change met a note of hers: nothing landed, the raised limit included.
+	const raisedTo = written ? budgetRaisedTo : undefined;
+	if (raisedTo !== undefined) run.budget.savedBudgetTokens = raisedTo;
 	finish(slot, "saved", now);
 	// A keep is a use: each kept note that was written counts one. Use is use,
 	// so an undo of this save leaves it.
 	const savedIds = new Set(candidate.topics.flatMap((topic) => topic.entries).map((entry) => entry.id));
 	const keptUsed = run.demotion.keepIds.filter((id) => savedIds.has(id));
 	if (keptUsed.length > 0) recordMemoryUse(agentId, keptUsed.map((id) => ({ id, source: "note" as const })), { now });
-	if (run.migration?.pending) run.migration = { pending: false, entriesAssigned: run.migration.entriesAssigned };
+	if (written && run.migration?.pending) run.migration = { pending: false, entriesAssigned: run.migration.entriesAssigned };
+	// The saved screen counts what landed: a change that waits for her is not saved yet, nor a merge one of whose notes waits.
+	const heldNotes = new Set(held.map((change) => change.noteId));
+	for (const change of run.changes) if (change.kind === "merged" && change.mergedFrom?.some((id) => heldNotes.has(id))) heldNotes.add(change.id);
+	const savedChanges = run.changes.filter((change) => !heldNotes.has(change.id));
 	slot.savedAnswer = {
 		agentId,
 		writesMemory: true,
-		reviewId: written.memoryEditId,
-		saveId: written.memoryEditId,
-		eventRelPath: written.eventRelPath,
-		memoryBudget: {
-			budgetTokens: written.budget.budgetTokens,
-			reviewTargetEstimatedTokens: written.budget.reviewTargetTokens,
-			overBudget: written.budget.overBudget,
-		},
-		topicsTidied: new Set(run.changes.map((change) => change.topic)).size,
+		reviewId: written?.memoryEditId ?? "",
+		saveId: written?.memoryEditId ?? "",
+		eventRelPath: written?.eventRelPath ?? "",
+		memoryBudget: written
+			? { budgetTokens: written.budget.budgetTokens, reviewTargetEstimatedTokens: written.budget.reviewTargetTokens, overBudget: written.budget.overBudget }
+			: { budgetTokens: run.budget.savedBudgetTokens, reviewTargetEstimatedTokens: run.budget.before, overBudget: overMemoryBudget(run.budget.before, run.budget.savedBudgetTokens) },
+		topicsTidied: new Set(savedChanges.map((change) => change.topic)).size,
 		rebasedOnto,
-		notesChanged: run.changes.length,
+		notesChanged: savedChanges.length,
 		// A rewritten note's earlier wording is kept, not moved: only notes that left are counted.
-		archivedEntries: archiveAppend.filter((append) => append.why !== "superseded").length,
-		archivedForBudget: archiveAppend.filter((append) => append.why === "budget").length,
-		...(budgetRaisedTo === undefined ? {} : { budgetRaisedTo }),
+		archivedEntries: savedArchive.filter((append) => append.why !== "superseded").length,
+		archivedForBudget: savedArchive.filter((append) => append.why === "budget").length,
+		...(raisedTo === undefined ? {} : { budgetRaisedTo: raisedTo }),
 		warnings: run.warnings,
+		...(held.length > 0 ? { held } : {}),
+		...(written ? {} : { heldOnly: true as const }),
 	};
 	return slot.savedAnswer;
 }
@@ -1430,4 +1631,9 @@ export function parseReviewRunStartRequest(raw: any): { depth: ReviewDepth; topi
 /** Test seam: the registry is process-local state, and a smoke that drives two rooms must be able to clear it. */
 export function resetReviewRunsForTests(): void {
 	RUNS.clear();
+}
+
+/** Ends once the work of the run a Forget discarded in this room has ended, whatever it did. */
+export function stoppedReviewWorkForTests(agentIdRaw: string): Promise<void> {
+	return (RUNS.get(createPersistentAgentInstance(agentIdRaw).agentId)?.stoppedWork ?? Promise.resolve()).catch(() => {});
 }

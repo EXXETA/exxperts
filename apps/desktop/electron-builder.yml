@@ -20,9 +20,10 @@ files:
 extraResources:
   - from: build/server
     to: server
-  # Per-target ripgrep, staged by scripts/fetch-bundled-tools.mts through the
-  # runtime's hash-pinned download path; the shell points the server at it via
-  # EXXETA_BUNDLED_TOOLS_DIR so a fresh install never downloads rg at runtime.
+  # Per-target ripgrep and uv, staged by scripts/fetch-bundled-tools.mts, each
+  # hash-pinned; the shell points the server at them via
+  # EXXETA_BUNDLED_TOOLS_DIR so a fresh install never downloads rg at runtime,
+  # and the app's own Python is set up by the uv it carries.
   - from: build/tools
     to: tools
 asar: true

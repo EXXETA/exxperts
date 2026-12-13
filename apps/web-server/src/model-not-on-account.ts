@@ -56,21 +56,23 @@ export function notOnAccountWhy(provider: string | undefined, shared = false): s
  * Where the way out is: this room's Room settings ("room"), this room's
  * Memory model ("room-memory", a specialist task), another room's Memory
  * model by its name (a consult, HiveMind asking one room), or AI setup's
- * defaults (HiveMind asking several rooms).
+ * defaults (HiveMind asking several rooms). On the desktop a room has one
+ * model, and Ask your rooms ("ask") offers none to choose, so its line names no way out.
  */
-export type NotOnAccountWayOut = "room" | "room-memory" | { room: string } | "defaults";
+export type NotOnAccountWayOut = "room" | "room-memory" | { room: string } | "defaults" | "ask";
 
 /**
  * The line a chat turn, a scheduled run, a specialist task, a consult and HiveMind show (draft wording): what happened
  * and the way out. `shared` on a shared server, where the defaults are the admin's.
  */
 export function modelNotOnAccountSentence(modelName: string, provider: string | undefined, where: NotOnAccountWayOut = "room", shared = false): string {
-	const wayOut = where === "room"
+	if (where === "ask") return `${modelName} ${notOnAccountWhy(provider, shared)}.`;
+	const wayOut = where === "room" || (where === "room-memory" && !shared)
 		? "Choose another model in Room settings, Model."
 		: where === "room-memory"
 			? "Choose another Memory model in Room settings, Model."
 			: where === "defaults"
-				? shared ? "Tell your admin." : "Choose another default in Settings, AI setup."
-				: `Choose another Memory model in ${where.room}'s Room settings, Model.`;
+				? shared ? "Tell your admin." : "Choose another default in Settings, AI models."
+				: shared ? `Choose another Memory model in ${where.room}'s Room settings, Model.` : `Open ${where.room} and choose another model.`;
 	return `${modelName} ${notOnAccountWhy(provider, shared)}. ${wayOut}`;
 }

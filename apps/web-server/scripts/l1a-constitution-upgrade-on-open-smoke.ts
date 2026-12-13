@@ -11,7 +11,7 @@
 // gate that wanted an idle runtime would refuse all of this.
 //
 // Four rooms, one real server, one synthetic gateway, one turn each:
-//   1. a room frozen at template v2, its thread selected and active, is at v5
+//   1. a room frozen at template v2, its thread selected and active, is at v6
 //      after its first open, its durable memory and everything else it already
 //      had untouched (the archive, the event record, the words and a second
 //      run that changes nothing are the shared upgrade's, proved in
@@ -164,6 +164,8 @@ function snapshotRoom(root: string): Record<string, string> {
 // to have really opened.
 // ---------------------------------------------------------------------------
 let gatewayCalls = 0;
+/** What the model was sent, each request's messages joined, in order. */
+const gatewayRequests: string[] = [];
 
 function sseChunk(payload: unknown): string {
 	return `data: ${JSON.stringify(payload)}\n\n`;
@@ -182,6 +184,7 @@ const gateway = http.createServer((req, res) => {
 		let parsed: any = {};
 		try { parsed = JSON.parse(body); } catch {}
 		gatewayCalls += 1;
+		gatewayRequests.push((Array.isArray(parsed?.messages) ? parsed.messages : []).map((message: any) => (typeof message?.content === "string" ? message.content : Array.isArray(message?.content) ? message.content.map((part: any) => part?.text ?? "").join("") : "")).join("\n\n"));
 		const base = { id: `cmpl_${gatewayCalls}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: String(parsed?.model ?? "room-model") };
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
 		res.write(sseChunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: ANSWER }, finish_reason: null }] }));
@@ -335,6 +338,7 @@ try {
 	process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 
 	const { createPersistentAgentFromScaffoldInput, parsePersistentAgentL1aMarker } = await import("../src/persistent-agents.js");
+	const { L1A_LIMITS_COMMITMENTS_LINE, L1A_LIMITS_SENDING_LINE_V5 } = await import("../src/persistent-agent-constitution.js");
 	const { writePersistentAgentAiProfileState } = await import("../src/persistent-agent-ai-profile-state.js");
 	writePersistentAgentAiProfileState("openai-compatible");
 
@@ -377,12 +381,18 @@ try {
 	const beforeFiles = snapshotRoom(upgradeRoom.root);
 	const beforeMeta = JSON.parse(readText(path.join(upgradeRoom.root, "agent.json")));
 
+	const requestsBefore = gatewayRequests.length;
 	const firstAnswer = await openRoomAndAsk(upgradeRoom.roomId, `openconv_${Date.now().toString(36)}`);
 	assert(firstAnswer.includes(ANSWER), `the room should open and answer, got ${JSON.stringify(firstAnswer.slice(0, 200))}`);
+	// The page saves the conversation before it connects, so the conversation can boot on the role
+	// from before the upgrade: the old no-send line it froze must still be restated as it reads now.
+	const firstRequest = gatewayRequests[requestsBefore] ?? "";
+	assert(!firstRequest.includes(L1A_LIMITS_SENDING_LINE_V5) || firstRequest.includes(`Your Limits line now reads:\n\n${L1A_LIMITS_COMMITMENTS_LINE}`), `a first turn whose frozen role holds the old Limits line should be told how it reads now:\n${firstRequest.slice(-1500)}`);
+	pass("a first turn whose frozen role holds the old Limits line is told how it reads now");
 
 	const v3L1a = readText(l1aPath);
-	assert(parsePersistentAgentL1aMarker(v3L1a).templateVersion === 5, `the opened room should carry template v5, got ${JSON.stringify(parsePersistentAgentL1aMarker(v3L1a))}`);
-	pass("a room frozen at template v2 is at v5 after its first open");
+	assert(parsePersistentAgentL1aMarker(v3L1a).templateVersion === 6, `the opened room should carry template v6, got ${JSON.stringify(parsePersistentAgentL1aMarker(v3L1a))}`);
+	pass("a room frozen at template v2 is at v6 after its first open");
 
 	// Everything the room already had is as it was, the constitution and the
 	// stamp on agent.json aside. The open's own bookkeeping under runtime/ (which
@@ -434,7 +444,7 @@ try {
 	finishPersistentAgentTurn(midTurnRoom.roomId, midTurnThreadId, { turnId: midTurnId, terminalReason: "completed" });
 	const midTurnAnswer = await openRoomAndAsk(midTurnRoom.roomId, `midturnopen_${Date.now().toString(36)}`);
 	assert(midTurnAnswer.includes(ANSWER), `the room the upgrade was refused on should open and answer, got ${JSON.stringify(midTurnAnswer.slice(0, 200))}`);
-	assert(parsePersistentAgentL1aMarker(readText(midTurnL1aPath)).templateVersion === 5, "the room catches up at a later open");
+	assert(parsePersistentAgentL1aMarker(readText(midTurnL1aPath)).templateVersion === 6, "the room catches up at a later open");
 	assert(listFiles(path.join(midTurnRoom.root, "L1a-archive")).length === 1, "the later open archives the old constitution once");
 	assert(listFiles(path.join(midTurnRoom.root, "events/constitution-upgrade")).length === 1, "the later open writes one event record");
 	pass("the room catches up at its next open, once the turn is done");

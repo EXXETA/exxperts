@@ -4,16 +4,12 @@
 // the page never says that nothing was saved, it says the connection dropped,
 // asks the server again by itself, and then shows what is true.
 import { isUnexplainedRequestFailure } from "./api";
-import { fetchMemoryHistory } from "./memory-entries-api";
-import type { PersistentAgentId } from "./types";
 import { memoryTextHasWords, memoryTypedText } from "../../web-server/src/memory-typed-text";
 
 /** Shown while the page finds out whether a save whose answer was lost landed (draft). */
 export const SAVE_ANSWER_LOST_SENTENCE = "The connection dropped while saving. Checking whether it was saved…";
 /** Shown when the server answers again and the save had not landed (draft). */
 export const SAVE_NOT_LANDED_SENTENCE = "It was not saved. Save again.";
-/** Shown when the server answers again and the undo had not landed (draft). */
-export const UNDO_NOT_LANDED_SENTENCE = "It was not undone. Undo again.";
 
 /** A save's answer was lost: the network, or a server error with no word of its own. Never a refusal. */
 export function saveAnswerLost(error: unknown): boolean {
@@ -26,15 +22,19 @@ export const SAVE_ANSWER_RETRY_MS = 2_000;
 /**
  * Asks until the server answers: a lost answer again waits and asks again,
  * anything else (an answer or a refusal) is the server speaking and ends the wait.
+ * Once `stopped`, before an ask or after the pause, the lost answer's error is thrown.
  */
 export async function askUntilAnswered<T>(ask: () => Promise<T>, options: { retryMs?: number; stopped?: () => boolean } = {}): Promise<T> {
 	for (;;) {
+		let lost: unknown;
 		try {
 			return await ask();
 		} catch (error) {
 			if (!saveAnswerLost(error) || options.stopped?.()) throw error;
+			lost = error;
 		}
 		await new Promise((resolve) => setTimeout(resolve, options.retryMs ?? SAVE_ANSWER_RETRY_MS));
+		if (options.stopped?.()) throw lost;
 	}
 }
 
@@ -59,12 +59,6 @@ export async function settleLostRunSave<R extends { state: string }, A>(options:
 		if (options.stopped()) throw new Error("stopped");
 		await new Promise((resolve) => setTimeout(resolve, retryMs));
 	}
-}
-
-/** After an Undo whose answer was lost: whether the room's history shows that save undone, once the server answers. */
-export async function lostUndoLanded(agentId: PersistentAgentId, saveId: string, stopped: () => boolean): Promise<boolean> {
-	const response = await askUntilAnswered(() => fetchMemoryHistory(agentId), { stopped });
-	return (response.history ?? []).some((event) => event.undoneSaveId === saveId);
 }
 
 /** A note as the server keeps it, set beside what was typed: the same words once the rule and a list mark are set aside. */

@@ -26,16 +26,8 @@ export function connectorChangeLine(connector: string): string {
 	return `This may change something in ${connector}.`;
 }
 
-/** Over what the room would send, which the room wrote itself; `cut`: how many characters at its end aren't shown, said here because the answers work without scrolling to the end. */
-export function connectorSentLabel(cut: number): string {
-	const label = "What the room would send. It wrote this itself, and the app hasn't checked it.";
-	return cut > 0 ? `${label} ${cut.toLocaleString("en-US")} characters cut at the end.` : label;
-}
-
-/** Under what the room would send, where its end was cut. */
-export function connectorCutLine(cut: number): string {
-	return `Cut here: ${cut.toLocaleString("en-US")} more characters aren't shown.`;
-}
+/** Over what the room would send, which the room wrote itself. */
+export const CONNECTOR_SENT_LABEL = "What the room would send. It wrote this itself, and the app hasn't checked it.";
 
 /** The tool a connector question asks to use, by its title and the connector's name as the card shows them; null when the title isn't that question's. */
 export function connectorApprovalTool(title: string, connector: string): string | null {

@@ -7,12 +7,15 @@ import { MAINTENANCE_DIAGNOSTICS_DIRNAME } from "./maintenance-diagnostics.js";
 import { trimHumanText } from "./room-name.js";
 import { fingerprintL1bSource, type NormalizedPersistentAgentScaffoldInput, type PersistentAgentId, type PersistentAgentScaffoldInput, type PersistentAgentScaffoldResult, type ReservedPersistentAgentRoot } from "./persistent-agent-types.js";
 import type { L1bSourceFingerprint } from "./persistent-agent-memory-types.js";
-import { activePersistentRoomLock, type AgentJson, createPersistentAgentInstance, defaultPersistentAgentRuntimeState, ensureDir, ensurePersistentAgentCanonicalScaffoldDirs, getPersistentAgentRuntimeState, isPersistentAgentArchived, MAX_PERSISTENT_AGENT_ID_LENGTH, PERSISTENT_AGENTS_ROOT, type PersistentAgentInstance, readJson, shortRandomId, slugTimestamp, validatePersistentAgentId, writeFileAtomic } from "./persistent-agent-store.js";
+import { activePersistentRoomLock, type AgentJson, createPersistentAgentInstance, defaultPersistentAgentRuntimeState, ensureDir, ensurePersistentAgentCanonicalScaffoldDirs, getPersistentAgentRuntimeState, isPersistentAgentArchived, MAX_PERSISTENT_AGENT_ID_LENGTH, PERSISTENT_AGENTS_ROOT, type PersistentAgentInstance, persistentRoomLock, readJson, shortRandomId, slugTimestamp, validatePersistentAgentId, writeFileAtomic } from "./persistent-agent-store.js";
 import { hasPersistentAgentTurnInFlight } from "./persistent-agent-turns.js";
+import { prepareNewRoomMemory } from "./memory-update-pass.js";
 import { genericPersistentAgentJson } from "./persistent-agent-memory-files.js";
-import { defaultSectionRegistry, genericL1a, genericL1b, isPersistentAgentL1aModeId, PERSISTENT_AGENT_L1A_DEFAULT_MODE_ID, PERSISTENT_AGENT_L1A_MODES, PERSISTENT_AGENT_L1A_TEMPLATE_VERSION } from "./persistent-agent-constitution.js";
+import { defaultSectionRegistry, genericL1a, genericL1b, isPersistentAgentL1aModeId, L1A_LIMITS_COMMITMENTS_LINE, L1A_LIMITS_SENDING_LINE_V5, PERSISTENT_AGENT_L1A_DEFAULT_MODE_ID, PERSISTENT_AGENT_L1A_MODES, PERSISTENT_AGENT_L1A_TEMPLATE_VERSION } from "./persistent-agent-constitution.js";
 import { getPersistentAgentStatus, type RoomViewer, roomIdsForViewer } from "./persistent-agent-status.js";
 import { newRoomCommandFiles } from "./persistent-room-bash-settings.js";
+import { isLinkedRoomId, refuseContentWriteOf } from "./room-content-source.js";
+import { persistentRoomScheduleStorePath } from "../../../pi-package/extensions/schedule-prompt/index.js";
 
 function collapseHumanWhitespace(value: string): string {
 	return trimHumanText(value);
@@ -145,28 +148,61 @@ export function normalizePersistentAgentScaffoldInput(input: PersistentAgentScaf
 }
 
 /** A room is built under this name and renamed into place whole, so no listing ever meets half a room. An id cannot start with a dot, so nothing reads it as a room. */
-const ROOM_BEING_BUILT_PREFIX = ".being-built-";
+export const ROOM_BEING_BUILT_PREFIX = ".being-built-";
 
 /** A build takes a moment, so a folder this old is one a kill left, never one another server on this data folder is still writing. */
 const ROOM_BUILD_ABANDONED_MS = 60 * 60 * 1000;
 
-/** Picks a free id and makes the folder the room is built in, under a name of its own, and drops what a kill left long ago. */
-export function reserveUniquePersistentAgentRoot(baseAgentIdRaw: string, newId?: () => string): ReservedPersistentAgentRoot {
+/** A build folder's name ends in "-" and a random UUID, so two builds never share a folder. */
+const BUILD_TOKEN_LENGTH = 36;
+
+/** A room's folder is renamed to <id>.purging-<ms> when it is deleted for good, and goes once everything else of the room has. */
+export const PURGE_TOMBSTONE_INFIX = ".purging-";
+
+/** The owner of a room's lock for one step of this process, which no page takes over. */
+export function roomStepLockOwner(label: string): { surface: string; lockId: string; label: string } {
+	return { surface: "scheduler", lockId: `${label}_${crypto.randomBytes(8).toString("hex")}`, label };
+}
+
+/** A deleted room's leftovers under this id: a new room with it would run its scheduled tasks, or lose its own to the clean-up. */
+function deletedRoomLeft(agentId: PersistentAgentId): boolean {
+	return fs.readdirSync(PERSISTENT_AGENTS_ROOT).some((name) => name.startsWith(`${agentId}${PURGE_TOMBSTONE_INFIX}`)) || fs.lstatSync(path.dirname(persistentRoomScheduleStorePath(agentId)), { throwIfNoEntry: false }) !== undefined;
+}
+
+/**
+ * Picks a free id and makes the folder the room is built in, under a name of its own, and drops what a kill left long ago.
+ * The id's room lock stays with `lockOwner` until the room is there: deleting a room takes the same lock.
+ * `asRoomId`: the room is built in a folder named by its id inside that one, so a store given the outer folder as its
+ * rooms' root writes into the room being built.
+ */
+export function reserveUniquePersistentAgentRoot(baseAgentIdRaw: string, newId: (() => string) | undefined, lockOwner: ReturnType<typeof roomStepLockOwner>, asRoomId = false): ReservedPersistentAgentRoot {
 	const baseAgentId = persistentAgentSlugFromDisplayName(baseAgentIdRaw);
 	ensureDir(PERSISTENT_AGENTS_ROOT);
+	// The ids rooms are being built under: each is taken until its room is in place or given up.
+	const building = new Set<string>();
 	for (const name of fs.readdirSync(PERSISTENT_AGENTS_ROOT)) {
 		if (!name.startsWith(ROOM_BEING_BUILT_PREFIX)) continue;
 		const folder = path.join(PERSISTENT_AGENTS_ROOT, name);
 		const age = Date.now() - (fs.statSync(folder, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
 		if (age > ROOM_BUILD_ABANDONED_MS) fs.rmSync(folder, { recursive: true, force: true });
+		else building.add(name.slice(ROOM_BEING_BUILT_PREFIX.length, -BUILD_TOKEN_LENGTH - 1));
 	}
 	for (let attempt = 1; attempt <= 9999; attempt += 1) {
 		const agentId = persistentAgentIdCandidate(baseAgentId, attempt, newId);
 		const rootDir = path.join(PERSISTENT_AGENTS_ROOT, agentId);
-		if (fs.existsSync(rootDir)) continue;
-		const buildDir = path.join(PERSISTENT_AGENTS_ROOT, `${ROOM_BEING_BUILT_PREFIX}${agentId}-${crypto.randomUUID()}`);
-		fs.mkdirSync(buildDir, { mode: 0o700 });
-		return { agentId, rootDir, buildDir, baseAgentId, attempts: attempt };
+		if (building.has(agentId) || fs.existsSync(rootDir) || !persistentRoomLock.tryAcquire(agentId, lockOwner).ok) continue;
+		let reserved = false;
+		try {
+			if (fs.existsSync(rootDir) || deletedRoomLeft(agentId)) continue;
+			const outer = path.join(PERSISTENT_AGENTS_ROOT, `${ROOM_BEING_BUILT_PREFIX}${agentId}-${crypto.randomUUID()}`);
+			fs.mkdirSync(outer, { mode: 0o700 });
+			const buildDir = asRoomId ? path.join(outer, agentId) : outer;
+			if (asRoomId) fs.mkdirSync(buildDir, { mode: 0o700 });
+			reserved = true;
+			return { agentId, rootDir, buildDir, baseAgentId, attempts: attempt };
+		} finally {
+			if (!reserved) persistentRoomLock.release(agentId, lockOwner);
+		}
 	}
 	throw new Error(`could not allocate unique persistent agent id for ${baseAgentId}`);
 }
@@ -241,10 +277,31 @@ export function createPersistentAgentFromScaffoldInput(input: PersistentAgentSca
 		if (options.untilAnswered && readJson(unansweredCreatePath(createPersistentAgentInstance(holder).rootDir))?.key === key) return scaffoldResult(holder, normalized, []);
 		throw displayNameTaken(normalized.displayName);
 	}
-	const reserved = reserveUniquePersistentAgentRoot(normalized.baseAgentId, options.newId);
+	const lockOwner = roomStepLockOwner("create");
+	const reserved = reserveUniquePersistentAgentRoot(normalized.baseAgentId, options.newId, lockOwner);
 	const now = Date.now();
-	const created: string[] = [];
+	let created: string[];
 	try {
+		created = writeScaffold(reserved, normalized, now);
+		if (options.untilAnswered) writeFileAtomic(unansweredCreatePath(reserved.buildDir), JSON.stringify({ key }) + "\n");
+		syncFolderTree(reserved.buildDir);
+		renameOver(reserved.buildDir, reserved.rootDir);
+		syncFolder(PERSISTENT_AGENTS_ROOT);
+	} catch (error) {
+		removeRoomBeingBuiltOnFailure(reserved.buildDir);
+		throw error;
+	} finally {
+		persistentRoomLock.release(reserved.agentId, lockOwner);
+	}
+	// One continuous chat from its start, with Memory as new rooms get it; a kill before this leaves the update pass to finish it.
+	prepareNewRoomMemory(reserved.agentId, new Date(now));
+	return scaffoldResult(reserved.agentId, normalized, created);
+}
+
+/** A new room's files, written into its build folder; the paths written, relative to the room. */
+function writeScaffold(reserved: ReservedPersistentAgentRoot, normalized: NormalizedPersistentAgentScaffoldInput, now: number): string[] {
+	const created: string[] = [];
+	{
 		ensureDir(path.join(reserved.buildDir, "L1b/archive"));
 		created.push("L1b/archive/");
 		ensurePersistentAgentCanonicalScaffoldDirs(reserved.buildDir);
@@ -271,15 +328,109 @@ export function createPersistentAgentFromScaffoldInput(input: PersistentAgentSca
 			writeFileAtomic(file, body);
 			created.push(rel);
 		}
-		if (options.untilAnswered) writeFileAtomic(unansweredCreatePath(reserved.buildDir), JSON.stringify({ key }) + "\n");
-		syncFolderTree(reserved.buildDir);
-		renameOver(reserved.buildDir, reserved.rootDir);
+	}
+	return created;
+}
+
+/** A room being built with a start of its own: its id, its folder, and the rooms' root a store is given so it writes into that folder. */
+export interface RoomBeingBuilt {
+	agentId: PersistentAgentId;
+	dir: string;
+	storageRoot: string;
+}
+
+/** A room reserved for a build with a start of its own: its id picked and its build folder made, nothing in it yet. */
+export interface ReservedRoomBuild extends RoomBeingBuilt {
+	reserved: ReservedPersistentAgentRoot;
+	normalized: NormalizedPersistentAgentScaffoldInput;
+	/** Holds the id's room lock from the reservation until the room is in place or given up. */
+	lockOwner: ReturnType<typeof roomStepLockOwner>;
+}
+
+/** The first step of a room built with a given start: the name checked as every new room's is, and its id and build folder reserved. */
+export function reserveRoomBuild(input: PersistentAgentScaffoldInput, options: { viewer?: RoomViewer; newId?: () => string }): ReservedRoomBuild {
+	const normalized = normalizePersistentAgentScaffoldInput(input);
+	if (roomHoldingDisplayName(normalized.displayName, { viewer: options.viewer })) throw displayNameTaken(normalized.displayName);
+	const lockOwner = roomStepLockOwner("create");
+	const reserved = reserveUniquePersistentAgentRoot(normalized.baseAgentId, options.newId, lockOwner, true);
+	return { agentId: reserved.agentId, dir: reserved.buildDir, storageRoot: path.dirname(reserved.buildDir), reserved, normalized, lockOwner };
+}
+
+/**
+ * The second step, as every room is built: `fill` writes the start into the
+ * build folder over a new room's own files, `beforeRename` does what must hold
+ * before the room appears, and the room is renamed into place whole, so a kill
+ * leaves no room or a whole one. A failure drops the build folder.
+ */
+export function buildReservedRoom(build: ReservedRoomBuild, options: { fill: (room: RoomBeingBuilt) => void; beforeRename?: (room: RoomBeingBuilt) => void }): void {
+	try {
+		writeScaffold(build.reserved, build.normalized, Date.now());
+		options.fill(build);
+		syncFolderTree(build.reserved.buildDir);
+		options.beforeRename?.(build);
+		renameOver(build.reserved.buildDir, build.reserved.rootDir);
 		syncFolder(PERSISTENT_AGENTS_ROOT);
 	} catch (error) {
-		removeRoomBeingBuiltOnFailure(reserved.buildDir);
+		dropRoomBuild(build);
+		throw error;
+	} finally {
+		persistentRoomLock.release(build.agentId, build.lockOwner);
+	}
+	// The room is in place: an empty build folder that won't go fails nothing, and a later reservation's sweep removes it once it is an hour old.
+	try {
+		fs.rmSync(build.storageRoot, { recursive: true, force: true });
+	} catch { /* left for the next start */ }
+}
+
+/** A reserved build given up before its room appeared. */
+export function dropRoomBuild(build: ReservedRoomBuild): void {
+	removeRoomBeingBuiltOnFailure(build.storageRoot);
+	persistentRoomLock.release(build.agentId, build.lockOwner);
+}
+
+/** The viewer's live room with this name, or null: the check a new room's name gets as it is typed. */
+export function roomNameTaken(displayName: string, viewer?: RoomViewer, hiddenFromReader: (roomId: string) => boolean = () => false): boolean {
+	const holder = roomHoldingDisplayName(displayName, { viewer });
+	return holder !== null && !hiddenFromReader(holder);
+}
+
+/**
+ * A linked room's folder (room-content-source.ts): its agent.json, named and
+ * addressed as the room it is linked to is now, an empty conversation store
+ * and a files folder of its own, and nothing of memory or settings, which it
+ * reads from that room. Built aside and renamed into place like any room, so a
+ * kill leaves no room or a whole one; false when a folder of that id is there
+ * already. Throws when the room it is linked to has no readable agent.json.
+ */
+export function createLinkedPersistentAgentRoot(agentIdRaw: string, linkedToRaw: string): boolean {
+	const agentId = validatePersistentAgentId(agentIdRaw);
+	if (!isLinkedRoomId(agentId)) throw new Error("a linked room needs a linked room's id");
+	const linkedTo = createPersistentAgentInstance(linkedToRaw).readAgentJson();
+	if (!linkedTo || typeof linkedTo.id !== "string" || isLinkedRoomId(linkedTo.id)) throw new Error("a linked room needs a room to read");
+	const role = normalizeScaffoldRole(linkedTo.role);
+	const rootDir = path.join(PERSISTENT_AGENTS_ROOT, agentId);
+	if (fs.existsSync(rootDir)) return false;
+	ensureDir(PERSISTENT_AGENTS_ROOT);
+	const buildDir = path.join(PERSISTENT_AGENTS_ROOT, `${ROOM_BEING_BUILT_PREFIX}${agentId}-${crypto.randomUUID()}`);
+	fs.mkdirSync(buildDir, { mode: 0o700 });
+	try {
+		const { user: _none, ...built } = genericPersistentAgentJson(agentId, { displayName: linkedTo.displayName ?? "", baseAgentId: agentId, role, templateId: linkedTo.templateId ?? role, mode: linkedTo.mode ?? PERSISTENT_AGENT_L1A_DEFAULT_MODE_ID, user: { displayName: "", preferredAddress: "" } }, Date.now());
+		const meta: AgentJson = linkedTo.user ? { ...built, user: linkedTo.user } : built;
+		for (const rel of ["runtime/threads", "files"]) ensureDir(path.join(buildDir, rel));
+		writeFileAtomic(path.join(buildDir, "agent.json"), JSON.stringify(meta, null, 2) + "\n");
+		writeFileAtomic(path.join(buildDir, "runtime", "state.json"), JSON.stringify(defaultPersistentAgentRuntimeState(agentId), null, 2) + "\n");
+		syncFolderTree(buildDir);
+		if (fs.existsSync(rootDir)) {
+			removeRoomBeingBuiltOnFailure(buildDir);
+			return false;
+		}
+		renameOver(buildDir, rootDir);
+		syncFolder(PERSISTENT_AGENTS_ROOT);
+		return true;
+	} catch (error) {
+		removeRoomBeingBuiltOnFailure(buildDir);
 		throw error;
 	}
-	return scaffoldResult(reserved.agentId, normalized, created);
 }
 
 const L1A_MARKER_PATTERN = /<!--\s*exxeta:persistent-agent:l1a\s+schema_version=(\d+)(?:\s+template_version=(\d+))?(?:\s+mode=([a-z0-9_-]+))?\s*-->/;
@@ -380,6 +531,8 @@ const L1A_IN_PLACE_STEPS: Record<number, ReadonlyArray<{ from: string; to: strin
 		{ from: "when no approved workflow ran; ordinary chat becomes durable memory only through those workflows.", to: "when the user approved nothing; ordinary chat becomes durable memory only that way." },
 		{ from: "a note comes back into memory only through a Memorize or a Review the user approves.", to: "a note comes back only when the user approves it with Memorize or Review in Memory." },
 	],
+	// When a room may send is the kernel's rule alone; a line the person reworded keeps its words.
+	5: [{ from: L1A_LIMITS_SENDING_LINE_V5, to: L1A_LIMITS_COMMITMENTS_LINE }],
 };
 
 function constitutionUpgradeCandidate(agentId: PersistentAgentId, currentL1a: string, fromTemplateVersion: number, normalized: NormalizedPersistentAgentScaffoldInput): { l1a: string; inPlace: boolean } {
@@ -417,6 +570,7 @@ export function planPersistentAgentConstitutionUpgrade(agentIdRaw: string): Pers
 
 export function upgradePersistentAgentConstitution(agentIdRaw: string, options: { now?: Date; gate?: PersistentAgentConstitutionUpgradeGate } = {}): PersistentAgentConstitutionUpgradeResult {
 	const instance = createPersistentAgentInstance(agentIdRaw);
+	refuseContentWriteOf(instance.agentId);
 	const meta = instance.readAgentJson();
 	if (!meta) throw new Error(`${instance.agentId}: agent.json is missing or invalid JSON`);
 	assertConstitutionUpgradeAllowed(instance, meta, options.gate ?? "strict");

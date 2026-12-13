@@ -50,7 +50,7 @@ try {
 	}
 
 	const chat = lines.failureLineText(lines.turnFailureLine("Acme Model", "gateway-refused", "acme-gw"), "lost");
-	check(chat === `Acme Model ${CAUSE}. Nothing was lost. Replace the gateway's key in Settings, AI setup, or choose another model in Room settings, Model.`, `the chat's line names where the key is replaced, got "${chat}"`);
+	check(chat === `Acme Model ${CAUSE}. Nothing was lost. Replace the gateway's key in Settings, AI models, or choose another model in Room settings, Model.`, `the chat's line names where the key is replaced, got "${chat}"`);
 	const shared = lines.failureLineText(lines.turnFailureLine("Acme Model", "gateway-refused", "acme-gw", undefined, true), "lost");
 	check(shared === `Acme Model ${CAUSE}. Nothing was lost. Tell your admin, or choose another model in Room settings, Model.`, `on a shared server the chat's line sends the person to the admin, got "${shared}"`);
 
@@ -63,7 +63,7 @@ try {
 	}
 	check((probed as { details?: { detail?: string } } | undefined)?.details?.detail === "gateway-refused", `a probe's bare 403 on a gateway is the gateway refusing, got ${JSON.stringify((probed as { details?: unknown } | undefined)?.details)}`);
 	const nameOf = (causes as Record<string, unknown>).gatewayNameOf as ((provider: string) => string | undefined) | undefined;
-	check(typeof nameOf === "function" && nameOf("acme-gw") === "Acme gateway" && nameOf("openai") === undefined, `a gateway is named as AI setup names it, a provider that is none is not, got ${typeof nameOf === "function" ? JSON.stringify([nameOf("acme-gw"), nameOf("openai")]) : "no function"}`);
+	check(typeof nameOf === "function" && nameOf("acme-gw") === "Acme gateway" && nameOf("openai") === undefined, `a gateway is named as AI models names it, a provider that is none is not, got ${typeof nameOf === "function" ? JSON.stringify([nameOf("acme-gw"), nameOf("openai")]) : "no function"}`);
 
 	let thrown: unknown;
 	try {
@@ -76,7 +76,7 @@ try {
 	check(notice?.message === `Acme Model ${CAUSE}. Nothing was lost.`, `the Memory notice's sentence, got "${notice?.message}"`);
 	check(notice?.details?.key === "refused", `the Memory notice offers the key's button, got ${JSON.stringify(notice?.details)}`);
 	// The 403 may be the model, not the key: AI setup does not mark the gateway's key refused.
-	check(causes.keyRefusalOf("acme-gw") === undefined, `AI setup keeps the gateway's key unmarked, got ${JSON.stringify(causes.keyRefusalOf("acme-gw"))}`);
+	check(causes.keyRefusalOf("acme-gw") === undefined, `AI models keeps the gateway's key unmarked, got ${JSON.stringify(causes.keyRefusalOf("acme-gw"))}`);
 	check((copy.memoryModelStopWhy as (...args: unknown[]) => string)("gateway-refused") === CAUSE, `the memory cards' cause, got "${(copy.memoryModelStopWhy as (...args: unknown[]) => string)("gateway-refused")}"`);
 	check(copy.memoryModelSignInLabel("refused") === "Replace key", "the cards' key button reads Replace key");
 

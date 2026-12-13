@@ -18,6 +18,7 @@
     "fastify": "^5.12.1",
     "jszip": "^3.10.1",
     "pdfjs-dist": "5.4.394",
+    "saxes": "6.0.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "optionalDependencies": {

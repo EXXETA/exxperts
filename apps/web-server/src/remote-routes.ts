@@ -1,4 +1,6 @@
-import { listPersistentAgents } from "./persistent-agents.js";
+import fs from "node:fs";
+import path from "node:path";
+import { isValidPersistentAgentId, listPersistentAgents, PERSISTENT_AGENTS_ROOT, validatePersistentAgentId } from "./persistent-agents.js";
 import { readPersistentRoomDefaultCapabilityPolicy, persistentRoomCapabilityPolicyView } from "./persistent-room-workspace-policy.js";
 import { listTaskLedgerRecords } from "./persistent-room-task-ledger.js";
 import { isRemoteTestModeEnabled } from "./remote-mode.js";
@@ -326,6 +328,9 @@ app.post("/api/remote/rooms/exposure", async (req, reply) => {
 	const id = String(body.id ?? "").trim();
 	if (!id) return reply.code(400).send({ error: "id is required", code: "remote_bad_room" });
 	remoteRoomExposure.setExposed(id, body.exposed === true);
+	// A device already in the room keeps no way into it: a waiting read or an open connection is cut, and the door
+	// refuses the hidden room when the device dials again. A change waiting for the save lock checks again itself.
+	if (body.exposed !== true) remoteMode.closeAllDeviceSockets();
 	return { ok: true, hidden: [...remoteRoomExposure.hiddenRooms()].sort() };
 });
 
@@ -345,9 +350,15 @@ app.get("/api/remote/test/routes", async (req, reply) => {
 //    surface; "write" needs a full-capability device. Capability is read
 //    from the device record on every request, and anything that is not
 //    exactly "full" is treated as read-only.
-// 2. Per-room exposure on room-keyed routes: a hidden room answers with the
-//    same not-found shape as a nonexistent one, so remote devices cannot
-//    distinguish hidden from absent.
+// 2. Per-room exposure on room-keyed routes: a hidden room and a nonexistent
+//    one get the same answer here, status, body and headers, before any
+//    handler runs, so remote devices cannot distinguish hidden from absent,
+//    whatever a handler checks before it looks for the room. A route whose own
+//    answer to a missing room is not the usual one names it in its config
+//    (missingRoom), so a device is answered as the route would answer it.
+//    Only a room id already in the one form the routes read passes: the
+//    routes trim it (validatePersistentAgentId), so any other spelling of a
+//    hidden room would reach it past this check.
 // 3. Task artifacts: an artifact belonging to a hidden room's task is not
 //    found, closing the taskId side channel.
 // A room's words never sit in an HTTP cache (the desktop's, a phone's): a Forget leaves no copy behind.
@@ -355,6 +366,11 @@ app.addHook("onSend", async (req, reply, payload) => {
 	if (req.url.startsWith("/api/") && !reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
 	return payload;
 });
+
+/** Whether a room id is valid and already spelled as the routes read it, so the exposure check and the route see one room. */
+function isCanonicalRoomId(id: string): boolean {
+	return isValidPersistentAgentId(id) && validatePersistentAgentId(id) === id;
+}
 
 app.addHook("preHandler", async (req, reply) => {
 	const device = (req as any).exxRemoteDevice as { capability?: string } | undefined;
@@ -372,22 +388,20 @@ app.addHook("preHandler", async (req, reply) => {
 		return reply.code(403).send({ error: "This device is set to viewing only. Change it on the computer to interact remotely.", code: "remote_read_only" });
 	}
 	const params = (req.params ?? {}) as Record<string, string>;
-	if (routeUrl.startsWith("/api/persistent-agents/:id")) {
-		const id = String(params.id ?? "");
-		if (id && remoteRoomExposure.isHidden(id)) {
-			// The same body a nonexistent room answers with on these routes,
-			// so hidden and nonexistent are indistinguishable.
-			return reply.code(404).send({ error: `persistent agent not found: ${id}` });
+	const roomParam = routeUrl.startsWith("/api/persistent-agents/:id") || routeUrl.startsWith("/api/memory/rooms/:id") ? "id" : routeUrl.startsWith("/api/persistent-agents/:targetId") ? "targetId" : null;
+	if (roomParam) {
+		const id = String(params[roomParam] ?? "");
+		// A room that isn't there is refused here too, so a handler that reads
+		// its input before it looks for the room never answers a missing room
+		// differently from a hidden one.
+		if (!isCanonicalRoomId(id) || remoteRoomExposure.isHidden(id) || !fs.existsSync(path.join(PERSISTENT_AGENTS_ROOT, id))) {
+			// The answer a nonexistent room gets on this route: the memory
+			// family's own unknown-room shape, the route's own when its config
+			// names one, else the usual not-found, naming the room as the route
+			// reads it, so every spelling of one room answers alike.
+			if (routeUrl.startsWith("/api/memory/")) return reply.code(404).send({ error: "Room not found." });
+			return req.routeOptions.config.missingRoom?.(reply) ?? reply.code(404).send({ error: `persistent agent not found: ${id.trim()}` });
 		}
-	} else if (routeUrl.startsWith("/api/persistent-agents/:targetId")) {
-		const targetId = String(params.targetId ?? "");
-		if (targetId && remoteRoomExposure.isHidden(targetId)) {
-			return reply.code(404).send({ error: `persistent agent not found: ${targetId}` });
-		}
-	} else if (routeUrl.startsWith("/api/memory/rooms/:id")) {
-		const id = String(params.id ?? "");
-		// This family's own unknown-room shape.
-		if (id && remoteRoomExposure.isHidden(id)) return reply.code(404).send({ error: "Room not found." });
 	} else if (routeUrl.startsWith("/api/artifacts/:taskId") && remoteRoomExposure.hiddenRooms().size > 0) {
 		const taskId = String(params.taskId ?? "");
 		for (const roomId of remoteRoomExposure.hiddenRooms()) {

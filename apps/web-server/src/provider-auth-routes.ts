@@ -1,4 +1,4 @@
-import { AuthStorage, ModelRegistry, isApiKeyLoginProvider, getAgentDir } from "@exxeta/exxperts-runtime";
+import { ANTHROPIC_API_KEY_PROVIDER, AuthStorage, BUILT_IN_MODEL_PROVIDERS, ModelRegistry, isApiKeyLoginProvider, getAgentDir } from "@exxeta/exxperts-runtime";
 import {
 	startProviderLogin,
 	ProviderAuthError,
@@ -39,6 +39,10 @@ const AUTH_PROVIDER_ORDER = [
 	{ id: "openrouter", name: "OpenRouter" },
 ];
 
+// The built-in providers people are offered; a company's gateway has its own
+// button. Any other built-in one is listed only for someone who has it set up.
+const OFFERED_PROVIDERS = new Set(["anthropic", ANTHROPIC_API_KEY_PROVIDER, "openai", "openai-codex", "github-copilot", "google", "mistral", "openrouter"]);
+
 type LoginProviderCatalogEntry = {
 	id: string;
 	name: string;
@@ -47,8 +51,7 @@ type LoginProviderCatalogEntry = {
 	profileId: PersistentAgentAiProfileId | null;
 };
 
-// Full sign-in surface: every runtime OAuth provider plus every catalog
-// provider that accepts API-key login — the same set the Pi /login offers.
+// The sign-ins and keys a person can add, and those they already have.
 function getLoginProviderCatalog(shared?: { authStorage: AuthStorage; registry: ModelRegistry }): LoginProviderCatalogEntry[] {
 	const authStorage = shared?.authStorage ?? AuthStorage.create();
 	const registry = shared?.registry ?? ModelRegistry.create(authStorage);
@@ -74,7 +77,7 @@ function getLoginProviderCatalog(shared?: { authStorage: AuthStorage; registry: 
 		})
 		// A built-in profile's provider this server does not offer (Anthropic on a
 		// shared server) is listed only while a key is saved under it, for its Remove.
-		.filter((entry) => entry.authTypes.length > 0 && (entry.profileId !== null || !builtInProfileIdForProvider(entry.id) || authStorage.get(entry.id)?.type === "api_key"));
+		.filter((entry) => entry.authTypes.length > 0 && (OFFERED_PROVIDERS.has(entry.id) || !BUILT_IN_MODEL_PROVIDERS.has(entry.id) || entry.configured || entry.profileId !== null) && (entry.profileId !== null || !builtInProfileIdForProvider(entry.id) || authStorage.get(entry.id)?.type === "api_key"));
 	entries.sort((a, b) => {
 		const aOauth = a.authTypes.includes("oauth") ? 0 : 1;
 		const bOauth = b.authTypes.includes("oauth") ? 0 : 1;

@@ -1,4 +1,5 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { ROOM_READ_ONLY_LINE, useRoomReadOnly } from "../room-read-only";
 import { BackArrowIcon } from "./icons";
 import { useSettingsLookNext } from "../settings-look";
 
@@ -17,9 +18,13 @@ export const PaneBack = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLB
  * draws `back` (a `PaneBack`), `tile` (before the title), `beside` (quiet
  * words after it) and `tip` (the whole of a title that may be cut): the old
  * one has its own places for them.
+ *
+ * In Room settings shown read-only (room-read-only.ts) a second line says who
+ * can change the pane; nowhere else.
  */
 export function PaneHeader({ title, line, actions, back, tile, beside, tip }: { title: ReactNode; line?: ReactNode; actions?: ReactNode; back?: ReactNode; tile?: ReactNode; beside?: ReactNode; tip?: string }) {
 	const lookNext = useSettingsLookNext();
+	const readOnly = useRoomReadOnly() ? <p className="pane-lead pane-read-only">{ROOM_READ_ONLY_LINE}</p> : null;
 	if (lookNext) {
 		return (
 			<div className="pane-top">
@@ -33,6 +38,7 @@ export function PaneHeader({ title, line, actions, back, tile, beside, tip }: { 
 					{actions && <div className="pane-head-actions">{actions}</div>}
 				</header>
 				{line && <p className="pane-lead">{line}</p>}
+				{readOnly}
 			</div>
 		);
 	}
@@ -41,6 +47,7 @@ export function PaneHeader({ title, line, actions, back, tile, beside, tip }: { 
 			<div className="pane-head-text">
 				<h2>{title}</h2>
 				{line && <p>{line}</p>}
+				{readOnly}
 			</div>
 			{actions && <div className="pane-head-actions">{actions}</div>}
 		</header>

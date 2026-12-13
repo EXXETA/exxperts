@@ -8,7 +8,8 @@
 // default, or "long"), or not at all ("none"). What pays off depends on the
 // call:
 // - chat, specialists and scheduled runs re-send the same start turn after
-//   turn: "short".
+//   turn: "short". A chat turn asks for an hour instead where its past calls
+//   say that costs less (chat-cache.ts).
 // - consult is one call whose prompt starts with the time to the millisecond,
 //   so no consult can read another's cache: "none". A memory ask picks the
 //   memory it sends by its question, so neither can it: "none".
@@ -30,7 +31,7 @@
 
 import { isDirectAnthropicProvider } from "@exxeta/exxperts-runtime";
 
-export const MEMORY_CALL_KINDS = ["remember-single", "remember-part", "remember-final", "fold", "review-tidy", "first-read", "discussion", "probe"] as const;
+export const MEMORY_CALL_KINDS = ["remember-single", "remember-part", "remember-final", "fold", "review-tidy", "first-read", "discussion", "probe", "chat-learn", "summary"] as const;
 
 export type MemoryCallKind = (typeof MEMORY_CALL_KINDS)[number];
 
@@ -65,6 +66,10 @@ const BY_KIND: Record<CallKind, CacheRetention> = {
 	"first-read": "none",
 	discussion: "none",
 	probe: "none",
+	// A learn reads one part of the chat at a time with its own instructions in front: nothing a later call sends again.
+	"chat-learn": "none",
+	// A shortening's summary (the runtime's compaction): its usage row's kind only, since the runtime makes that call itself.
+	summary: "none",
 };
 
 function overrideOf(kind: CallKind): CacheRetention | undefined {
@@ -94,6 +99,15 @@ export type CacheCallModel = { provider: string; cost: { cacheWrite: number } };
 function longPays(model: CacheCallModel): boolean {
 	if (isDirectAnthropicProvider(model.provider) || model.provider === "amazon-bedrock") return true;
 	return model.provider === "openai" && model.cost.cacheWrite === 0;
+}
+
+/**
+ * Where a chat's cache may be asked for an hour with nothing set: a model that Anthropic's own API answers, at its own
+ * address. Another address, or a model that says it has no such cache, is asked for what every chat is.
+ */
+export function keepsCacheAnHour(model: { provider: string; baseUrl?: string; compat?: unknown }): boolean {
+	if (!isDirectAnthropicProvider(model.provider) || !model.baseUrl || !URL.canParse(model.baseUrl) || new URL(model.baseUrl).origin !== "https://api.anthropic.com") return false;
+	return (model.compat as { supportsLongCacheRetention?: boolean } | undefined)?.supportsLongCacheRetention !== false;
 }
 
 /** The prompt cache a model call of this kind asks for on this model. */

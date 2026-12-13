@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useSyncExternalStore } from "react";
 import { historyKeyWords } from "../history-arrows";
+import { CloseIcon } from "./icons";
 import { chordHeld, chordWords, isMacPlatform, isTouchScreen } from "../platform";
 
 /**
@@ -19,7 +20,7 @@ function keySections(): Array<{ heading: string; rows: KeyRow[] }> {
 		{
 			heading: "General",
 			rows: [
-				{ what: "Shortcuts (this list)", keys: [chordWords("/")] },
+				{ what: "Shortcuts", keys: [chordWords("/")] },
 				{ what: "Settings", keys: [chordWords(",")] },
 				...(historyKeys ? [{ what: "Back, Forward", keys: historyKeys }] : []),
 			],
@@ -32,12 +33,10 @@ function keySections(): Array<{ heading: string; rows: KeyRow[] }> {
 				{ what: "Send now, stopping the answer", keys: [sendNow] },
 				{ what: "Stop the answer", keys: ["Esc"] },
 				{ what: "Allow a waiting step", keys: [enter] },
-				{ what: "Deny a waiting step", keys: ["Esc"] },
-				{ what: "The room's question: Allow this time or Run once, with the box empty", keys: [sendNow] },
-				{ what: "The room's question: Not now", keys: ["Esc"] },
-				{ what: "Open or close a card or a row you reached with Tab", keys: [enter, "Space"], or: true },
+				{ what: "Say yes to the room's question", keys: [sendNow] },
+				{ what: "Say no to a step or a question", keys: ["Esc"] },
 				{ what: "This room's settings", keys: [chordWords(",", true)] },
-				{ what: "Diagram viewer: zoom in, zoom out, actual size, fit, close", keys: ["+", "−", "0", "F", "Esc"] },
+				{ what: "In a diagram: zoom in, zoom out, actual size, fit", keys: ["+", "−", "0", "F"] },
 			],
 		},
 	];
@@ -148,7 +147,7 @@ export function KeysList() {
 	useEffect(() => {
 		if (!open) return;
 		const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		closeRef.current?.focus();
+		dialogRef.current?.focus();
 		const inConfirm = (target: EventTarget | null) => target instanceof Element && !!target.closest('[role="alertdialog"]');
 		const ownEscape = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || inConfirm(event.target)) return;
@@ -158,23 +157,24 @@ export function KeysList() {
 		};
 		const keepFocus = (event: FocusEvent) => {
 			if (inConfirm(event.target) || dialogRef.current?.contains(event.target as Node)) return;
-			closeRef.current?.focus();
+			dialogRef.current?.focus();
 		};
 		window.addEventListener("keydown", ownEscape, true);
 		document.addEventListener("focusin", keepFocus);
 		return () => {
 			window.removeEventListener("keydown", ownEscape, true);
 			document.removeEventListener("focusin", keepFocus);
-			if (before?.isConnected) before.focus();
+			// Opened from the gear's menu, which has closed since: back to the gear.
+			(before?.isConnected ? before : document.querySelector<HTMLElement>(".sidebar-config-gear"))?.focus();
 		};
 	}, [open]);
 	if (!open) return null;
 	return (
 		<div className="help-overlay keys-list-overlay" onClick={() => setShown(false)}>
-			<div ref={dialogRef} className="help-modal keys-list" role="dialog" aria-modal="true" aria-label="Shortcuts" onClick={(event) => event.stopPropagation()}>
+			<div ref={dialogRef} tabIndex={-1} className="help-modal keys-list" role="dialog" aria-modal="true" aria-label="Shortcuts" onClick={(event) => event.stopPropagation()}>
 				<div className="help-head">
 					<h2>Shortcuts</h2>
-					<button ref={closeRef} className="rs-btn rs-btn-icon" onClick={() => setShown(false)} aria-label="Close">✕</button>
+					<button ref={closeRef} className="rs-btn rs-btn-icon" onClick={() => setShown(false)} aria-label="Close"><CloseIcon size={16} /></button>
 				</div>
 				<table className="keys-list-table">
 					{/* One row group per section; its heading cell names the rows under it for a screen reader. */}

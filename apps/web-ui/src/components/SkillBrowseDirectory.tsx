@@ -88,8 +88,8 @@ export function SkillBrowseDirectory({ onImported, back }: { onImported?: (name:
 		return (
 			<div className="skill-browse-retry">
 				<div className={failedLine("skill-browse-error")}>
-					{loadError}
-					<button type="button" className="rs-btn rs-btn-sm" onClick={() => void load()}>Retry</button>
+					<span>{loadError}</span>
+					<button type="button" className="rs-btn rs-btn-sm" onClick={() => void load()}>Try again</button>
 				</div>
 			</div>
 		);

@@ -7,7 +7,8 @@
 //   message with a shortening after it, a message with a file note, and text
 //   the bubble did not show, beside the same message without them; a second
 //   edit keeps what the first one left; a prompt the server sent by itself is
-//   passed over to the person's message;
+//   passed over to the person's message; a forget that deleted notes or words
+//   of a note is named, counted, and not once it took nothing or its Undo ran;
 // - the pencil ("Edit") shows beside Copy on hover on the newest message,
 //   under it on a phone at a finger's size, never while the room answers, on
 //   an older message, on a message with a file, after a shortening, or while
@@ -18,7 +19,8 @@
 //   the hidden note naming the steps that ran, the room shows the
 //   not-undone line, after a reload the saved conversation holds only the
 //   edited message and its new answer, and Remember and memory search read
-//   only that;
+//   only that; a real forget's deletion is named on the line and in the note,
+//   and one whose notes Undo brought back is not;
 // - a late save from before an edit never brings back the replaced items,
 //   more than 50 of them;
 // - a refused edit says so and puts the text in the message box; refused
@@ -26,6 +28,9 @@
 //   once, queued under the newest one, as the room opened again does; refused
 //   because another window's answer runs, by the step back, or for a
 //   scheduled run's prompt, nothing new shows;
+// - a message that carried another room's answer to the model shows no
+//   pencil, with its answer finished or stopped, and the room still refuses
+//   its edit; a message sent after it keeps its pencil, and its edit goes;
 // - after a quit cut the newest answer and a restart, an edit of that message
 //   reaches the model as the edited text alone, without the restart note; an
 //   edit of the first message sent after the restart reaches it behind the
@@ -33,6 +38,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
@@ -41,6 +47,8 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { authedFetch, freePort, smokeHomeEnv, SMOKE_AUTH_HEADERS, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, type AuthedFetchInit } from "./smoke-server-process.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { sendFromBox } from "./smoke-wait.js";
+import { plantMemoryOn } from "./smoke-learn-model.js";
+import { HISTORY_UNDO_LABEL } from "../../web-ui/src/memory-surface-copy.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -60,6 +68,9 @@ async function row(name: string, run: () => Promise<void> | void): Promise<void>
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const webServerDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webServerDir, "..", "..");
+const { serverLaunchArgs } = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "server-entry.cjs")) as {
+	serverLaunchArgs: (root: string, options?: { tsxLoader?: boolean; env?: NodeJS.ProcessEnv }) => string[];
+};
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-edit-last-message-"));
 const home = path.join(tempRoot, "home");
 const agentDir = path.join(home, ".exxperts", "agent");
@@ -71,7 +82,8 @@ process.env.USERPROFILE = home;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
 
-const { changedThingOf, editNoteText, keptBeforeNextMessage, lastMessageEditable, markAppPrompt, stepBackForEdit, withEditNote, withoutEditNote } = await import("../src/edit-last-message.js");
+const { changedThingOf, editNoteText, keptBeforeNextMessage, lastMessageEditable, markAppPrompt, notUndoneLine, stepBackForEdit, withEditNote, withoutEditNote } = await import("../src/edit-last-message.js");
+const { forgottenRowKey, PERSISTENT_ROOM_FORGET_TOOL_NAME } = await import("../src/persistent-room-tool-policy.js");
 const { commandRan, createPersistentRoomBashApprovalExtension } = await import("../src/persistent-room-bash-approval.js");
 const { holdMessages, readHeldMessages } = await import("../src/held-messages-store.js");
 const { buildPersistentAgentCheckpointTranscriptSource, getPersistentAgentThread, openPersistentAgentPiSessionManager } = await import("../src/persistent-agents.js");
@@ -93,6 +105,8 @@ function fakeSession(entries: Entry[]) {
 	};
 	return {
 		leaf: () => leaf,
+		/** One more message, as a turn writes it. */
+		add: (message: unknown) => append({ type: "message", message }),
 		/** The person's or the server's next message, and its answer, as a turn writes them. */
 		say: (text: string, answerText: string) => {
 			append({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
@@ -171,6 +185,82 @@ await row("a second edit keeps what the first one left, and an edit whose answer
 	assert(withoutEditNote(withEditNote(["ran npm test"], "Hi.")) === "Hi." && withEditNote([], "Hi.") === "Hi.", "the note comes off whole, and none is added when nothing changed");
 	assert(editNoteText(["wrote report.md", "ran npm test"]).includes("The person edited their last message. The earlier answer was removed, but these steps had already run and their effects remain: wrote report.md, ran npm test."), "the note's words");
 	assert(changedThingOf("mcp", { server: "github" }, "done") === undefined && changedThingOf("mcp", { server: "github", tool: "create_issue" }, "done") === "used create_issue (github)", "listing a connector reads; calling its tool acts");
+});
+// A forget step as the desktop's tool ends (persistent-room-forget-tool.ts): the notes it deleted, a shortened one with the words that stay.
+const FORGET = PERSISTENT_ROOM_FORGET_TOOL_NAME;
+const gone = (text: string, kept?: string) => ({ text, topic: "Shop", kind: "fact", ...(kept === undefined ? {} : { kept, removed: "x" }) });
+const forgetTurn = (steps: Array<{ details?: unknown; isError?: boolean; answered?: boolean }>) => {
+	const entries: Entry[] = [user("u0", null, "Hello."), answer("a0", "u0", "Hi."), user("u1", "a0", "Forget the shop's closing times.")];
+	steps.forEach((step, at) => {
+		entries.push(call(`f${at}`, entries.at(-1)!.id, FORGET, { request: "Forget the shop's closing times.", notes: ["The shop closes at 6."] }));
+		if (step.answered !== false) entries.push(result(`fr${at}`, `f${at}`, `f${at}-call`, step.isError ?? false, step.details ?? {}));
+	});
+	entries.push(answer("a1", entries.at(-1)!.id, "Deleted."));
+	return fakeSession(entries);
+};
+const ranAfterEdit = async (session: ReturnType<typeof fakeSession>, undone?: { conversationId: string; keys: string[] }) => {
+	const stepped = await stepBackForEdit(session, "Forget the shop's closing times.", undefined, false, undone);
+	assert(stepped.ok, `the edit is taken, got ${JSON.stringify(stepped)}`);
+	return stepped;
+};
+await row("a forget that deleted notes is named after the edit, on the line and in the model's note: one note, three, words of a note", async () => {
+	const one = await ranAfterEdit(forgetTurn([{ details: { outcome: "deleted", deleted: [gone("The shop closes at 6.")] } }]));
+	assert(JSON.stringify(one.ran) === JSON.stringify(["deleted 1 note from memory"]), `one note, got ${JSON.stringify(one.ran)}`);
+	assert(notUndoneLine("k1", one.ran)?.text === "Done before your edit and not undone: deleted 1 note from memory.", `the line, got ${JSON.stringify(notUndoneLine("k1", one.ran))}`);
+	assert(withEditNote(one.kept, "Hello again.").includes("these steps had already run and their effects remain: deleted 1 note from memory."), `the model's note, got ${JSON.stringify(withEditNote(one.kept, "Hello again."))}`);
+	const three = await ranAfterEdit(forgetTurn([{ details: { outcome: "deleted", deleted: [gone("A."), gone("B."), gone("C.")] } }]));
+	assert(JSON.stringify(three.ran) === JSON.stringify(["deleted 3 notes from memory"]), `three notes, got ${JSON.stringify(three.ran)}`);
+	const words = await ranAfterEdit(forgetTurn([{ details: { outcome: "deleted", deleted: [gone("The shop closes at 6 and opens at 9.", "The shop opens at 9.")] } }]));
+	assert(JSON.stringify(words.ran) === JSON.stringify(["deleted words from a note in memory"]), `words of a note, got ${JSON.stringify(words.ran)}`);
+	assert(notUndoneLine("k2", words.ran)?.text === "Done before your edit and not undone: deleted words from a note in memory.", "the line for words of a note");
+	// Two steps of one answer are counted together, never one repeat standing for both; a whole note and a shortened one are each said.
+	const two = await ranAfterEdit(forgetTurn([{ details: { outcome: "deleted", deleted: [gone("A.")] } }, { details: { outcome: "deleted", deleted: [gone("B."), gone("C. D.", "C.")] } }]));
+	assert(JSON.stringify(two.ran) === JSON.stringify(["deleted 2 notes from memory", "deleted words from a note in memory"]), `two steps, got ${JSON.stringify(two.ran)}`);
+});
+await row("a forget that took nothing out is not named, beside one that did", async () => {
+	for (const [label, step] of [
+		["asked which note", { details: { outcome: "unclear", candidates: [{ id: "n1", text: "A." }] } }],
+		["found none", { details: { outcome: "none" } }],
+		["refused a shortening", { details: { outcome: "not-shortened" } }],
+		["not theirs", { details: { outcome: "not-yours" } }],
+		["failed", { details: { outcome: "failed" } }],
+		["stopped", { details: { outcome: "stopped" } }],
+		["an error result", { isError: true, details: {} }],
+		["stopped before it ran", { answered: false }],
+	] as const) {
+		const stepped = await ranAfterEdit(forgetTurn([step]));
+		assert(stepped.ran.length === 0, `${label}: nothing named, got ${JSON.stringify(stepped.ran)}`);
+	}
+	const beside = await ranAfterEdit(forgetTurn([{ details: { outcome: "none" } }, { details: { outcome: "deleted", deleted: [gone("A.")] } }]));
+	assert(JSON.stringify(beside.ran) === JSON.stringify(["deleted 1 note from memory"]), `the step that deleted is named beside it, got ${JSON.stringify(beside.ran)}`);
+});
+await row("a forget whose Undo brought the notes back before the edit is not named, by its line's key; one not undone is", async () => {
+	const deletedOne = { details: { outcome: "deleted", deleted: [gone("A.")] } };
+	const undone = await ranAfterEdit(forgetTurn([deletedOne]), { conversationId: "conv_1", keys: [forgottenRowKey("conv_1", "f0-call")] });
+	assert(undone.ran.length === 0 && undone.kept.length === 0, `undone: nothing named, got ${JSON.stringify(undone)}`);
+	const otherConversation = await ranAfterEdit(forgetTurn([deletedOne]), { conversationId: "conv_1", keys: [forgottenRowKey("conv_2", "f0-call")] });
+	assert(JSON.stringify(otherConversation.ran) === JSON.stringify(["deleted 1 note from memory"]), `an Undo in another conversation leaves it named, got ${JSON.stringify(otherConversation.ran)}`);
+	const oneOfTwo = await ranAfterEdit(forgetTurn([deletedOne, { details: { outcome: "deleted", deleted: [gone("B."), gone("C.")] } }]), { conversationId: "conv_1", keys: [forgottenRowKey("conv_1", "f0-call")] });
+	assert(JSON.stringify(oneOfTwo.ran) === JSON.stringify(["deleted 2 notes from memory"]), `only the step not undone counts, got ${JSON.stringify(oneOfTwo.ran)}`);
+});
+await row("a second edit of the same message still names the deletion once", async () => {
+	const session = forgetTurn([{ details: { outcome: "deleted", deleted: [gone("A.")] } }]);
+	const first = await ranAfterEdit(session);
+	session.say(withEditNote(first.kept, "Forget the opening times."), "Nothing to forget.");
+	const second = await stepBackForEdit(session, "Forget the opening times.");
+	assert(second.ok && second.ran.length === 0 && JSON.stringify(second.kept) === JSON.stringify(["deleted 1 note from memory"]), `the second edit keeps it, once, got ${JSON.stringify(second)}`);
+	assert(withEditNote(second.kept, "Hi.").split("deleted 1 note from memory").length === 2, "the model's note names it once");
+	// Both answers deleted a note: the second edit's note counts both, never one wording standing for two deletions.
+	const both = forgetTurn([{ details: { outcome: "deleted", deleted: [gone("A.")] } }]);
+	const once = await ranAfterEdit(both);
+	both.add({ role: "user", content: [{ type: "text", text: withEditNote(once.kept, "Forget the opening times.") }] });
+	both.add({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "g1-call", name: FORGET, arguments: { request: "Forget the opening times.", notes: ["B."] } }] });
+	both.add({ role: "toolResult", toolCallId: "g1-call", isError: false, details: { outcome: "deleted", deleted: [gone("B."), gone("C. D.", "C.")] }, content: [{ type: "text", text: "ok" }] });
+	both.add({ role: "assistant", content: [{ type: "text", text: "Deleted." }] });
+	const twice = await stepBackForEdit(both, "Forget the opening times.");
+	assert(twice.ok && JSON.stringify(twice.ran) === JSON.stringify(["deleted 1 note from memory", "deleted words from a note in memory"]), `the line names what this answer did, got ${JSON.stringify(twice)}`);
+	assert(twice.ok && JSON.stringify(twice.kept) === JSON.stringify(["deleted 2 notes from memory", "deleted words from a note in memory"]), `the model's note counts both answers' deletions, got ${JSON.stringify(twice)}`);
+	assert(JSON.stringify(keptBeforeNextMessage(both)) === JSON.stringify(twice.ok ? twice.kept : []), "the next message carries the same count");
 });
 await row("an edit after the server's own request for a missing answer goes to the person's message", async () => {
 	const build = (marked: boolean) => {
@@ -332,11 +422,14 @@ try {
 	port = await freePort();
 	/** The server on the smoke's home; the restart row starts it again on the same home and port. */
 	const startServer = async () => {
-		const started = spawn("npx", ["tsx", "src/index.ts"], {
-			shell: process.platform === "win32",
+		const env = { ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_TEST_INTROSPECTION: "1" } as NodeJS.ProcessEnv;
+		delete env.EXXPERTS_SERVER_BUNDLE;
+		// The spawned process is the server itself, so the quit rows' stop reaches it alone: through npx and tsx's CLI
+		// the signal is relayed, and tsx's relay kills a server busy for a moment during its stop, before it lands the cut answer.
+		const started = spawn(process.execPath, serverLaunchArgs(repoRoot, { tsxLoader: true, env }), {
 			...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
 			cwd: webServerDir,
-			env: { ...smokeHomeEnv(home), EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_TEST_INTROSPECTION: "1" } as NodeJS.ProcessEnv,
+			env,
 		});
 		serverProcess = started;
 		started.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
@@ -345,7 +438,7 @@ try {
 	};
 	await startServer();
 
-	for (const name of ["Edit Room", "Second Room", "Recovery Room", "Late Room", "Retry Room", "Race Room", "Busy Room", "Steer Room", "Scheduled Room", "Rules Room", "Restart Room", "Hello Room", "Shortening Room", "Typing Room", "Moved Room", "Running Room", "Queued Room"]) {
+	for (const name of ["Edit Room", "Second Room", "Recovery Room", "Late Room", "Retry Room", "Race Room", "Busy Room", "Steer Room", "Steer Step Room", "Scheduled Room", "Rules Room", "Restart Room", "Hello Room", "Shortening Room", "Typing Room", "Moved Room", "Running Room", "Queued Room", "Ledger Books", "Carry Room", "Carry Stop Room"]) {
 		const created = await json("/api/persistent-agents", { method: "POST", body: JSON.stringify({ displayName: name, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) });
 		const id = String(created.body?.agent?.id ?? created.body?.agent?.agentId ?? "");
 		assert(created.status === 201 && id, `${name} is created, got ${created.status}`);
@@ -358,6 +451,9 @@ try {
 		assert(workspace.status === 200, `${name}'s workspace is set, got ${workspace.status} ${JSON.stringify(workspace.body).slice(0, 200)}`);
 		rooms[name] = id;
 	}
+	// Seen once here, What's new never covers a room page, so no page load waits to find out whether it comes.
+	const whatsNewSeen = await json("/api/whats-new/seen", { method: "POST" });
+	assert(whatsNewSeen.status === 200, `What's new is marked seen, got ${whatsNewSeen.status}`);
 
 	const browser: Browser = await chromium.launch();
 	try {
@@ -375,11 +471,8 @@ try {
 				} catch {}
 			}));
 			page.on("pageerror", (error) => pageErrors.push(error.message)); page.on("console", (message) => { if (message.type() === "error") pageErrors.push(message.text()); });
-			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-			await page.waitForLoadState("networkidle");
-			const dismiss = page.locator(".whats-new-close");
-			if (await dismiss.count()) await dismiss.click();
-			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await page.goto(`http://127.0.0.1:${port}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
+			await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			try {
 				await page.locator('button[title="Send"]').first().waitFor({ timeout: 20_000 });
 			} catch (error) {
@@ -422,7 +515,9 @@ try {
 			await answered(page, answerText);
 			await waitUntil(async () => { const { items, inFlight } = await stored(room); return !inFlight && items.some((item) => String(item.text ?? "").includes(answerText)); }, `"${answerText}" is saved`);
 		};
-		const pencils = (page: Page) => page.locator(".message-edit-user");
+		// The pencil by its class and its name: the Delete beside it shares the class, a held message's Edit the name.
+		const PENCIL = '.message-edit-user[aria-label="Edit"]';
+		const pencils = (page: Page) => page.locator(PENCIL);
 		const newestBubble = (page: Page) => page.locator(".bubble-row.user:not(.queued)").last();
 		const clickEdit = async (page: Page) => {
 			await newestBubble(page).hover();
@@ -437,6 +532,9 @@ try {
 			await answered(page, answerText);
 		};
 		const userTexts = async (page: Page) => (await page.locator(".bubble-row.user:not(.queued) .user-message-content").allInnerTexts()).map((text) => text.trim());
+		// The messages below that show as not sent: an edit's words the room did not take, each with its own Try again.
+		const notSentTexts = async (page: Page) => (await page.locator(".bubble-row.user.queued[data-not-sent] .bubble.user").allInnerTexts()).map((text) => text.trim());
+		const notSentRow = (page: Page, text: string) => page.locator(".bubble-row.user.queued[data-not-sent]").filter({ hasText: text });
 		const lastRequestWith = (text: string) => [...calls].reverse().find((c) => c.userTexts.some((t) => t.includes(text)));
 
 		// --- Pencil, Cancel, Esc, Send, a reload, and what memory reads.
@@ -447,15 +545,15 @@ try {
 			legs = [...writeAndTest];
 			await ask(page, room, ORIGINAL, OLD_ANSWER);
 			assert(fs.existsSync(path.join(workspaceOf(room), "report.md")), "the step wrote report.md");
-			assert((await pencils(page).count()) === 1 && (await newestBubble(page).locator(".message-edit-user").count()) === 1, `the pencil is on the newest message only, got ${await pencils(page).count()}`);
-			const pencil = newestBubble(page).locator(".message-edit-user");
+			assert((await pencils(page).count()) === 1 && (await newestBubble(page).locator(PENCIL).count()) === 1, `the pencil is on the newest message only, got ${await pencils(page).count()}`);
+			const pencil = newestBubble(page).locator(PENCIL);
 			assert((await pencil.getAttribute("title")) === "Edit" && (await pencil.getAttribute("aria-label")) === "Edit", "the pencil's hover text and name are Edit");
 			assert((await pencil.evaluate((el) => getComputedStyle(el).opacity)) === "0", "hidden until the message is hovered");
 			const copyBox = await newestBubble(page).locator(".message-copy-user").boundingBox();
 			await newestBubble(page).hover();
 			await waitUntil(async () => (await pencil.evaluate((el) => getComputedStyle(el).opacity)) === "1", "the pencil shows on hover", 3000);
 			const pencilBox = await pencil.boundingBox();
-			assert(pencilBox && copyBox && Math.abs(pencilBox.y - copyBox.y) < 4 && pencilBox.x < copyBox.x && copyBox.x - pencilBox.x < 48, `beside Copy, before it, got ${JSON.stringify({ pencilBox, copyBox })}`);
+			assert(pencilBox && copyBox && Math.abs(pencilBox.y - copyBox.y) < 4 && copyBox.x < pencilBox.x && pencilBox.x - copyBox.x < 48, `beside Copy, after it, got ${JSON.stringify({ pencilBox, copyBox })}`);
 			const before = { texts: await userTexts(page), answers: await page.locator(".messages .assistant-markdown").allInnerTexts(), calls: calls.length, items: (await settledItems(room)).map((item) => item.id) };
 
 			// Cancel, then Esc: everything as it was.
@@ -475,6 +573,30 @@ try {
 			const afterCancel = (await settledItems(room)).map((item) => item.id);
 			assert(JSON.stringify(afterCancel) === JSON.stringify(before.items), `Cancel and Esc change nothing saved, got ${JSON.stringify(afterCancel)} for ${JSON.stringify(before.items)}`);
 
+			// The box's Send is the message box's: lila under white words, a step darker under the pointer, and faded with nothing new, in both themes.
+			const LILA = "rgb(140, 165, 255)";
+			const editSend = page.locator(".bubble-edit-actions").getByRole("button", { name: "Send" });
+			const look = () => editSend.evaluate((element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color]);
+			await clickEdit(page);
+			// The pointer left where the pencil was, which the box's buttons now cover.
+			await page.mouse.move(0, 0);
+			for (const theme of ["light", "dark"] as const) {
+				await page.emulateMedia({ colorScheme: theme });
+				await waitUntil(() => page.evaluate((want) => document.documentElement.dataset.theme === want, theme), `the page turns ${theme}`, 5000);
+				await editBox(page).fill(ORIGINAL);
+				assert(await editSend.isDisabled(), `${theme}: Send waits for a change`);
+				const [faded] = await look();
+				assert(faded !== LILA, `${theme}: Send with nothing new is not the lila, got ${faded}`);
+				await editBox(page).fill("A change I will not keep.");
+				await waitUntil(async () => (await look()).join() === `${LILA},rgb(255, 255, 255)`, "", 3000).catch(async () => { throw new Error(`${theme}: Send is ${LILA} under white words, got ${(await look()).join(" under ")}`); });
+				await editSend.hover();
+				await waitUntil(async () => (await look())[0] !== LILA, "", 3000).catch(() => { throw new Error(`${theme}: Send is a step darker under the pointer, got ${LILA}`); });
+				await page.mouse.move(0, 0);
+			}
+			await page.emulateMedia({ colorScheme: "light" });
+			await page.locator(".bubble-edit-actions").getByRole("button", { name: "Cancel" }).click();
+			await waitUntil(async () => (await editBox(page).count()) === 0, "Cancel closes the box", 5000);
+
 			// Send.
 			legs = [{ text: NEW_ANSWER }];
 			await sendEdit(page, EDITED, NEW_ANSWER);
@@ -492,7 +614,7 @@ try {
 			await waitUntil(async () => { const { items, inFlight } = await stored(room); return !inFlight && items.some((item) => item.text === NEW_ANSWER) && items.some((item) => item.text === LINE); }, "the new answer and the line are saved");
 			await page.reload();
 			await page.locator(".persistent-agent-card, .messages").first().waitFor({ timeout: 20_000 });
-			if (await page.locator(".persistent-agent-card").count()) await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			if (await page.locator(".persistent-agent-card").count()) await page.locator(".persistent-agent-card").filter({ hasText: room }).getByRole("link").click();
 			await page.locator(".messages").getByText(NEW_ANSWER).waitFor({ timeout: 20_000 });
 			assert(JSON.stringify(await userTexts(page)) === JSON.stringify(["Hello there.", EDITED]), `after a reload, only the edited message, got ${JSON.stringify(await userTexts(page))}`);
 			const saved = (await stored(room)).items;
@@ -547,6 +669,42 @@ try {
 			await page.context().close();
 		});
 
+		// --- A forget in the replaced answer: one step's notes back with Undo, the other's still deleted.
+		await row("after an edit, the line and the model's note name a forget's deletion, and not one whose notes Undo brought back", async () => {
+			const room = "Forget Room";
+			const created = await json("/api/persistent-agents", { method: "POST", body: JSON.stringify({ displayName: room, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }) });
+			rooms[room] = String(created.body?.agent?.id ?? "");
+			assert(created.status === 201 && rooms[room], `${room} is created, got ${created.status}`);
+			const SHOP = "The shop closes at 6.";
+			const PARKING = "Parking is behind the shop.";
+			const ASK = "Forget the shop's closing times and where to park.";
+			plantMemoryOn(path.join(agentsRoot, rooms[room]!), new Date(Date.now() - 60 * 60 * 1000));
+			for (const text of [SHOP, PARKING]) assert((await json(`/api/persistent-agents/${rooms[room]}/memory/entries`, { method: "POST", body: JSON.stringify({ kind: "fact", text }) })).status < 300, `the note "${text}" is added`);
+			const inMemory = async () => (await json(`/api/persistent-agents/${rooms[room]}/memory/entries`)).body;
+			const page = await enter(room);
+			legs = [
+				{ tools: [{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, args: { request: ASK, notes: [SHOP] } }] },
+				{ tools: [{ name: PERSISTENT_ROOM_FORGET_TOOL_NAME, args: { request: ASK, notes: [PARKING] } }] },
+				{ text: "Both are deleted." },
+			];
+			await ask(page, room, ASK, "Both are deleted.");
+			const texts = (memory: any): string[] => memory.topics.flatMap((topic: any) => topic.entries.map((entry: any) => String(entry.text)));
+			assert(!texts(await inMemory()).includes(SHOP) && !texts(await inMemory()).includes(PARKING), "both notes are deleted");
+			// Undo under the parking note's line, as the person presses it.
+			const parkingLine = page.locator(".memory-line").filter({ hasText: PARKING });
+			await parkingLine.locator("button.learned-line-head").click();
+			await parkingLine.getByRole("button", { name: HISTORY_UNDO_LABEL, exact: true }).click();
+			await waitUntil(async () => { const memory = await inMemory(); return texts(memory).includes(PARKING) && memory.undoneInChat?.length === 1; }, "Undo brought the parking note back");
+			legs = [{ text: "The shop opens at 9." }];
+			await sendEdit(page, "When does the shop open?", "The shop opens at 9.");
+			if (process.env.EDIT_SMOKE_SHOTS) await page.screenshot({ path: path.join(process.env.EDIT_SMOKE_SHOTS, "forget-edit-desktop-light.png") });
+			await page.locator(".system-line", { hasText: "Done before your edit and not undone: deleted 1 note from memory." }).waitFor({ timeout: 5000 });
+			const sent = lastRequestWith("When does the shop open?")!.userTexts.find((text) => text.includes("When does the shop open?")) ?? "";
+			assert(sent.includes("these steps had already run and their effects remain: deleted 1 note from memory."), `the model's note names the deletion not undone, got ${JSON.stringify(sent)}`);
+			assert(texts(await inMemory()).includes(PARKING) && !texts(await inMemory()).includes(SHOP), "memory is as the line says: the shop's note deleted, the parking note back");
+			await page.context().close();
+		});
+
 		// --- After the server's own request for a missing answer.
 		await row("an edit after the server's own request for a missing answer replaces the person's message", async () => {
 			const room = "Recovery Room";
@@ -591,7 +749,7 @@ try {
 			assert(stale.slice(0, at).every((item) => after.includes(String(item.id))), "the items before the edited message stay");
 		});
 
-		// --- The edited message fails before any answer and goes back to the box.
+		// --- The edited message fails before any answer and shows below, not sent.
 		await row("an edited message handed back after a failed attempt carries its note again when it is sent again", async () => {
 			const room = "Retry Room";
 			legs = [{ tools: [{ name: "write", args: { path: "report.md", content: "# Report\n" } }] }, { text: OLD_ANSWER }];
@@ -601,13 +759,13 @@ try {
 			await clickEdit(page);
 			await editBox(page).fill(EDITED);
 			await page.locator(".bubble-edit-actions").getByRole("button", { name: "Send" }).click();
-			await waitUntil(async () => (await composer(page).inputValue()) === EDITED, "the edited message is back in the box");
+			await waitUntil(async () => JSON.stringify(await notSentTexts(page)) === JSON.stringify([EDITED]) && (await composer(page).inputValue()) === "", "the edited message shows once, not sent, and the box stays empty");
 			await idle(page);
 			const failed = lastRequestWith(EDITED)!.userTexts.find((text) => text.includes(EDITED)) ?? "";
 			assert(failed.includes("their effects remain: wrote report.md."), `the failed attempt carried the note, got ${JSON.stringify(failed)}`);
 			const callsBefore = calls.length;
 			legs = [{ text: NEW_ANSWER }];
-			await page.locator("button.send-btn").click();
+			await notSentRow(page, EDITED).getByRole("button", { name: "Try again" }).click();
 			await answered(page, NEW_ANSWER);
 			assert(calls.length > callsBefore, "it was sent again");
 			const again = lastRequestWith(EDITED)!.userTexts.find((text) => text.includes(EDITED)) ?? "";
@@ -667,7 +825,7 @@ try {
 			const callsBefore = calls.length;
 			await page.locator(".bubble-edit-actions").getByRole("button", { name: "Send" }).click();
 			await page.locator(".system-line", { hasText: REFUSED }).waitFor({ timeout: 10_000 });
-			await waitUntil(async () => (await composer(page).inputValue()) === "Is it gone?\n\nA draft for later.", "the edit and the draft are in the box", 5000);
+			await waitUntil(async () => JSON.stringify(await notSentTexts(page)) === JSON.stringify(["Is it gone?"]) && (await composer(page).inputValue()) === "A draft for later.", `the edit's words show once, not sent, and the box keeps the draft, got ${JSON.stringify(await notSentTexts(page))}, box ${JSON.stringify(await composer(page).inputValue())}`, 5000);
 			assert(JSON.stringify(await userTexts(page)) === JSON.stringify([ORIGINAL]), `the message stays, got ${JSON.stringify(await userTexts(page))}`);
 			const cancelled = await json(`/api/persistent-agents/${rooms[room]}/checkpoint/cancel`, { method: "POST", body: JSON.stringify({ conversationId: threadId }) });
 			assert(cancelled.status === 200, `Remember is cancelled, got ${cancelled.status}`);
@@ -685,10 +843,31 @@ try {
 			await next.context().close();
 		});
 
-		// --- The newest message was taken while the answer before it ran.
-		await row("a message taken while the room answered dims its own answer while it is edited", async () => {
-			const room = "Steer Room";
+		// --- The newest message was taken while the answer before it ran: at a step, it sits inside that answer.
+		await row("a message taken in at a step of the running answer shows no pencil, so the answer stays whole", async () => {
+			const room = "Steer Step Room";
 			legs = [{ held: true, tools: [{ name: "ls", args: { path: "." } }] }, { text: "Both are answered." }];
+			const page = await enter(room);
+			await composer(page).fill("List the folder.");
+			await page.locator("button.send-btn").click();
+			await waitUntil(() => releaseHeld !== null, "the answer is held");
+			await composer(page).fill("And read the notes.");
+			await page.locator("button.send-btn").click();
+			await waitUntil(async () => (await page.locator(".bubble-row.user.queued").count()) > 0, "the second message waits", 5000);
+			releaseHeld!();
+			releaseHeld = null;
+			await answered(page, "Both are answered.");
+			await waitUntil(async () => { const { items, inFlight } = await stored(room); return !inFlight && items.some((item) => item.text === "Both are answered."); }, "the answer is saved");
+			assert(JSON.stringify(await userTexts(page)) === JSON.stringify(["List the folder.", "And read the notes."]), `both messages show, got ${JSON.stringify(await userTexts(page))}`);
+			await newestBubble(page).hover();
+			assert((await pencils(page).count()) === 0, "no pencil on either message");
+			await page.context().close();
+		});
+
+		// --- Taken in right after the answer's final text, it starts its own answer.
+		await row("a message taken while the room answered, right after its text, dims its own answer while it is edited", async () => {
+			const room = "Steer Room";
+			legs = [{ held: true, text: "The folder holds the notes." }, { text: "Both are answered." }];
 			const page = await enter(room);
 			await composer(page).fill("List the folder.");
 			await page.locator("button.send-btn").click();
@@ -706,7 +885,7 @@ try {
 			await editBox(page).waitFor({ timeout: 5000 });
 			const dimmed = page.locator(".transcript-turn.edit-dim-answer");
 			assert((await dimmed.count()) === 1, "the answer below the edited message is dimmed");
-			assert((await dimmed.getByText("Both are answered.").count()) === 1 && (await dimmed.getByText("List the folder.").count()) === 0, "it dims that answer, not the message before it");
+			assert((await dimmed.getByText("Both are answered.").count()) === 1 && (await dimmed.getByText("List the folder.").count()) === 0 && (await dimmed.getByText("The folder holds the notes.").count()) === 0, "it dims that answer, not the message before it or its answer");
 			await page.locator(".bubble-edit-actions").getByRole("button", { name: "Cancel" }).click();
 			await page.context().close();
 		});
@@ -743,6 +922,70 @@ try {
 			assert(scheduled.every((item) => after.includes(item.id)), "everything saved stays");
 		});
 
+		// --- A message that carried another room's answer to the model: the room refuses its edit, so the page offers none.
+		/** Asks Ledger Books from the box as a person does, and waits until its answer has joined the chat. */
+		const askLedger = async (page: Page, question: string) => {
+			await composer(page).click();
+			await composer(page).pressSequentially(`@Ledger ${question}`);
+			await waitUntil(async () => (await page.locator(".composer-asking-name").count()) === 1, "the asked room on the box's label");
+			await page.locator(".send-btn:enabled").first().waitFor({ timeout: 15_000 });
+			await composer(page).press("Enter");
+			await waitUntil(async () => (await page.locator(".asked-answer").filter({ hasText: "Room notes." }).count()) === 1 && (await page.locator(".asked-room button", { hasText: "Stop" }).count()) === 0, "the asked room's answer is in the chat");
+		};
+		/** The room's answer to an edit of this message, sent on a connection of its own as the page sends one. */
+		const rawEdit = async (room: string, replaces: string, text: string) => {
+			const raw = await rawSocket(room, (await stored(room)).threadId);
+			const callsBefore = calls.length;
+			raw.send({ type: "prompt", text: "Edited.", id: `smokeCarryEdit${Date.now()}`, shown: { text: "Edited.", files: [] }, edit: { replaces, text } });
+			await waitUntil(() => raw.frames.some((frame) => frame.type === "edit_refused" || frame.type === "edit_applied"), "the room answers the edit");
+			raw.close();
+			assert(calls.length === callsBefore, "the model is asked nothing");
+			return raw.frames.find((frame) => frame.type === "edit_refused" || frame.type === "edit_applied");
+		};
+		const savedIdOf = async (room: string, text: string) => String((await settledItems(room)).find((item) => item.kind === "user" && item.text === text)?.id ?? "");
+		await row("a message that carried another room's answer shows no pencil and the room refuses its edit; a message after it keeps its pencil and its edit", async () => {
+			const room = "Carry Room";
+			const page = await enter(room);
+			await askLedger(page, "who keeps our books?");
+			const carrier = "How should we close the month?";
+			legs = [{ text: "Close it on Friday." }];
+			await ask(page, room, carrier, "Close it on Friday.");
+			await newestBubble(page).hover();
+			assert((await pencils(page).count()) === 0, `no pencil on the message that carried the answer, got ${await pencils(page).count()}`);
+			await page.context().close();
+			const refusal = await rawEdit(room, await savedIdOf(room, carrier), carrier);
+			assert(refusal?.type === "edit_refused" && refusal.reason === "not-typed", `the room refuses its edit as before, got ${JSON.stringify(refusal)}`);
+			// The allowed neighbour: a message with no answer before it, in the same room.
+			const reopened = await enter(room);
+			await readyDrawn(reopened);
+			legs = [{ text: "Plain answer." }];
+			await ask(reopened, room, "A plain message.", "Plain answer.");
+			assert((await pencils(reopened).count()) === 1 && (await newestBubble(reopened).locator(PENCIL).count()) === 1, "the plain message after it has the pencil");
+			legs = [{ text: "Edited answer." }];
+			await sendEdit(reopened, "An edited message.", "Edited answer.");
+			assert(JSON.stringify((await userTexts(reopened)).slice(-1)) === JSON.stringify(["An edited message."]), `its edit replaces it, got ${JSON.stringify(await userTexts(reopened))}`);
+			await reopened.context().close();
+		});
+		await row("a message that carried another room's answer, its answer stopped, shows no pencil and the room refuses its edit", async () => {
+			const room = "Carry Stop Room";
+			const page = await enter(room);
+			await askLedger(page, "who signs the invoices?");
+			const carrier = "Who pays the invoices this month?";
+			legs = [{ held: true, text: "Never reached." }];
+			await composer(page).fill(carrier);
+			await page.locator("button.send-btn").click();
+			await waitUntil(() => releaseHeld !== null, "the answer is held");
+			await page.locator(".stop-btn").click();
+			(releaseHeld as (() => void) | null)?.();
+			releaseHeld = null;
+			await idle(page);
+			await newestBubble(page).hover();
+			assert((await pencils(page).count()) === 0, `no pencil on the message that carried the answer, got ${await pencils(page).count()}`);
+			await page.context().close();
+			const refusal = await rawEdit(room, await savedIdOf(room, carrier), carrier);
+			assert(refusal?.type === "edit_refused" && refusal.reason === "not-typed", `the room refuses its edit as before, got ${JSON.stringify(refusal)}`);
+		});
+
 		// --- A shortening that started and shortened nothing.
 		await row("a shortening that ends without shortening anything leaves the pencil on the newest message; one that shortens takes it away", async () => {
 			const room = "Shortening Room";
@@ -754,7 +997,7 @@ try {
 			await idle(page);
 			await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 			await newestBubble(page).hover();
-			assert((await newestBubble(page).locator(".message-edit-user").count()) === 1, "the pencil shows: nothing was shortened");
+			assert((await newestBubble(page).locator(PENCIL).count()) === 1, "the pencil shows: nothing was shortened");
 			// A long answer, then one past the line again: this time the long answer is summarized.
 			legs = [{ text: `Everything. ${"The release is on Friday. ".repeat(4000)}` }];
 			await ask(page, room, "Tell me everything.", "Everything.");
@@ -793,10 +1036,11 @@ try {
 
 		// --- What moved the conversation on shows with the refusal. A room is open in one window at a time (the
 		// second one gets Home), so the other window here is a socket into the room, sending what a window's page sends.
-		/** What the room shows under its messages: the user messages, the queued ones, the refusal lines, and whether an answer runs. */
+		/** What the room shows under its messages: the user messages, the queued ones, the ones not sent, the refusal lines, and whether an answer runs. */
 		const shownAfterRefusal = async (page: Page) => ({
 			messages: await userTexts(page),
-			queued: (await page.locator('.bubble-row.user.queued[data-held="true"] .bubble.user').allInnerTexts()).map((text) => text.trim()),
+			queued: (await page.locator('.bubble-row.user.queued[data-held="true"]:not([data-not-sent]) .bubble.user').allInnerTexts()).map((text) => text.trim()),
+			notSent: await notSentTexts(page),
 			lines: await page.locator(".system-line", { hasText: REFUSED }).count(),
 			answering: (await page.locator(".stop-btn").count()) > 0,
 		});
@@ -814,11 +1058,11 @@ try {
 			const callsBefore = calls.length;
 			await page.locator(".bubble-edit-actions").getByRole("button", { name: "Send" }).click();
 			await page.locator(".system-line", { hasText: REFUSED }).waitFor({ timeout: 10_000 });
-			await waitUntil(async () => (await composer(page).inputValue()) === "Hello again, with a fix.", "the text is in the message box", 5000);
+			await waitUntil(async () => (await notSentTexts(page)).includes("Hello again, with a fix.") && (await composer(page).inputValue()) === "", "the edit's words show not sent, and the box stays empty", 5000);
 			await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 			const shown = await shownAfterRefusal(page);
-			assert(JSON.stringify(shown) === JSON.stringify({ messages: ["Hello there."], queued: ["Also add the release date."], lines: 1, answering: false }), `the held message shows once, queued, and the rest once, got ${JSON.stringify(shown)}`);
-			const queued = page.locator(".bubble-row.user.queued").first();
+			assert(JSON.stringify(shown) === JSON.stringify({ messages: ["Hello there."], queued: ["Also add the release date."], notSent: ["Hello again, with a fix."], lines: 1, answering: false }), `the held message shows once, queued, the edit's words once, not sent, and the rest once, got ${JSON.stringify(shown)}`);
+			const queued = page.locator(".bubble-row.user.queued:not([data-not-sent])").first();
 			assert((await queued.innerText()).includes("Queued"), "it says Queued");
 			assert(await newestBubble(page).evaluate((newest, below) => !!(newest.compareDocumentPosition(below as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await queued.elementHandle()), "it is under the newest message");
 			assert((await pencils(page).count()) === 0, "no pencil while it waits, as the room opened again shows");
@@ -828,7 +1072,7 @@ try {
 			const reopened = await enter(room);
 			await readyDrawn(reopened);
 			const again = await shownAfterRefusal(reopened);
-			assert(JSON.stringify(again.messages) === JSON.stringify(shown.messages) && JSON.stringify(again.queued) === JSON.stringify(shown.queued), `the room opened again shows the same, got ${JSON.stringify(again)}`);
+			assert(JSON.stringify(again.messages) === JSON.stringify(shown.messages) && JSON.stringify(again.queued) === JSON.stringify(shown.queued) && JSON.stringify(again.notSent) === JSON.stringify(shown.notSent), `the room opened again shows the same, got ${JSON.stringify(again)}`);
 			await reopened.context().close();
 		});
 
@@ -851,7 +1095,7 @@ try {
 			const { threadId } = await stored(room);
 			await clickEdit(page);
 			await editBox(page).fill("Hello again, with a fix.");
-			holdMessages(rooms[room]!, threadId, [{ id: "other-held-2", text: "Also add the release date." }], agentsRoot);
+			holdMessages(rooms[room]!, threadId, [{ id: "other-held-2", text: "Also add the release date.", memoryOff: false }], agentsRoot);
 			await page.locator(".bubble-edit-actions").getByRole("button", { name: "Send" }).click();
 			await waitUntil(() => refusalHeld, "the refusal is on its way");
 			legs = [{ text: "One more thing, answered." }];
@@ -863,12 +1107,13 @@ try {
 			await page.locator(".system-line", { hasText: REFUSED }).waitFor({ timeout: 10_000 });
 			await answered(page, "One more thing, answered.");
 			const shown = await shownAfterRefusal(page);
-			assert(JSON.stringify(shown) === JSON.stringify({ messages: ["Hello there.", "One more thing."], queued: ["Also add the release date."], lines: 1, answering: false }), `the box's message went next, the other window's waits, got ${JSON.stringify(shown)}`);
-			assert(JSON.stringify(readHeldMessages(rooms[room]!, threadId, agentsRoot).map((message) => message.text)) === JSON.stringify(["Also add the release date."]), "the room holds only the other window's message");
+			assert(JSON.stringify(shown) === JSON.stringify({ messages: ["Hello there.", "One more thing."], queued: ["Also add the release date."], notSent: ["Hello again, with a fix."], lines: 1, answering: false }), `the box's message went next, the other window's waits, the edit's words not sent, got ${JSON.stringify(shown)}`);
+			await waitUntil(() => readHeldMessages(rooms[room]!, threadId, agentsRoot).length === 2, "the room holds the edit's words too");
+			assert(JSON.stringify(readHeldMessages(rooms[room]!, threadId, agentsRoot).map((message) => [message.text, message.notSent === true])) === JSON.stringify([["Also add the release date.", false], ["Hello again, with a fix.", true]]), `the room holds the other window's message and the edit's words, not sent, got ${JSON.stringify(readHeldMessages(rooms[room]!, threadId, agentsRoot))}`);
 			await page.context().close();
 		});
 
-		await row("an edit refused because another window's answer runs shows nothing new: no answer, no queued message, the message and the line once", async () => {
+		await row("an edit refused because another window's answer runs shows no answer and no queued message: the message and the line once, the edit's words not sent", async () => {
 			const room = "Running Room";
 			legs = [];
 			const page = await enter(room);
@@ -882,10 +1127,10 @@ try {
 			await waitUntil(() => releaseHeld !== null, "the other window's answer runs");
 			await page.locator(".bubble-edit-actions").getByRole("button", { name: "Send" }).click();
 			await page.locator(".system-line", { hasText: REFUSED }).waitFor({ timeout: 10_000 });
-			await waitUntil(async () => (await composer(page).inputValue()) === "Hello again, with a fix.", "the text is in the message box", 5000);
+			await waitUntil(async () => (await notSentTexts(page)).includes("Hello again, with a fix.") && (await composer(page).inputValue()) === "", "the edit's words show not sent, and the box stays empty", 5000);
 			await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 			const shown = await shownAfterRefusal(page);
-			assert(JSON.stringify(shown) === JSON.stringify({ messages: ["Hello there."], queued: [], lines: 1, answering: false }), `nothing new shows, got ${JSON.stringify(shown)}`);
+			assert(JSON.stringify(shown) === JSON.stringify({ messages: ["Hello there."], queued: [], notSent: ["Hello again, with a fix."], lines: 1, answering: false }), `nothing else new shows, got ${JSON.stringify(shown)}`);
 			assert((await page.locator(".messages").getByText("Working on it.").count()) === 0, "the other window's answer does not show here");
 			releaseHeld!();
 			releaseHeld = null;
@@ -901,6 +1146,9 @@ try {
 			const newest = [...items].reverse().find((item) => item.kind === "user");
 			assert(newest?.text === "Write the long report.", `the other window's message is the newest, got ${JSON.stringify(newest?.text)}`);
 			const raw = await rawSocket(room, threadId);
+			// The row before left the refused edit's words held, not sent; an edit waits for a held message, so they go first.
+			for (const message of readHeldMessages(rooms[room]!, threadId, agentsRoot)) raw.send({ type: "held_drop", id: message.id });
+			await waitUntil(() => readHeldMessages(rooms[room]!, threadId, agentsRoot).length === 0, "the held words of the row before are removed");
 			raw.send({ type: "prompt", text: "Edited.", id: "smokeNotShown1", shown: { text: "Edited.", files: [] }, edit: { replaces: newest.id, text: "Not what it said." } });
 			await waitUntil(() => raw.frames.some((frame) => frame.type === "edit_refused" || frame.type === "edit_applied"), "the room answers the edit");
 			raw.close();
@@ -916,7 +1164,7 @@ try {
 			const page = await enter(room);
 			await ask(page, room, "First question.", "Done.");
 			await ask(page, room, "Second question.", "Done.");
-			assert((await pencils(page).count()) === 1 && (await newestBubble(page).locator(".message-edit-user").count()) === 1, "the pencil on the newest message only, not the older one");
+			assert((await pencils(page).count()) === 1 && (await newestBubble(page).locator(PENCIL).count()) === 1, "the pencil on the newest message only, not the older one");
 			// While it answers.
 			legs = [{ held: true, text: "Finished at last." }];
 			await composer(page).fill("A slow one.");
@@ -939,7 +1187,7 @@ try {
 			await page.context().close();
 
 			// A held message waits: no pencil until it is removed.
-			holdMessages(rooms[room]!, threadId, [{ id: "smoke-held-1", text: "A message for later." }], agentsRoot);
+			holdMessages(rooms[room]!, threadId, [{ id: "smoke-held-1", text: "A message for later.", memoryOff: false }], agentsRoot);
 			const held = await enter(room);
 			await held.locator('.bubble-row.user.queued[data-held="true"]').waitFor({ timeout: 10_000 });
 			assert((await pencils(held).count()) === 0, "no pencil while a held message waits");
@@ -951,22 +1199,23 @@ try {
 			// Refused: a held message arrives between the pencil and Send.
 			await clickEdit(held);
 			await editBox(held).fill("Is this still mine?");
-			holdMessages(rooms[room]!, threadId, [{ id: "smoke-held-2", text: "Another message for later." }], agentsRoot);
+			holdMessages(rooms[room]!, threadId, [{ id: "smoke-held-2", text: "Another message for later.", memoryOff: false }], agentsRoot);
 			const callsBefore = calls.length;
 			await held.locator(".bubble-edit-actions").getByRole("button", { name: "Send" }).click();
 			await held.locator(".system-line", { hasText: REFUSED }).waitFor({ timeout: 10_000 });
-			await waitUntil(async () => (await composer(held).inputValue()) === "Is this still mine?", "the text is in the message box", 5000);
+			await waitUntil(async () => JSON.stringify(await notSentTexts(held)) === JSON.stringify(["Is this still mine?"]) && (await composer(held).inputValue()) === "", "the edit's words show once, not sent, and the box stays empty", 5000);
 			assert(JSON.stringify((await userTexts(held)).slice(-1)) === JSON.stringify(["A plain one after it."]), `the message stays as it was, got ${JSON.stringify(await userTexts(held))}`);
 			assert((await held.locator(".edit-dim-all, .edit-dim-answer").count()) === 0, "nothing stays dimmed");
 			assert(calls.length === callsBefore, "the model is asked nothing");
 			await held.context().close();
+			// Nothing held any more, the edit's words not sent included: the pencil shows on the phone.
 			const { dropHeldMessages } = await import("../src/held-messages-store.js");
-			dropHeldMessages(rooms[room]!, threadId, ["smoke-held-2"], agentsRoot);
+			dropHeldMessages(rooms[room]!, threadId, readHeldMessages(rooms[room]!, threadId, agentsRoot).map((message) => message.id), agentsRoot);
 
 			// On a phone: under the newest message, without a hover, at least 44 px to tap.
 			const phone = await enter(room, true);
 			await phone.locator(".messages").getByText("A plain one after it.").waitFor({ timeout: 10_000 });
-			const touchPencil = newestBubble(phone).locator(".message-edit-user");
+			const touchPencil = newestBubble(phone).locator(PENCIL);
 			await touchPencil.waitFor({ timeout: 5000 });
 			const tap = await touchPencil.boundingBox();
 			assert(tap && tap.width >= 44 && tap.height >= 44, `the pencil is at least 44 px to tap, got ${JSON.stringify(tap)}`);

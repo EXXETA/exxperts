@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { PersistentAgentId } from "./persistent-agent-types.js";
-import { type AgentJson, assertPersistentRoomNotHeldByAnotherProcess, createPersistentAgentInstance, ensureDir, isPersistentAgentArchived, shortRandomId, slugTimestamp, writeFileAtomic } from "./persistent-agent-store.js";
+import { type AgentJson, assertPersistentRoomNotHeldByAnotherProcess, createPersistentAgentInstance, isPersistentAgentArchived, writeFileAtomic } from "./persistent-agent-store.js";
 import { assertPersistentAgentDisplayNameAvailable, collapseHumanWhitespace, normalizePersistentAgentDisplayName } from "./persistent-agent-create.js";
 import type { RoomViewer } from "./persistent-agent-status.js";
+import { refuseContentWriteOf } from "./room-content-source.js";
+import { restoreMemoryFile, type MemoryEditEventRecord } from "./memory-entries-store.js";
 
 export interface PersistentAgentRenameMemoryMention {
 	line: number;
@@ -91,6 +93,8 @@ function replaceNameMentions(text: string, indexes: number[], oldName: string, n
  * section_registry.json carries only fixed system section descriptions.
  */
 export function renamePersistentAgent(agentIdRaw: string, displayNameRaw: unknown, options: { dryRun?: boolean; viewer?: RoomViewer } = {}): PersistentAgentRenameResult {
+	// A rename rewrites the memory's name lines, which a linked room reads from the room it is linked to.
+	refuseContentWriteOf(agentIdRaw);
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	if (!fs.existsSync(instance.rootDir)) {
 		const error = new Error(`persistent agent not found: ${instance.agentId}`);
@@ -225,9 +229,8 @@ export function renamePersistentAgent(agentIdRaw: string, displayNameRaw: unknow
 
 	// Apply. Re-read L1b immediately before the read-modify-write: a memory write that landed
 	// after the preview scan above (a checkpoint approval, Memorize) must be renamed too, never
-	// silently reverted to the stale snapshot — and the archive must capture the fresh content so
-	// it never predates a just-learned memory. Archive convention follows checkpoint/structural
-	// review: <archiveDir>/<stamp>-before-<id>.md.
+	// silently reverted to the stale snapshot. The store's verbatim write keeps the copy of the
+	// file before it and the rows of the notes and pages it changed, with a record of its own.
 	let archivedL1bRelPath: string | null = null;
 	let memoryUpdated = false;
 	let appliedMemoryMentions = memoryMentions;
@@ -244,15 +247,37 @@ export function renamePersistentAgent(agentIdRaw: string, displayNameRaw: unknow
 			lines: freshL1b !== null ? nameMentionLinePreviews(freshL1b, freshIndexes) : [],
 		};
 		if (freshL1b !== null && freshIndexes.length > 0) {
-			const archiveDir = instance.l1bArchiveDir(meta);
-			ensureDir(archiveDir);
-			const stamp = slugTimestamp(new Date(updatedAt));
-			const renameId = `rename_${stamp}_${shortRandomId()}`;
-			const archivedL1bPath = path.join(archiveDir, `${stamp}-before-${renameId}.md`);
-			fs.writeFileSync(archivedL1bPath, freshL1b, { mode: 0o600, flag: "wx" });
-			archivedL1bRelPath = path.relative(instance.rootDir, archivedL1bPath);
-			const nextL1b = replaceNameMentions(freshL1b, freshIndexes, previousDisplayName, displayName);
-			writeFileAtomic(instance.l1bCurrentPath(meta), nextL1b);
+			const written = restoreMemoryFile(instance.agentId, {
+				restoredL1b: replaceNameMentions(freshL1b, freshIndexes, previousDisplayName, displayName),
+				snapshotLabel: "rename",
+				duringTurn: true,
+				now: new Date(updatedAt),
+				eventRecord: (input) => {
+					const eventRecordPath = instance.memoryEditEventRecordPath(input.writeId);
+					const record: MemoryEditEventRecord = {
+						schemaVersion: 1,
+						operation: "memory_edit",
+						kind: "rename",
+						agentId: input.agentId,
+						memoryEditId: input.writeId,
+						approvedAt: input.now.toISOString(),
+						paths: {
+							archivedL1bRelPath: instance.rootRelativePath(input.archivedL1bPath),
+							updatedL1bRelPath: instance.rootRelativePath(input.updatedL1bPath),
+							eventRelPath: instance.rootRelativePath(eventRecordPath),
+						},
+						budget: {
+							budgetTokens: input.budgetAfter.budgetTokens,
+							reviewTargetTokensBefore: input.budgetBefore.reviewTargetTokens,
+							reviewTargetTokensAfter: input.budgetAfter.reviewTargetTokens,
+							overBudgetBefore: input.budgetBefore.overBudget,
+							overBudgetAfter: input.budgetAfter.overBudget,
+						},
+					};
+					return { eventRecordPath, record };
+				},
+			});
+			archivedL1bRelPath = path.relative(instance.rootDir, written.archivedL1bPath);
 			memoryUpdated = true;
 		}
 	}

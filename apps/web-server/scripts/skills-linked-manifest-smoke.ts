@@ -1,9 +1,10 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 // A skill in the folder shared with other tools whose SKILL.md is a link to
 // another file, as a dotfiles tool leaves it: read where the link's way ends,
@@ -170,7 +171,7 @@ const libraryRow = async (name: string): Promise<any> => ((await request("/api/s
 let server: ChildProcessWithoutNullStreams | null = null;
 const output: string[] = [];
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: { ...process.env, PORT: String(port), EXXETA_HOME: repoRoot } });
+	server = startSmokeServer({ env: { ...process.env, PORT: String(port), EXXETA_HOME: repoRoot } });
 	server.stdout.on("data", (chunk) => output.push(String(chunk)));
 	server.stderr.on("data", (chunk) => output.push(String(chunk)));
 	await waitForServer(server, baseUrl, 20000);

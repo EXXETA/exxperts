@@ -524,7 +524,7 @@ await row("a phone sees the card without the room's reason and can't answer it; 
 	await settle();
 	assert(!ended, "a phone's answer ended the card");
 	// The card stays open across the move back to the computer, with the reason there.
-	phone.bridge.detach("moved");
+	phone.bridge.away();
 	phone.bridge.attach("computer");
 	assert(phone.requests().at(-1)?.reason === reason, "the computer's card has the reason");
 	phone.answer(false);
@@ -935,18 +935,18 @@ await row("a phone gets no question data: no folder line in any frame, and a dev
 	await settle();
 	bench.answer(PRESSES.room);
 	await settle();
-	// The room moves to a device that only views: the window's answer reaches nobody.
-	bench.bridge.detach("viewing");
+	// The person leaves: the window's answer reaches nobody.
+	bench.bridge.away();
 	const from = bench.frames.length;
 	open.close(path.dirname(room));
 	await waitUntil(() => bench.bridge.hasOpenQuestions(), "the card stays");
 	await settle();
 	await settle();
-	assert(since(bench, from).length === 0, `an update while detached: ${JSON.stringify(since(bench, from))}`);
-	// Nor is the card asked again while detached: a press too soon, or a phone's, reaches nobody.
+	assert(since(bench, from).length === 0, `an update while away: ${JSON.stringify(since(bench, from))}`);
+	// Nor is the card asked again while away: a press too soon, or a phone's, reaches nobody.
 	bench.answer(PRESSES.choose, "computer", 0);
 	bench.answer(false, "phone");
-	assert(since(bench, from).length === 0 && bench.bridge.hasOpenQuestions(), `asked again while detached: ${JSON.stringify(since(bench, from))}`);
+	assert(since(bench, from).length === 0 && bench.bridge.hasOpenQuestions(), `asked again while away: ${JSON.stringify(since(bench, from))}`);
 	// A phone takes the room: the card comes with its state, and with no line or reason.
 	bench.bridge.attach("phone");
 	const shown = oneFrame(bench, from, "the phone's card");
@@ -1085,10 +1085,71 @@ await row("a folder's give that couldn't be written says so in a field of its ow
 	assert("line" in refused && !("unsaved" in refused), `a refused look: ${JSON.stringify(refused)}`);
 });
 
+await row("a device that only views, stepping in while the person is away, is sent the cards already open, as it shows them, and the answers it missed", async () => {
+	const bench = askBench({ room: { folder: newFolder("viewer-steps-in") } });
+	const answered = askSiteOn(bench);
+	const open = bench.askCommands();
+	await settle();
+	const [site, commands] = bench.requests();
+	bench.clock.now += cards.ANSWER_FLOOR_MS;
+	bench.bridge.resolveResponse(site!.id!, "room", "computer");
+	assert((await answered).choice === "room", "the room yes");
+	// The person leaves; nothing is sent while nobody watches.
+	bench.bridge.away();
+	const from = bench.frames.length;
+	assert(since(bench, from).length === 0, "frames while nobody watches");
+	// A device that only views steps in: the answer it missed, then the open card, without the room's reason.
+	bench.bridge.away("phone");
+	const shown = since(bench, from);
+	assert(shown.length === 2 && shown[0].type === "ui_request_closed" && shown[0].id === site!.id && shown[1].type === "ui_request" && shown[1].id === commands!.id && shown[1].again === true && !("reason" in shown[1]), `the viewer's frames: ${JSON.stringify(shown)}`);
+	assert(bench.bridge.hasOpenQuestions(), "the card still waits");
+	bench.bridge.attach("computer");
+	bench.answer(false);
+	assert((await open) === asks.COMMANDS_NOT_NOW, "the computer's Not now");
+});
+
+await row("a card answered with no keeper of its own (an outside command's, an add-on's) tells the room nothing waits any more", async () => {
+	const waits: boolean[] = [];
+	const frames: Frame[] = [];
+	const bridge = createWebUiContext((frame) => frames.push(frame as Frame), undefined, "computer", { cardsWaiting: (waiting) => waits.push(waiting) });
+	const outside = bridge.askOutside({ command: "ls", reason: "to list" });
+	await settle();
+	bridge.resolveResponse(String(frames.at(-1)!.id), true, "computer");
+	assert((await outside) === true && waits.join() === "true,false", `the outside card's waits: ${waits.join()}`);
+	const confirmed = bridge.confirm("Go on?", "It asks.");
+	await settle();
+	bridge.resolveResponse(String(frames.at(-1)!.id), false, "computer");
+	assert((await confirmed) === false && waits.join() === "true,false,true,false", `the add-on's card's waits: ${waits.join()}`);
+	// An open card of neither kind keeps the room waiting until it ends.
+	const open = bridge.confirm("Still there?", "It asks.");
+	await settle();
+	bridge.detach("nobody");
+	await open.catch(() => undefined);
+	assert(waits.join() === "true,false,true,false,true,false", `after the last card ended: ${waits.join()}`);
+});
+
+await row("once its asker is removed, the answer asks nobody, even after someone steps back in; the next answer asks again", async () => {
+	const frames: Frame[] = [];
+	const bridge = createWebUiContext((frame) => frames.push(frame as Frame), undefined, "computer");
+	bridge.detach("removed", true);
+	bridge.away();
+	bridge.attach("computer");
+	const asked = bridge.confirm("Again?", "It asks.").then(() => "answered", (error: Error) => error.message);
+	const refused = await Promise.race([asked, settle().then(() => "it waits")]);
+	assert(refused === "removed" && !frames.some((frame) => frame.type === "ui_request"), `the removed asker's answer after a colleague stepped in: ${refused}, ${JSON.stringify(frames)}`);
+	bridge.reopen();
+	frames.length = 0;
+	const next = bridge.confirm("Next?", "It asks.");
+	await settle();
+	assert(frames.some((frame) => frame.type === "ui_request"), `the next answer asks: ${JSON.stringify(frames)}`);
+	bridge.detach("done");
+	await next.catch(() => undefined);
+});
+
 await row("a closing frame lost with the connection comes back on attach, before any open question", async () => {
 	const bench = askBench({ room: { folder: newFolder("lost-reply") } });
 	const roomYes = askSiteOn(bench);
-	// A room's own ask stays open across the move; a site card ends with the connection.
+	// Both stay open across the move.
 	const stillOpen = bench.askCommands();
 	await settle();
 	const [answered, open] = bench.requests();
@@ -1096,7 +1157,7 @@ await row("a closing frame lost with the connection comes back on attach, before
 	bench.bridge.resolveResponse(answered!.id!, "room", "computer");
 	// The connection went before the page read it.
 	bench.frames.length = 0;
-	bench.bridge.detach("gone");
+	bench.bridge.away();
 	bench.bridge.attach("computer");
 	assert(bench.frames.length === 2 && bench.frames[0].type === "ui_request_closed" && bench.frames[0].id === answered!.id && bench.frames[0].taken === "room" && bench.frames[1].type === "ui_request" && bench.frames[1].id === open!.id, `on attach: ${JSON.stringify(bench.frames)}`);
 	assert((await roomYes).choice === "room", "the room yes");

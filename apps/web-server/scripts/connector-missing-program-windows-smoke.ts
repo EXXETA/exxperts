@@ -50,7 +50,7 @@ fs.writeFileSync(
 const fs = require("node:fs");
 const path = require("node:path");
 const line = process.argv.at(-1).slice(1, -1);
-const program = /^(?:\\^.|[^\\s^])+/.exec(line)[0].replace(/\\^(.)/g, "$1");
+const program = /^"([^"]+)"/.exec(line)[1];
 fs.appendFileSync(${JSON.stringify(path.join(tempHome, "starts.txt"))}, program + "\\n");
 // A program whose name starts so ends only once the smoke lets it.
 if (program.startsWith("row-held-")) while (fs.existsSync(${JSON.stringify(tempHome)}) && !fs.existsSync(${JSON.stringify(path.join(tempHome, "let-go"))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
@@ -121,7 +121,7 @@ async function checked(command: string, args: string[], PATH: string, platform: 
 	const server = (await getMcpConnectorsStatus()).servers.find((row) => row.name === name)!;
 	const state = connectorRowState(server as never, server.lastCheck as never, null);
 	const wrong = wentWrongLine(server as never, state, false);
-	return { failure: JSON.stringify(result.programFailure ?? null), error: result.error ?? "", line: wrong ? lineText(wrong.line, false) : "", button: wrong?.button ?? null, details: technicalDetails(state) ?? "", status: rowLook(state, false).status };
+	return { failure: JSON.stringify(result.programFailure ?? null), error: result.error ?? "", line: wrong ? lineText(wrong.line, false) : "", button: wrong?.button ?? null, details: technicalDetails(state) ?? "", status: rowLook(state).status };
 }
 async function row(id: string, what: string, command: string, args: string[], PATH: string, failure: object, line: string, button: string | null): Promise<void> {
 	const got = await checked(command, args, PATH);
@@ -218,7 +218,7 @@ try {
 			const server = (await getMcpConnectorsStatus()).servers.find((row) => row.name === name);
 			const state = server ? connectorRowState(server as never, server.lastCheck as never, null) : null;
 			const wrong = server && state ? wentWrongLine(server as never, state, false) : null;
-			return { ok: result.ok, cause: result.programFailure?.cause ?? null, tools: result.toolNames ?? [], cancelled: result.cancelled === true, superseded: result.superseded === true, rereads, starts: starts().length - before, line: wrong ? lineText(wrong.line, false) : "", status: state ? rowLook(state, false).status : "", checked: Boolean(server?.lastCheck) };
+			return { ok: result.ok, cause: result.programFailure?.cause ?? null, tools: result.toolNames ?? [], cancelled: result.cancelled === true, superseded: result.superseded === true, rereads, starts: starts().length - before, line: wrong ? lineText(wrong.line, false) : "", status: state ? rowLook(state).status : "", checked: Boolean(server?.lastCheck) };
 		} finally {
 			process.env.PATH = serverPath;
 		}

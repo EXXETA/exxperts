@@ -514,7 +514,7 @@ Use this EXACT format:
 - [Any data, examples, or references needed to continue]
 - [Or "(none)" if not applicable]
 
-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
+Keep each section concise. Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were.`;
 
 const UPDATE_SUMMARIZATION_PROMPT = `The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
 
@@ -523,7 +523,7 @@ Update the existing structured summary with new information. RULES:
 - ADD new progress, decisions, and context from the new messages
 - UPDATE the Progress section: move items from "In Progress" to "Done" when completed
 - UPDATE "Next Steps" based on what was accomplished
-- PRESERVE exact file paths, function names, and error messages
+- PRESERVE names, figures, dates, decisions, open tasks, file paths and error messages, exactly as they were
 - If something is no longer relevant, you may remove it
 
 Use this EXACT format:
@@ -553,7 +553,7 @@ Use this EXACT format:
 ## Critical Context
 - [Preserve important context, add new if needed]
 
-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
+Keep each section concise. Keep names, figures, dates, decisions, open tasks, file paths and error messages exactly as they were.`;
 
 /**
  * Returns an error message when a summarization response cannot safely be persisted.
@@ -594,6 +594,7 @@ export async function generateSummary(
 	previousSummary?: string,
 	thinkingLevel?: ThinkingLevel,
 	metadata?: Record<string, unknown>,
+	onUsage?: (usage: Usage) => void,
 ): Promise<string> {
 	const maxTokens = Math.floor(0.8 * reserveTokens);
 
@@ -634,6 +635,8 @@ export async function generateSummary(
 		completionOptions,
 	);
 
+	// What the provider reported is spent, whether the summary came back or not.
+	onUsage?.(response.usage);
 	const failure = getSummarizationFailure(response, "Summarization");
 	if (failure) {
 		throw new Error(failure);
@@ -774,6 +777,7 @@ Only summarize information explicitly present above. Do not infer or recreate la
  *
  * @param preparation - Pre-calculated preparation from prepareCompaction()
  * @param customInstructions - Optional custom focus for the summary
+ * @param onUsage - Called with the provider's usage after each summary call, one call or two for a split turn
  */
 export async function compact(
 	preparation: CompactionPreparation,
@@ -784,6 +788,7 @@ export async function compact(
 	signal?: AbortSignal,
 	thinkingLevel?: ThinkingLevel,
 	metadata?: Record<string, unknown>,
+	onUsage?: (usage: Usage) => void,
 ): Promise<CompactionResult> {
 	const {
 		firstKeptEntryId,
@@ -814,6 +819,7 @@ export async function compact(
 						previousSummary,
 						thinkingLevel,
 						metadata,
+						onUsage,
 					)
 				: Promise.resolve("No prior history."),
 			generateTurnPrefixSummary(
@@ -825,6 +831,7 @@ export async function compact(
 				signal,
 				thinkingLevel,
 				metadata,
+				onUsage,
 			),
 		]);
 		// Merge into single summary
@@ -842,6 +849,7 @@ export async function compact(
 			previousSummary,
 			thinkingLevel,
 			metadata,
+			onUsage,
 		);
 	}
 
@@ -873,6 +881,7 @@ async function generateTurnPrefixSummary(
 	signal?: AbortSignal,
 	thinkingLevel?: ThinkingLevel,
 	metadata?: Record<string, unknown>,
+	onUsage?: (usage: Usage) => void,
 ): Promise<string> {
 	const maxTokens = Math.floor(0.5 * reserveTokens); // Smaller budget for turn prefix
 	const llmMessages = convertToLlm(messages);
@@ -894,6 +903,7 @@ async function generateTurnPrefixSummary(
 			: { maxTokens, signal, apiKey, headers, metadata },
 	);
 
+	onUsage?.(response.usage);
 	const failure = getSummarizationFailure(response, "Turn prefix summarization");
 	if (failure) {
 		throw new Error(failure);

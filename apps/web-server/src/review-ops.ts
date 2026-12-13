@@ -41,9 +41,11 @@ import {
 	type MemoryEntry,
 	type MemorySection,
 	type MemoryTopic,
+	type NoteOrigin,
 } from "./memory-entries.js";
 import { lastJsonFenceIsEmptyList, nearDuplicateTopicTitle, readFoldReply, type FoldUnreadableClass } from "./absorb-ops.js";
-import { conflictReason, conflictValuePairs, noteValueTokens } from "./memory-duplicates.js";
+import { conflictReason, conflictValuePairs, normalizeNoteText, noteValueTokens } from "./memory-duplicates.js";
+import { formatNoteParts, mergeNoteParts, type NotePart, parseNoteParts } from "./note-provenance.js";
 import { reviewGuidanceIsEmpty, type ReviewGuidance } from "./review-guidance.js";
 import { estimateTokens } from "./token-estimate.js";
 
@@ -103,6 +105,7 @@ const DEPTH_OPS: Readonly<Record<ReviewDepth, readonly ReviewOpKind[]>> = {
 
 /** The ops a pinned note refuses: a tidy may word it better and nothing else. */
 const PIN_PROTECTED_OPS = ["archive", "close"] as const;
+const HERS_PROTECTED_OPS = ["update", "archive", "close"] as const;
 
 /**
  * Keys the grammar does not define, kept by the parser so the validator can
@@ -145,6 +148,8 @@ export interface ReviewNote {
 	status?: "open" | "done";
 	tokens: number;
 	text: string;
+	/** "you" for a note in the person's own words: a merge keeps what it says. */
+	origin?: NoteOrigin;
 }
 
 /** One topic of a group: its notes, and the address every refusal names it by. */
@@ -171,6 +176,7 @@ export function reviewNote(entry: MemoryEntry, topic: { section: MemorySection; 
 		kind: entry.kind,
 		pinned: entry.pinned,
 		...(entry.status ? { status: entry.status } : {}),
+		...(entry.origin ? { origin: entry.origin } : {}),
 		tokens: entryTokens(entry),
 		text: entry.text,
 	};
@@ -899,6 +905,12 @@ export function validateReviewOps(ops: readonly ReviewOp[], notes: readonly Revi
 			if (sections.size > 1) refusals.push(`${label}: a merge joins notes of one section; these are in ${[...sections].join(" and ")}`);
 			refuseTextShape(op.text, rows[0].topic, notes, label, refusals);
 			refuseGrowth(op.text, rows.reduce((sum, row) => sum + row.text.length, 0), label, refusals);
+			// A note in the person's own words is hers to change: a merge with notes not in her words keeps every one of her
+			// texts as it is, so only duplicates of her text go, or leaves the notes apart.
+			const hers = rows.filter((row) => row.origin === "you");
+			if (hers.length > 0 && hers.length < rows.length && !hers.every((row) => normalizeNoteText(row.text) === normalizeNoteText(op.text))) {
+				refusals.push(`${label}: ${hers.map((row) => row.id).join(", ")} is in the user's own words; a merge with other notes keeps that text exactly, so leave these notes apart`);
+			}
 			// A merge of two notes that disagree keeps the newer value: a merged
 			// text that carries the older one where the newer note says otherwise
 			// would make the room believe the value it had already moved past.
@@ -915,6 +927,13 @@ export function validateReviewOps(ops: readonly ReviewOp[], notes: readonly Revi
 		}
 		const note = claim(op.id, label);
 		if (!note) return;
+		// A note in her own words is hers to change, as in a Memorize: a tidy neither rewrites, archives nor closes it, so no
+		// value a note beside it holds reaches it. A merge keeps her text exactly (above); a move keeps its words. Asked
+		// before the pin's own rule, whose "word it better" does not hold for her words.
+		if (note.origin === "you" && (HERS_PROTECTED_OPS as readonly string[]).includes(op.op)) {
+			refusals.push(`${label}: "${op.id}" is in the user's own words; it stays as she wrote it and she closes it herself, so leave it as it is`);
+			return;
+		}
 		if (note.pinned && (PIN_PROTECTED_OPS as readonly string[]).includes(op.op)) {
 			refusals.push(`${label}: "${op.id}" is pinned — a pinned note is the user's own and stays in memory; word it better with update, or leave it as it is`);
 			return;
@@ -1050,6 +1069,23 @@ function resolvedConflict(pair: ReviewConflictPair, mergedText: string, survivor
 }
 
 /**
+ * What a merged note keeps of its members, where its words came from: every member's parts, since it holds every
+ * member's words; the newest member's day, and no day when a member has none, since a day is never guessed; and hers
+ * when a member was, since the merge kept that note's values. Else the first member's origin and source.
+ */
+export function mergedProvenance(members: readonly MemoryEntry[]): Pick<MemoryEntry, "origin" | "source" | "learned" | "parts"> {
+	const parts = members.reduce<NotePart[]>((all, entry) => mergeNoteParts(all, parseNoteParts(entry.parts)), []);
+	const days = members.map((entry) => entry.learned);
+	const hers = members.some((entry) => entry.origin === "you");
+	return {
+		origin: hers ? "you" : members[0]?.origin,
+		source: hers ? undefined : members[0]?.source,
+		learned: days.every((day) => day) ? (days as string[]).sort().at(-1) : undefined,
+		parts: parts.length > 0 ? formatNoteParts(parts) : members[0]?.parts,
+	};
+}
+
+/**
  * Applies validated ops to a copy of the document. A note the tidy did not name
  * is the document's own object copied through, so nothing it did not address
  * can change. Ops that were not validated throw rather than half-apply — an
@@ -1113,10 +1149,11 @@ export function applyReviewOps(doc: MemoryDocument, ops: readonly ReviewOp[], ct
 				const survivor = locate(survivorId);
 				const before = survivor.entry.text;
 				const pinned = survivor.entry.pinned || others.some((id) => locate(id).entry.pinned);
-				// The merged note is as new as its newest member, and has no day
-				// when a member has none: a day is never guessed.
-				const days = op.ids.map((id) => locate(id).entry.learned);
-				const learned = days.every((day) => day) ? (days as string[]).sort().at(-1) : undefined;
+				// Her Pin's day goes with the pin, so the merged note still reads "kept by you"; the earliest when several carry one.
+				const pinnedOn = op.ids.map((id) => locate(id).entry.pinnedOn).filter((day): day is string => Boolean(day)).sort()[0];
+				// Read before the other members leave.
+				const kept = mergedProvenance(op.ids.map((id) => locate(id).entry));
+				const learned = kept.learned;
 				// A merge that joins both members of a pair the machine found
 				// disagreeing says why, on its own row and on the archive row of
 				// the member that left; read before anything leaves, so the topic
@@ -1132,8 +1169,11 @@ export function applyReviewOps(doc: MemoryDocument, ops: readonly ReviewOp[], ct
 				survivor.entry.text = op.text;
 				delete survivor.entry.disagrees;
 				survivor.entry.pinned = pinned;
-				if (learned) survivor.entry.learned = learned;
-				else delete survivor.entry.learned;
+				if (pinnedOn) survivor.entry.pinnedOn = pinnedOn;
+				for (const key of ["origin", "source", "learned", "parts"] as const) {
+					if (kept[key] === undefined) delete survivor.entry[key];
+					else (survivor.entry as unknown as Record<string, unknown>)[key] = kept[key];
+				}
 				changes.push({ id: survivorId, section: survivor.topic.section, topic: survivor.topic.title, kind: "merged", before, after: op.text, mergedFrom: [...op.ids], ...(resolved ? { reason: resolved.reason, conflictWith: resolved.conflictWith } : {}) });
 				break;
 			}

@@ -18,10 +18,14 @@ import {
 	type PersistentAgentStatus,
 } from "./persistent-agents.js";
 import { buildMemoryMap, extractMemorySourceParts, memoryMetrics, type MemoryMapRow } from "./memory-shape.js";
-import { ARCHIVE_REASONS, archiveIndex, isMigratedMemoryDocument, MEMORY_ACTIVE_ITEMS_TOPIC, MEMORY_GENERAL_TOPIC, MEMORY_SECTIONS, migrateMemoryDocument, parseMemoryDocument, renderMemoryContext, renderMemoryDocument, type ArchiveIndex, type ArchiveReason, type MemoryDocument, type MemoryEntry, type MemoryTopic } from "./memory-entries.js";
+import { ARCHIVE_REASONS, archiveIndex, entryBaseId, isMigratedMemoryDocument, isTemplateParagraph, MEMORY_ACTIVE_ITEMS_TOPIC, MEMORY_GENERAL_TOPIC, MEMORY_SECTIONS, migrateMemoryDocument, parseMemoryDocument, renderMemoryContext, renderMemoryDocument, type ArchiveIndex, type ArchiveReason, type MemoryDocument, type MemoryEntry, type MemoryTopic } from "./memory-entries.js";
 import { readPersistentRoomMaintenanceSettings } from "./persistent-room-maintenance-settings.js";
 import type { PersistentAgentListRow } from "./persistent-agent-status.js";
-import { readArchive, settleMemoryBudget, type MemoryEditEventRecord } from "./memory-entries-store.js";
+import { readArchive, readMemoryDocument, settleMemoryBudget, type MemoryEditEventRecord, type UndoneSaveKind } from "./memory-entries-store.js";
+import { forgottenRowKeyOfSave } from "./persistent-room-tool-policy.js";
+import { comparableNoteText, readChangeLog, readChangeSaves, savesOfMoveNewestFirst, undoneRowKey, undoneRowsOf, type MemoryChangeRow } from "./memory-changes.js";
+import { learningCostThisWeek } from "./memory-learn-cost.js";
+import { memoryOn } from "./memory-switch.js";
 
 export interface MemoryGrowthPoint {
 	/** epoch ms of the event that produced this L1b state */
@@ -44,6 +48,8 @@ export interface RoomMemorySummary {
 	description?: string;
 	/** A parked conversation waits to be resumed: the condition behind the Rooms page's "standby" chip. */
 	standbyThread: boolean;
+	/** The room's open conversation holds a message of the person's that Remember could add and hasn't: what Ask your rooms can't read yet. */
+	conversationNotRemembered: boolean;
 	/** measured tokens of L1b — this is what's injected into every turn */
 	l1bTokens: number;
 	notes: number;
@@ -92,12 +98,37 @@ export interface RecentSession {
 	conversation: boolean;
 }
 
+/** What one row of a save did to a note or a page, as History words it. */
+export type MemoryHistoryChangeKind = "added" | "restored" | "changed" | "moved" | "pinned" | "unpinned" | "finished" | "reopened" | "archived" | "removed" | "kept" | "deleted" | "remembered" | "folded" | "page-changed";
+
+/** One row of a save: one note or page it changed. */
+export interface MemoryHistoryChange {
+	change: MemoryHistoryChangeKind;
+	/** The note's id the undo route takes; null on a row Undo does not serve (a page, the archive alone, a migration, a note without an id). */
+	note: string | null;
+	/** The words before and after: a note's text, or a page's title. */
+	before?: string;
+	after?: string;
+	/** The note's topic after the change (before, for one taken out). */
+	topic?: string;
+	/** A moved note's topic before. */
+	fromTopic?: string;
+	/** A later undo put this row back. */
+	undone?: true;
+	/** A Forget erased this row's words: it shows none, and has no Undo. */
+	forgotten?: true;
+	/** On a forgotten row: its note still stands (in memory or the archive), so only earlier words of it went. */
+	earlierWords?: true;
+	/** On an undone row: the undo's own row for the note, which Redo takes back through the same undo route. */
+	redo?: { saveId: string; note: string };
+}
+
 /** One memory-changing event for the room's history, composed from the event records under events/, never from model output. */
 export interface MemoryHistoryEvent {
 	ts: number;
-	/** `user_edit` is a Memory pane change, `migrate` the one-time write that gave entry ids, `undo` a Memorize or Review save taken back. */
-	kind: "checkpoint" | "learn" | "review" | "user_edit" | "migrate" | "undo";
-	/** the event record's own id: checkpointId, absorbId, reviewId, structuralReviewId or memoryEditId */
+	/** `user_edit` is a Memory pane change, `migrate` the one-time write that gave entry ids, `undo` a change taken back, `rename` the room's new name written into its notes, `forget` a note's words erased (no words, no Undo). */
+	kind: "checkpoint" | "learn" | "review" | "chat-learn" | "user_edit" | "migrate" | "undo" | "rename" | "forget";
+	/** the event record's own id: checkpointId, absorbId, reviewId, structuralReviewId, chatLearnId or memoryEditId */
 	id?: string | null;
 	/** The record id under the name the undo route takes; undo serves Memorize and Review rows only. */
 	saveId?: string | null;
@@ -122,10 +153,27 @@ export interface MemoryHistoryEvent {
 	entriesAssigned?: number | null;
 	/** undo: which save was taken back, of which kind, and when it had been saved */
 	undoneSaveId?: string | null;
-	undoneKind?: "memorize" | "review" | null;
+	undoneKind?: UndoneSaveKind | null;
 	undoneAt?: string | null;
+	/** undo: the one note whose row was undone; absent when the whole save was */
+	undoneNote?: string | null;
 	/** learn/review: a later undo took this save back; the row stays and says so. */
 	undone?: boolean;
+	/** chat-learn: the move rewrote at least one of the room's older notes. */
+	rewritten?: boolean;
+	/** chat-learn: a save of the room's memory update for the new version; History lists the whole update as one row, with no list. */
+	upgrade?: boolean;
+	/** chat-learn: the update this save is of, by its chat line, so the Memory tab's History shows its saves as one row. */
+	move?: string;
+	/** undo of the move's save: what its line said (memory-summaries-to-notes.ts). */
+	undoneMove?: { summaries: number; rewritten: boolean } | null;
+	/** Every note and page this save changed; absent on a save from before the change log. */
+	changes?: MemoryHistoryChange[];
+	/** forget: how many notes and waiting conversations went, counted only: the row names none of them. */
+	forgottenNotes?: number;
+	forgottenPages?: number;
+	/** A delete or a kept part asked in the chat: the key of its line under that answer (forgottenRowKey), which History leads to. */
+	askedIn?: string;
 }
 
 export interface MemoryOverview {
@@ -179,6 +227,46 @@ function roomMaturity(summary: RoomMemorySummary): RoomMaturity {
 	};
 }
 
+/** Each record folder as one answer read it (oneReadOfRecords), by folder; null outside one. */
+let recordsThisAnswer: Map<string, unknown[]> | null = null;
+
+/**
+ * Runs one answer with each record folder read once: the Memory page's summary, sessions and History read the same
+ * records, and a room with years of Remembers holds thousands. Nothing is kept once the answer is built.
+ */
+function oneReadOfRecords<T>(build: () => T): T {
+	if (recordsThisAnswer) return build();
+	recordsThisAnswer = new Map();
+	try {
+		return build();
+	} finally {
+		recordsThisAnswer = null;
+	}
+}
+
+/** Every record in a folder that parses, in folder order; none for a folder that can't be listed. Shared within one answer: callers copy before they sort. */
+function recordsIn(dir: string): readonly unknown[] {
+	const known = recordsThisAnswer?.get(dir);
+	if (known) return known;
+	let files: string[] = [];
+	try {
+		files = fs.readdirSync(dir);
+	} catch {
+		// none of this kind yet
+	}
+	const records: unknown[] = [];
+	for (const file of files) {
+		if (!file.endsWith(".json")) continue;
+		try {
+			records.push(JSON.parse(fs.readFileSync(path.join(dir, file), "utf-8")));
+		} catch {
+			// skip an unreadable/partial record rather than failing the whole room
+		}
+	}
+	recordsThisAnswer?.set(dir, records);
+	return records;
+}
+
 function readEventRecords<T extends { approvedAt: string }>(id: string, pickDir: (instance: ReturnType<typeof createPersistentAgentInstance>) => string): T[] {
 	let dir: string;
 	try {
@@ -186,21 +274,7 @@ function readEventRecords<T extends { approvedAt: string }>(id: string, pickDir:
 	} catch {
 		return [];
 	}
-	let files: string[];
-	try {
-		files = fs.readdirSync(dir);
-	} catch {
-		return [];
-	}
-	const records: T[] = [];
-	for (const file of files) {
-		if (!file.endsWith(".json")) continue;
-		try {
-			records.push(JSON.parse(fs.readFileSync(path.join(dir, file), "utf-8")) as T);
-		} catch {
-			// skip an unreadable/partial record rather than failing the whole room
-		}
-	}
+	const records = recordsIn(dir) as T[];
 	// A record with a malformed approvedAt would sort unpredictably and ship an
 	// unparseable timestamp to the UI; drop it rather than guess.
 	const usable = records.filter((r) => Number.isFinite(Date.parse(r.approvedAt)));
@@ -278,8 +352,8 @@ export interface MemoryTopicRow {
 
 function topicRowsOf(doc: MemoryDocument): MemoryTopicRow[] {
 	return doc.topics
-		.filter((topic) => topic.entries.length > 0)
-		.map((topic) => ({ section: topic.section, topic: topic.title, notes: topic.entries.length }));
+		.map((topic) => ({ section: topic.section, topic: topic.title, notes: topic.entries.filter((entry) => !isTemplateParagraph(topic, entry)).length }))
+		.filter((row) => row.notes > 0);
 }
 
 function readRoomTopics(l1b: string): MemoryTopicRow[] {
@@ -419,28 +493,7 @@ function growthPoint(record: CheckpointEventRecord): MemoryGrowthPoint {
 }
 
 function readAbsorbs(id: string): AbsorbEventRecord[] {
-	let dir: string;
-	try {
-		dir = createPersistentAgentInstance(id).absorbEventDir();
-	} catch {
-		return [];
-	}
-	let files: string[];
-	try {
-		files = fs.readdirSync(dir);
-	} catch {
-		return [];
-	}
-	const records: AbsorbEventRecord[] = [];
-	for (const file of files) {
-		if (!file.endsWith(".json")) continue;
-		try {
-			records.push(JSON.parse(fs.readFileSync(path.join(dir, file), "utf-8")) as AbsorbEventRecord);
-		} catch {
-			// skip an unreadable record
-		}
-	}
-	return records;
+	return readRecordsIn<AbsorbEventRecord>(() => createPersistentAgentInstance(id).absorbEventDir());
 }
 
 function absorbPoint(record: AbsorbEventRecord): MemoryGrowthPoint {
@@ -463,22 +516,7 @@ function readRecordsIn<T>(dir: () => string): T[] {
 	} catch {
 		return [];
 	}
-	let files: string[];
-	try {
-		files = fs.readdirSync(folder);
-	} catch {
-		return [];
-	}
-	const records: T[] = [];
-	for (const file of files) {
-		if (!file.endsWith(".json")) continue;
-		try {
-			records.push(JSON.parse(fs.readFileSync(path.join(folder, file), "utf-8")) as T);
-		} catch {
-			// skip an unreadable record
-		}
-	}
-	return records;
+	return [...recordsIn(folder)] as T[];
 }
 
 /** The whole-rewrite Reviews of older versions, still on disk in rooms that ran them. */
@@ -554,6 +592,7 @@ function summarizeRoom(status: PersistentAgentListRow): RoomMemorySummary {
 		displayName: status.displayName?.trim() || status.id,
 		description: status.description,
 		standbyThread: (status.runtime.state === "standby" || status.runtime.state === "active") && !!status.runtime.activeThreadId,
+		conversationNotRemembered: status.activeThread?.hasUserMessage === true,
 		// Total = sum of the composition parts, so the bar and the total always
 		// reconcile (no separately-rounded whole-file estimate that can drift).
 		l1bTokens: info.composition.deep + info.composition.active + info.composition.recent + info.composition.chronos,
@@ -643,87 +682,6 @@ export function searchMemory(viewer: RoomViewer, query: string, roomId?: string,
 		}
 	}
 	return hits;
-}
-
-const ASK_BUDGET_TOKENS = 12000;
-
-const ASK_STOPWORDS = new Set(
-	"the a an and or but of to in on for with is are was were be been being what which who whom whose how why when where do does did my your our their its about across into from at by as this that these those i you we they it me us them can could should would will".split(" "),
-);
-
-/** Content words from a question — used to rank rooms when memory exceeds budget. */
-function queryTerms(question: string): string[] {
-	return [...new Set((question.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []))].filter((t) => !ASK_STOPWORDS.has(t));
-}
-
-/** Keep a room label safe as a prompt delimiter (no newlines / heading marks). */
-function safeRoomLabel(name: string): string {
-	return name.replace(/[\r\n#]+/g, " ").replace(/\s+/g, " ").trim() || "room";
-}
-
-export interface MemoryAskContext {
-	context: string;
-	sources: string[];
-	/** the display names of the rooms with memory that `include` kept out */
-	leftOut: string[];
-}
-
-/** Memory across rooms for a question: all of it when it fits the budget, else the rooms ranked by the question's words, truncated to fit. Never empty while a room in scope that `include` keeps has memory. */
-export function buildMemoryAskContext(viewer: RoomViewer, question: string, budgetTokens = ASK_BUDGET_TOKENS, roomIds?: string[], include?: (roomId: string) => boolean): MemoryAskContext {
-	const scope = roomIds && roomIds.length ? new Set(roomIds) : null;
-	const blocks: Array<{ room: string; text: string; tokens: number }> = [];
-	const leftOut: string[] = [];
-	for (const status of listPersistentAgents(viewer)) {
-		if (scope && !scope.has(status.id)) continue;
-		let text = "";
-		try {
-			const parts = extractMemorySourceParts(createPersistentAgentInstance(status.id).readL1b());
-			text = `## Durable memory\n\n${parts.sourceReviewTargetL1b.trim()}\n\n## Recent sessions\n\n${parts.preservedRecentContext.trim()}`;
-		} catch {
-			try { text = createPersistentAgentInstance(status.id).readL1b(); } catch { continue; }
-		}
-		if (!text.trim()) continue;
-		if (include && !include(status.id)) { leftOut.push(safeRoomLabel(status.displayName?.trim() || status.id)); continue; }
-		blocks.push({ room: safeRoomLabel(status.displayName?.trim() || status.id), text, tokens: memoryMetrics(text).estimatedTokens });
-	}
-	if (blocks.length === 0) return { context: "", sources: [], leftOut };
-
-	const render = (chosen: Array<{ room: string; text: string }>) => chosen.map((b) => `# Exxpert: ${b.room}\n\n${b.text}`).join("\n\n---\n\n");
-
-	const total = blocks.reduce((sum, b) => sum + b.tokens, 0);
-	if (total <= budgetTokens) {
-		return { context: render(blocks), sources: blocks.map((b) => b.room), leftOut };
-	}
-
-	const terms = queryTerms(question);
-	const scored = blocks
-		.map((b) => {
-			const lc = b.text.toLowerCase();
-			const score = terms.reduce((s, t) => s + (lc.split(t).length - 1), 0);
-			return { ...b, score };
-		})
-		.sort((a, z) => z.score - a.score || z.tokens - a.tokens);
-
-	const picked: Array<{ room: string; text: string }> = [];
-	let used = 0;
-	for (const b of scored) {
-		if (b.score === 0 && picked.length > 0) break;
-		const remaining = budgetTokens - used;
-		if (remaining <= 250) break;
-		if (b.tokens <= remaining) {
-			picked.push({ room: b.room, text: b.text });
-			used += b.tokens;
-		} else {
-			picked.push({ room: b.room, text: b.text.slice(0, remaining * 4) + "\n\n…(truncated)" });
-			used = budgetTokens;
-			break;
-		}
-	}
-	if (picked.length === 0) {
-		const big = [...blocks].sort((a, z) => z.tokens - a.tokens)[0];
-		picked.push({ room: big.room, text: big.text.slice(0, budgetTokens * 4) + "\n\n…(truncated)" });
-	}
-	return { context: render(picked), sources: picked.map((b) => b.room), leftOut };
 }
 
 export interface DigestRoomChange {
@@ -1017,6 +975,7 @@ function archiveChain(id: string): ArchiveChainLink[] {
 	for (const record of readEventRecords<AbsorbEventRecord>(id, (i) => i.absorbEventDir())) push(record);
 	for (const record of readEventRecords<ReviewEventRecord>(id, (i) => i.reviewEventDir())) push(record);
 	for (const record of readEventRecords<StructuralReviewEventRecord>(id, (i) => i.structuralReviewEventDir())) push(record);
+	for (const record of readEventRecords<{ approvedAt: string; paths?: { archivedL1bRelPath?: string } }>(id, (i) => i.chatLearnEventDir())) push(record);
 	// The memory edits: an archive delete records no snapshot, so it adds no link; every other edit does.
 	for (const record of readEventRecords<MemoryEditEventRecord>(id, (i) => i.memoryEditEventDir())) push(record);
 	links.sort((a, b) => a.ts - b.ts);
@@ -1038,9 +997,9 @@ export interface MemoryEventSectionDiff {
 }
 
 /** The history rows a diff can be served for: the two maintenance saves and the memory edits that snapshot the file they replace. */
-export type MemoryEventDiffKind = "learn" | "review" | "user_edit" | "migrate" | "undo";
+export type MemoryEventDiffKind = "learn" | "review" | "user_edit" | "migrate" | "undo" | "rename";
 
-export const MEMORY_EVENT_DIFF_KINDS: readonly MemoryEventDiffKind[] = ["learn", "review", "user_edit", "migrate", "undo"];
+export const MEMORY_EVENT_DIFF_KINDS: readonly MemoryEventDiffKind[] = ["learn", "review", "user_edit", "migrate", "undo", "rename"];
 
 export type MemoryNoteChangeKind = "added" | "archived" | "updated" | "moved" | "pinned" | "unpinned" | "closed" | "reopened";
 
@@ -1176,11 +1135,6 @@ function supersededReasonOf(id: string, reasons: ReadonlyMap<string, string> | u
 	return best?.reason;
 }
 
-/** A note's text as the pairing compares it: the "(saved …)" stamps off, whitespace collapsed. */
-function comparableNoteText(text: string): string {
-	return text.replace(/ ?\(saved [^)]*\)/g, "").replace(/\s+/g, " ").trim();
-}
-
 interface IndexedEntry {
 	entry: MemoryEntry;
 	topic: string;
@@ -1313,7 +1267,8 @@ export function readMemoryEventDiff(id: string, kind: MemoryEventDiffKind, event
 			// absent or unreadable — try the next place this kind is recorded
 		}
 	}
-	if (!record) return null;
+	// A Forget keeps no copy to compare, and shows no words.
+	if (!record || ("memoryEditId" in record && record.kind === "forget")) return null;
 	const ts = Date.parse(record.approvedAt);
 	if (!Number.isFinite(ts)) return null;
 	const beforeRel = archivedRelPathOf(instance, record);
@@ -1387,9 +1342,8 @@ export function readMemoryEventDiff(id: string, kind: MemoryEventDiffKind, event
 	}
 	// A memory-edit record says which of its three kinds it is; the history row
 	// derives its kind the same way, so the two always agree.
-	const recordKind: MemoryEventDiffKind = "memoryEditId" in record
-		? (record.kind === "migrate" ? "migrate" : record.kind === "undo" ? "undo" : "user_edit")
-		: kind;
+	const editKind = "memoryEditId" in record ? memoryEditHistoryKind(record) : kind;
+	const recordKind: MemoryEventDiffKind = editKind === "forget" ? "user_edit" : editKind;
 	const eventId = "absorbId" in record
 		? record.absorbId
 		: "reviewId" in record
@@ -1638,11 +1592,96 @@ export function listMemoryConversations(id: string): MemoryConversationRow[] {
 	return rows.reverse().slice(0, MEMORY_CONVERSATIONS_CAP);
 }
 
-/** History entries returned per room — plenty for the timeline, bounded for the wire. */
+/** History entries the Memory tab shows, and one page of the room's own History: plenty for the timeline, bounded for the wire. */
 const MEMORY_HISTORY_CAP = 40;
 
-function buildMemoryHistory(id: string): MemoryHistoryEvent[] {
-	const events: MemoryHistoryEvent[] = [];
+/** The kind a memory-edit record's history row and its "What changed" carry. */
+function memoryEditHistoryKind(record: { kind?: string }): "migrate" | "undo" | "rename" | "forget" | "user_edit" {
+	return record.kind === "migrate" || record.kind === "undo" || record.kind === "rename" || record.kind === "forget" ? record.kind : "user_edit";
+}
+
+/** `kind` is the save's: an open item a learn takes out of the list is removed, as its remove archives it; its tick is finished. */
+function historyChangeKind(row: MemoryChangeRow, kind: MemoryHistoryEvent["kind"]): MemoryHistoryChangeKind {
+	if (row.what === "archive") return row.change;
+	if (row.what === "page") return !row.before ? "remembered" : !row.after ? "folded" : "page-changed";
+	if (!row.before) return row.restored ? "restored" : "added";
+	if (!row.after) return row.archived?.length && !(kind === "chat-learn" && row.before.section === "Active Items" && row.before.entry.status !== "done") ? "archived" : "removed";
+	const was = row.before;
+	const is = row.after;
+	// The words exactly, as a row is told apart from no change at all: an edit of the spaces alone is a change of words.
+	if (was.entry.text !== is.entry.text) return "changed";
+	if (was.topic !== is.topic || was.section !== is.section) return "moved";
+	if (was.entry.pinned !== is.entry.pinned) return is.entry.pinned ? "pinned" : "unpinned";
+	return is.entry.status === "done" ? "finished" : "reopened";
+}
+
+/** A save's rows as History shows them; `undoable` false for a writer whose rows Undo never serves (a migration, a Remember). */
+function historyChangesOf(changes: unknown, saveId: string, undone: { rows: ReadonlySet<string>; by: ReadonlyMap<string, string> }, undoable: boolean, kind: MemoryHistoryEvent["kind"], standing: ReadonlySet<string>): MemoryHistoryChange[] | undefined {
+	if (!Array.isArray(changes)) return undefined;
+	const out: MemoryHistoryChange[] = [];
+	for (const row of changes as MemoryChangeRow[]) {
+		if (!row || (row.what !== "note" && row.what !== "page" && row.what !== "archive")) continue;
+		const change = historyChangeKind(row, kind);
+		const rowUndone = undone.rows.has(undoneRowKey(saveId, row.id));
+		if (row.forgotten) {
+			const noteId = row.what === "note" ? row.id : row.what === "archive" ? row.note.entry.id : undefined;
+			const earlierWords = Boolean(noteId) && standing.has(entryBaseId(noteId!));
+			out.push({ change, note: null, forgotten: true, ...(earlierWords ? { earlierWords: true as const } : {}), ...(rowUndone ? { undone: true as const } : {}) });
+			continue;
+		}
+		const undoneBy = rowUndone && undoable && row.what === "note" && row.id ? undone.by.get(undoneRowKey(saveId, row.id)) : undefined;
+		const textOf = (side: { entry: { text: string } } | { title: string } | null | undefined) => (side ? ("title" in side ? side.title : side.entry.text.trim()) : undefined);
+		// A note deleted for good keeps its first words only: the line says the rest is gone.
+		const before = row.what === "archive" ? (row.change === "deleted" ? `${textOf(row.note)}${row.cut ? "…" : ""}` : undefined) : textOf(row.before);
+		const after = row.what === "archive" ? (row.change === "kept" ? textOf(row.note) : undefined) : textOf(row.after);
+		const topic = row.what === "archive" ? row.note.topic : row.what === "note" ? (row.after ?? row.before)?.topic : undefined;
+		out.push({
+			change,
+			note: undoable && row.what === "note" && row.id && !rowUndone ? row.id : null,
+			...(before !== undefined ? { before } : {}),
+			...(after !== undefined ? { after } : {}),
+			...(topic ? { topic } : {}),
+			...(row.what === "note" && row.before && row.after && row.before.topic !== row.after.topic ? { fromTopic: row.before.topic } : {}),
+			...(rowUndone ? { undone: true as const } : {}),
+			...(undoneBy ? { redo: { saveId: undoneBy, note: row.id } } : {}),
+		});
+	}
+	return out;
+}
+
+/** The ids of the notes in memory and the archive's rows: a deleted row about one of them took only earlier words. */
+function standingNoteIds(id: string): ReadonlySet<string> {
+	const ids = new Set<string>();
+	try {
+		for (const topic of readMemoryDocument(id).topics) for (const entry of topic.entries) if (entry.id) ids.add(entry.id);
+		for (const entry of readArchive(id)) ids.add(entry.id);
+	} catch { /* no memory to read: no note stands */ }
+	return ids;
+}
+
+/** A save is undone when an older undo put its file back, or every row of it an undo serves was put back. */
+function saveUndone(saveId: string, changes: MemoryHistoryChange[] | undefined, undoneRows: ReadonlySet<string>, undoneSaves: ReadonlySet<string>): boolean {
+	if (undoneSaves.has(saveId)) return true;
+	return Boolean(changes?.length) && changes!.every((change) => change.undone === true || (change.note === null && change.change !== "folded")) && changes!.some((change) => change.undone === true);
+}
+
+/** One History row before its words are read: its time and id, and how to read the rest. */
+interface HistoryEntry {
+	ts: number;
+	id: string | null;
+	kind: MemoryHistoryEvent["kind"];
+	read: () => MemoryHistoryEvent;
+	/** A save of the memory update, by the update's line: History lists the update once. */
+	move?: string;
+}
+
+/**
+ * The room's History, newest first, each row read only when asked for: a room with years of saves reads the change
+ * rows and archived copies of the rows a page shows, not of every save.
+ */
+function memoryHistoryEntries(id: string): HistoryEntry[] {
+	const entries: HistoryEntry[] = [];
+	const add = (approvedAt: string, kind: MemoryHistoryEvent["kind"], eventId: string | null | undefined, read: () => MemoryHistoryEvent) => entries.push({ ts: Date.parse(approvedAt), id: eventId ?? null, kind, read });
 	// Older records carry no title; while their entry is still in the file its heading supplies one, joined on checkpoint_id so a title never comes from another entry.
 	const titleByCheckpoint = new Map<string, string>();
 	for (const s of readRoomSessions(id)) if (s.checkpointId) titleByCheckpoint.set(s.checkpointId, s.title);
@@ -1657,105 +1696,227 @@ function buildMemoryHistory(id: string): MemoryHistoryEvent[] {
 			return false;
 		}
 	};
-	// An undone save's row stays and carries the mark: a timeline that drops it would show memory changing for no visible reason.
+	// A save whose every row was forgotten has no words left to show.
+	const wordsLeft = (changes: MemoryHistoryChange[] | undefined): boolean => !changes?.length || changes.some((change) => !change.forgotten);
 	const memoryEdits = readEventRecords<MemoryEditEventRecord>(id, (instance) => instance.memoryEditEventDir());
-	const undoneSaveIds = new Set(memoryEdits.filter((record) => record.kind === "undo" && record.undoneSaveId).map((record) => String(record.undoneSaveId)));
-	for (const record of readCheckpoints(id)) {
+	// What every undo put back: rows by save and note, and the saves an undo put back whole.
+	const undone = undoneRowsOf(memoryEdits);
+	const { rows: undoneRows, saves: undoneSaves } = undone;
+	let instance: ReturnType<typeof createPersistentAgentInstance> | null = null;
+	try {
+		instance = createPersistentAgentInstance(id);
+	} catch { /* no room: no rows */ }
+	// The notes that stand, read once and only when a row is read.
+	let standing: ReadonlySet<string> | undefined;
+	const rowsOf = (record: unknown, saveId: string | null | undefined, undoable: boolean, kind: MemoryHistoryEvent["kind"]) => (saveId && instance ? historyChangesOf(readChangeLog(instance, record)?.changes, saveId, undone, undoable, kind, (standing ??= standingNoteIds(id))) : undefined);
+	for (const record of readCheckpoints(id)) add(record.approvedAt, "checkpoint", record.checkpointId, () => {
 		const fallback = record.checkpointId ? titleByCheckpoint.get(record.checkpointId) : undefined;
-		events.push({ ts: Date.parse(record.approvedAt), kind: "checkpoint", id: record.checkpointId ?? null, saveId: record.checkpointId ?? null, title: record.checkpoint?.approvedEntry?.title ?? fallback ?? null });
-	}
-	for (const record of readEventRecords<AbsorbEventRecord>(id, (instance) => instance.absorbEventDir())) {
+		const changes = rowsOf(record, record.checkpointId, false, "checkpoint");
+		return { ts: Date.parse(record.approvedAt), kind: "checkpoint", id: record.checkpointId ?? null, saveId: record.checkpointId ?? null, title: record.checkpoint?.approvedEntry?.title ?? fallback ?? null, ...(changes ? { changes } : {}) };
+	});
+	for (const record of readEventRecords<AbsorbEventRecord>(id, (instance) => instance.absorbEventDir())) add(record.approvedAt, "learn", record.absorbId, () => {
 		const absorb = record.absorb;
-		events.push({
+		const changes = rowsOf(record, record.absorbId, true, "learn");
+		return {
 			ts: Date.parse(record.approvedAt),
 			kind: "learn",
 			id: record.absorbId ?? null,
 			saveId: record.absorbId ?? null,
-			diffable: Boolean(record.absorbId) && diffable(record),
+			diffable: Boolean(record.absorbId) && wordsLeft(changes) && diffable(record),
 			sessions: absorb ? Math.max(0, absorb.recentContextEntryCountBefore - absorb.recentContextEntryCountAfter) : null,
 			deepTokensBefore: absorb?.stableMemoryEstimatedTokensBefore ?? null,
 			deepTokensAfter: absorb?.stableMemoryEstimatedTokensAfter ?? null,
-			...(record.absorbId && undoneSaveIds.has(record.absorbId) ? { undone: true } : {}),
+			...(record.absorbId && saveUndone(record.absorbId, changes, undoneRows, undoneSaves) ? { undone: true } : {}),
+			...(changes ? { changes } : {}),
+		};
+	});
+	// A learn's saves (memory-learn.ts): "learn" above is Memorize's. Its rows say what changed, and Undo takes it back whole.
+	// The move's saves, by id, with what their line said: an Undo of one names it in those words.
+	const moves = new Map<string, { summaries: number; rewritten: boolean }>();
+	for (const record of readEventRecords<{ chatLearnId?: string; approvedAt: string; trigger?: unknown; lineId?: unknown; run?: { summaries?: unknown; rewritten?: unknown } }>(id, (instance) => instance.chatLearnEventDir())) {
+		if (record.trigger === "summaries" && record.chatLearnId) moves.set(record.chatLearnId, { summaries: Number(record.run?.summaries) || 0, rewritten: Number(record.run?.rewritten) > 0 });
+		add(record.approvedAt, "chat-learn", record.chatLearnId, () => {
+			const changes = rowsOf(record, record.chatLearnId, true, "chat-learn");
+			return {
+				ts: Date.parse(record.approvedAt),
+				kind: "chat-learn",
+				id: record.chatLearnId ?? null,
+				saveId: record.chatLearnId ?? null,
+				// The move rewrote the room's older notes: History says so as its chat line does.
+				...(Number(record.run?.rewritten) > 0 ? { rewritten: true } : {}),
+				...(record.trigger === "summaries" ? { upgrade: true } : {}),
+				...(record.chatLearnId && saveUndone(record.chatLearnId, changes, undoneRows, undoneSaves) ? { undone: true } : {}),
+				...(changes ? { changes } : {}),
+			};
 		});
+		if (record.trigger === "summaries" && typeof record.lineId === "string") entries[entries.length - 1].move = record.lineId;
 	}
 	// Note-level Review saves and the older whole-rewrite ones: both are reviews to a person.
-	for (const record of readEventRecords<ReviewEventRecord>(id, (instance) => instance.reviewEventDir())) {
-		events.push({
+	for (const record of readEventRecords<ReviewEventRecord>(id, (instance) => instance.reviewEventDir())) add(record.approvedAt, "review", record.reviewId, () => {
+		const changes = rowsOf(record, record.reviewId, true, "review");
+		return {
 			ts: Date.parse(record.approvedAt),
 			kind: "review",
 			id: record.reviewId ?? null,
 			saveId: record.reviewId ?? null,
-			diffable: Boolean(record.reviewId) && diffable(record),
+			diffable: Boolean(record.reviewId) && wordsLeft(changes) && diffable(record),
 			tokenDelta: record.review?.reviewTargetEstimatedTokenDelta ?? null,
 			topicsTidied: record.review?.topicsTidied ?? null,
 			notesChanged: record.review?.notesChanged ?? null,
-			...(record.reviewId && undoneSaveIds.has(record.reviewId) ? { undone: true } : {}),
-		});
-	}
-	for (const record of readEventRecords<StructuralReviewEventRecord>(id, (instance) => instance.structuralReviewEventDir())) {
-		events.push({
-			ts: Date.parse(record.approvedAt),
-			kind: "review",
-			id: record.structuralReviewId ?? null,
-			saveId: record.structuralReviewId ?? null,
-			diffable: Boolean(record.structuralReviewId) && diffable(record),
-			tokenDelta: record.structuralReview?.reviewTargetEstimatedTokenDelta ?? null,
-			...(record.structuralReviewId && undoneSaveIds.has(record.structuralReviewId) ? { undone: true } : {}),
-		});
-	}
+			...(record.reviewId && saveUndone(record.reviewId, changes, undoneRows, undoneSaves) ? { undone: true } : {}),
+			...(changes ? { changes } : {}),
+		};
+	});
+	for (const record of readEventRecords<StructuralReviewEventRecord>(id, (instance) => instance.structuralReviewEventDir())) add(record.approvedAt, "review", record.structuralReviewId, () => ({
+		ts: Date.parse(record.approvedAt),
+		kind: "review",
+		id: record.structuralReviewId ?? null,
+		saveId: record.structuralReviewId ?? null,
+		diffable: Boolean(record.structuralReviewId) && diffable(record),
+		tokenDelta: record.structuralReview?.reviewTargetEstimatedTokenDelta ?? null,
+		...(record.structuralReviewId && undoneSaves.has(record.structuralReviewId) ? { undone: true } : {}),
+	}));
 	for (const record of memoryEdits) {
-		events.push({
-			ts: Date.parse(record.approvedAt),
-			kind: record.kind === "migrate" ? "migrate" : record.kind === "undo" ? "undo" : "user_edit",
-			id: record.memoryEditId ?? null,
-			saveId: record.memoryEditId ?? null,
-			diffable: Boolean(record.memoryEditId) && diffable(record),
-			entryId: record.entryId ?? null,
-			operation: record.entryOperation ?? null,
-			...(record.entryOperation === "archive_delete" ? { topic: record.edit?.topic ?? null } : {}),
-			entriesAssigned: record.entriesAssigned ?? null,
-			...(record.kind === "undo" ? { undoneSaveId: record.undoneSaveId ?? null, undoneKind: record.undoneKind ?? null, undoneAt: record.undoneAt ?? null } : {}),
+		const kind = memoryEditHistoryKind(record);
+		add(record.approvedAt, kind, record.memoryEditId, () => {
+			const changes = kind === "forget" ? undefined : rowsOf(record, record.memoryEditId, kind !== "migrate", kind);
+			return {
+				ts: Date.parse(record.approvedAt),
+				kind,
+				id: record.memoryEditId ?? null,
+				saveId: record.memoryEditId ?? null,
+				diffable: Boolean(record.memoryEditId) && wordsLeft(changes) && diffable(record),
+				entryId: record.entryId ?? null,
+				operation: record.entryOperation ?? null,
+				...(record.entryOperation === "archive_delete" ? { topic: record.edit?.topic ?? null } : {}),
+				entriesAssigned: record.entriesAssigned ?? null,
+				...(((kind === "forget" && record.entryOperation === "delete") || (kind === "user_edit" && record.entryOperation === "shorten")) && typeof record.requestId === "string" ? { askedIn: forgottenRowKeyOfSave(record.requestId) ?? record.requestId } : {}),
+				...(kind === "forget" && Array.isArray(record.forgotten?.notes) && Array.isArray(record.forgotten?.pages) ? { forgottenNotes: record.forgotten.notes.length, forgottenPages: record.forgotten.pages.length } : {}),
+				...(record.kind === "undo" ? { undoneSaveId: record.undoneSaveId ?? null, undoneKind: record.undoneKind ?? null, undoneAt: record.undoneAt ?? null, ...(record.undoneNote ? { undoneNote: record.undoneNote } : { ...(record.undoneSaveId && moves.has(record.undoneSaveId) ? { undoneMove: moves.get(record.undoneSaveId) } : {}) }) } : {}),
+				...(changes ? { changes } : {}),
+			};
 		});
 	}
-	return events.filter((e) => Number.isFinite(e.ts)).sort((a, b) => b.ts - a.ts).slice(0, MEMORY_HISTORY_CAP);
+	return entries.filter((entry) => Number.isFinite(entry.ts)).sort((a, b) => b.ts - a.ts || String(b.id ?? "").localeCompare(String(a.id ?? "")));
 }
 
+/** Where a History page ends: the save's time and id, so the next page starts after it whatever saves share a time. */
+function historyCursorOf(event: Pick<MemoryHistoryEvent, "ts" | "id">): string {
+	return `${String(event.ts).padStart(15, "0")}_${event.id ?? ""}`;
+}
+
+/** The newest page of the room's History. */
 export function buildRoomMemoryHistory(agentId: string): MemoryHistoryEvent[] {
-	return buildMemoryHistory(agentId);
+	return buildRoomMemoryHistoryPage(agentId).history;
+}
+
+/** The Memory tab's Changes filters: every change, or those that took a note out (to the archive, deleted from it, or an add undone). */
+export type MemoryChangesFilter = "all" | "removed";
+
+/** How the Memory tab's Changes reads the history: one filter and the words searched for. */
+export interface MemoryChangesQuery {
+	filter: MemoryChangesFilter;
+	/** Matched, ignoring case, in a row's words before and after and its topics; empty matches every row. */
+	q: string;
+}
+
+function changeRemoved(change: MemoryHistoryChange): boolean {
+	return change.change === "archived" || change.change === "deleted" || (change.change === "added" && change.undone === true);
+}
+
+function changeMatches(change: MemoryHistoryChange, needle: string): boolean {
+	return [change.before, change.after, change.topic, change.fromTopic].some((words) => words?.toLowerCase().includes(needle));
+}
+
+/**
+ * The history as Changes lists it. An undo's own save is left out: it shows as "Undone" on the change it took back,
+ * with that change's Redo. Each save keeps only its rows the filter and search keep, and a save left with none is
+ * dropped. A save without rows (one from before the change log) has nothing to match, so it stays only in All with
+ * no words searched for.
+ */
+function changesView(event: MemoryHistoryEvent, query: MemoryChangesQuery): MemoryHistoryEvent | null {
+	const needle = query.q.trim().toLowerCase();
+	if (event.kind === "undo") return null;
+	if (!event.changes) return query.filter === "all" && !needle ? event : null;
+	const changes = event.changes.filter((change) => (query.filter === "all" || changeRemoved(change)) && (!needle || changeMatches(change, needle)));
+	return changes.length > 0 ? { ...event, changes } : null;
+}
+
+/**
+ * One page of the room's History, newest first, and where the next one starts, when there is one; `changes` reads it
+ * as the Memory tab's Changes. Where the room learns by itself, the first page says what learning cost this week; a
+ * usage log that can't be read says nothing. `save` asks for that one save alone, however old; none when it is gone.
+ */
+export function buildRoomMemoryHistoryPage(agentId: string, before?: string, changes?: MemoryChangesQuery, save?: string): { history: MemoryHistoryEvent[]; next?: string; learningCost?: ReturnType<typeof learningCostThisWeek> } {
+	return oneReadOfRecords(() => {
+		// Each entry's id is its save's, so only that save is read; a save of the move of saved summaries reads as the whole
+		// move, oldest change first, as its one line in the chat names it.
+		if (save) {
+			const move = new Set(savesOfMoveNewestFirst(readChangeSaves(createPersistentAgentInstance(agentId)), save));
+			const read = memoryHistoryEntries(agentId).filter((entry) => entry.id === save || (entry.id !== null && move.has(entry.id))).map((entry) => ({ id: entry.id, ts: entry.ts, event: entry.read() }));
+			const named = read.find((each) => each.id === save);
+			if (!named || read.length === 1) return { history: named ? [named.event] : [] };
+			return { history: [{ ...named.event, changes: read.sort((a, b) => a.ts - b.ts).flatMap((each) => each.event.changes ?? []) }] };
+		}
+		// Read newest first, as far as the page and one more, which says whether there is a next page.
+		const page: MemoryHistoryEvent[] = [];
+		let more = false;
+		// The memory update's saves read as one row, its newest, with no list: a person sees one update, not its steps.
+		const entries = memoryHistoryEntries(agentId);
+		const newest = new Map<string, HistoryEntry>();
+		for (const entry of entries) if (entry.move && !newest.has(entry.move)) newest.set(entry.move, entry);
+		for (const entry of entries) {
+			if (!changes && entry.move && newest.get(entry.move) !== entry) continue;
+			if (before && historyCursorOf(entry) >= before) continue;
+			if (!changes && page.length === MEMORY_HISTORY_CAP) {
+				more = true;
+				break;
+			}
+			const read = changes ? changesView(entry.read(), changes) : entry.read();
+			if (!read) continue;
+			const { changes: _list, ...unlisted } = read;
+			const event = !changes && entry.move ? unlisted : read;
+			if (page.length === MEMORY_HISTORY_CAP) {
+				more = true;
+				break;
+			}
+			page.push(entry.move ? { ...event, move: entry.move } : event);
+		}
+		let learningCost: ReturnType<typeof learningCostThisWeek> | undefined;
+		if (!before && memoryOn(agentId)) {
+			try {
+				learningCost = learningCostThisWeek(agentId);
+			} catch {
+				learningCost = undefined;
+			}
+		}
+		return { history: page, ...(more && page.length > 0 ? { next: historyCursorOf(page[page.length - 1]) } : {}), ...(learningCost ? { learningCost } : {}) };
+	});
 }
 
 export function buildRoomMemory(status: PersistentAgentStatus): RoomMemoryDetail {
-	const summary = summarizeRoom(status);
-	let memoryMap: MemoryMapRow[] = [];
-	let memoryTopics: MemoryTopicRow[] = [];
-	try {
-		const stored = createPersistentAgentInstance(status.id).readL1b();
-		memoryMap = buildFullMemoryMap(stored);
-		memoryTopics = readRoomTopics(stored);
-	} catch {
-		memoryMap = [];
-	}
-	// Newest first, each with its own recorded date, so any time shown belongs to that session.
-	const recentSessions = sessionsWithReceipts(status.id, readRoomSessions(status.id));
-	return {
-		...summary,
-		l1aExists: status.l1a.exists,
-		memoryMap,
-		memoryTopics,
-		recentSessions,
-		history: buildMemoryHistory(status.id),
-		maturity: roomMaturity(summary),
-	};
+	return oneReadOfRecords(() => {
+		const summary = summarizeRoom(status);
+		let memoryMap: MemoryMapRow[] = [];
+		let memoryTopics: MemoryTopicRow[] = [];
+		try {
+			const stored = createPersistentAgentInstance(status.id).readL1b();
+			memoryMap = buildFullMemoryMap(stored);
+			memoryTopics = readRoomTopics(stored);
+		} catch {
+			memoryMap = [];
+		}
+		// Newest first, each with its own recorded date, so any time shown belongs to that session.
+		const recentSessions = sessionsWithReceipts(status.id, readRoomSessions(status.id));
+		return {
+			...summary,
+			l1aExists: status.l1a.exists,
+			memoryMap,
+			memoryTopics,
+			recentSessions,
+			history: memoryHistoryEntries(status.id).slice(0, MEMORY_HISTORY_CAP).map((entry) => entry.read()),
+			maturity: roomMaturity(summary),
+		};
+	});
 }
 
-// The app's ids are padded to four digits at least (RC-0001, m-0012): a real "m-150" in the person's words stays.
-const MEMORY_ID = String.raw`(?:RC-\d{4,}|m-\d{4,})(?:\s*[\u2013\u2014-]\s*(?:RC-\d{4,}|m-\d{4,}))?`;
-
-/** An answer from memory as the person reads it: the engine's ids (RC-0001, m-0012) taken out with the separator or brackets that held them, so "Room · RC-0001" reads "Room". */
-export function withoutMemoryIds(text: string): string {
-	return text
-		.replace(new RegExp(String.raw`\s*\(\s*${MEMORY_ID}(?:\s*,\s*${MEMORY_ID})*\s*\)`, "g"), "")
-		.replace(new RegExp(String.raw`\s*\[\s*${MEMORY_ID}(?:\s*,\s*${MEMORY_ID})*\s*\]`, "g"), "")
-		.replace(new RegExp(String.raw`\s*[·,;]\s*${MEMORY_ID}(?:\s*,\s*${MEMORY_ID})*`, "g"), "")
-		.replace(new RegExp(String.raw`[ \t]*\b${MEMORY_ID}\b`, "g"), "");
-}

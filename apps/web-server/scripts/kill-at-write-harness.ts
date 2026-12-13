@@ -23,7 +23,8 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { authedFetch, keptPort, killSmokeServer, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, waitForServer } from "./smoke-server-process.js";
+import { askForget, authedFetch, keptPort, killSmokeServer, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, waitForServer } from "./smoke-server-process.js";
+import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -50,8 +51,15 @@ const UPLOAD_BYTES = Buffer.from(`${"attachment body ".repeat(4096)}end\n`);
 const ROOM_NAME = "Kill Created Room";
 export const AGENT = "kill-room";
 export const THREAD = "pi_kill_room";
+/** The one chat the delete's smoke makes of the room: closed parts, the conversation above read in place, and a live part. */
+export const ONE_CHAT = "pi_kill_one_chat";
+/** Words in each place a delete of the whole chat reaches: the earlier conversation, a closed part, the live part and a learned note. */
+/** The message of hers kill-at-write-forget-messages-smoke.ts deletes: the one with the closed words. */
+export const DELETED_ITEM = "u_one_0";
+export const DELETED_WORDS = { earlier: `keep ${SECRET}`, closed: `closed ${SECRET}`, live: `live ${SECRET}`, note: `noted ${SECRET}` };
 const REQUEST_ID = "kill-add-request";
-const MODEL = { provider: "fake-gpt", model: "gpt-fake" };
+const FORGET_NOTE_REQUEST_ID = "kill-forget-note-request";
+export const MODEL = { provider: "fake-gpt", model: "gpt-fake" };
 
 function sse(res: http.ServerResponse, payload: unknown): void {
 	res.write(`data: ${JSON.stringify(payload)}\n\n`);
@@ -76,6 +84,8 @@ export const HELD_TAIL = " And it ends here.";
 export const askedSiteOf = (hold: string) => `https://${hold.replace("hold-answer-", "asked-")}.example.com/page`;
 /** A last message with a word like this is refused, as a provider refuses a bad request. */
 const REFUSE_WORD = /refuse-answer-[a-z0-9-]+/;
+/** A last message with a word like this is refused once the row releases it (releaseAnswer), so a page sees the question before it fails. */
+const REFUSE_HELD_WORD = /refuse-held-answer-[a-z0-9-]+/;
 /** A last message with a word like this is refused the first time and held after, so a Try again stays in flight. */
 const REFUSE_ONCE_WORD = /refuse-once-answer-[a-z0-9-]+/;
 /** A last message with a word like this is answered up to the model's output limit, so the answer ends cut off. */
@@ -93,13 +103,29 @@ function lastMessageOf(body: string): string {
 	}
 }
 
+/**
+ * The newest message that is not a room-state copy, where the words below are
+ * looked for: a turn whose room state changed (a scheduled answer through an
+ * open room, or the turn after it) sends a fresh copy after the person's message.
+ */
+function wordsMessageOf(body: string): string {
+	try {
+		const messages: unknown[] = JSON.parse(body).messages ?? [];
+		const textOf = (content: unknown) => (typeof content === "string" ? content : Array.isArray(content) ? content.map((part) => String(part?.text ?? "")).join("") : "");
+		const isCopy = (message: any) => textOf(message?.content).startsWith(ROOM_STATE_HEADING);
+		return JSON.stringify([...messages].reverse().find((message) => !isCopy(message)) ?? "");
+	} catch {
+		return "";
+	}
+}
+
 export const provider = http.createServer((req, res) => {
 	const body: Buffer[] = [];
 	req.on("data", (chunk) => body.push(chunk));
 	req.on("end", () => {
 		const raw = Buffer.concat(body).toString();
-		const last = lastMessageOf(raw);
-		lastMessagesHeard.push(last);
+		lastMessagesHeard.push(lastMessageOf(raw));
+		const last = wordsMessageOf(raw);
 		try {
 			const request = JSON.parse(raw);
 			requestsHeard.push({ model: String(request.model ?? ""), tools: (request.tools ?? []).map((tool: any) => String(tool?.function?.name ?? tool?.name ?? "")), messages: JSON.stringify(request.messages ?? []) });
@@ -107,6 +133,11 @@ export const provider = http.createServer((req, res) => {
 		const once = REFUSE_ONCE_WORD.exec(last)?.[0];
 		const refuseNow = once !== undefined && !refusedOnce.has(once);
 		if (once) refusedOnce.add(once);
+		const refuseHeld = REFUSE_HELD_WORD.exec(last)?.[0];
+		if (refuseHeld) {
+			heldAnswers.set(refuseHeld, () => res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "This request was refused.", type: "invalid_request_error" } })));
+			return;
+		}
 		if (REFUSE_WORD.test(last) || refuseNow) {
 			res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "This request was refused.", type: "invalid_request_error" } }));
 			return;
@@ -243,6 +274,11 @@ export interface Save {
 }
 
 const waitUntil = waitEvery(20);
+/** The newest message the delete of messages counted, by the home it runs in. */
+/** The files that held the words a delete of messages takes, by run, before its first try. */
+const heldBefore = new Map<string, string[]>();
+/** What a delete of one message leaves: the chat's other words and the note learned from it. */
+const wordsStaying = (run: Run): string[] => (["earlier", "live", "note"] as const).filter((place) => wordsOnDisk(run.home, DELETED_WORDS[place]).length === 0).map((place) => `the ${place} words went too`);
 const json = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 export const roomUrl = (run: Run, rest = "") => `${run.base}/api/persistent-agents/${AGENT}${rest}`;
 const shelfDirOf = (run: Run) => path.join(agentsRootOf(run.home), AGENT, shelfDirName);
@@ -260,13 +296,15 @@ export async function readJsonAnswer(url: string): Promise<{ status: number; bod
 }
 
 /** What every save must leave, whatever it was: the room opens and what was saved before is still there. */
-export async function roomProblems(run: Run): Promise<string[]> {
+/** `seed` "once or gone": a Forget on the seed note may have taken it (seedNoteWholeOrGone says whether whole). */
+export async function roomProblems(run: Run, seed: "once" | "once or gone" = "once"): Promise<string[]> {
 	const problems: string[] = [];
 	const status = await readJsonAnswer(roomUrl(run, "/status"));
 	if (status.status !== 200 || status.body?.status === "error") problems.push(`room status ${status.status} ${status.body?.status}: ${(status.body?.errors ?? []).join("; ")}`);
 	const notes = await readJsonAnswer(roomUrl(run, "/memory/entries"));
 	if (notes.status !== 200) problems.push(`memory refused: ${notes.status}`);
-	if (count(coreOf(run), SEED_NOTE) + (await archiveRows(run)).filter((row) => row.text === SEED_NOTE).length !== 1) problems.push("the seed note is not there exactly once");
+	const seedRows = count(coreOf(run), SEED_NOTE) + (await archiveRows(run)).filter((row) => row.text === SEED_NOTE).length;
+	if (seedRows !== 1 && !(seed === "once or gone" && seedRows === 0)) problems.push("the seed note is not there exactly once");
 	const files = await readJsonAnswer(roomUrl(run, "/files"));
 	for (const file of files.body?.files ?? []) if (!file.bytes) problems.push(`an empty attachment is listed: ${file.name}`);
 	if (!(files.body?.files ?? []).some((file: any) => file.name === "seed.txt")) problems.push("the seed attachment is gone");
@@ -293,13 +331,35 @@ async function archiveRows(run: Run): Promise<Array<{ id: string; text: string; 
 	return archive.body?.entries ?? [];
 }
 
-function wordsOnDisk(dir: string, found: string[] = []): string[] {
+function wordsOnDisk(dir: string, words = SECRET, found: string[] = []): string[] {
 	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
 		const file = path.join(dir, entry.name);
-		if (entry.isDirectory()) wordsOnDisk(file, found);
-		else if (entry.isFile() && fs.readFileSync(file).includes(SECRET)) found.push(file);
+		if (entry.isDirectory()) wordsOnDisk(file, words, found);
+		else if (entry.isFile() && fs.readFileSync(file).includes(words)) found.push(file);
 	}
 	return found;
+}
+
+/** The Forget records of the room's notes: one per Forget, however often it was sent. */
+function forgetNoteRecords(run: Run): number {
+	const dir = path.join(agentsRootOf(run.home), AGENT, "events", "memory-edit");
+	if (!fs.existsSync(dir)) return 0;
+	return fs.readdirSync(dir).filter((name) => {
+		try {
+			return name.endsWith(".json") && JSON.parse(fs.readFileSync(path.join(dir, name), "utf-8")).kind === "forget";
+		} catch {
+			return false;
+		}
+	}).length;
+}
+
+/** The seed note after a Forget a kill cut: whole in the core, or gone from every file of the room. */
+function seedNoteWholeOrGone(run: Run): string[] {
+	const inCore = count(coreOf(run), SEED_NOTE);
+	if (inCore > 1) return ["the note is doubled"];
+	if (inCore === 1) return [];
+	const left = wordsOnDisk(path.join(agentsRootOf(run.home), AGENT), SEED_NOTE);
+	return left.length ? [`the forgotten note stayed in ${left.map((file) => path.relative(run.home, file)).join(", ")}`] : [];
 }
 
 function answered(answer: Answer, what: string): string[] {
@@ -349,6 +409,8 @@ async function roomsMade(run: Run): Promise<any[]> {
 }
 
 export function saves(approveBody: unknown, seedEntryId: string): Save[] {
+	// Forget's question is asked once a run, so the same Forget sent again after the restart carries the same key.
+	const forgets = new WeakMap<Run, Promise<() => Promise<Response>>>();
 	return [
 		{
 			name: "turn",
@@ -360,7 +422,10 @@ export function saves(approveBody: unknown, seedEntryId: string): Save[] {
 		},
 		{
 			name: "forget",
-			send: (run) => authedFetch(roomUrl(run, "/memento"), json({ conversationId: THREAD })),
+			send: (run) => {
+				if (!forgets.has(run)) forgets.set(run, askForget(roomUrl(run, "/memento"), THREAD));
+				return forgets.get(run)!.then((forget) => forget());
+			},
 			afterRestart: async (run) => {
 				const problems = await roomProblems(run);
 				const status = await readJsonAnswer(roomUrl(run, "/status"));
@@ -430,6 +495,38 @@ export function saves(approveBody: unknown, seedEntryId: string): Save[] {
 			},
 		},
 		{
+			name: "forget a note",
+			send: (run) => authedFetch(roomUrl(run, `/memory/entries/${seedEntryId}/forget`), json({ requestId: FORGET_NOTE_REQUEST_ID })),
+			afterRestart: async (run) => [...await roomProblems(run, "once or gone"), ...seedNoteWholeOrGone(run)],
+			afterRetry: async (run, answer) => {
+				const problems = [...answered(answer, "Forget on the note"), ...await roomProblems(run, "once or gone"), ...seedNoteWholeOrGone(run)];
+				if (count(coreOf(run), SEED_NOTE) !== 0) problems.push("the forgotten note is still in the core");
+				const records = forgetNoteRecords(run);
+				if (records !== 1) problems.push(`${records} Forget records for one Forget on a note`);
+				return problems;
+			},
+		},
+		{
+			// In the room kill-at-write-forget-messages-smoke.ts makes: her message in the chat's closed part, with its answer
+			// and the summary covering it, which the close carried into the open file; the note learned from the chat stays.
+			name: "forget-messages",
+			// As the page sends it, and the same request sent again. The files holding the words are noted before the first.
+			send: async (run) => {
+				if (!heldBefore.has(run.home)) heldBefore.set(run.home, wordsOnDisk(run.home, DELETED_WORDS.closed).sort());
+				return authedFetch(roomUrl(run, `/threads/${ONE_CHAT}/forget-messages`), json({ item: DELETED_ITEM, room: AGENT }));
+			},
+			afterRestart: async (run) => {
+				const problems = [...await roomProblems(run), ...wordsStaying(run)];
+				const left = wordsOnDisk(run.home, DELETED_WORDS.closed).sort();
+				if (left.length > 0 && left.join() !== heldBefore.get(run.home)?.join()) problems.push(`a delete half done: only ${left.map((file) => path.relative(run.home, file)).join(", ")} still hold the words`);
+				return problems;
+			},
+			afterRetry: async (run, answer) => {
+				const left = wordsOnDisk(run.home, DELETED_WORDS.closed);
+				return [...answered(answer, "the delete of messages"), ...await roomProblems(run), ...wordsStaying(run), ...left.map((file) => `deleted words stayed in ${path.relative(run.home, file)}`)];
+			},
+		},
+		{
 			name: "upload",
 			answerMark: /\.upload-[^\\/]*\.json$/,
 			send: (run) => authedFetch(roomUrl(run, "/files"), json({ filename: UPLOAD_NAME, contentBase64: UPLOAD_BYTES.toString("base64") })),
@@ -459,7 +556,111 @@ export function saves(approveBody: unknown, seedEntryId: string): Save[] {
 				return made.length === 1 ? [] : [`${made.length} rooms from one create`];
 			},
 		},
+		{
+			name: "delete a room for good",
+			prepare: addDoomedRoom,
+			send: (run) => {
+				// A start clears the task files it finds, so they are made once the server runs.
+				if (fs.existsSync(path.join(agentsRootOf(run.home), DOOMED))) writeDoomed(path.join(run.home, ".exxperts", "app", "artifacts", "tasks", DOOMED_FILES, "report.html"), "<html></html>\n");
+				return authedFetch(`${run.base}/api/persistent-agents/${DOOMED}/purge`, json({ confirmation: `DELETE ${DOOMED} FOREVER` }));
+			},
+			afterRestart: async (run) => {
+				const problems = await roomProblems(run);
+				// Killed before the delete began: the room is there, whole, with what it keeps elsewhere.
+				if (fs.existsSync(path.join(agentsRootOf(run.home), DOOMED, "agent.json"))) return [...problems, ...doomedRoomPlaces(run.home).filter((place) => !place.startClears && !fs.existsSync(place.file)).map((place) => `a room that was not deleted lost its ${place.name}`)];
+				return [...problems, ...doomedRoomLeft(run.home)];
+			},
+			afterRetry: async (run, answer) => {
+				const problems = [...(answer.status < 300 || answer.status === 404 ? [] : [`the retry of the delete was refused: ${answer.status}`]), ...doomedRoomLeft(run.home)];
+				const made = await authedFetch(`${run.base}/api/persistent-agents`, json({ displayName: DOOMED_NAME, userName: "Synthetic User", preferredUserAddress: "Synthetic User" }));
+				if (made.status >= 300) return [...problems, `a new room of the same name was refused: ${made.status}`];
+				const room = (await roomsMade(run))[0]?.id;
+				const tasks = await readJsonAnswer(`${run.base}/api/persistent-agents/${room}/schedules`);
+				const runs = await readJsonAnswer(`${run.base}/api/persistent-agents/${room}/background-runs`);
+				if (tasks.status !== 200 || JSON.stringify(tasks.body).includes(DOOMED_TASK)) problems.push(`a new room of the same name has the deleted room's task: ${tasks.status}`);
+				if (runs.status !== 200 || runs.body?.runs?.length !== 0) problems.push(`a new room of the same name has the deleted room's runs: ${runs.status}`);
+				return problems;
+			},
+		},
 	];
+}
+
+const DOOMED = "doomed-room";
+const DOOMED_NAME = "Doomed Room";
+const DOOMED_TASK = "The deleted room's task";
+const DOOMED_RUN = `bg_${"d".repeat(32)}`;
+const DOOMED_FILES = "tsk-doomed";
+
+/** Everything the doomed room keeps, its own folder left out. */
+function doomedRoomPlaces(home: string): Array<{ name: string; file: string; startClears?: boolean }> {
+	const app = path.join(home, ".exxperts", "app");
+	return [
+		{ name: "scheduled tasks", file: path.join(app, "persistent-room-schedules", DOOMED) },
+		{ name: "run", file: path.join(app, "background-runs", "runs", DOOMED_RUN) },
+		{ name: "stream traces", file: path.join(app, "stream-traces", DOOMED) },
+		{ name: "task files", file: path.join(app, "artifacts", "tasks", DOOMED_FILES), startClears: true },
+		{ name: "room lock", file: path.join(app, ".room-locks", `${DOOMED}.json`), startClears: true },
+	];
+}
+
+function doomedRoomLeft(home: string): string[] {
+	const folders = fs.readdirSync(agentsRootOf(home)).filter((name) => name.startsWith(DOOMED)).map((name) => `the room's folder ${name}`);
+	// A run's folder counts only when it holds something. On a Node whose recursive remove takes two steps (the record, then
+	// the folder), a delete cut between them leaves the folder empty, and nothing takes an empty run folder away yet: it holds
+	// nothing of the room and names no room.
+	const left = (place: { name: string; file: string }) => (place.name === "run" ? fs.existsSync(place.file) && fs.readdirSync(place.file).length > 0 : fs.existsSync(place.file));
+	return [...folders, ...doomedRoomPlaces(home).filter(left).map((place) => place.name)].map((what) => `the deleted room left its ${what}`);
+}
+
+function writeDoomed(file: string, value: unknown): void {
+	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+	fs.writeFileSync(file, typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** A second room in the copied data folder, with something in every store a delete for good empties. */
+function addDoomedRoom(home: string): void {
+	const room = path.join(agentsRootOf(home), DOOMED);
+	const at = "2026-01-01T00:00:00.000Z";
+	writeDoomed(path.join(room, "agent.json"), { ...JSON.parse(fs.readFileSync(path.join(agentsRootOf(home), AGENT, "agent.json"), "utf-8")), id: DOOMED, displayName: DOOMED_NAME });
+	writeDoomed(path.join(room, "runtime", "task-ledger", `${DOOMED_FILES}.json`), { schemaVersion: 1, taskId: DOOMED_FILES, roomId: DOOMED, conversationId: THREAD, templateId: "artifact_report", templateVersion: 1, title: "Doomed", startedAt: at, endedAt: at, outcome: "ok", artifacts: [] });
+	const place = Object.fromEntries(doomedRoomPlaces(home).map((entry) => [entry.name, entry.file]));
+	writeDoomed(path.join(place["scheduled tasks"], "schedules.json"), { version: 1, roomId: DOOMED, jobs: [{ id: `sched_${"d".repeat(32)}`, roomId: DOOMED, name: DOOMED_TASK, type: "interval", schedule: "1h", prompt: "Synthetic prompt", enabled: true, createdAt: at, updatedAt: at, nextRunAt: at, lastRunAt: null, lastStatus: null, lastError: null }] });
+	writeDoomed(path.join(place.run, "run.json"), { version: 1, runId: DOOMED_RUN, kind: "scheduled-prompt", scope: { kind: "persistent-room", roomId: DOOMED }, source: { schedulerJobId: `sched_${"d".repeat(32)}`, trigger: "schedule-due", dueAt: at }, status: "succeeded", createdAt: at, updatedAt: at, finishedAt: at, attempts: 1, warnings: [] });
+	writeDoomed(path.join(place.run, "output.md"), "The deleted room's answer\n");
+	writeDoomed(path.join(place["stream traces"], "trace.jsonl"), "{}\n");
+}
+
+/** The disk refuses to delete one of the room's task files: through a start that meets the same refusal, and one that does not. */
+export async function refusedDeleteProblems(): Promise<string[]> {
+	if (process.getuid?.() === 0) return [];
+	const home = path.join(templateCopy("refused-delete"), "home");
+	addDoomedRoom(home);
+	const port = await keptPort();
+	const run: Run = { home, base: `http://127.0.0.1:${port}` };
+	const start = async () => {
+		const child = startServer({}, home, port);
+		await waitReady(child, run);
+		return child;
+	};
+	const store = path.join(home, ".exxperts", "app", "artifacts");
+	const kept = path.join(store, "tasks", DOOMED_FILES, "kept");
+	let child = await start();
+	try {
+		writeDoomed(path.join(kept, "report.html"), "<html></html>\n");
+		fs.chmodSync(kept, 0o500);
+		const answer = await authedFetch(`${run.base}/api/persistent-agents/${DOOMED}/purge`, json({ confirmation: `DELETE ${DOOMED} FOREVER` }));
+		if (answer.status !== 200) return [`a refused delete: the answer was ${answer.status}`];
+		await endChild(child);
+		child = await start();
+		await endChild(child);
+		if (!fs.existsSync(kept)) return ["a refused delete: the next start moved the room's task files where no clean-up looks"];
+		fs.chmodSync(kept, 0o700);
+		child = await start();
+		return doomedRoomLeft(home).map((problem) => `a refused delete, tried again: ${problem}`);
+	} finally {
+		await endChild(child);
+		for (const folder of [kept, path.join(store, "tasks-unclassified", DOOMED_FILES, "kept")]) if (fs.existsSync(folder)) fs.chmodSync(folder, 0o700);
+	}
 }
 
 export async function uploadProblems(run: Run, mustBeThere: boolean): Promise<string[]> {
@@ -634,7 +835,8 @@ export function flushOrderProblems(saveName: string, trace: TraceStep[]): string
 	const excused = (step: TraceStep) => NOT_HELD_TO_THE_FLUSH_RULE.some((pattern) => pattern.test(step.target)) && (saveName === "forget" || !step.target.includes("threads"));
 	trace.forEach((step, at) => {
 		if ((step.op === "renameSync" || step.op === "linkSync") && step.from && !excused(step)) {
-			const flushed = trace.slice(0, at).some((earlier) => earlier.op === "fsyncSync" && earlier.target === step.from) || path.basename(step.from).startsWith(".being-built-");
+			// A room detached for its delete lands no new bytes.
+			const flushed = trace.slice(0, at).some((earlier) => earlier.op === "fsyncSync" && earlier.target === step.from) || path.basename(step.from).startsWith(".being-built-") || path.basename(step.target).startsWith(`${DOOMED}.purging-`);
 			if (!flushed) problems.push(`${step.target} landed before its bytes were flushed`);
 			if (process.platform !== "win32" && !trace.slice(at).some((later) => later.op === "fsyncSync" && later.target === path.dirname(step.target))) problems.push(`the folder of ${step.target} was not flushed after the rename`);
 		}
@@ -667,7 +869,9 @@ export async function runKillMatrix(names: string[], ownRows: () => Promise<stri
 				// Landed and unanswered: nothing but a flush may follow a rename before the answer goes out.
 				if (step.op === "renameSync" || step.op === "linkSync") jobs.push({ step: step.step, how: "after" });
 			}
-			if (!save.kills) jobs.push({ step: trace.length, how: "after" });
+			// The whole save landed and unanswered: after its last step a kill can land on, since none lands on an fsync.
+			const lastKillable = [...trace].reverse().find((step) => step.op !== "fsyncSync");
+			if (!save.kills && lastKillable) jobs.push({ step: lastKillable.step, how: "after" });
 			const mine = only ? jobs.filter((job) => job.step === Number(only[1]) && job.how === only[2]) : jobs;
 			const started = Date.now();
 			await pool(mine, lanes, async (job, lane) => {
@@ -728,7 +932,9 @@ const levelRead = async (run: Run) => (await readJsonAnswer(roomUrl(run, `/threa
 /**
  * The locks on auth.json and settings.json a kill can leave, on one edition: a
  * kill at every step of one taking and giving back of each lock, and the first
- * turn after it. One turn takes both locks, so it is traced once for both.
+ * turn after it. One turn takes both locks, so it is traced once for both, and
+ * both locks' kills share one pool, so no lane waits for the other lock's
+ * last kills; each lock still reports as its own part.
  */
 export async function lockParts(part: RestartPart, all: Save[], edition: (typeof EDITIONS)[number]): Promise<void> {
 	const turn = all.find((save) => save.name === "turn")!;
@@ -741,21 +947,31 @@ export async function lockParts(part: RestartPart, all: Save[], edition: (typeof
 			reasoningModel(home);
 		},
 	};
-	let trace: Promise<TraceStep[]> | undefined;
-	for (const lock of ["auth.json.lock", "settings.json.lock"]) await part(`lock ${edition.name} ${lock}`, async () => lockRows(turn, row, await (trace ??= traceSave(row)), edition, lock));
+	const partName = (lock: string) => `lock ${edition.name} ${lock}`;
+	const locks = ["auth.json.lock", "settings.json.lock"].filter((lock) => wanted(partName(lock)));
+	let ran: Promise<LockKills[]> | undefined;
+	const runAll = async () => {
+		const trace = await traceSave(row);
+		const kills = locks.map((lock) => lockKills(turn, row, trace, edition, lock));
+		await pool(kills.flatMap((kill) => kill.jobs), lanes, (job, lane) => job(lane));
+		return kills;
+	};
+	await Promise.all(locks.map((lock, at) => part(partName(lock), async () => (await (ran ??= runAll()))[at].finish())));
 }
 
-async function lockRows(turn: Save, row: Save, trace: TraceStep[], edition: (typeof EDITIONS)[number], lock: string): Promise<string[]> {
+interface LockKills { jobs: Array<(lane: number) => Promise<void>>; finish: () => string[] }
+
+function lockKills(turn: Save, row: Save, trace: TraceStep[], edition: (typeof EDITIONS)[number], lock: string): LockKills {
 	const first = trace.findIndex((step) => lockBase(step.target) === lock);
 	const end = trace.findIndex((step, at) => at > first && step.op === "rmSync" && path.basename(step.target) === lock);
-	if (first < 0 || end < 0) return [`${edition.name}: ${lock} was never taken and given back, so nothing below proves anything`];
+	if (first < 0 || end < 0) return { jobs: [], finish: () => [`${edition.name}: ${lock} was never taken and given back, so nothing below proves anything`] };
 	const steps = trace.slice(first, end + 1).filter((step) => step.op !== "fsyncSync" && lockBase(step.target) === lock);
 	const landing = steps.find((step) => step.op === "linkSync" && path.basename(step.target) === lock);
-	if (!landing) return [`${edition.name}: ${lock} did not land by a link`];
+	if (!landing) return { jobs: [], finish: () => [`${edition.name}: ${lock} did not land by a link`] };
 	const jobs = steps.flatMap((step) => (step.bytes ? ["before", "after", "torn-empty", "torn-half"] : ["before", "after"]).map((how) => ({ step, how })));
 	const problems: string[] = [];
 	let locksLeft = 0;
-	await pool(jobs, lanes, async ({ step, how }, lane) => {
+	const kill = async ({ step, how }: (typeof jobs)[number], lane: number) => {
 		const place = `${edition.name} ${lock} k=${step.step} ${how} [${step.op} ${path.basename(step.target)}]`;
 		let tookMs = 0;
 		const killed: Save = {
@@ -784,10 +1000,15 @@ async function lockRows(turn: Save, row: Save, trace: TraceStep[], edition: (typ
 		const result = await runStep(killed, step.step, how, lane);
 		if (!result.landed) problems.push(`${place}: the kill never came`);
 		problems.push(...result.problems.map((problem) => `${place}: ${problem}`));
-	});
-	if (locksLeft === 0) problems.push(`${edition.name} ${lock}: no kill left a lock, so nothing here proves anything`);
-	console.log(`${edition.name} ${lock}: ${jobs.length} kills, ${locksLeft} left the lock`);
-	return problems;
+	};
+	return {
+		jobs: jobs.map((job) => (lane: number) => kill(job, lane)),
+		finish: () => {
+			if (locksLeft === 0) problems.push(`${edition.name} ${lock}: no kill left a lock, so nothing here proves anything`);
+			console.log(`${edition.name} ${lock}: ${jobs.length} kills, ${locksLeft} left the lock`);
+			return problems;
+		},
+	};
 }
 
 /** Runs a restart smoke's named parts, each timed; a problem in any fails the smoke. */

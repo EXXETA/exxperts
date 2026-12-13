@@ -1,3 +1,4 @@
+import { isDirectAnthropicProvider } from "../models.js";
 import type {
 	Api,
 	AssistantMessage,
@@ -57,6 +58,14 @@ function downgradeUnsupportedImages<TApi extends Api>(messages: Message[], model
 }
 
 /**
+ * A Claude model, whichever provider serves it, by its id. One a gateway serves under a name without "claude" isn't
+ * known as one, and its thinking goes on as any other model's.
+ */
+function isClaude(provider: string, modelId: string): boolean {
+	return isDirectAnthropicProvider(provider) || /claude/i.test(modelId);
+}
+
+/**
  * Normalize tool call ID for cross-provider compatibility.
  * OpenAI Responses API generates IDs that are 450+ chars with special characters like `|`.
  * Anthropic APIs require IDs matching ^[a-zA-Z0-9_-]+$ (max 64 chars).
@@ -94,8 +103,15 @@ export function transformMessages<TApi extends Api>(
 				assistantMsg.api === model.api &&
 				assistantMsg.model === model.id;
 
+			const fromClaude = isClaude(assistantMsg.provider, assistantMsg.model);
+			// Anthropic's own API takes every signed block back, whichever Claude model wrote it, and leaves out the
+			// ones the model now answering can't read. Other providers that serve Claude don't promise that.
+			const anthropicReadsIt = isDirectAnthropicProvider(assistantMsg.provider) && isDirectAnthropicProvider(model.provider);
+
 			const transformedContent = assistantMsg.content.flatMap((block) => {
 				if (block.type === "thinking") {
+					// Claude's thinking is private: after a switch it goes back as it was or not at all, never as words.
+					if (fromClaude && !isSameModel) return anthropicReadsIt && block.thinkingSignature ? block : [];
 					// Redacted thinking is opaque encrypted content, only valid for the same model.
 					// Drop it for cross-model to avoid API errors.
 					if (block.redacted) {

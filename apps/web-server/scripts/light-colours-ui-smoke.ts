@@ -1,9 +1,9 @@
 // The order of light of every screen, read from the colours a person sees: the
 // sidebar darkest, then the page, then the cards, the message box and the menus,
-// lightest. Both themes have that one order, at desktop and phone width, on
-// Home with its gear and sort menus, in a room with its Bash, model, meter, "/", "@"
-// and file menus, Memory, a saved conversation in its panel and full screen,
-// Wallet, the create-room window, a Memorize run, and every page of Settings
+// lightest; in dark the app's page is darkest and its sidebar a step lighter.
+// At desktop and phone width, on
+// All rooms with its gear and sort menus, in a room with its Bash, model, meter, "/", "@"
+// and file menus, Home, Usage, the create-room window, and every page of Settings
 // and Room settings, scrolled where it scrolls, with the pages inside a page (a
 // skill's, a connector's, and each form saved with its needed fields empty) and
 // a room's refused name. Light's colours are named below and its pages and
@@ -11,14 +11,13 @@
 // dark. In the settings windows the page, its title line and the phone's bar
 // and list are one colour. What sits inside a card is a step darker than it in
 // light: a field, a code block, a person's message. And no style file, nor the
-// page's own frame, holds one of the creams light had before. Offline: a
-// synthetic model answers "Noted.". Throwaway HOME.
+// page's own frame, holds one of the creams light had before, nor a warm grey
+// either theme had. Offline: a synthetic model answers "Noted.". Throwaway HOME.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { CONNECTOR_WORDS } from "../../web-ui/src/connector-rows.js";
-import { OPEN_CONVERSATION_LABEL } from "../../web-ui/src/memory-surface-copy.js";
 import { ADD_SKILL_WAYS } from "../../web-ui/src/skill-source-copy.js";
 import { agentsRoot, baseUrl, openRoom, requestJson, RoomSocket, startRoomStateServer, stopRoomStateServer, tempHome } from "./room-state-setup.js";
 import { answered, assert, closeWindow, DARK, desktop, goToPage, installColourTools, isPhone, LIGHT, lookPages, nearColour, pagesOf, phone, same, type Theme, type Window } from "./settings-look-smoke-parts.js";
@@ -39,15 +38,16 @@ const SAVED_TITLE = "Supplier call";
 const OTHER_ROOM = "Price Desk";
 const MESSAGE = "Show the stock.";
 
-// What each theme draws; `box` is the message box. In dark a settings window is a card over the page's
-// canvas, so its three steps sit one higher than the app's.
+// What each theme draws; `box` is the message box, `menu` the gear's menu, `line` the line between the sidebar and the
+// page, `current` the sidebar's row for the screen open, `door` All rooms' doors. In dark a settings window is a card
+// over the page's canvas, so its page and cards sit one higher than the app's.
 const APP = {
-	[LIGHT]: { side: "#f3f0ea", page: "#faf8f4", card: "#ffffff", box: "#ffffff" },
-	[DARK]: { side: "#1f1f1f", page: "#242424", card: "#2f2f2f", box: "#373737" },
+	[LIGHT]: { side: "#e6e5e6", page: "#f7f7f7", card: "#ffffff", box: "#ffffff", menu: "#ffffff", line: "#d6d5d6", current: "#d8d8d8", door: "#ededed" },
+	[DARK]: { side: "#171717", page: "#161616", card: "#202020", box: "#2d2d2d", menu: "#272727", line: "#2a292a", current: "#2a292a", door: "#202020" },
 };
 const SETTINGS = {
 	[LIGHT]: APP[LIGHT],
-	[DARK]: { side: "#272727", page: "#2f2f2f", card: "#373737" },
+	[DARK]: { side: "#171717", page: "#202020", card: "#2a2a2a" },
 };
 
 const luminance = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
@@ -83,13 +83,26 @@ interface Parts { side?: string; page?: string; cards: string[] }
 // to their own colour within the trace; sidebars and pages are exact.
 const CARD_TRACE = 4;
 
+/** Moves the pointer to the page's top-left corner, off every card, and waits for the colours it leaves to settle. The
+ * pointer rests where the last click was: a card under it then, or one that passed under it while the page filled in,
+ * keeps its hover colour until the pointer moves. */
+async function restPointer(page: Page): Promise<void> {
+	await page.mouse.move(0, 0);
+	await page.evaluate(async () => {
+		await new Promise((done) => requestAnimationFrame(done));
+		await Promise.allSettled(document.getAnimations().filter((one) => one instanceof CSSTransition).map((one) => one.finished));
+	});
+}
+
 async function checkOrder(page: Page, at: string, want: { side: string; page: string; card: string }, parts: Parts): Promise<void> {
+	await restPointer(page);
 	const pageFill = parts.page ? await oneFill(page, parts.page, at) : null;
 	if (pageFill) note(() => nearColour(pageFill, want.page, `${at}: the page (${parts.page})`));
 	if (parts.side) {
 		const side = await oneFill(page, parts.side, at);
 		note(() => nearColour(side, want.side, `${at}: the sidebar (${parts.side})`));
-		if (pageFill) note(() => assert(luminance(side) < luminance(pageFill), `${at}: the sidebar ${side} is not darker than the page ${pageFill}`));
+		const darker = luminance(want.side) < luminance(want.page);
+		if (pageFill) note(() => assert(darker ? luminance(side) < luminance(pageFill) : luminance(side) > luminance(pageFill), `${at}: the sidebar ${side} is not ${darker ? "darker" : "lighter"} than the page ${pageFill}`));
 	}
 	for (const selector of parts.cards) {
 		const drawn = [...new Set(await fills(page, selector))];
@@ -100,6 +113,38 @@ async function checkOrder(page: Page, at: string, want: { side: string; page: st
 			note(() => assert(off.every((step) => step <= CARD_TRACE), `${at}: ${selector}: got ${card}, expected ${want.card}`));
 		}
 	}
+}
+
+/** Settings, General, Appearance: the picture of each theme paints that theme's sidebar and page, whichever theme is on. */
+async function checkThemeTiles(page: Page, at: string): Promise<void> {
+	const tiles = await page.locator(".theme-tile-app").evaluateAll((all) => all.map((tile) => ({
+		dark: tile.classList.contains("is-dark"),
+		drawn: [...getComputedStyle(tile).backgroundImage.matchAll(/rgba?\(([^)]*)\)/g)].map((one) => "#" + one[1].split(",").slice(0, 3).map((value) => Number(value).toString(16).padStart(2, "0")).join("")),
+	})));
+	note(() => assert(tiles.some((tile) => tile.dark) && tiles.some((tile) => !tile.dark), `${at}: Appearance shows no picture of each theme`));
+	for (const tile of tiles) {
+		const theme = tile.dark ? DARK : LIGHT;
+		note(() => same(tile.drawn, [APP[theme].side, APP[theme].page], `${at}: Appearance, the picture of ${theme}: its sidebar, then its page`));
+	}
+}
+
+/** The line between the sidebar and the page, and the sidebar's row for the screen open, exactly as named. */
+async function checkSideMarks(page: Page, at: string, want: { line: string; current: string }, current: string): Promise<void> {
+	await restPointer(page);
+	const marks = await page.locator(".sidebar").filter({ visible: true }).first().evaluate((side, query) => ({
+		line: (window as any).__seen(side, getComputedStyle(side).borderRightColor) as string,
+		current: [...side.querySelectorAll(query)].map((row) => (window as any).__fill(row) as string),
+	}), current);
+	note(() => same(marks.line, want.line, `${at}: the line between the sidebar and the page`));
+	note(() => same(marks.current, [want.current], `${at}: the sidebar's row for this screen (${current})`));
+}
+
+/** All rooms' doors, in either theme: each is drawn in the theme's door colour, which stands apart from the page. */
+async function checkDoors(page: Page, at: string, door: string): Promise<void> {
+	const pageFill = await oneFill(page, ".landing-shell", at);
+	const drawn = [...new Set(await fills(page, ".persistent-agent-card .door-leaf"))];
+	note(() => assert(drawn.length === 1 && drawn[0] === door, `${at}: the doors are drawn ${drawn.join(" and ") || "nowhere"}, not the door colour ${door}`));
+	note(() => assert(Math.abs(luminance(door) - luminance(pageFill)) >= 5, `${at}: the door colour ${door} does not stand apart from the page ${pageFill}`));
 }
 
 /** What sits inside a card, a step darker than it, in light. */
@@ -145,7 +190,8 @@ async function openAt(page: Page, hash: string, ready: string): Promise<void> {
 }
 
 const ACTIVE_PAGE = ".settings-dialog-pane";
-const CARD_BOXES = ".settings-rows, .ai-profile-card, .room-skills-rows, .room-schedules-list, .room-schedules-run-list, .connector-list, .skill-table";
+// The connector directory's apps sit on the page itself, with no card under them.
+const CARD_BOXES = ".settings-rows:not(.connector-directory *), .ai-profile-card, .room-skills-rows, .connector-list, .skill-table";
 const PANE_FIELDS = `${ACTIVE_PAGE} :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea)`;
 const NEEDED_LINE = ".settings-needed-line";
 
@@ -170,7 +216,6 @@ const SUB_PAGES: Array<{ name: string; which: Window; label: string; open: (page
 	{ name: "a connector's page", which: "settings", label: "Connectors", open: (page) => page.locator(".connector-item-hit").first().click(), cards: [".connector-page .connector-facts"], darker: ".connector-page .pane-head .connector-avatar" },
 	{ name: "a connector by address", which: "settings", label: "Connectors", open: addConnector(CONNECTOR_WORDS.addWays.web), cards: [PANE_FIELDS], save: CONNECTOR_WORDS.form.add },
 	{ name: "a connector as a program", which: "settings", label: "Connectors", open: addConnector(CONNECTOR_WORDS.addWays.program), cards: [PANE_FIELDS], save: CONNECTOR_WORDS.form.add },
-	{ name: "a new task", which: "room", label: "Scheduled tasks", open: (page) => press(page, "New task"), cards: [PANE_FIELDS], save: "Save task" },
 ];
 
 /** Scrolls a page by a little; whether it scrolls at all. */
@@ -181,7 +226,7 @@ const scrollPage = (page: Page) => page.evaluate((pane) => {
 }, ACTIVE_PAGE);
 
 /** A page's ground and its title line, or the phone's bar, at its top and, where it scrolls, over the words that went
- * under it, where the title line must be opaque. Answers whether the page scrolls. */
+ * under it, where a title line held over them must be opaque. Answers whether the page scrolls. */
 async function checkGround(page: Page, at: string, pageColour: string): Promise<boolean> {
 	const line = isPhone(page) ? ".settings-dialog-bar" : `${ACTIVE_PAGE} .pane-head`;
 	const read = async (what: string) => {
@@ -194,8 +239,14 @@ async function checkGround(page: Page, at: string, pageColour: string): Promise<
 	await read(at);
 	if (!await scrollPage(page)) return false;
 	await read(`${at}, scrolled`);
-	const opaque = await page.locator(line).filter({ visible: true }).first().evaluate((element) => (window as any).__painted(getComputedStyle(element).backgroundColor));
-	note(() => assert(opaque, `${at}, scrolled: ${line} paints no ground of its own`));
+	// Only a title line that stays over the words, held in place inside the scrolling page, needs a ground: one that
+	// scrolls away with them, or stands outside the scrolling page, has no words under it.
+	const { opaque, over } = await page.locator(line).filter({ visible: true }).first().evaluate((element, pane) => {
+		const held = /sticky|fixed|absolute/.test(getComputedStyle(element).position);
+		const inside = element.closest(pane) !== null;
+		return { opaque: (window as any).__painted(getComputedStyle(element).backgroundColor) as boolean, over: held && inside };
+	}, ACTIVE_PAGE);
+	if (over) note(() => assert(opaque, `${at}, scrolled: ${line} paints no ground of its own`));
 	return true;
 }
 
@@ -236,16 +287,36 @@ async function checkSubPages(page: Page, at: string, theme: Theme, want: { side:
 	}
 }
 
-/** A room's name refused: the reason under its field, on the sidebar's own colour (on a phone the page's), read on it. */
-async function checkRefusedName(page: Page, at: string, want: { side: string; page: string }, openWindow: (page: Page, which: Window) => Promise<void>): Promise<void> {
+/** A task's window, its fields left empty: white as a menu in light, the line under each field read on it. */
+async function checkTaskWindow(page: Page, at: string, theme: Theme, openWindow: (page: Page, which: Window) => Promise<void>): Promise<void> {
 	await openWindow(page, "room");
-	await page.locator(".settings-dialog-title").click();
+	await goToPage(page, "Scheduled");
+	await answered(page, `${at}, Scheduled`);
+	await press(page, "New task");
+	const dialog = page.locator(".sched-dialog");
+	await checkMenu(page, `${at}, a new task`, theme, ".sched-dialog");
+	await dialog.getByRole("button", { name: "Create", exact: true }).click();
+	await dialog.locator(".settings-needed-line").first().waitFor({ timeout: 10000 });
+	for (const contrast of await dialog.locator(".settings-needed-line").evaluateAll((all) => all.map((one) => (window as any).__contrast(one) as number))) {
+		note(() => assert(contrast >= 4.5, `${at}, a new task: the line under an empty field stands ${contrast.toFixed(2)} to 1 on its ground, under 4.5`));
+	}
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+	await dialog.waitFor({ state: "detached" });
+	await closeWindow(page);
+}
+
+/** A room's name refused: the reason under its field on General, on the card's colour, read on it. */
+async function checkRefusedName(page: Page, at: string, want: { card: string }, openWindow: (page: Page, which: Window) => Promise<void>): Promise<void> {
+	await openWindow(page, "room");
+	if (await page.locator(".settings-dialog-back").isVisible()) await page.locator(".settings-dialog-back").click();
+	await page.locator(".settings-dialog-nav-item").filter({ hasText: /^General$/ }).click();
+	await page.locator(".settings-dialog-pane").getByRole("button", { name: "Rename room" }).click();
 	await page.locator(".room-settings-rename-input").fill(OTHER_ROOM);
 	await page.locator(".room-settings-rename-form").getByRole("button", { name: "Save", exact: true }).click();
 	const refused = page.locator(".settings-dialog-head-note > .workspaces-error");
 	await refused.waitFor({ timeout: 10000 });
 	const line = await refused.evaluate((element) => ({ fill: (window as any).__fill(element) as string, contrast: (window as any).__contrast(element) as number }));
-	note(() => nearColour(line.fill, isPhone(page) ? want.page : want.side, `${at}, a refused room name: its reason`));
+	note(() => nearColour(line.fill, want.card, `${at}, a refused room name: its reason`));
 	note(() => assert(line.contrast >= 4.5, `${at}, a refused room name: its reason stands ${line.contrast.toFixed(2)} to 1 on its ground, under 4.5`));
 }
 
@@ -273,71 +344,67 @@ async function checkSettingsWindows(browser: Browser, theme: Theme, width: "desk
 			// Boxes hold no empty list, so some pages have none.
 			if (boxes.length > 0) { parts.cards.push(CARD_BOXES); cards += boxes.length; }
 			await checkOrder(page, at, want, parts);
+			if (which === "settings" && label === "General") await checkThemeTiles(page, at);
 			if (await checkGround(page, at, want.page)) scrolled += 1;
 		}
 		await closeWindow(page);
 	}
 	await checkSubPages(page, `${theme}, ${width}`, theme, want, openWindow);
+	await checkTaskWindow(page, `${theme}, ${width}`, theme, openWindow);
 	await checkRefusedName(page, `${theme}, ${width}`, want, openWindow);
 	assert(scrolled >= 2, `${theme}, ${width}: only ${scrolled} pages scrolled`);
 	assert(cards >= 12, `${theme}, ${width}: only ${cards} cards were read in the settings windows`);
 	await closeContext(page.context());
 }
 
-async function checkAppScreens(browser: Browser, theme: Theme, width: "desktop" | "phone", roomId: string): Promise<void> {
+async function checkAppScreens(browser: Browser, theme: Theme, width: "desktop" | "phone"): Promise<void> {
 	const { openPage } = lookPages({ baseUrl, room: ROOM });
 	const page = await openPage(browser, width === "desktop" ? desktop(1440, 900, theme) : phone(theme), "on");
 	await installColourTools(page);
 	const want = APP[theme];
 	const at = (screen: string) => `${theme}, ${width}, ${screen}`;
-	// On a phone the product's sidebar is the bar along the top, and a room's is a drawer.
-	const side = ".product-sidebar";
+	// On a phone the sidebar is a drawer on every screen, closed at first: its colour is measured on Home with the
+	// drawer open, where its gear is reached too.
+	const side = isPhone(page) ? undefined : ".rooms-sidebar";
 
-	await openAt(page, "#/", ".persistent-agent-card");
-	await checkOrder(page, at("Home"), want, { side, page: ".landing-shell", cards: [".persistent-agent-card"] });
+	await openAt(page, "#/rooms", ".persistent-agent-card");
+	await checkOrder(page, at("All rooms"), want, { side, page: ".landing-shell", cards: [] });
+	if (!isPhone(page)) await checkSideMarks(page, at("All rooms"), want, ".product-nav .list-btn.active");
+	await checkInside(page, at("All rooms"), theme, [".persistent-agent-card"]);
+	await checkDoors(page, at("All rooms"), APP[theme].door);
+	if (isPhone(page)) {
+		await page.getByRole("button", { name: "Show sidebar" }).first().click();
+		await page.locator(".rooms-sidebar .sidebar-config-gear:visible").waitFor({ timeout: 10000 });
+		await checkOrder(page, at("Home, the drawer"), want, { side: ".rooms-sidebar", cards: [] });
+	}
 	await page.locator(".sidebar-config-gear:visible").first().click();
 	await page.locator(".sidebar-config-menu").waitFor({ timeout: 10000 });
-	await checkOrder(page, at("the gear's menu"), want, { cards: [".sidebar-config-menu"] });
+	await checkOrder(page, at("the gear's menu"), { ...want, card: want.menu }, { cards: [".sidebar-config-menu"] });
 
-	await openAt(page, "#/", ".persistent-agent-card");
+	await openAt(page, "#/rooms", ".persistent-agent-card");
 	await page.locator(".room-sort-btn").first().click();
 	await checkMenu(page, at("the sort menu"), theme, ".room-sort-menu");
 
-	await openAt(page, "#/", ".persistent-agent-card");
-	await page.getByRole("button", { name: "Create a new room" }).first().click();
+	await openAt(page, "#/rooms", ".persistent-agent-card");
+	await page.getByRole("button", { name: "New room" }).first().click();
 	await page.locator(".create-room-form").waitFor({ timeout: 10000 });
 	await checkOrder(page, at("the create-room window"), want, { cards: [".create-room-modal"] });
 	await checkInside(page, at("the create-room window"), theme, [".create-room-input"]);
 
-	await openAt(page, "#/memory", ".mem-card");
-	await checkOrder(page, at("Memory"), want, { side, page: ".landing-shell", cards: [".mem-glance", ".mem-card"] });
-	await page.locator(".mem-digest").waitFor({ timeout: 10000 });
-	await checkOrder(page, at("Memory, since you were last here"), want, { page: ".landing-shell", cards: theme === LIGHT ? [".mem-digest"] : [] });
-	await page.locator(".mem-card").filter({ hasText: ROOM }).click();
-	await page.getByRole("button", { name: "Details" }).first().click();
-	await page.getByRole("button", { name: OPEN_CONVERSATION_LABEL }).first().click();
-	await page.locator(".mem-tr-text").first().waitFor({ timeout: 10000 });
-	await checkOrder(page, at("a saved conversation"), want, { page: ".landing-shell", cards: [".mem-reading-block"] });
-	await checkInside(page, at("a saved conversation"), theme, [".mem-tr-text"]);
-	await page.getByRole("button", { name: /Full screen/ }).first().click();
-	await page.locator(".mem-fullscreen").waitFor({ timeout: 10000 });
-	await checkOrder(page, at("a saved conversation, full screen"), want, { page: ".mem-fullscreen", cards: [".mem-fullscreen-inner"] });
+	await openAt(page, "#/", ".home-open");
+	await checkOrder(page, at("Home"), want, { side, page: ".landing-shell", cards: [".home-card"] });
+	if (!isPhone(page)) await checkSideMarks(page, at("Home"), want, ".product-nav .list-btn.active");
 
-	await openAt(page, "#/dashboard", ".kpi");
-	await checkOrder(page, at("Wallet"), want, { side, page: ".landing-shell", cards: [".kpi", ".chart-block"] });
+	await openAt(page, "#/dashboard", ".usage-card");
+	await checkOrder(page, at("Usage"), want, { side, page: ".landing-shell", cards: [".usage-card"] });
 
-	await openAt(page, `#/maintain/${roomId}`, ".maintain-action");
-	await checkOrder(page, at("Maintain"), want, { side, page: ".maintain-workspace", cards: [".maintain-actions"] });
-	await page.locator(".maintain-action").filter({ hasText: "Memorize" }).first().click();
-	await page.getByRole("button", { name: /Continue/ }).first().waitFor({ timeout: 30000 });
-	await checkOrder(page, at("a Memorize run"), want, { page: ".absorb-workspace", cards: [".absorb-workspace-header"] });
-
-	await openAt(page, "#/", ".persistent-agent-card");
-	await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("button", { name: /Resume|Enter/ }).first().click();
+	await openAt(page, "#/rooms", ".persistent-agent-card");
+	await page.locator(".persistent-agent-card").filter({ hasText: ROOM }).getByRole("link").first().click();
 	await page.locator(".composer-box").first().waitFor({ timeout: 15000 });
 	await page.locator(".bubble.user").first().waitFor({ timeout: 15000 });
 	await installColourTools(page);
 	await checkOrder(page, at("a room"), { ...want, card: want.box }, { side: width === "desktop" ? ".sidebar" : undefined, page: ".messages", cards: [".composer-box"] });
+	if (width === "desktop") await checkSideMarks(page, at("a room"), want, ".rooms-sidebar-row.is-current");
 	const bubble = await oneFill(page, ".bubble.user", at("a room"));
 	if (theme === LIGHT) note(() => assert(luminance(bubble) < luminance(want.page), `${at("a room")}: a person's message ${bubble} is not darker than the page`));
 	if (width === "phone") {
@@ -346,7 +413,26 @@ async function checkAppScreens(browser: Browser, theme: Theme, width: "desktop" 
 		await checkOrder(page, at("a room's drawer"), want, { side: ".sidebar", cards: [] });
 	}
 	await checkRoomMenus(page, at, theme, width);
+	await checkWalletChart(page, at);
 	await closeContext(page.context());
+}
+
+/** A shared server's usage page, from a stand-in answer with two days: its chart's labels are words a person reads. */
+async function checkWalletChart(page: Page, at: (screen: string) => string): Promise<void> {
+	const day = (label: string, ts: number, turns: number) => ({ label, ts, turns, tokens: turns * 1000 });
+	const mine = {
+		range: "all", model: "all", models: [{ id: "model-one", label: "Model One", turns: 3, rawIds: 1 }], agent: "all", agentNames: { "alpha-room": "Alpha Room" },
+		totals: { input: 1000, output: 200, cacheRead: 3000, cacheWrite: 0, turns: 3, activeDays: 2 }, previous: null,
+		byAgent: [{ agent: "alpha-room", retired: false, turns: 3, tokens: 4200, kinds: {} }], byModel: [{ id: "model-one", label: "Model One", rawIds: 1, turns: 3, tokens: 4200 }],
+		series: { kind: "daily", buckets: [day("Nov 18", 0, 1), day("Nov 19", 1, 2)] },
+		weekHour: Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0)),
+		recent: { rows: [{ ts: Date.now() - 60_000, agent: "alpha-room", model: "model-one", modelName: "Model One", kind: "chat", input: 500, output: 100, cacheRead: 1500, cacheWrite: 0 }], total: 3 },
+	};
+	await page.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true }) }));
+	await page.route((url) => url.pathname === "/api/usage/mine", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(mine) }));
+	await openAt(page, "#/dashboard", ".chart-axis span");
+	const axis = await page.locator(".chart-axis span").evaluateAll((all) => all.map((one) => (window as any).__contrast(one) as number));
+	note(() => assert(Math.min(...axis) >= 4.5, `${at("a shared server's usage")}: the chart's labels stand ${Math.min(...axis).toFixed(2)} to 1 on their card, under 4.5`));
 }
 
 /** A room's menus and lists, at desktop width: the Bash chip's, the model's, the meter's, the "/" and "@" lists and a file's menu. */
@@ -358,7 +444,20 @@ async function checkRoomMenus(page: Page, at: (screen: string) => string, theme:
 	await page.locator(".model-pick-trigger").first().click();
 	await checkMenu(page, at("the model menu"), theme, ".model-pick-panel");
 	await page.keyboard.press("Escape");
-	await page.locator(".composer-context-pill").first().click();
+	await checkBoxList(page, at('the "/" list'), theme, "/", 2);
+	await checkBoxList(page, at('the "@" list'), theme, "@", 1);
+	await page.locator(".composer-box textarea").first().fill("");
+	await page.locator(".attachments-entry").first().click();
+	// The room has a folder, so the chat's files are rows beside it.
+	await page.locator(".att-row").first().waitFor({ timeout: 10000 });
+	await page.locator(".att-more").first().click();
+	await checkMenu(page, at("a file's menu"), theme, ".att-menu");
+	// The meter is a shared server's: the same room, as its page shows it there.
+	await page.route("**/api/remote/client-context", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ remote: false, capability: "full", sharedServer: true }) }));
+	await page.reload();
+	await installColourTools(page);
+	// The button: until the room is ready a placeholder with the same class stands there, and a click on it opens nothing.
+	await page.locator("button.composer-context-pill").first().click();
 	await checkMenu(page, at("the meter's panel"), theme, ".composer-context-popover");
 	if (theme === LIGHT) {
 		const worst = await page.evaluate(() => Math.min(...[".composer-context-popover-row strong", ".composer-context-popover-note", ".composer-context-popover-lead"].flatMap((selector) => [...document.querySelectorAll(selector)]).map((element) => (window as any).__contrast(element))));
@@ -372,20 +471,13 @@ async function checkRoomMenus(page: Page, at: (screen: string) => string, theme:
 		});
 		note(() => assert(ring[0] === "seen", `${at("the meter's panel")}: the ring's track is not drawn off its ground`));
 	}
-	await page.keyboard.press("Escape");
-	await checkBoxList(page, at('the "/" list'), theme, "/", 2);
-	await checkBoxList(page, at('the "@" list'), theme, "@", 1);
-	await page.locator(".composer-box textarea").first().fill("");
-	await page.locator(".attachments-entry").first().click();
-	await page.locator(".att-card").first().waitFor({ timeout: 10000 });
-	await page.locator(".att-more").first().click();
-	await checkMenu(page, at("a file's menu"), theme, ".att-menu");
 }
 
-/** The creams light had, in the page's own style files and frame. The hosted page carries its own copy, checked with it. */
+/** The creams light had, and the warm greys both themes had before they turned neutral, in the page's own style files
+ * and frame, written as a colour or inside an image's address. The hosted page carries its own copy, checked with it. */
 function checkNoCreamLeft(): void {
 	const webUi = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web-ui");
-	const creams = /#(?:fffaf2|f7f3ec|f8f5ef|ebe6dc|e7e0d5|ded8cf|e4ded5)\b/i;
+	const creams = /(?:#|%23)(?:fffaf2|f7f3ec|f8f5ef|ebe6dc|e7e0d5|ded8cf|e4ded5|faf8f4|f3f0ea|efebe3|e7e2d9|f5f2ec|e6e1d7|e8e3da|e2ddd3|c7c0b6|b3aba0|34312d|6d675f|928b82|7f786f|faf9f7|f1efec|cfcac4|f2f0ec|d5d0c8|aaa39a|6f6a64|f4f1ec|e7e2d8|d9d2c6|5e5952|8a847c|9a948b|efede7|d8d3c6|4a4946)\b/i;
 	const found: string[] = [];
 	const read = (dir: string) => {
 		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -398,8 +490,8 @@ function checkNoCreamLeft(): void {
 		}
 	};
 	read(webUi);
-	same(found, [], "the old cream in the page's files");
-	console.log("  ok  no file of the page holds a cream light had before");
+	same(found, [], "the old cream or warm grey in the page's files");
+	console.log("  ok  no file of the page holds a cream or a warm grey either theme had before");
 }
 
 /** A remembered conversation in the room's memory, with the stored conversation it was saved from. */
@@ -437,8 +529,13 @@ try {
 	const project = path.join(tempHome, "Documents", "Price Check");
 	fs.mkdirSync(project, { recursive: true });
 	await seed("POST", `/api/persistent-agents/${roomId}/memory/entries`, { topic: "General", kind: "fact", text: "Reports go out on Fridays.", newTopic: true });
+	// Home shows its Open items card only when something is open, and its colours are read below.
+	await seed("POST", `/api/persistent-agents/${roomId}/memory/entries`, { kind: "item", text: "Order more tea" });
 	await seed("PUT", `/api/persistent-agents/${roomId}/workspace-default`, { root: project, workspaceAccessMode: "localFiles", bashEnabled: true });
-	await seed("POST", `/api/persistent-agents/${roomId}/schedules`, { name: "Weekly summary", type: "once", schedule: "+30m", prompt: "Write the weekly summary.", enabled: true });
+	// Enough tasks that Room settings' Scheduled scrolls at 1440x900 and on a phone, so the scrolled title line is
+	// read on two pages, with Settings' Connectors.
+	const tasks = ["Weekly summary", "Stock check", "Supplier follow-up", "Price list", "Invoice reminders", "Delivery dates", "Team update", "Budget check", "Rota", "Customer replies", "Order totals", "Stock alerts", "Month close"];
+	for (const [at, name] of tasks.entries()) await seed("POST", `/api/persistent-agents/${roomId}/schedules`, { name, type: "once", schedule: `+${30 + at * 10}m`, prompt: `Write the ${name.toLowerCase()}.`, enabled: true });
 	await seed("POST", "/api/skills", { id: "plain-words", displayName: "plain-words", description: "Answers plainly.", instructions: "Answer plainly." });
 	await seed("PUT", `/api/persistent-agents/${roomId}/skill-settings`, { action: "enable", name: "plain-words" });
 	await seed("POST", "/api/skills", { id: "short-lists", displayName: "short-lists", description: "Short lists.", instructions: "Answer in short lists." });
@@ -453,7 +550,7 @@ try {
 			for (const width of ["desktop", "phone"] as const) {
 				const before = problems.length;
 				await checkSettingsWindows(browser, theme, width);
-				await checkAppScreens(browser, theme, width, roomId);
+				await checkAppScreens(browser, theme, width);
 				console.log(`  ${problems.length === before ? "ok " : "RED"} ${theme}, ${width}: the settings windows and the app's screens`);
 			}
 		}

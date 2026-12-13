@@ -9,15 +9,18 @@
 //   and never to a model that charges for cache writes (GPT-5.6 and later).
 // - The policy's table: each kind of call on each provider and sign-in, with
 //   nothing set and under each override.
+// - The chat's own cache (chat-cache.ts): who is asked for an hour, when, and
+//   when old tool results may be swapped.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort, type AuthedFetchInit } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 
 const waitUntil = waitEvery(100);
@@ -119,17 +122,15 @@ try {
 		fs.writeFileSync(l1bPath, `${text.slice(0, active.index)}### Renewals\n\n<!-- e: id=m-0201 kind=fact saved=2026-09-01 -->\n- The Nordwind contract renews in May.\n\n${text.slice(active.index)}`, "utf-8");
 	}
 
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, PI_CACHE_RETENTION: "long" }) as NodeJS.ProcessEnv,
 	});
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
+	// Ask your rooms still answers on the memory row; a consult runs on the room's chat model.
 	const memoryPick = await api(`/api/persistent-agents/${consultedRoom}/models`, { method: "PUT", body: JSON.stringify({ memory: ON_SIGN_IN }) });
-	assert(memoryPick.status === 200, `the consulted room's Memory model is ${ON_SIGN_IN.model}, got ${memoryPick.status} ${JSON.stringify(memoryPick.body)}`);
+	assert(memoryPick.status === 200, `the consulted room's memory row is ${ON_SIGN_IN.model}, got ${memoryPick.status} ${JSON.stringify(memoryPick.body)}`);
 
 	// A chat turn in the asking room, over its socket.
 	const conversationId = "c_cache_0001";
@@ -246,7 +247,8 @@ try {
 	const LONG_PAYS = new Set<string>(["Anthropic key", "Claude sign-in", "OpenAI key, GPT-5.5", "Bedrock"]);
 	const CONVERSATION_KINDS = new Set<string>(["chat", "specialist", "scheduled"]);
 	const ONE_SHOT_KINDS = new Set<string>(["consult", "memory-ask"]);
-	assert(CALL_KINDS.length === 13 && MEMORY_CALL_KINDS.length === 8, "thirteen kinds of call: chat, specialist, scheduled, consult, memory ask and the eight Memory model calls");
+	assert(CALL_KINDS.length === 15 && MEMORY_CALL_KINDS.length === 10, "fifteen kinds of call: chat, specialist, scheduled, consult, memory ask and the ten Memory model calls, a shortening's summary among them");
+	assert((MEMORY_CALL_KINDS as readonly string[]).includes("chat-learn") && callCacheRetention("chat-learn", ON["Anthropic key"]) === "none", "a learn is a Memory model call and asks for no cache");
 	const table = (expected: (kind: string, on: string) => string, label: string) => {
 		for (const kind of CALL_KINDS) {
 			for (const [on, model] of Object.entries(ON)) {
@@ -277,6 +279,92 @@ try {
 	assert(callCacheRetention("remember-part", ON.Copilot) === "short", "a kind named long stays short on Copilot");
 	delete process.env.EXXPERTS_MEMORY_CACHE_RETENTION;
 	pass("Memory model calls by name, an unknown value ignored");
+}
+
+// --- The chat's own cache ----------------------------------------------------------------
+
+{
+	const { asksForHour, readChatCache, resultsAgedAsOf } = await import("../src/chat-cache.js");
+	const { getModel } = await import("@exxeta/exxperts-ai");
+	const MINUTE = 60_000;
+	const model = (provider: string, id: string) => getModel(provider as any, id as any) as any;
+	const claude = model("anthropic", "claude-opus-5-5");
+	const entry = (role: string, minute: number, extra: object = {}) => ({ type: "message", message: { role, timestamp: minute * MINUTE, content: [], ...extra } });
+	/** A chat with a call at each of these minutes: the first prompt is `size` tokens, each later one 600 longer, the rest read from the cache. */
+	const chat = (on: any, minutes: number[], { hour = false, size = 30_000 } = {}) => minutes.flatMap((minute, n) => {
+		const cacheWrite = n ? 600 : size;
+		return [entry("user", minute), entry("assistant", minute, { provider: on.provider, model: on.id, usage: { input: 0, cacheRead: n ? size + (n - 1) * 600 : 0, cacheWrite, cacheWrite1h: hour ? cacheWrite : 0 } })];
+	});
+	const asks = (on: any, branch: ReturnType<typeof chat>, minute: number) => asksForHour(readChatCache(branch, on), on, minute * MINUTE);
+
+	for (const [on, at, asked] of [
+		["the Claude sign-in", claude, true],
+		["the Anthropic key", model("anthropic-api-key", "claude-opus-5-5"), true],
+		["Claude at another address", { ...claude, baseUrl: "https://proxy.example" }, false],
+		["Claude at an address that only begins like Anthropic's", { ...claude, baseUrl: "https://api.anthropic.com.proxy.example" }, false],
+		["Claude that says it has no such cache", { ...claude, compat: { supportsLongCacheRetention: false } }, false],
+		["Bedrock", model("amazon-bedrock", "anthropic.claude-opus-5-5"), false],
+		["Copilot", model("github-copilot", "claude-sonnet-5.5"), false],
+		["the ChatGPT sign-in", model("openai-codex", "gpt-6.1-sol"), false],
+		["the OpenAI key", model("openai", "gpt-6.1-sol"), false],
+		["the OpenAI key, free writes", model("openai", "gpt-5.5"), false],
+		["a gateway", { provider: "company-gateway", id: "claude-opus-5-5", baseUrl: "https://gateway.example/v1", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }, false],
+	] as const) assert(asks(at, chat(at, [0, 1, 2]), 22) === asked, `after a coffee, ${on} is ${asked ? "" : "not "}asked for the hour`);
+	pass("after a coffee a chat asks Claude for the hour, on the sign-in and the key at Anthropic's own address; every other provider, and one that doesn't say, is asked for what it was");
+
+	assert(!asks(claude, [], 0), "a first message asks for the usual cache");
+	assert(!asks(claude, chat(claude, [0, 1, 2]), 4), "a warm chat keeps the cache it has");
+	assert(asks(claude, chat(claude, [0, 1], { hour: true }), 40), "a chat kept for an hour keeps it while it is warm");
+	assert(!asks(claude, chat(claude, [0, 300, 700]), 1_100), "a chat asked now and then never asks for the hour");
+	pass("the hour is begun only when the cache is cold and the chat's calls would have cost less with it");
+
+	// At $3 more per million tokens, 20 cents is a chat of 66,000.
+	assert(asks(claude, chat(claude, [0, 1, 2], { size: 60_000 }), 22), "the hour's extra price within 20 cents: asked for");
+	assert(!asks(claude, chat(claude, [0, 1, 2], { size: 70_000 }), 22), "above 20 cents with nothing saved: not asked for");
+	const saved = [...chat(claude, [0, 20, 40, 60], { hour: true, size: 60_000 }), ...chat(claude, [130], { size: 70_000 })];
+	assert(asks(claude, saved, 150), "above 20 cents, but less than the chat has saved: asked for");
+	pass("an hour's extra price never goes more than 20 cents past what the chat has saved");
+
+	// 12 cents spent on an hour for a chat of 40,000. After the next break it is read again, unless the request begins
+	// with other tools: then all of it is written again, as the usual cache writes it, and the hour costs 12 cents more.
+	const keptHour = [...chat(claude, [0, 1, 2], { size: 40_000 }), entry("user", 22), entry("assistant", 22, { provider: claude.provider, model: claude.id, usage: { input: 0, cacheRead: 0, cacheWrite: 41_200, cacheWrite1h: 41_200 } })];
+	assert(asksForHour(readChatCache(keptHour, claude), claude, 42 * MINUTE), "a chat kept for the hour, read again after a break: asked for");
+	assert(!asksForHour(readChatCache(keptHour, claude), claude, 42 * MINUTE, 0, true), "the same chat with other tools, so written again whole: not asked for");
+	pass("a request that begins anew counts nothing it would have read");
+
+	// Haiku 5.5 costs five times as much for a request over 100,000 tokens, but what a chat asks for stays as it was: the
+	// same as at the price of a request under that size.
+	const haiku = model("anthropic", "claude-haiku-5-5");
+	const { input, output, cacheRead, cacheWrite } = haiku.cost;
+	const flatHaiku = { ...haiku, cost: { input, output, cacheRead, cacheWrite } };
+	assert(haiku.cost.longPrompt, "Haiku 5.5 has a higher price over a size");
+	const long = chat(haiku, [0, 1, 2], { hour: true, size: 120_000 });
+	const owedOn = (on: any) => readChatCache(long, on).owed;
+	assert(owedOn(haiku) === owedOn(flatHaiku) && owedOn(haiku) > 0, `a long chat on Haiku owes what it owes at the price under the size: ${owedOn(haiku)} against ${owedOn(flatHaiku)}`);
+	assert(asksForHour(readChatCache(long, haiku), haiku, 22 * MINUTE) === asksForHour(readChatCache(long, flatHaiku), flatHaiku, 22 * MINUTE), "a long chat on Haiku asks for the hour as it would at the price under the size");
+	pass("a chat over the size asks for the cache it asked for before");
+
+	// A branch as the session keeps it: the chat, a scheduled run with its mark, and another model's answer.
+	const answer = (minute: number, id = "claude-opus-5-5") => entry("assistant", minute, { provider: "anthropic", model: id, usage: { input: 0, cacheRead: 100, cacheWrite: 10 } });
+	const branch = [entry("user", 0), answer(0), { type: "custom", customType: "scheduled-prompt" }, entry("user", 10), answer(10), entry("user", 12), answer(12, "claude-sonnet-5-5"), entry("user", 13), answer(13)];
+	assert(JSON.stringify(readChatCache(branch, claude).calls.map((call) => call.at / MINUTE)) === "[0,13]", "the calls that keep the chat's cache are its own, on this model: not a scheduled run's and not another model's");
+	const agedAsOf = (list: ReturnType<typeof chat>, now: number) => resultsAgedAsOf(readChatCache(list, claude), claude, now * MINUTE)! / MINUTE;
+	assert(agedAsOf(chat(claude, [0, 2, 4]), 8) === 0 && agedAsOf([...chat(claude, [0, 2]), ...chat(claude, [20, 22])], 24) === 20, "the cache in use began with the last call that found it cold");
+	assert(agedAsOf(chat(claude, [0, 2]), 30) === 30 && agedAsOf(chat(claude, [0, 2], { hour: true }), 30) === 0, "after five minutes it is cold, and not within the hour it was asked for");
+	const uncached = [0, 2].flatMap((minute) => [entry("user", minute), entry("assistant", minute, { provider: "anthropic", model: "claude-opus-5-5", usage: { input: 30_000 } })]);
+	assert(agedAsOf(uncached, 4) === 4, "a provider that caches nothing has no warm cache to spare");
+	pass("old tool results may be swapped only where the chat's cache is cold");
+
+	// GPT-5.5 by key: cached reads a tenth of the price, writes free. A result of 10,000 is held whole while the chat's
+	// cache is warm; a call the provider answers without its cache bills it as input, which the usual chat sends as a note.
+	const gpt = model("openai", "gpt-5.5");
+	const gptCall = (minute: number, usage: object) => entry("assistant", minute, { provider: gpt.provider, model: gpt.id, usage });
+	const read = { type: "message", message: { role: "toolResult", toolCallId: "call_1", toolName: "read_file", content: [{ type: "text", text: "The contract renews in May. ".repeat(1_430) }], timestamp: 0 } };
+	const held = [entry("user", 0), gptCall(0, { input: 2_000 }), read, gptCall(0.5, { input: 10_000, cacheRead: 2_000 }), ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].flatMap((minute) => [entry("user", minute), gptCall(minute, { input: 10, cacheRead: 12_000 })]), entry("user", 12)];
+	const owed = (usage: object) => readChatCache([...held, gptCall(12, usage)], gpt).owed;
+	const missed = owed({ input: 12_010 }) - owed({ input: 10, cacheRead: 12_000 });
+	assert(missed >= (0.8 * 10_000 * (gpt.cost.input - gpt.cost.cacheRead)) / 1e6, `a held result the provider bills as input counts at the input price: $${missed.toFixed(4)} more than when read`);
+	pass("a held result that misses the cache counts at what it was billed");
 }
 
 console.log("cache policy smoke passed");

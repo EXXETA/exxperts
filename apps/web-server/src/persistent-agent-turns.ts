@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { lookAgainAt } from "./killed-turn-line.js";
 import { settleRoom } from "./room-settle.js";
+import { DELETE_MESSAGES_WAITS_SENTENCE, deleteWaits } from "./memory-commit.js";
+import { keepsWords, lineMayHoldMessages } from "./room-held-words.js";
+import { KEEPS_MESSAGES_CODE } from "./held-message-limits.js";
 import { eraseAgainIfForgotten } from "./forget-erase.js";
 import { recordPersistentRoomLastUsed, type PersistentRoomLastUsed, recordPersistentRoomLastUsedIfAbsent } from "./persistent-room-last-used.js";
 import type { PatienceWait } from "./model-call-causes.js";
@@ -8,8 +12,8 @@ import { isSharedServer } from "./server-hooks.js";
 import type { PersistentAgentActiveTurnState, PersistentAgentActiveTurnTerminalReason, PersistentAgentRuntimeState, PersistentAgentUnseenLandedAnswer, PersistentAgentUnseenLandedAnswerOrigin } from "./persistent-agent-types.js";
 import { createPersistentAgentInstance, ensureDir, getPersistentAgentActiveTurnState, getPersistentAgentRuntimeState, idlePersistentAgentTurnState, normalizePersistentAgentActiveTurnToken, persistentAgentActiveTurnKey, persistentAgentActiveTurns, type PersistentAgentInstance, persistentAgentTurnConflictError, readJson, safeRuntimeThreadId, shortRandomId, writeFileAtomic } from "./persistent-agent-store.js";
 import { getPersistentAgentThread, normalizePersistentAgentThreadRecord, threadHasUserVisibleTurns } from "./persistent-agent-threads.js";
-import { declinedQuestionNoteText, notesOfKeptCards } from "./thread-items-by-id.js";
-import { dropRunningTurn, readTurnItemsMemory, type RunningTurn, type TurnItemsMemory, writeRunningMark, writeRunningTurn, writeTurnItemsMemory } from "./turn-pieces-store.js";
+import { declinedQuestionNoteText, type MessageAuthor, notesOfKeptCards } from "./thread-items-by-id.js";
+import { dropRunningTurn, isResent, readRunningTurn, readTurnItemsMemory, type ResentMessage, type RunningTurn, type TurnItemsMemory, writeRunningMark, writeRunningTurn, writeTurnItemsMemory } from "./turn-pieces-store.js";
 
 // Remember reading a conversation. While a proposal is being generated the
 // conversation must not move: a message sent meanwhile (from another device,
@@ -64,6 +68,24 @@ export function conversationMovedError(): Error {
 	return Object.assign(new Error(CONVERSATION_MOVED_MESSAGE), { statusCode: 409, code: "conversation_moved" });
 }
 
+/** Remember or another conversation while messages wait in the line for their answers: refused until the line is empty. */
+export const LINE_WAITING = Object.freeze({ code: "line_waiting", error: "Messages are still waiting for their answers. Try again once they've had them." });
+
+/** Refuses a move of the room to another conversation while the open one's waiting line holds a message, or can't be read (held-messages-store.ts lineMayHoldMessages). */
+export function assertNoLineWaiting(agentIdRaw: string, threadIdRaw: string): void {
+	const threadId = safeRuntimeThreadId(threadIdRaw);
+	if (threadId && lineMayHoldMessages(createPersistentAgentInstance(agentIdRaw).agentId, threadId)) throw Object.assign(new Error(LINE_WAITING.error), { statusCode: 409, code: LINE_WAITING.code });
+}
+
+/** A conversation retired while it keeps someone's messages (a held list or a waiting line) would leave them where no page reads them. */
+export const KEEPS_MESSAGES = Object.freeze({ code: KEEPS_MESSAGES_CODE, error: "Someone's messages are still kept in this conversation, so it stays open." });
+
+/** Refuses retiring a conversation whose held list or waiting line is on disk, whatever they hold but a held list that keeps only the ids a send or a Remove took, or whose folders for them can't be listed (room-held-words.ts keepsWords). */
+export function assertKeepsNoMessages(agentIdRaw: string, threadIdRaw: string): void {
+	const threadId = safeRuntimeThreadId(threadIdRaw);
+	if (threadId && keepsWords(createPersistentAgentInstance(agentIdRaw).agentId, threadId)) throw Object.assign(new Error(KEEPS_MESSAGES.error), { statusCode: 409, code: KEEPS_MESSAGES.code });
+}
+
 /** The room's own files can't be read, which says nothing about another window. */
 export function roomFilesUnreadableError(sharedServer = isSharedServer(), refused: "message" | "remember" = "message"): Error {
 	const message = refused === "remember"
@@ -94,8 +116,9 @@ export function assertNoRememberGeneration(agentIdRaw: string, threadIdRaw: stri
 /**
  * What a conversation's keyed turns leave for later requests, in the room's
  * folder (turn-pieces-store.ts `items`), so a restart keeps them: the
- * latest-turn marker, the keys of recent turns in start order and the ids
- * removed on purpose lately (accepted cuts: persistent-agent-threads.ts).
+ * latest-turn marker, the keys of recent turns in start order, the ids
+ * removed on purpose lately (accepted cuts: persistent-agent-threads.ts) and
+ * the not-sent messages sent on lately.
  */
 const RECENT_KEYS_KEPT = 50;
 const REMOVED_IDS_KEPT = 50;
@@ -114,12 +137,17 @@ function conversationItemMemory(agentIdRaw: string, threadIdRaw: string): TurnIt
 	return readTurnItemsMemory(agentId, threadId);
 }
 
-/** A turn's pieces never cost the turn: a write that fails loses only what that piece would keep across a restart. */
-function keepTurnPiece(what: string, write: () => void): void {
+/**
+ * A turn's pieces never cost the turn: a write that fails loses only what that piece would keep across a restart. Whether
+ * it was kept, for a caller whose next step leans on it.
+ */
+function keepTurnPiece(what: string, write: () => void): boolean {
 	try {
 		write();
+		return true;
 	} catch (error) {
 		console.error(`[persistent-agent-turns] the conversation's ${what} could not be saved: ${(error as Error)?.name ?? "Error"}`);
+		return false;
 	}
 }
 
@@ -142,12 +170,32 @@ export function rememberRemovedIds(agentIdRaw: string, threadIdRaw: string, ids:
 	keepTurnPiece("removed ids", () => writeTurnItemsMemory(agentId, threadId, { ...memory, removed: [...memory.removed.filter((id) => !ids.includes(id)), ...ids].slice(-REMOVED_IDS_KEPT) }));
 }
 
+/**
+ * Ids sent again on purpose (a not-sent message sent on under its own id): their message lands and saves keep it again,
+ * and a page's mark that it is not sent, from before, no longer takes it out (sentOnIdsOf). Throws when it could not be
+ * kept, so the caller can say so.
+ */
+export function markSentOn(agentIdRaw: string, threadIdRaw: string, ids: readonly string[]): void {
+	if (ids.length === 0) return;
+	const { agentId, threadId } = conversationOf(agentIdRaw, threadIdRaw);
+	const memory = readTurnItemsMemory(agentId, threadId);
+	writeTurnItemsMemory(agentId, threadId, { ...memory, removed: memory.removed.filter((id) => !ids.includes(id)), sentOn: [...memory.sentOn.filter((id) => !ids.includes(id)), ...ids].slice(-REMOVED_IDS_KEPT) });
+}
+
+/** The not-sent messages the room sent on lately (markSentOn). */
+export function sentOnIdsOf(agentIdRaw: string, threadIdRaw: string): Set<string> {
+	return new Set(conversationItemMemory(agentIdRaw, threadIdRaw).sentOn);
+}
+
 export function removedIdsOf(agentIdRaw: string, threadIdRaw: string): Set<string> {
 	return new Set(conversationItemMemory(agentIdRaw, threadIdRaw).removed);
 }
 
-/** Throws what `beginPersistentAgentTurn` would refuse with, and changes nothing: an edit asks before it steps the conversation back. */
-export function assertPersistentAgentTurnCanBegin(agentIdRaw: string, threadIdRaw: string): void {
+/**
+ * Throws what `beginPersistentAgentTurn` would refuse with, and changes nothing: an edit asks before it steps the
+ * conversation back. `resent`: the turn's own message, sent again, which a record may still name.
+ */
+export function assertPersistentAgentTurnCanBegin(agentIdRaw: string, threadIdRaw: string, resent?: ResentMessage): void {
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	const threadId = safeRuntimeThreadId(threadIdRaw);
 	if (!threadId) throw new Error("invalid persistent-agent thread id");
@@ -164,22 +212,30 @@ export function assertPersistentAgentTurnCanBegin(agentIdRaw: string, threadIdRa
 	}
 	const existing = getPersistentAgentActiveTurnState(instance.agentId, threadId);
 	if (existing.state === "running" || existing.state === "cancelling") throw persistentAgentTurnConflictError(instance.agentId, threadId, existing);
+	// A killed answer's record still names messages it had not taken, which the settle could not hold for their senders:
+	// a new turn's record would take the place of their only copy. Refused until a settle holds them.
+	if (readRunningTurn(instance.agentId, threadId)?.untaken?.some((message) => !isResent(threadId, message, resent))) throw roomFilesUnreadableError();
+	// A delete of messages the settle could not finish: an open window's session may still hold its words. Its code puts
+	// the message back, as for files the room can't read.
+	if (deleteWaits(instance.rootDir)) throw Object.assign(new Error(DELETE_MESSAGES_WAITS_SENTENCE), { statusCode: 409, code: "room_files_unreadable" });
 }
 
 /**
  * `key`: the turn's key when the page named it (thread-items-by-id.ts). Every
  * turn moves the conversation's latest-turn marker, keyed or not, and the
- * marker outlives the turn.
+ * marker outlives the turn. `askedBy`, on a shared server: who started the
+ * keyed turn, null for a schedule's; kept with the key, so the turn's failure
+ * line is that person's whatever page saves it.
  */
-export function beginPersistentAgentTurn(agentIdRaw: string, threadIdRaw: string, metadata: { turnId?: string; connectionId?: string; key?: string } = {}): PersistentAgentActiveTurnState {
+export function beginPersistentAgentTurn(agentIdRaw: string, threadIdRaw: string, metadata: { turnId?: string; connectionId?: string; key?: string; resent?: ResentMessage; askedBy?: MessageAuthor | null } = {}): PersistentAgentActiveTurnState {
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	const threadId = safeRuntimeThreadId(threadIdRaw);
 	if (!threadId) throw new Error("invalid persistent-agent thread id");
 	// Every turn passes here, the socket's and the scheduler's: a save a crash
 	// left half done is finished first, so no turn lands on a conversation
 	// whose page is already saved.
-	settleRoom(instance.agentId);
-	assertPersistentAgentTurnCanBegin(instance.agentId, threadId);
+	settleRoom(instance.agentId, metadata.resent);
+	assertPersistentAgentTurnCanBegin(instance.agentId, threadId, metadata.resent);
 	const now = Date.now();
 	const turnId = normalizePersistentAgentActiveTurnToken(metadata.turnId, "turn id") ?? `turn_${now.toString(36)}_${shortRandomId()}`;
 	const connectionId = normalizePersistentAgentActiveTurnToken(metadata.connectionId, "connection id");
@@ -192,14 +248,24 @@ export function beginPersistentAgentTurn(agentIdRaw: string, threadIdRaw: string
 	};
 	persistentAgentActiveTurns.set(persistentAgentActiveTurnKey(instance.agentId, threadId), state);
 	// On a shared server every answer says it runs in the room's folder, page's or schedule's, until it finishes.
-	if (isSharedServer()) keepTurnPiece("running turn", () => writeRunningMark(instance.agentId, threadId, { turnId, startedAt: now }));
+	// A record that still names the message this turn sends again keeps it until the turn's own record, which names it
+	// as the question, takes its place in one write: never a moment with neither on the disk.
+	const keepsResent = !!metadata.resent && !!readRunningTurn(instance.agentId, threadId)?.untaken?.some((message) => isResent(threadId, message, metadata.resent));
+	if (isSharedServer() && !keepsResent) keepTurnPiece("running turn", () => writeRunningMark(instance.agentId, threadId, { turnId, startedAt: now }));
 	const memory = readTurnItemsMemory(instance.agentId, threadId);
 	const keys = metadata.key ? [...memory.keys.filter((key) => key !== metadata.key), metadata.key].slice(-RECENT_KEYS_KEPT) : memory.keys;
-	keepTurnPiece("latest-turn marker", () => writeTurnItemsMemory(instance.agentId, threadId, { ...memory, marker: metadata.key ?? `${UNKEYED_MARKER}${turnId}`, keys }));
+	const askedBy = metadata.askedBy;
+	const askers = [...memory.askers.filter(({ key }) => key !== metadata.key), ...(metadata.key && askedBy !== undefined ? [{ key: metadata.key, by: askedBy }] : [])].filter(({ key }) => keys.includes(key));
+	keepTurnPiece("latest-turn marker", () => writeTurnItemsMemory(instance.agentId, threadId, { ...memory, marker: metadata.key ?? `${UNKEYED_MARKER}${turnId}`, keys, askers }));
 	// The turn has started: the room counts as used from here, however the turn
 	// ends. Best-effort by construction (the function cannot throw).
 	recordPersistentRoomLastUsed(instance.agentId, "server");
 	return state;
+}
+
+/** Who started the conversation's keyed turn, as its start kept them (`askedBy`): a person, nobody (null), or not known (undefined). */
+export function turnAskerOf(agentId: string, threadId: string, key: string): MessageAuthor | null | undefined {
+	return readTurnItemsMemory(agentId, threadId).askers.find((asker) => asker.key === key)?.by;
 }
 
 /**
@@ -209,11 +275,11 @@ export function beginPersistentAgentTurn(agentIdRaw: string, threadIdRaw: string
  * and the clean stop's line (killed-turn-line.ts). Only the turn running now
  * writes it.
  */
-export function keepRunningTurn(agentIdRaw: string, threadIdRaw: string, turn: RunningTurn): void {
+export function keepRunningTurn(agentIdRaw: string, threadIdRaw: string, turn: RunningTurn): boolean {
 	const instance = createPersistentAgentInstance(agentIdRaw);
 	const threadId = safeRuntimeThreadId(threadIdRaw);
-	if (!threadId || getPersistentAgentActiveTurnState(instance.agentId, threadId).turnId !== turn.turnId) return;
-	keepTurnPiece("running turn", () => writeRunningTurn(instance.agentId, threadId, turn));
+	if (!threadId || getPersistentAgentActiveTurnState(instance.agentId, threadId).turnId !== turn.turnId) return false;
+	return keepTurnPiece("running turn", () => writeRunningTurn(instance.agentId, threadId, turn));
 }
 
 export function markPersistentAgentTurnCancelling(agentIdRaw: string, threadIdRaw: string, reason: PersistentAgentActiveTurnTerminalReason | "abort_requested" = "cancelled"): PersistentAgentActiveTurnState {
@@ -249,7 +315,8 @@ export function finishPersistentAgentTurn(agentIdRaw: string, threadIdRaw: strin
 	const state = idlePersistentAgentTurnState(Date.now(), outcome.terminalReason);
 	persistentAgentActiveTurns.set(persistentAgentActiveTurnKey(instance.agentId, threadId), state);
 	// It ended here, however it ended: no later settle takes it for a killed one.
-	keepTurnPiece("running turn", () => dropRunningTurn(instance.agentId, threadId));
+	// A file left behind would refuse the conversation's next turn while it names messages not taken: the next settle holds them and removes it.
+	if (!keepTurnPiece("running turn", () => dropRunningTurn(instance.agentId, threadId))) lookAgainAt(instance.rootDir);
 	return state;
 }
 

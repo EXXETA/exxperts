@@ -110,11 +110,18 @@ const POLICY: Record<string, RemoteRouteClass> = {
 
 	// Memory surfaces. Reads (aggregations are additionally filtered for
 	// hidden rooms at the route); ask runs the model, so it is interaction.
+	"GET /api/home": "read",
 	"GET /api/memory/overview": "read",
 	"GET /api/memory/room-memory": "read",
 	"GET /api/memory/digest": "read",
 	"GET /api/memory/search": "read",
 	"POST /api/memory/ask": "write",
+	// The person's kept Ask your rooms chat is the computer's own: a remote device
+	// neither reads nor clears it, and its asks keep nothing.
+	"GET /api/memory/ask/model": "read",
+	"PUT /api/memory/ask/model": "write",
+	"GET /api/memory/ask/chat": "local",
+	"DELETE /api/memory/ask/chat": "local",
 	"GET /api/memory/rooms/:id": "read",
 	"GET /api/memory/rooms/:id/area": "read",
 	"GET /api/memory/rooms/:id/conversation": "read",
@@ -142,10 +149,14 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"GET /api/persistent-agents/:id/review/runs/:runId": "read",
 	"GET /api/persistent-agents/:id/files": "read",
 	"GET /api/persistent-agents/:id/files/:name": "read",
+	// A Word, Excel or PowerPoint file's view is what the download gives, drawn: a read as the download is.
+	"GET /api/persistent-agents/:id/files/:name/view": "read",
 	"GET /api/persistent-agents/:id/tasks": "read",
 	"GET /api/persistent-agents/:id/threads/:threadId": "read",
 	"GET /api/persistent-agents/:id/threads/:threadId/model-options": "read",
+	"GET /api/persistent-agents/:id/threads/:threadId/earlier": "read",
 	"GET /api/persistent-agents/:id/schedules": "read",
+	"GET /api/persistent-agents/:id/scheduled-questions": "read",
 	"GET /api/persistent-agents/:id/maintenance-settings": "read",
 	// Numbers about this room's maintenance runs — no prompt, reply or memory
 	// text — so a read-only device may look at them like any other room read.
@@ -154,8 +165,10 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"GET /api/persistent-agents/:id/memory/entries": "read",
 	"GET /api/persistent-agents/:id/memory/archive": "read",
 	"GET /api/persistent-agents/:id/memory/history": "read",
+	"GET /api/persistent-agents/:id/memory/entries/:entryId/forget": "read",
 	"GET /api/persistent-agents/:id/bash-settings": "read",
 	"GET /api/persistent-agents/:id/models": "read",
+	"GET /api/persistent-agents/:id/memory-switch": "read",
 	// How a Remember would read the open conversation (one pass or N parts):
 	// counts and a model name, no transcript text.
 	"GET /api/persistent-agents/:id/checkpoint/estimate": "read",
@@ -178,9 +191,17 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"POST /api/persistent-agents": "write",
 	"POST /api/persistent-agents/:id/rename": "write",
 	"POST /api/persistent-agents/:id/archive": "write",
+	// New room from this room: a phone reads the dialog and makes a room with what a phone may carry (room-from-room.ts, deviceCarries).
+	"GET /api/persistent-agents/:id/new-room": "read",
+	"GET /api/persistent-agents/:id/new-room/name-taken": "read",
+	"POST /api/persistent-agents/:id/new-room": "write",
+	"POST /api/persistent-agents/:id/new-room/undo": "write",
+	"POST /api/persistent-agents/:id/new-room-card/not-now": "write",
 	"POST /api/persistent-agents/:id/restore": "write",
 	"POST /api/persistent-agents/:id/purge": "write",
 	"POST /api/persistent-agents/:id/memento": "write",
+	"POST /api/persistent-agents/:id/threads/:threadId/forget-messages": "write",
+	"PUT /api/persistent-agents/:id/cleared-screen": "write",
 	"POST /api/persistent-agents/:targetId/consult": "write",
 	"POST /api/persistent-agents/:id/absorb/approve": "write",
 	"POST /api/persistent-agents/:id/absorb/assess": "write",
@@ -216,8 +237,12 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"DELETE /api/persistent-agents/:id/memory/entries/:entryId": "write",
 	"POST /api/persistent-agents/:id/memory/archive/:entryId/restore": "write",
 	"DELETE /api/persistent-agents/:id/memory/archive/:entryId": "write",
+	"POST /api/persistent-agents/:id/memory/archive/delete": "write",
+	"POST /api/persistent-agents/:id/memory/entries/:entryId/forget": "write",
 	// Taking back the latest save is the same right as approving it.
 	"POST /api/persistent-agents/:id/memory/undo": "write",
+	// Her pick on a run's change that met her note: the same right as approving the run.
+	"POST /api/persistent-agents/:id/memory/held/:heldId": "write",
 	"POST /api/persistent-agents/:id/files": "write",
 	"POST /api/persistent-agents/:id/files/:name/delete": "write",
 	"POST /api/persistent-agents/:id/files/:name/delete/commit": "write",
@@ -229,6 +254,7 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"POST /api/persistent-agents/:id/schedules": "write",
 	"PATCH /api/persistent-agents/:id/schedules/:jobId": "write",
 	"DELETE /api/persistent-agents/:id/schedules/:jobId": "write",
+	"POST /api/persistent-agents/:id/scheduled-questions/:questionId": "write",
 	"DELETE /api/persistent-agents/:id/tasks/:taskId": "write",
 	"POST /api/persistent-agents/:id/tasks/:taskId/removed": "write",
 	"DELETE /api/persistent-agents/:id/tasks/:taskId/removed": "write",
@@ -236,6 +262,9 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"PUT /api/persistent-agents/:id/threads/:threadId": "write",
 	"PUT /api/persistent-agents/:id/models": "write",
 	"POST /api/persistent-agents/:id/threads/:threadId/switch-model": "write",
+	// The Memory switch decides when the room learns from its chat, and so a
+	// learn's spend: a full-capability device may move it, as it picks the model.
+	"PUT /api/persistent-agents/:id/memory-switch": "write",
 	// The room's standing instructions are prompt text the user owns, like a
 	// memory note edited by hand: they change what the room is told, never
 	// what it may do, so a full-capability device may save them.
@@ -306,8 +335,10 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"POST /api/knowledge/index": "local",
 
 	// Usage reporting.
+	"GET /api/scheduled-tasks": "read",
 	"GET /api/usage": "read",
 	"GET /api/usage/mine": "read",
+	"GET /api/usage/sums": "read",
 	"GET /api/usage/export.csv": "read",
 
 	// Host-side settings and resources.
@@ -326,6 +357,13 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"GET /api/task-store/gc": "read",
 	"POST /api/task-store/gc": "local",
 	"POST /api/system/choose-folder": "local",
+	// The room's folder on the computer, and its files opened there: the computer's alone.
+	"GET /api/persistent-agents/:id/folder": "local",
+	"POST /api/persistent-agents/:id/folder/open": "local",
+	"GET /api/persistent-agents/:id/folder/file": "local",
+	"GET /api/persistent-agents/:id/folder/view": "local",
+	// A chat file's copy opened in its program: the computer's too.
+	"POST /api/persistent-agents/:id/files/:name/open": "local",
 	// Data profiles are the computer's alone: a switch restarts the server and
 	// rotates the auth token, which would sever the remote device's own
 	// session mid-handshake, and the listing exposes home-directory names.

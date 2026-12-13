@@ -25,10 +25,11 @@ function readRoomOrder(): Promise<RoomOrderResponse> {
 export type HomeRoomOrderFailedSave = { kind: "arrangement" } | { kind: "mode"; sentence: string };
 
 /**
- * The hook around the home screen's order controller: one controller for the
- * life of the app (a save may outlive the home screen it was started on, and
- * what it answers must still be remembered), told when the home screen is
- * shown and when it is left. Every rule lives in `home-room-order.ts`.
+ * The hook around the rooms' order controller: one controller for the life of
+ * the app (a save may outlive the screen it was started on, and what it
+ * answers must still be remembered), told each change of screen: `screen` is
+ * the address shown, and `heldRoom` the room that screen opens, if any. Every
+ * rule lives in `home-room-order.ts`.
  *
  * `rooms` is how the controller reaches the app's rooms for "recently used":
  * the list in hand and the app's own refresh, always this render's (the
@@ -41,7 +42,7 @@ export type HomeRoomOrderFailedSave = { kind: "arrangement" } | { kind: "mode"; 
  * never overlap and a starting save clears the sentence (home-room-order.ts,
  * rules 2 and 4), so a sentence always belongs to the last save sent.
  */
-export function useHomeRoomOrder(homeShown: boolean, rooms: { statuses: ReadonlyArray<{ id: string; lastUsedAt?: string | null }>; refresh: RefreshRooms }): { view: HomeRoomOrderView; failedSave: HomeRoomOrderFailedSave | null; choose: (choice: RoomOrderChoice) => Promise<boolean> } {
+export function useHomeRoomOrder(screen: string, heldRoom: string | null, rooms: { statuses: ReadonlyArray<{ id: string; lastUsedAt?: string | null }>; refresh: RefreshRooms }): { view: HomeRoomOrderView; failedSave: HomeRoomOrderFailedSave | null; choose: (choice: RoomOrderChoice) => Promise<boolean> } {
 	const roomsRef = useRef(rooms);
 	roomsRef.current = rooms;
 	const lastSentArrangementRef = useRef(false);
@@ -60,10 +61,11 @@ export function useHomeRoomOrder(homeShown: boolean, rooms: { statuses: Readonly
 	const controller = controllerRef.current;
 	const view = useSyncExternalStore(controller.subscribe, controller.getView);
 	useEffect(() => {
-		if (!homeShown) return;
-		controller.arrive();
+		controller.arrive(heldRoom);
 		return () => controller.leave();
-	}, [controller, homeShown]);
+		// The held room belongs to the screen: a new screen is a new arrival, never the held room alone.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [controller, screen]);
 	const failedSave: HomeRoomOrderFailedSave | null = view.saveError === null ? null : lastSentArrangementRef.current ? { kind: "arrangement" } : { kind: "mode", sentence: view.saveError };
 	return { view, failedSave, choose: controller.choose };
 }

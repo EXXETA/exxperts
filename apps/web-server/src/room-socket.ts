@@ -3,7 +3,10 @@
  * connection.
  *
  * Wire protocol (JSON over WS):
- *   client -> server:  { type: "prompt", text: string, id?, shown?: { text, files: [{ name, bytes, extension }] }, transfers?: string[], effort?: ThinkingLevel, explicit?: true }
+ *   client -> server:  { type: "prompt", text: string, id?, shown?: { text, files: [{ name, bytes, extension }] }, transfers?: string[], effort?: ThinkingLevel, explicit?: true, line?: true }
+ *                        (`line`: on a shared server, the page sent it to the
+ *                        room's line, so it joins the line even when the
+ *                        answer it met has ended meanwhile)
  *                        (`id`: the question's id, which keys the turn's items,
  *                        thread-items-by-id.ts; one the conversation already
  *                        used makes the turn old-style. `shown`: the bubble's
@@ -36,12 +39,12 @@
  *                        and no landing brings back the rest. With `itemId`,
  *                        an answer part of the newest turn: `shown` counts
  *                        that part's saved text)
- *                      { type: "steer", id, text, shown?, declines?, now? }
+ *                      { type: "steer", id, text, shown?, declines?, now?, memoryOff? }
  *                        (a message sent while the room answers; the server
  *                        decides where it goes from its own state,
  *                        steer-route.ts, and answers steer_waiting,
  *                        steer_cut or steer_refused)
- *                      { type: "hold", messages: [{ id, text }] }
+ *                      { type: "hold", messages: [{ id, text, memoryOff }] }
  *                        (messages the page queued that the server never
  *                        took, after its connection dropped, or that only
  *                        the page held when it went away: they wait in
@@ -53,6 +56,14 @@
  *                        holds: it comes out of the runtime's queue, unless
  *                        the runtime is taking queued messages in; answers
  *                        steer_withdrawn or steer_withdraw_refused)
+ *                      { type: "line_edit", id, text, shown? } | { type: "line_withdraw", id }
+ *                        (on a shared server, the sender's Edit or Remove on
+ *                        their own message waiting in the room's line, before
+ *                        its turn; anyone else's changes nothing and is
+ *                        answered line_refused)
+ *                      { type: "forget_notice_seen", forget }
+ *                        (on a shared server, the page showed the ready's
+ *                        `forgetNotice`: its person is told of that Forget)
  *                      { type: "effort", level: ThinkingLevel, explicit?: true }
  *                        (this conversation's reasoning effort, chosen
  *                        between turns; `explicit`: the person picked it, so
@@ -71,9 +82,20 @@
  *                        message_update, on the event of a message_start;
  *                        a message_end carries `echoOf` when its message
  *                        repeats an earlier part and writes none)
- *                      { type: "ready", model: string, effort: { level, supported, ladder }, waiting, taken, withdrawn, reattaching, held }
+ *                      { type: "ready", model: string, effort: { level, supported, ladder }, waiting, taken, withdrawn, reattaching, held, line?, forgets?, forgetNotice? }
  *                        (`held`: the conversation's held messages,
  *                        [{ id, text }], held-messages-store.ts, kept on disk)
+ *                        (`line`, on a shared server: the room's line, as the
+ *                        `line` frame shows it)
+ *                        (`forgets`, on a shared server: how many times the
+ *                        room was forgotten; a page that heard another count
+ *                        drops the line sends it lost, gone with a Forget;
+ *                        null when the records can't be listed, and the page
+ *                        keeps them until a ready with a count)
+ *                        (`forgetNotice`, on a shared server: the id of the
+ *                        newest Forget that took words this page's person
+ *                        had sent and not yet seen answered, until a page of
+ *                        theirs says it showed it; null when there is none)
  *                        (`waiting`, also on turn_reattach: the messages the
  *                        running answer this window steps back into still
  *                        holds, [{ id, text }]; `taken`: the ids of the
@@ -83,8 +105,9 @@
  *                        whose Edit went unanswered puts its text back in
  *                        the box; `reattaching`: a turn_reattach and its
  *                        replay follow, or, when another window took the
- *                        turn or its replay ran out meanwhile, an error that
- *                        closes the connection. Kept in memory only)
+ *                        turn, or its record passed the limit meanwhile and
+ *                        the page can't follow that, an error that closes the
+ *                        connection. Kept in memory only)
  *                        (ladder = the model's OWN dial, one {level,label} per
  *                        distinct effort it can produce, so tokens that come
  *                        out identical are one rung and each rung carries the
@@ -101,28 +124,47 @@
  *                      { type: "effort", level, supported }
  *                        (what an effort frame actually took hold as)
  *                      { type: "error", message: string }
- *                      { type: "turn_reattach", turnId, conversationId, settled, userText?, promptId?, promptFiles?, anchorItemId?, startedAt?, now, waiting }
+ *                      { type: "turn_reattach", turnId, conversationId, settled, userText?, promptId?, promptFiles?, anchorItemId?, startedAt?, fromMessage?, now, waiting }
  *                        (`promptId` and `promptFiles`: a keyed turn's question
  *                        by id with its file chips; `userText` is then its
  *                        bubble's words, also when empty)
  *                        (sent right after "ready" when this session
  *                        stepped back into a room whose detached turn is still
- *                        cooking or just landed; the whole turn's event frames
- *                        replay immediately after it, then live frames continue.
+ *                        cooking or just landed; the turn's record replays
+ *                        immediately after it, then live frames continue.
+ *                        The record is the whole turn's frames, or with
+ *                        `fromMessage: true`, past the limit, the turn's
+ *                        opening frames up to its first assistant message and
+ *                        then the newest assistant message's, settled or not;
+ *                        only a page whose connect address says follow=1, with
+ *                        reattach=1, is sent such a record, and any other gets
+ *                        room_cooking past the limit.
  *                        anchorItemId names the last persisted item of EARLIER
  *                        TURNS: everything after it is this turn's debris, null
  *                        means there is none, absent means unknown;
  *                        now is the server's clock, so a page whose clock differs
  *                        dates the replayed steps by its own)
- *                      { type: "steer_waiting", id, afterText? } | { type: "steer_cut", id, quiet } | { type: "steer_refused", id }
- *                        (where a steer goes, steer-route.ts SteerRouted)
+ *                      { type: "line", entries } | { type: "line_joined", id } | { type: "line_refused", id?, reason }
+ *                        (on a shared server: the room's line after each
+ *                        change, as each reader is shown it, lineShownTo;
+ *                        a prompt that met another person's answer, a
+ *                        schedule's run or messages already waiting joined
+ *                        it, or was refused with the reason, held-messages-
+ *                        store.ts; also the answer to a line_edit or
+ *                        line_withdraw that changed nothing)
+ *                      { type: "steer_waiting", id, afterText? } | { type: "steer_cut", id, quiet } | { type: "steer_refused", id, answering? }
+ *                        (where a steer goes, steer-route.ts SteerRouted;
+ *                        `answering`, { name }: the answer is another person's,
+ *                        so only they add to it and the message goes back)
  *                      { type: "steer_withdrawn", id, edit } | { type: "steer_withdraw_refused", id }
  *                        (the message came out of the running answer, or
  *                        it stays because the room is taking it in)
- *                      { type: "steer_taken", id, text }
+ *                      { type: "steer_taken", id, text, afterAnswer? }
  *                        (the runtime took that steer in: the person's
- *                        message sits here in the conversation)
- *                      { type: "steer_returned", messages: [{ id, text }], held? }
+ *                        message sits here in the conversation; with
+ *                        afterAnswer, once the answer's last message asked
+ *                        for no step, so it starts an answer of its own)
+ *                      { type: "steer_returned", messages: [{ id, text, memoryOff }], held? }
  *                        (steers not taken: after Stop, at the answer's end
  *                        and when the turn settles; `held`: no window was
  *                        there to take them, or the server stops, so they
@@ -137,7 +179,14 @@
  *                        by a newer connection for the same room)
  */
 
+import { refuseWhileContentArchived, refuseWhileContentSaving } from "./linked-room-turn.js";
+import { isLinkedRoomId } from "./room-content-source.js";
+import { loadMemoryDocument } from "./memory-entries-store.js";
+import { memoryTold, memoryToTell, refreshLinkedPersistentAgentThreadBootSnapshot, refreshPersistentAgentThreadAfterForget, refreshPersistentAgentThreadForMemorySwitch } from "./persistent-agent-conversation-model.js";
+import { memoryOn, memorySwitchChangedAt } from "./memory-switch.js";
+import type { PersistentAgentBootFit } from "./persistent-agent-boot.js";
 import { estimateTokens, estimateTokensFromChars } from "./token-estimate.js";
+import { withinLimit } from "./time-limit.js";
 import { createAgentSession, getAgentDir, DefaultResourceLoader, SessionManager } from "@exxeta/exxperts-runtime";
 import { RoomBox } from "./room-box/box-session.js";
 import { roomBoxComputer, roomBoxSettled } from "./room-box/box-available.js";
@@ -147,20 +196,25 @@ import { windowsSiteDecision } from "./room-box/windows/site-decision.js";
 import { conversationFolder, WindowsRoomBox, windowsSkillFolder } from "./room-box/windows/windows-engine.js";
 import { persistentRoomProtection, protectionJudgesFolder, unprotectedByRoom } from "./persistent-room-protection.js";
 import { addAlsoAllowedFolder, AnswerSites, readAlsoAllowed } from "./room-box/also-allowed.js";
-import { boxModelLine, type FolderAskAccess, FREE_READER_LINE, RUN_OUTSIDE_BOX_TOOL_NAME } from "./room-box/card-text.js";
+import { boxModelLine, type FolderAskAccess, FREE_READER_LINE, pythonModelLine, RUN_OUTSIDE_BOX_TOOL_NAME } from "./room-box/card-text.js";
 import { createRoomCommandTools, type PlainShell, plainShell, type RoomCommandTools } from "./room-command-tool.js";
 import { createWebUiContext } from "./web-ui-context.js";
-import { type AnswerNote, serverStopNote, shownPart, withAnswerNote, withMessageFrom } from "./cut-answer-note.js";
+import { type AnswerNote, type RoomNoteForModel, serverStopNote, shownPart, withAnswerNote, withMemoryChanged, withMessageFrom, withRoomNotes } from "./cut-answer-note.js";
 import { answerPhase, bubbleIdOf, readShownChars, readSteerRequest, steerWay, type SteerRequest, type SteerRouted } from "./steer-route.js";
 import { createTurnFrameCoalescer } from "./turn-frame-coalescer.js";
-import { dropHeldMessages, holdMessages, readHeldMessageList, readHeldMessages } from "./held-messages-store.js";
-import { addTakenSteer, dropKeptLanding, dropTakenSteers, keepAnswerNoteFor, type KeyedLanding, readAnswerNote, readKeptLanding, readTakenSteers, type TakenSteer, writeKeptLanding } from "./turn-pieces-store.js";
+import { EARLIER_MESSAGE_KEPT_CODE, EARLIER_MESSAGE_KEPT_WORDS, HELD_FULL_CODE, HELD_FULL_WORDS, HELD_SENT_ELSEWHERE_CODE, MAX_HELD_MESSAGES, MESSAGE_TOO_LONG_CODE, MESSAGE_TOO_LONG_WORDS } from "./held-message-limits.js";
+import { filesOfEntry, heldAsShown, heldMessageOf, heldIdFor, type LineChange, offWins, unheldAsShown, lineMayHoldMessages, lineWordsOf, type LineEntry, readHeldMessageList, readHeldMessages, readLine, type HeldCause, type HeldMessage } from "./room-held-words.js";
+import { changeLineEntry, claimedInLine, lineChangeRefused, claimLineHead, clearResending, dropCredentialCauses, endHeldCopies, endUntakenOf, endWithdrawnOffer, keepAwayInLine, markResending, registerRecordHost, settleResending, dropLineEntries, holdWaitingOf, holdWaitingOfThoseAway, sendersMayUseRoom, forgetsOf, forgetNoticeFor, forgetNoticeSeen, heldCauseOf, holdFailedWords, holdEditOf, holdMessages, holdMoved, holdRefusedInPlaceOf, joinLine, newMessageRefusal, markLineEntryBegun, readTakenCopies, wordsWithout, senderMayUseRoom, settleLine, takeBackLeftBehind, takeHeldMessages, tooLongRefusal, unclaimLineEntry } from "./room-held-words.js";
+import { conversationForgotten, eraseForgetCleanup } from "./forget-erase.js";
+import { addTakenSteer, deletedItemsOf, dropKeptLanding, dropTakenSteers, keepAnswerNoteFor, type KeyedLanding, readAnswerNote, readKeptLanding, readRunningTurn, readTakenSteers, type TakenSteer, type UntakenMessage, withdrawUntakenOf, writeKeptLanding } from "./turn-pieces-store.js";
 import { STOPPED_BEFORE_ANSWER_SENTENCE, type TurnEndedBy } from "./turn-ended-by.js";
-import { ConsultPromptOverflowError } from "./consult.js";
-import { createPersistentAgentInstance, parsePersistentAgentL1aMarker, PERSISTENT_AGENT_L1A_TEMPLATE_VERSION, planPersistentAgentConstitutionUpgrade, upgradePersistentAgentConstitution, assertPersistentAgentAcceptsSession, RECENT_CONTEXT_BLOCK_CAP, getPersistentAgentThread, getPersistentAgentActiveTurnState, clearPersistentAgentUnseenLandedAnswerForBind, clearPersistentAgentUnseenLandedAnswerLoaded, getPersistentAgentUnseenLandedAnswer, markPersistentAgentTurnCancelling, writePersistentAgentThread, recordPersistentAgentUnseenLandedAnswer, switchPersistentAgentThreadModel, createPersistentRoomAutoDeclinedQuestionLog, refreshEmptyPersistentAgentThreadModel, persistentAgentThreadFollowsConversationPick, persistentAgentThreadIsEmpty, refreshEmptyPersistentAgentThreadBootSnapshot, buildPersistentAgentCurrentIdentitySection, fingerprintPersistentAgentBootContextInstructions, buildPersistentRoomCurrentWorkspaceSection, buildPersistentAgentBootContext, readPersistentAgentBootPromptSnapshot, assertPersistentAgentBootPromptFitsWindow, openPersistentAgentPiSessionManager, PersistentAgentMemoryOverflowError, emptyPersistentAgentThreadModelTarget, beginPersistentAgentTurn, clearPersistentAgentThreadPendingHandoffs, finishPersistentAgentTurn, buildConsultAnswer, getPersistentAgentRuntimeState } from "./persistent-agents.js";
+import { CONSULT_ALREADY_RUNNING, CONSULT_QUESTION_MAX_CHARS, ConsultPromptOverflowError } from "./consult.js";
+import { createPersistentAgentInstance, validatePersistentAgentId, parsePersistentAgentL1aMarker, PERSISTENT_AGENT_L1A_TEMPLATE_VERSION, planPersistentAgentConstitutionUpgrade, upgradePersistentAgentConstitution, assertPersistentAgentAcceptsSession, RECENT_CONTEXT_BLOCK_CAP, getPersistentAgentThread, getPersistentAgentActiveTurnState, clearPersistentAgentUnseenLandedAnswerForBind, clearPersistentAgentUnseenLandedAnswerLoaded, getPersistentAgentUnseenLandedAnswer, markPersistentAgentTurnCancelling, writePersistentAgentThread, recordPersistentAgentUnseenLandedAnswer, switchPersistentAgentThreadModel, createPersistentRoomAutoDeclinedQuestionLog, refreshEmptyPersistentAgentThreadModel, persistentAgentThreadFollowsConversationPick, persistentAgentThreadIsEmpty, refreshEmptyPersistentAgentThreadBootSnapshot, buildPersistentAgentCurrentIdentitySection, fingerprintPersistentAgentBootContextInstructions, buildPersistentRoomCurrentWorkspaceSection, buildPersistentAgentBootContext, readPersistentAgentBootPromptSnapshot, assertPersistentAgentBootPromptFitsWindow, openPersistentAgentPiSessionManager, PersistentAgentMemoryOverflowError, emptyPersistentAgentThreadModelTarget, beginPersistentAgentTurn, finishPersistentAgentTurn, buildConsultAnswer, consultChatOf, getPersistentAgentRuntimeState } from "./persistent-agents.js";
 import { buildPersistentRoomRestoredLiveThreadContext } from "./persistent-room-resume-context.js";
-import { getPersistentRoomToolPolicy, PERSISTENT_ROOM_BASH_TOOL_NAME, persistentRoomBlockedToolLeaks } from "./persistent-room-tool-policy.js";
-import { persistentRoomCommandsCanRun, persistentRoomCommandsSwitchedOff, persistentRoomRuntimeCwdForEffectiveWorkspacePolicy, resolvePersistentRoomEffectiveWorkspacePolicy, persistentRoomSettingsNotAppliedFrame } from "./persistent-room-workspace-policy.js";
+import { getPersistentRoomToolPolicy, PERSISTENT_ROOM_BASH_TOOL_NAME, PERSISTENT_ROOM_FORGET_TOOL_NAME, PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME, persistentRoomBlockedToolLeaks } from "./persistent-room-tool-policy.js";
+import { persistentAgentRootPath, persistentRoomCommandsCanRun, persistentRoomCommandsSwitchedOff, persistentRoomRuntimeCwdForEffectiveWorkspacePolicy, resolvePersistentRoomEffectiveWorkspacePolicy, persistentRoomSettingsNotAppliedFrame } from "./persistent-room-workspace-policy.js";
+import { pythonOffered, storeView } from "./room-python/python-store.js";
+import { RoomPython, SETUP_FOLDER } from "./room-python/room-python.js";
 import { chooseLocalFolder, folderPickerPrompt } from "./local-folder-picker.js";
 import { roomFence } from "./room-files.js";
 import { AnswerFolders, commandOffLine, commandsAskState, createReasonKeeper, createRoomAsks, NotNowCount, removeAskedFolder, roomAsksOffered, type RoomAskView, setRoomCommands } from "./room-box/folder-question.js";
@@ -173,25 +227,38 @@ import { RoomModelUnavailableError, createRoomModelCatalog, resolveRoomModel } f
 import { effectiveConversationEffortChoice, isRoomEffortLevel, settleConversationEffortChoice } from "./persistent-room-effort-settings.js";
 import { readPersistentRoomInstructionsNow } from "./persistent-room-instructions.js";
 import { nextRoomStateMessage } from "./room-state-message.js";
-import { readPersistentRoomSkillSettings, effectiveEnabledSkills } from "./persistent-room-skill-settings.js";
+import { effectiveEnabledSkills } from "./persistent-room-skill-settings.js";
 import { createReadSkillTool, buildEnabledSkillsIndexSection, roomSkillFilesView, skillFilesReach, skillFilesSection, type SkillFilesReach, type SkillFilesResolver } from "./persistent-room-skill-tool.js";
 import { resolveSkillPick, skillPickNow, withSkillNote, withSkillNoteAgain } from "./skill-pick.js";
+import { pickedInConversation } from "./skill-picked-here.js";
 import { userAuthoredPromptText } from "./persistent-room-delegate-tool.js";
 import { SPECIALISTS_OFF_SENTENCE } from "./room-approval-titles.js";
 import { buildShelfManifestSection } from "./persistent-room-shelf.js";
-import { createPersistentRoomShelfTools } from "./persistent-room-shelf-tools.js";
+import { attachedFileVersion, createPersistentRoomShelfTools } from "./persistent-room-shelf-tools.js";
+import { changedSinceReadSection } from "./changed-since-read.js";
 import { createPersistentRoomMemoryRecallTool } from "./persistent-room-memory-recall-tool.js";
+import { createPersistentRoomLearnNowTool, learnNowOffered as learnNowOfferedTo } from "./persistent-room-learn-now-tool.js";
+import { anotherPersonWrote, createPersistentRoomForgetTool, forgetOffered as forgetOfferedTo, mayChangeRoomMemory, sessionReadBesidesThePerson, typedSinceLastAnswer } from "./persistent-room-forget-tool.js";
+import { learnAgainAfterEdit, learnAsTyped, learnBeforePick, learnNowState, requestLearn, stopLearn } from "./memory-learn.js";
+import { armPauseLearn, chatAtPause, netSummaryHeld, noteNetSummaryFailed, recordChatCall } from "./memory-pause.js";
+import { convertSummariesAfterAnswer } from "./memory-summaries-to-notes.js";
+import { runMemoryUpdate } from "./memory-update-pass.js";
+import { answersMessageSentOff, answersOldMessageSentOff, carriedOnTurn, chatHeldKeptOut, markScheduledPrompt, markTurnSentWhileOff, messageSentOff, noteAnswerOutOfLearning, noteConsultAtJoin, noteMessageAtSend, noteOldTransfersAtSend, noteOldTurnAtSend, noteSentIntoAnswer, noteSteerTransfers, noteTurnAtSend, sentAsWhileOff, turnAtSend, type TurnAtSend } from "./memory-off-marks.js";
 import { listTaskLedgerRecords, selectTaskLedgerAwayNotices, markTaskLedgerRecordsAwayNoticed } from "./persistent-room-task-ledger.js";
 import { bindSpecialistSink, abortSpecialistTask, unbindSpecialistSink } from "./persistent-room-specialist-registry.js";
-import { createPersistentRoomWorkspaceTools, openedWithoutAsking } from "./persistent-room-workspace-tools.js";
+import { createPersistentRoomWorkspaceTools, openedWithoutAsking, workspaceFileVersions } from "./persistent-room-workspace-tools.js";
+import type { FastifyRequest } from "fastify";
 import type { PersistentAgentModelLock } from "./persistent-agent-ai-profiles.js";
 import { gatewayModelFind } from "./gateway-model-find.js";
 import { readGatewayProviderBaseUrl } from "./openai-compatible-gateway-catalog.js";
-import { runIsolatedPersistentAgentWorker } from "./persistent-agent-worker-runtime.js";
+import { IsolatedPersistentAgentWorkerTurnError, runIsolatedPersistentAgentWorker } from "./persistent-agent-worker-runtime.js";
 import { callCacheRetention } from "./memory-call-cache.js";
+import { chatCacheExtension } from "./chat-cache.js";
+import { hearMemoryChanges, MEMORY_CHANGED_FRAME } from "./memory-changed-frame.js";
 import { type PromptDiagnosticsModel, type RedactedPromptComponent, componentFromText, createPromptAssemblyManifest, estimateTextTokens } from "./prompt-diagnostics.js";
 import { recordPromptAssemblyManifest } from "./prompt-diagnostics-store.js";
-import { createWebClientEventProjector } from "./web-client-event-projection.js";
+import { createWebClientEventProjector, failureForOthers, PAGE_EVENT_TYPES, withoutProviderWords } from "./web-client-event-projection.js";
+import { turnFailureLine } from "../../web-ui/src/turn-failure-line.js";
 import { createStreamTrace, isStreamTraceEnabled } from "./stream-trace.js";
 import { persistentRoomMcpGrantsFingerprint } from "./persistent-room-mcp-settings.js";
 // Import extension factories directly. This is the most reliable way to
@@ -200,41 +267,55 @@ import { createContentPolicyExtension } from "../../../pi-package/extensions/con
 import permissionsExt from "../../../pi-package/extensions/permissions/index.js";
 import artifactsExt from "../../../pi-package/extensions/artifacts/index.js";
 import { createRoomScopedMcpExtension } from "../../../pi-package/extensions/mcp/index.js";
-import { endCutSession, endRoomSession, endUnderWay } from "./room-session-end.js";
+import { connectorsChangedSince, roomConnectorPrintsReader, type SessionConnectorReads } from "../../../pi-package/extensions/mcp/room-scope.js";
+import { endCutSession, endRoomSession, endUnderWay, followAsks, followRuns, OVERFLOW_RECOVERY_CEILING_MS, settleSummary, summaryBegins, summaryUnderWay } from "./room-session-end.js";
 import { createStopLimit, type StopLimit, TurnEndForced } from "./turn-forced-end.js";
 import { roomLoaderSettings } from "./room-loader-settings.js";
+import { oneChatOn } from "./one-chat-switch.js";
+import { roomSessionSettings } from "./room-session-settings.js";
+import { DELETE_MESSAGES_WAITS_SENTENCE, deleteWaits, withRoomSaveLock } from "./memory-commit.js";
+import { closeLiveSegmentLocked, closeOwedLocked, finishCutCloseLocked, onSegmentClosed, type SegmentClosed, startTextNow } from "./room-segment-close.js";
+import { settleRoom } from "./room-settle.js";
+import { cutIsLearned, nextCut, nextShorteningIsRoomCut, oneCallTail, roomShorteningExtension, shorteningDueForSession } from "./room-shortening.js";
 import webSearchExt from "../../../pi-package/extensions/web-search/index.js";
 import { resolveNativeProviderSearchDecision, shouldRegisterClientWebSearch, createNativeProviderSearchExtension } from "../../../pi-package/extensions/web-search/native-provider-search.js";
 import fetchUrlExt from "../../../pi-package/extensions/fetch_url/index.js";
-import toolResultAgingExt, { readAgedToolResultMarker } from "../../../pi-package/extensions/tool-result-aging/index.js";
+import { readAgedToolResultMarker } from "../../../pi-package/extensions/tool-result-aging/index.js";
 import { emptyAnswer, answerlessCallMovedNothing, modelCallMetadata, resolveUsageAuthType } from "./usage-log.js";
-import { keptBeforeNextMessage, markAppPrompt, markMessageAuthor, notEditableMessageId, notUndoneLine, readEditFrame, replacedItemIds, stepBackForEdit, withEditNote, type NotUndoneLine } from "./edit-last-message.js";
-import { keepAppTurnFailure, stepBackFromFailedPrompt, lastShownUserText, returnedPromptOf, type ReturnedPrompt, settleReturnedPrompt } from "./failed-prompt-step-back.js";
+import declinedTurnsExt from "./declined-turns.js";
+import { undoneInChat } from "./memory-entries-api.js";
+import { editNoteKeptOut, keptBeforeNextMessage, lastMessageAuthor, markAppPrompt, markMessageAuthor, markScreenItem, savedMessageEntryId, resentOnPath, notEditableMessageId, notUndoneLine, readEditFrame, replacedItemIds, stepBackForEdit, withEditNote, type NotUndoneLine } from "./edit-last-message.js";
+import { keepAppTurnFailure, stepBackFromFailedPrompt, lastShownUserText, returnedPromptFrom, returnedPromptOf, type ReturnedPrompt, settleReturnedPrompt } from "./failed-prompt-step-back.js";
 import { addMessageUsage, clearPersistentRoomSettings, lastUserItemIsScheduledPrompt, SCHEDULED_QUESTION_DECLINED, scheduledAnswerKey, scheduledAnswerToolNames } from "./persistent-room-background-execution.js";
+import type { CredentialKey } from "./model-not-offered.js";
 import { credentialKeyOf, failureCodesOf, failedTurnCredential, noteKeyOutcome, turnFailureOf, answerStarted, retryFailureOf, failedMessageError, quotaWayOf, compactionFailureOf, notOnAccountLine, notOfferedLine, providerFailureLogFields } from "./model-call-causes.js";
-import { composeOutgoingPromptWithHandoffs, readConsultHandoffQueue } from "./consult-handoff.js";
-import { serverHooks, isSharedServer, type LiveSessionJoin } from "./server-hooks.js";
+import { ANSWERS_WAITING_FULL, composeOutgoingPromptWithHandoffs, CONSULT_HANDOFF_MAX_PENDING, CONSULT_NOT_JOINED, consultJoinOf, readConsultHandoffQueue } from "./consult-handoff.js";
+import { RECONNECT_QUIETLY_CLOSE_CODE, serverHooks, isSharedServer, roomRoleOf, roomSharedWithOthers, roomSharingOf, type LiveSessionJoin } from "./server-hooks.js";
+import { sharedRoomLabel } from "./shared-room-label.js";
+import { answerAskerOf, releaseAnswerAsker, reserveAnswerAsker, roomAnswerReserved } from "./room-answer-asker.js";
+import { type RunAccount, type ScheduledCardStand, scheduledCardStand } from "./scheduled-run-questions.js";
+import { appendFewerNotesLine, appendRoomChangeLine, connectorLinesFor, roomChangeLineItem } from "./room-change-line.js";
 import { STOP_CUT_ANSWER_SENTENCE, trackLiveConnection, STOP_QUESTIONS_SENTENCE, answerAlreadyEnded, serverStopping, SERVER_STOPPED_REASON, SERVER_STOPPING_SENTENCE, SERVER_STOPPING_CODE, trackRunningWork } from "./server-stop.js";
 import { REPO_ROOT, roomLock, roomLockBusyInstruction, roomLockBusyStatus } from "./server-install-root.js";
 import fs from "node:fs";
 import path from "node:path";
 import { readAppVersion } from "./whats-new.js";
-import { persistentAgentInstallationSection } from "./persistent-agent-constitution.js";
-import { answersFor, askedByOf, askerOf, type Asker, authorOfPerson, createRoomSocket, itemsShownTo, DETACHED_TURN_LIMIT_MS, DETACHED_TURN_SILENCE_MS, detachedCookingRooms, type DetachedCookingTurnHandle, detachedCookingTurnHandles, OVERFLOW_RECOVERY_CEILING_MS, type PageFrame, pagePerson, type PersistentRoomLiveSession, persistentRoomLiveSessions, questionFor, REATTACH_REPLAY_CAP_BYTES, reattachBufferProbe, ROOM_HOST_ENDED, roomQuietSpell, SWITCH_WHILE_ANSWERING_MESSAGE, TEST_INTROSPECTION_ENABLED, roomHosts, type RoomHost, type RoomPage, type RoomPerson, type RoomSocket, type ScheduledAnswer, type ScheduledAsk, sendersFrame } from "./room-live-sessions.js";
+import { kernelRulesNowInForceSection, persistentAgentInstallationSection } from "./persistent-agent-constitution.js";
+import { watchMessagesOnTheirWay, answersFor, answersLast, askedByOf, askerInRoom, askerOf, sameAsker, type Asker, authorOfPerson, begunInLineOf, cardStandFor, notYoursFrame, CONSULT_TOO_LONG, consultRunningIn, consultShownOn, consultShownTo, consultSnapshot, createRoomSocket, dropConsult, heldConsultOf, type HeldConsult, holdConsult, readConsultCard, sendConsultFrame, watchConsults, watchLandings, tellLanded, tellTakesMessages, heldIsTheirs, heldShownTo, itemsShownTo, lineShownTo, OWNER_AND_EDITORS, DETACHED_TURN_LIMIT_MS, DETACHED_TURN_SILENCE_MS, detachedCookingRooms, type DetachedCookingTurnHandle, detachedCookingTurnHandles, type PageFrame, pagePerson, type PersistentRoomLiveSession, type PickShortening, persistentRoomLiveSessions, questionFor, REATTACH_REPLAY_CAP_BYTES, reattachBufferProbe, ROOM_HOST_ENDED, roomPagesChanged, roomQuietSpell, SWITCH_WHILE_ANSWERING_MESSAGE, TEST_INTROSPECTION_ENABLED, trackRoomQuestions, roomHosts, type RoomHost, type RoomPage, type WaitingMessage, type RoomPerson, type RoomSocket, type ScheduledAnswer, type ScheduledAsk, sendersFrame, type TurnRecord, hearConversationDeleted } from "./room-live-sessions.js";
 import { app } from "./server-app.js";
 import { isLocalPromptDiagnosticsRequest, isPromptDiagnosticsEnabled, remoteRoomExposure } from "./request-checks.js";
 import { recordPersistentRoomPromptDiagnostics, safeDiagnosticIdPart } from "./room-prompt-diagnostics.js";
 import { getPersistentAgentStatusForMaintenance, getUsablePersistentAgentStatusForNormalUse } from "./room-status.js";
-import { threadItemsCarryAssistantText } from "./room-thread-routes.js";
-import { assertPersistentAgentTurnCanBegin, keepRunningTurn, latestTurnKey, recentTurnKeys, rememberRemovedIds, removedIdsOf } from "./persistent-agent-turns.js";
-import { acceptAnswerCut, removeEditedAwayItems, takePendingTransfersForMessage } from "./persistent-agent-threads.js";
-import { type AwayLimit, awayLimitLine, cutAnswerPart, endsOnAwayLimitStop, declinedNoticeIdPrefix, failureLineId, isAnswerPartId, isEmptyCut, keyOfId, landTurnItems, ofTurn, type MessageAuthor, partialLineId, readMessageAuthor, readShownPrompt, readTurnKey, type ShownPrompt, type ThreadItem, withRunningMessages } from "./thread-items-by-id.js";
+import { followLinkedRoomModel, followLinkedRoomModelAtOpen, ID_OF_SOMEONE_ELSE, idOfSomeoneElse, LINKED_ROOM_STOPPED, threadItemsCarryAssistantText } from "./room-thread-routes.js";
+import { assertNoRememberGeneration, assertPersistentAgentTurnCanBegin, conversationMovedError, keepRunningTurn, turnAskerOf, markSentOn, latestTurnKey, recentTurnKeys, rememberRemovedIds, removedIdsOf, roomFilesUnreadableError } from "./persistent-agent-turns.js";
+import { acceptAnswerCut, claimTransfersForMessage, joinConsultAnswer, joinedConsultItems, keepAnsweredCard, refeedsKeptOutAnswer, removeEditedAwayItems, removeJoinedConsult, settleCarriedTransfers, takePendingTransfersForMessage, tellHostOfRoomLines, tellRoomOfLinesAfter, threadHasUserVisibleTurns } from "./persistent-agent-threads.js";
+import { type AwayLimit, awayLimitLine, type CardClosing, concernsFor, cutAnswerPart, endsOnAwayLimitStop, declinedNoticeIdPrefix, failureLineId, isAnswerPartId, isEmptyCut, isServerItemId, keyOfId, sameAuthor, landTurnItems, ofTurn, type MessageAuthor, partialLineId, readMessageAuthor, readShownPrompt, removalsOfOthers, readTurnKey, type ShownPrompt, type ThreadItem, withRunningMessages } from "./thread-items-by-id.js";
 import { requestGetsLocalPaths } from "./room-settings-routes.js";
 import { applyRoomEffortToSession, contextHealthForSession, getWebChatModelRegistry, initialContextHealthForSession, modelContextWindow, modelStatusPayload, recordConversationEffortChoice, roomEffortStatusPayload, roomModelRefusal, webChatModelLabel } from "./ai-models.js";
-import { CONSULT_TRIGGER_PROMPT, consultModelWindow, resolveConsultModel, resolvePersistentAgentBindModel, roomMemoryModelSelection } from "./ai-profile-models.js";
+import { CONSULT_TRIGGER_PROMPT, consultedRoomModel, consultModelWindow, resolveConsultModel, resolvePersistentAgentBindModel } from "./ai-profile-models.js";
 import { resolveLibrarySkillManifest, skillLibraryFingerprint } from "./skills-library.js";
-import { roomSkillFolders } from "./skills-executable.js";
-import { logProviderCallFailed, recordUsage, recordWorkerUsage, safeConversationId } from "./usage-recording.js";
+import { roomSkillEntries, roomSkillFolders } from "./skills-executable.js";
+import { logProviderCallFailed, recordSummaryUsage, recordUsage, recordWorkerUsage, safeConversationId } from "./usage-recording.js";
 
 // Rooms that were written before the current constitution template keep the
 // words they were scaffolded with until something re-renders them, and the only
@@ -270,6 +351,19 @@ const MAX_WAITING_STEERS = 20;
 // of them, and puts back in the box one it asked to edit. The newest
 // TAKEN_STEERS_KEPT only: it bounds what one conversation holds.
 const TAKEN_STEERS_KEPT = 50;
+// The consults the room's connection keeps as stopped before the server held them, for each asker: more than a page asks at once.
+const STOPPED_BEFORE_HELD_KEPT = 20;
+const CONSULT_STOPPED_BY_YOU = "Consult stopped by you.";
+// The running-turn refusal's message when another message's answer is still being prepared; the page shows its own line for the code.
+const ANSWER_BEING_PREPARED = "Another message's answer is being prepared in this room.";
+// The same when another answer is already running.
+const ANSWER_RUNNING = "Another answer is running in this room.";
+// A member's Stop of another person's answer, refused.
+const NOT_YOUR_ANSWER = "You can stop only your own answer.";
+// Try again under another person's message, refused: it would answer their words as them.
+const NOT_YOUR_MESSAGE = "Only the person who sent this message can try it again. You can send a message of your own.";
+// What the model is told of a question in a waiting message's answer that no page answered within the quiet spell: its sender was away.
+const LINE_QUESTION_DECLINED = "the person this answer is for was not there to answer interactive UI requests.";
 // How long a message sent the moment an answer ended waits for that turn to close before the running-turn guard answers it.
 const TURN_WINDING_DOWN_WAIT_MS = 1500;
 
@@ -281,6 +375,8 @@ function noteConstitutionUpgradeSkippedOnOpen(agentId: string, reason: string): 
 }
 
 function upgradePersistentRoomConstitutionOnOpen(agentId: string): void {
+	// A linked room's constitution is another room's, which it never writes (room-content-source.ts).
+	if (isLinkedRoomId(agentId)) return;
 	try {
 		const instance = createPersistentAgentInstance(agentId);
 		const meta = instance.readAgentJson();
@@ -322,6 +418,15 @@ function upgradePersistentRoomConstitutionOnOpen(agentId: string): void {
 	}
 }
 
+/**
+ * What a message refused for its credential, before any attempt, keeps of why: the model it was for, so a later
+ * look never takes another provider's for it, and its key's state. Nothing for any other refusal, whose line said why.
+ */
+function refusedCredential(model: { provider?: unknown; id?: unknown } | undefined, credential: CredentialKey | "signed-out" | undefined): Pick<ReturnedPrompt, "notice" | "model" | "key"> {
+	if (!credential || !model) return {};
+	return { notice: true, model: { provider: String(model.provider ?? ""), model: String(model.id ?? "") }, ...(credential === "signed-out" ? {} : { key: credential }) };
+}
+
 const lastThreadItemId = (items: readonly unknown[]): string | null => {
 	const last = items[items.length - 1] as any;
 	return last ? (String(last.id ?? "") || null) : null;
@@ -345,20 +450,64 @@ function sharedServerConversationModelRefusal(lock: PersistentAgentModelLock | n
 	return availability.ok ? null : roomModelRefusal({ stored: lock, chosen: lock, effective: null, source: "room", reason: availability.reason }, "conversation", catalog);
 }
 
+/**
+ * Whether another connection wrote to the chat since this session read it: the file's last entry is one it doesn't
+ * hold. What it added from where it stood would split the chat in two, and the assistant reads only one of them.
+ */
+function chatWentOnWithout(manager: { getSessionFile?(): string | undefined; getEntry?(id: string): unknown } | undefined): boolean {
+	const file = manager?.getSessionFile?.();
+	if (!file || !manager?.getEntry) return false;
+	let fd: number | undefined;
+	try {
+		fd = fs.openSync(file, "r");
+		const size = fs.fstatSync(fd).size;
+		for (let length = Math.min(size, 64 * 1024); length > 0; length = Math.min(size, length * 8)) {
+			const tail = Buffer.alloc(length);
+			fs.readSync(fd, tail, 0, length, size - length);
+			const lines = tail.toString("utf8").split("\n");
+			// The first line is cut short unless the whole file was read, and a line a kill left half written is no entry.
+			for (const line of (length < size ? lines.slice(1) : lines).reverse()) {
+				let entry: { type?: unknown; id?: unknown } | null = null;
+				try { entry = JSON.parse(line); } catch { continue; }
+				if (typeof entry?.id === "string") return entry.type !== "session" && !manager.getEntry(entry.id);
+			}
+			if (length === size) return false;
+		}
+	} catch {
+		// Not written yet, or unreadable: the session goes on from what it holds.
+	} finally {
+		if (fd !== undefined) fs.closeSync(fd);
+	}
+	return false;
+}
+
 /** A turn's own prompt in the thread file: a message the room took while it answered (`steered`) is part of that turn, never a prompt of its own. */
+/** Whether a frame from a page asks another room (a `consult`); one that does not parse does not. */
+function isConsultFrame(raw: Buffer): boolean {
+	try { return JSON.parse(raw.toString())?.type === "consult"; } catch { return false; }
+}
+
 function isPromptItem(item: unknown): boolean {
 	return (item as any)?.kind === "user" && (item as any)?.steered !== true;
 }
+
+/**
+ * Where a failed message's words went (giveBack): held for its sender; back in the waiting line, begun, past its sender's
+ * held limits; or still offered, for its sender's box, while the line waits.
+ */
+type GaveBack = "held" | "in line" | "kept back";
 
 /**
  * Whether a turn may take the key its page named (thread-items-by-id.ts): a
  * key the conversation used before, or one an item of the file other than
  * the message itself carries, makes the turn old-style. A Try again adds no
  * message, so its key must be new to the file. A file that can't be read
- * says no.
+ * says no. `waited`: a message of the waiting line, whose id only its sender
+ * holds and which the line runs once (its begun mark): one whose start was
+ * refused after its turn took the key starts again under it.
  */
-function keyFreeInConversation(agentId: string, threadId: string, key: string, continued: boolean): boolean {
-	if (recentTurnKeys(agentId, threadId).includes(key)) return false;
+function keyFreeInConversation(agentId: string, threadId: string, key: string, continued: boolean, waited = false): boolean {
+	if (!waited && recentTurnKeys(agentId, threadId).includes(key)) return false;
 	let items: unknown[];
 	try {
 		items = getPersistentAgentThread(agentId, threadId)?.items ?? [];
@@ -372,6 +521,18 @@ function keyFreeInConversation(agentId: string, threadId: string, key: string, c
 	});
 }
 
+/** What handling one frame leaves for its end: whether it asked for an answer, and whether it began a turn of its own. */
+// `letHeldGo`: the held messages a page's message is sent in place of leave the held list, once (handleSocketMessage);
+// `refused`: the room refused that message by its id, and whether its page keeps it waiting (`waits`) or shows it not sent.
+type HeldHandBack = { askedForAnswer?: boolean; began?: boolean; letHeldGo?: () => void; refused?: { waits: boolean } };
+/** A pick getting the chat ready (shortenForPick), and what ended it: a Stop, or its session ending (a reload, a Forget). */
+type PickUnderWay = { stopped: "stop" | "gone" | null; whenStopped: Promise<void>; stop(why: "stop" | "gone"): void };
+/**
+ * A waiting message of the room's line the host answers (resumeLine), never a page's frame: the entry, the person
+ * the answer is for, whether its turn began, and what refused it before that.
+ */
+// `gone`: its start found it no longer claimed in the line (an add-back held it for its sender), so the line goes on.
+type LineTurn = { readonly entry: LineEntry; readonly asker: Asker; began?: true; gone?: true; refused?: { code: string; message: string }; returned?: ReturnedPrompt };
 /** What the next message needs to know of the last turn that had a prompt. */
 type PromptTurnStart = { anchorItemId: string | null | undefined; earlierPromptsAfterAnchor: number; promptKept: boolean; questionId?: string };
 
@@ -417,16 +578,26 @@ function earlierTurnsAnchorItemId(items: readonly unknown[], startAnchorItemId: 
 	return String((items[lastEarlierIndex] as any)?.id ?? "") || startAnchorItemId;
 }
 
+// The query of a connection's address, where a page says what it can do.
+const connectQuery = (req: FastifyRequest): string => String((req as any).url ?? (req as any).raw?.url ?? "").split("?")[1] ?? "";
+// The page can step back into a running turn (reattach=1) and follow its
+// record past the limit, which starts at a message (TurnRecord): it saves
+// nothing of such an answer and reads the landing at its end.
+const followsRecord = (params: URLSearchParams): boolean => params.get("reattach") === "1" && params.get("follow") === "1";
+
 // No HEAD route: Fastify adds one for every GET, and the websocket plugin
 // leaves it alone, so HEAD /ws would run this handler without a socket.
 app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) => {
-	serverHooks().connectionOpened?.(req, socket);
-	const rawUrl = (req as any).url ?? (req as any).raw?.url ?? "";
-	const params = new URLSearchParams(rawUrl.split("?")[1] ?? "");
+	// When this connection's room was last active, or null while it is busy (server-hooks.ts, connectionOpened).
+	let quietSince = (): number | null => null;
+	serverHooks().connectionOpened?.(req, socket, () => quietSince());
+	const params = new URLSearchParams(connectQuery(req));
 	const conversationId = safeConversationId(params.get("conversationId") || "");
 	const persistentAgentIdRaw = String(params.get("persistentAgentId") ?? "").trim();
 	const isPersistentAgentSession = Boolean(persistentAgentIdRaw);
 	if (!isPersistentAgentSession) {
+		const openedAt = Date.now();
+		quietSince = () => openedAt;
 		// The web UI is rooms-only. It still opens a bare socket from Home before
 		// a room is picked; keep that connection as an inert no-op session so the
 		// UI's connection indicator works, but never create an agent session.
@@ -499,6 +670,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		});
 	}
 	const persistentAgentIdForSession = status.id;
+	quietSince = () => roomHosts.get(persistentAgentIdForSession)?.quietSince() ?? null;
 	const promptDiagnosticsEnabledForConnection = isPromptDiagnosticsEnabled() && isLocalPromptDiagnosticsRequest(req);
 	const persistentConversationId = conversationId ?? `local_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 	let persistentAgentThreadForSession: ReturnType<typeof getPersistentAgentThread> = null;
@@ -549,6 +721,9 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// then PERSIST the duplicated transcript over the clean landing write; such
 	// clients keep the older room_cooking bounce they understand.
 	const clientSupportsReattach = params.get("reattach") === "1";
+	// A page that can also follow a record past the limit, which starts at a
+	// message (TurnRecord), says so too; any other keeps the bounce there.
+	const clientFollowsRecord = followsRecord(params);
 	// Only a page in front of its person says so on the connect URL; any other
 	// bind (a hidden tab's reconnect, an older bundle) leaves the "Response
 	// ready" mark, so "seen" means the person has looked.
@@ -598,6 +773,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	let endHostAfterAnswer = false;
 	// When a page last sent something or an answer last ended: a due schedule waits for a quiet spell after it.
 	let roomActiveAt = Date.now();
+	// Set once bound: roomActiveAt, or null while the room is busy (RoomHost.quietSince).
+	let roomQuietSince = (): number | null => null;
 	// A due schedule the host runs as its conversation's answer: what refused it, whether it began, what it spent and how it ended.
 	type ScheduledTurn = {
 		ask: ScheduledAsk;
@@ -611,8 +788,49 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	};
 	// The scheduled answer running now, from its turn's start to its end.
 	let scheduledTurn: ScheduledTurn | null = null;
+	// The chat model asked for a learn in this answer (persistent-room-learn-now-tool.ts): it starts once the answer ends.
+	let learnNowAsked = false;
+	// The answer running now as the forget tool reads it (persistent-room-forget-tool.ts): what the person typed for it,
+	// the page its message came from, whether it has read anything besides their words, and whether the tool ran.
+	// startsAfter: a Try again's failed message starts after this entry, so a forget in it keeps that message out of learning too.
+	let forgetTurn: { typed: string[]; startsAfter?: string | null; from: RoomPage | undefined; read: boolean; ran: boolean; sent?: { sessionFile: string | undefined; at: TurnAtSend } } = { typed: [], from: undefined, read: false, ran: false };
 	// Set once bound: runs a due schedule through the prompt branch of this connection's handler.
 	let runScheduledAnswer: (ask: ScheduledAsk) => Promise<ScheduledAnswer> = async () => { throw Object.assign(new Error("The room's live session ended."), { code: ROOM_HOST_ENDED }); };
+	// Set once bound on a shared server: answers the waiting line's next message when the room is free. `again`: something
+	// changed that may let a head that was refused start now (a turn ended, a model switch, the host bound).
+	let resumeLine: (again?: boolean) => void = () => {};
+	// Set once bound: gives a failed message's words back to its sender as their held message, marked not sent.
+	let giveBack: (returned: ReturnedPrompt, author: MessageAuthor | undefined, entry?: LineEntry, into?: string) => Promise<GaveBack> = async () => "kept back";
+	// The words the room's other conversations still hold for people come here (room-held-words.ts takeBackLeftBehind), one
+	// run at a time: before the first page's ready, on a shared server before each joining page's, and once a held message
+	// leaves this conversation's list. `heldChanged` tells the pages already in the room.
+	let takingBack: Promise<void> = Promise.resolve();
+	// The run that waits behind the one in flight, and the pages to tell after it: later asks join it.
+	let nextTakeBack: { readonly run: Promise<void>; readonly tell: Set<() => void> } | undefined;
+	// On a shared server, how many times the room was forgotten, read in each take-back, so every ready, which waits for
+	// one, carries it as it is then; undefined when the records could not be listed, which the ready says as null.
+	let roomForgets: number | undefined;
+	const takeBack = (heldChanged?: () => void): Promise<void> => {
+		if (nextTakeBack) {
+			if (heldChanged) nextTakeBack.tell.add(heldChanged);
+			return nextTakeBack.run;
+		}
+		const tell = new Set<() => void>(heldChanged ? [heldChanged] : []);
+		const run = takingBack.then(async () => {
+			nextTakeBack = undefined;
+			try {
+				await takeBackLeftBehind(persistentAgentIdForSession, persistentConversationId, { stillHere: () => !retired, heldChanged: () => { for (const told of tell) told(); }, log: app.log });
+			} finally {
+				// Read whether the take-back worked or not: the ready that waits for it carries the count as it is now.
+				if (isSharedServer()) roomForgets = await forgetsOf(persistentAgentIdForSession);
+			}
+		}).catch((error) => { app.log.warn({ err: error }, "held messages left behind could not be held again"); });
+		nextTakeBack = { run, tell };
+		takingBack = run;
+		return run;
+	};
+	// Turns this connection began, counted, so a message's handling knows whether it began one.
+	let turnsBegun = 0;
 	// Who may join the host, asked of the edition once as it opens, with this page's request.
 	let joinAnswer: ((joinReq: typeof req) => LiveSessionJoin | Promise<LiveSessionJoin>) | undefined;
 	{
@@ -624,12 +842,13 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// so they go inert the moment the lock record changes hands.
 		const cookingHandle = detachedCookingTurnHandles.get(persistentAgentIdForSession) ?? null;
 		const roomHasCookingTurn = !!(cookingHandle && !cookingHandle.settled);
-		if (roomHasCookingTurn && cookingHandle.conversationId === persistentConversationId && clientSupportsReattach && !cookingHandle.replayUnavailable()) {
+		if (roomHasCookingTurn && cookingHandle.conversationId === persistentConversationId && clientSupportsReattach && (clientFollowsRecord || cookingHandle.record() === "whole")) {
 			claimedCookingTurn = cookingHandle;
 		} else if (roomHasCookingTurn || detachedCookingRooms.has(persistentAgentIdForSession)) {
 			// A cooking room asked for under a DIFFERENT conversation id (stale
 			// client state): reattach cannot bind that thread, so the honest
-			// refusal stays. Keyed on the HANDLE, not only the cooking set:
+			// refusal stays; so does a page that can't step back in, or can't
+			// follow the record past its limit. Keyed on the HANDLE, not only the cooking set:
 			// adopt() clears the set while an adopter watches, and without this
 			// room-level key a stale-conversation connection would sail past the
 			// bounce into a web-over-web lock takeover, stealing the cooking
@@ -670,10 +889,21 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			const host: RoomHost = {
 				conversationId: persistentConversationId,
 				join: async (page, held, admitted) => {
-					const join = await offered;
-					if (join) return join(page, held, admitted);
-					// The host ended before it could take anyone: the page opens the room again.
-					try { page.socket.close(); } catch {}
+					// Taken in the page's own tick: its first page leaving while this one joins (a page's opening leaves its first
+					// connection as its save answers) leaves the host to this page instead of ending it.
+					const joined = room.holdFor(page);
+					try {
+						const join = await offered;
+						if (join) return await join(page, held, admitted);
+						// The host was closed, or failed, before it could take anyone: the page opens the room again at once, saying
+						// nothing, as nothing was lost.
+						try { page.socket.close(RECONNECT_QUIETLY_CLOSE_CODE, "room_host_ended"); } catch {}
+					} finally {
+						joined();
+					}
+				},
+				cutAnswer: () => {
+					void cutRunningAnswer().catch((error) => app.log.warn({ err: error }, "cutting the room's answer failed"));
 				},
 				roomGone: (how) => {
 					letGo();
@@ -689,6 +919,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 					};
 				},
 				lastActivityAt: () => roomActiveAt,
+				quietSince: () => roomQuietSince(),
 				runScheduled: async (ask) => {
 					if (!(await offered)) throw Object.assign(new Error("The room's live session ended."), { code: ROOM_HOST_ENDED });
 					return runScheduledAnswer(ask);
@@ -701,8 +932,26 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 				pendingTransfersChanged: (blocks) => {
 					room.send(JSON.stringify({ type: "pending_transfers", blocks }));
 				},
+				roomChangeLines: (lines, after) => {
+					room.sendEach((page) => JSON.stringify({ type: "room_change_line", items: itemsShownTo(page.req, persistentAgentIdForSession, lines), ...(after !== undefined ? { after } : {}) }));
+				},
+				memoryChanged: () => {
+					// Only a page whose person may use the room now: the frame's timing alone would tell anyone else when its notes changed.
+					const frame = JSON.stringify({ type: MEMORY_CHANGED_FRAME, agentId: persistentAgentIdForSession });
+					room.sendEach((page) => {
+						const who = pagePerson(page.req);
+						return who && senderMayUseRoom(persistentAgentIdForSession, who) ? frame : undefined;
+					});
+				},
+				holdWordsAway: () => {
+					void holdSteersAway();
+					void claimedCookingTurn?.holdSteersAway();
+					holdLineOfThoseAway();
+				},
+				hasPage: (test) => room.someOpen(test),
 			};
 			roomHosts.set(persistentAgentIdForSession, host);
+			room.on("pages", () => roomPagesChanged(persistentAgentIdForSession));
 			room.on("close", () => {
 				if (roomHosts.get(persistentAgentIdForSession) === host) roomHosts.delete(persistentAgentIdForSession);
 				offerJoin(null);
@@ -757,6 +1006,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	const activeOwner = persistentAgentIdForSession;
 
 	let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | null = null;
+	// This host's record writer, lent while it holds the conversation (room-held-words.ts registerRecordHost); taken back as the host ends.
+	let lentRecord: (() => void) | undefined;
 	type PersistentWebTurnTerminalReason = "completed" | "cancelled" | "failed" | "disconnect_cancelled";
 	type ActivePersistentWebTurn = {
 		turnId: string;
@@ -779,6 +1030,10 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		awayLimit?: AwayLimit;
 		/** Who answers the turn's questions, when a page's message started it on a room's one session. */
 		asker?: Asker;
+		/** Whose account a scheduled run's turn acts under, recorded as the run started (ScheduledAsk). */
+		account?: RunAccount;
+		/** On a shared server, who stopped the turn: the line after it says so. */
+		stoppedBy?: MessageAuthor;
 	};
 	let activePersistentWebTurn: ActivePersistentWebTurn | null = null;
 	// From a turn's end until the prompt handler records its finish: a
@@ -845,23 +1100,47 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// While the turn cooks detached and a NEW connection adopted it, turn
 	// frames are forwarded there instead of this (closed) socket.
 	let cookingTurnSink: ((frame: string, perPage?: PageFrame) => void) | null = null;
-	// Every frame belonging to the CURRENT turn, recorded from turn start, so a
-	// session that steps back in mid-turn replays the whole stream and then
-	// continues live with no gap and no duplicated text at the seam. Reset when
-	// a prompt begins and CLEARED at settle (review: an idle tab must not
-	// retain its last turn's stream) with one exception: a claimant mid-bind
-	// still needs it for the settled replay, and releases it after replaying.
-	// Byte-capped: overflow frees the buffer and marks the turn
-	// replay-unavailable, so a reattach degrades to the honest bounce instead
-	// of a truncated replay.
+	// The CURRENT turn's record: its frames from turn start, so a session that
+	// steps back in mid-turn replays them and then continues live with no gap
+	// and no duplicated text at the seam. Reset when a prompt begins and
+	// CLEARED at settle (review: an idle tab must not retain its last turn's
+	// stream) with one exception: a claimant mid-bind still needs it for the
+	// settled replay, and releases it after replaying. Past the byte limit it
+	// restarts at each assistant message after the turn's opening frames
+	// (TurnRecord), so it holds one step, and only a page that can follow
+	// that steps in.
 	let turnFrameBuffer: string[] = [];
 	let turnFrameBufferBytes = 0;
-	let turnReplayOverflowed = false;
+	let turnRecord: TurnRecord = "whole";
+	// How many of the record's frames came before the turn's first assistant
+	// message (null until it starts), and where the newest one starts.
+	let turnOpeningFrames: number | null = null;
+	let newestMessageAt = 0;
 	// Every turn frame carries `seq`, counting up from 1 per turn, so a page
 	// can drop a frame it has already applied.
 	let turnFrameSeq = 0;
 	const updateReattachBufferProbe = (): void => {
-		if (TEST_INTROSPECTION_ENABLED) reattachBufferProbe.set(persistentAgentIdForSession, { frames: turnFrameBuffer.length, bytes: turnFrameBufferBytes, overflowed: turnReplayOverflowed });
+		if (TEST_INTROSPECTION_ENABLED) reattachBufferProbe.set(persistentAgentIdForSession, { frames: turnFrameBuffer.length, bytes: turnFrameBufferBytes, overflowed: turnRecord !== "whole" });
+	};
+	const recordTurnFrame = (text: string, startsMessage: boolean): void => {
+		if (startsMessage) {
+			turnOpeningFrames ??= turnFrameBuffer.length;
+			newestMessageAt = turnFrameBuffer.length;
+		}
+		turnFrameBuffer.push(text);
+		turnFrameBufferBytes += text.length;
+		if (turnRecord === "whole" && turnFrameBufferBytes > REATTACH_REPLAY_CAP_BYTES) {
+			turnRecord = "past-limit";
+			// Kept word for word, as a shared server's log writes only the sentences it lists: a page that can't follow the record gets no replay from here on.
+			app.log.warn({ agentId: persistentAgentIdForSession, capBytes: REATTACH_REPLAY_CAP_BYTES }, "turn exceeded the reattach replay cap; replay disabled for this turn");
+		}
+		// Past the limit, the steps between the opening frames and the newest message go.
+		if (turnRecord !== "whole" && turnOpeningFrames !== null && newestMessageAt > turnOpeningFrames) {
+			for (const dropped of turnFrameBuffer.splice(turnOpeningFrames, newestMessageAt - turnOpeningFrames)) turnFrameBufferBytes -= dropped.length;
+			newestMessageAt = turnOpeningFrames;
+			turnRecord = "from-message";
+		}
+		updateReattachBufferProbe();
 	};
 	const releaseTurnFrameBuffer = (): void => {
 		turnFrameBuffer = [];
@@ -873,21 +1152,35 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// it, watched or not; the tools are forgotten when a turn begins, so a tool
 	// whose end an earlier turn never saw cannot hold the clock.
 	const turnProgress = { lastEventAt: 0, toolsRunning: new Set<string>() };
-	const noteTurnProgress = (event: { type?: string; toolCallId?: string } | undefined): void => {
+	// Lets go of the running answer's questions in the rooms' registry (trackRoomQuestions): set as a turn starts, run as it settles.
+	let releaseRoomQuestions = (): void => {};
+	const noteTurnProgress = (event: { type?: string; toolCallId?: string; toolName?: string } | undefined): void => {
 		turnProgress.lastEventAt = Date.now();
 		if (event?.type === "tool_execution_start" && event.toolCallId) turnProgress.toolsRunning.add(event.toolCallId);
 		else if (event?.type === "tool_execution_end" && event.toolCallId) turnProgress.toolsRunning.delete(event.toolCallId);
+		// Any tool's result but the forget and learn now is text the person did not type: a forget after it asks first.
+		if (event?.type === "tool_execution_start" && event.toolName !== PERSISTENT_ROOM_FORGET_TOOL_NAME && event.toolName !== PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME) forgetTurn.read = true;
 	};
 	// Armed by the close handler when the turn detaches, and by a command or page
 	// let through with nobody there to stop it while none count; cleared when someone
 	// steps back in (`attachQuestions`) or the turn settles. One pair per connection, and a room
 	// cooks on exactly one connection, so several cooking rooms each carry
-	// their own limits.
-	let awaySilenceTimer: ReturnType<typeof setTimeout> | null = null;
-	let awayTotalTimer: ReturnType<typeof setTimeout> | null = null;
+	// their own limits. Neither counts while a card waits for the person: the
+	// answer then runs no model call and no tool of its own, and the total keeps
+	// what it had left (`cardsWaitingNow`). On a shared server the total counts on
+	// while a card waits, and alone (`everyone` false) while colleagues stay but the
+	// card's asker has gone (`reviewAskerAway`): an absent asker holds a shared room
+	// no longer than an answer nobody watches.
+	type AwayLimits = { turnId: string | undefined; everyone: boolean; totalLeft: number; totalSince: number; silence: ReturnType<typeof setTimeout> | null; total: ReturnType<typeof setTimeout> | null };
+	let awayLimits: AwayLimits | null = null;
+	// Whether a card of this connection's bridge waits now, and when the last one ended: the silence counts from then.
+	let cardWaits = false;
+	let cardEndedAt = 0;
 	const clearAwayLimits = (): void => {
-		if (awaySilenceTimer) { clearTimeout(awaySilenceTimer); awaySilenceTimer = null; }
-		if (awayTotalTimer) { clearTimeout(awayTotalTimer); awayTotalTimer = null; }
+		if (!awayLimits) return;
+		if (awayLimits.silence) clearTimeout(awayLimits.silence);
+		if (awayLimits.total) clearTimeout(awayLimits.total);
+		awayLimits = null;
 	};
 	// Past a limit the turn is aborted the way a user stop aborts it, with
 	// terminal reason `failed`, so the landing write parks what it finished
@@ -898,6 +1191,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const turn = activePersistentWebTurn;
 		if (!turn || turn.turnId !== turnId || turn.promptSettled || turn.terminalReason) return;
 		turn.awayLimit = limit;
+		// A card waiting for an asker who never came back is declined as a leave declined it, and the answer ends.
+		if (uiContext.hasOpenQuestions()) uiContext.detach(LEFT_ROOM_QUESTIONS_SENTENCE, true);
 		app.log.warn({ agentId: persistentAgentIdForSession, turnId, limit, silenceMs: DETACHED_TURN_SILENCE_MS, limitMs: DETACHED_TURN_LIMIT_MS }, "detached turn reached an away limit; aborting");
 		void abortActivePersistentWebTurn("failed").catch((error) => {
 			app.log.warn({ err: error }, "away-limit abort failed");
@@ -908,30 +1203,81 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// someone watched was theirs to stop. The silence timer wakes when the
 	// window could have passed and looks again: events only stamp a time, so a
 	// stream of deltas never re-arms a timer.
+	const runAwayTotal = (limits: AwayLimits): void => {
+		if (limits.total) return;
+		limits.totalSince = Date.now();
+		limits.total = setTimeout(() => {
+			limits.total = null;
+			stopForAwayLimit(limits.turnId, "time-limit");
+		}, Math.max(0, limits.totalLeft));
+	};
+	const holdAwayTotal = (limits: AwayLimits): void => {
+		if (!limits.total) return;
+		clearTimeout(limits.total);
+		limits.total = null;
+		limits.totalLeft -= Date.now() - limits.totalSince;
+	};
+	const newAwayLimits = (everyone: boolean): AwayLimits => ({ turnId: activePersistentWebTurn?.turnId, everyone, totalLeft: DETACHED_TURN_LIMIT_MS, totalSince: Date.now(), silence: null, total: null });
 	const armAwayLimits = (): void => {
 		const turnId = activePersistentWebTurn?.turnId;
 		const leftAt = Date.now();
-		clearAwayLimits();
+		// An absent asker's total, already counting, goes on: everyone leaving after them doesn't start it again.
+		const kept = awayLimits !== null && !awayLimits.everyone && awayLimits.turnId === turnId ? awayLimits : null;
+		if (!kept) clearAwayLimits();
+		const limits = kept ?? newAwayLimits(true);
+		limits.everyone = true;
+		awayLimits = limits;
 		const checkSilence = (): void => {
-			const quietFor = Date.now() - Math.max(turnProgress.lastEventAt, leftAt);
-			if (turnProgress.toolsRunning.size > 0 || quietFor < DETACHED_TURN_SILENCE_MS) {
-				awaySilenceTimer = setTimeout(checkSilence, turnProgress.toolsRunning.size > 0 ? DETACHED_TURN_SILENCE_MS : DETACHED_TURN_SILENCE_MS - quietFor);
+			const waits = cardWaits || turnProgress.toolsRunning.size > 0;
+			const quietFor = Date.now() - Math.max(turnProgress.lastEventAt, leftAt, cardEndedAt);
+			if (waits || quietFor < DETACHED_TURN_SILENCE_MS) {
+				limits.silence = setTimeout(checkSilence, waits ? DETACHED_TURN_SILENCE_MS : DETACHED_TURN_SILENCE_MS - quietFor);
 				return;
 			}
-			awaySilenceTimer = null;
+			limits.silence = null;
 			stopForAwayLimit(turnId, "no-progress");
 		};
-		awaySilenceTimer = setTimeout(checkSilence, DETACHED_TURN_SILENCE_MS);
-		awayTotalTimer = setTimeout(() => {
-			awayTotalTimer = null;
-			stopForAwayLimit(turnId, "time-limit");
-		}, DETACHED_TURN_LIMIT_MS);
+		limits.silence = setTimeout(checkSilence, DETACHED_TURN_SILENCE_MS);
+		if (!cardWaits || isSharedServer()) runAwayTotal(limits);
 	};
-	// One consult at a time per connection (v1). The consult worker is
-	// independent of the room's turn machinery: prompts stay allowed while a
-	// consult runs; starting a consult while a turn is in flight is rejected.
-	type ActiveWebConsult = { consultId: string; abortController: AbortController; stoppedByUser: boolean };
-	let activeWebConsult: ActiveWebConsult | null = null;
+	/** Whether the running answer's asker, a person on a shared server, has no page in the room now. */
+	const askerAway = (): boolean => {
+		const asker = activePersistentWebTurn?.asker;
+		return isSharedServer() && asker?.kind === "person" && !activePersistentWebTurn?.promptSettled && !askerInRoom(persistentAgentIdForSession, persistentConversationId, asker);
+	};
+	/**
+	 * On a shared server, as a page joins or leaves, or a card opens: the total alone starts once a card waits and none of its
+	 * asker's pages is left, colleagues or not, and stands down when one comes back or the card ends. The silence stays still: the card waits.
+	 */
+	const reviewAskerAway = (): void => {
+		if (!isSharedServer() || awayLimits?.everyone || serverStopping()) return;
+		if (!askerAway()) clearAwayLimits();
+		else if (awayLimits === null && cardWaits) {
+			awayLimits = newAwayLimits(false);
+			runAwayTotal(awayLimits);
+		}
+	};
+	/** Someone who may stop the answer is back: the limits stand down, but for an absent asker's total while their card waits. */
+	const standDownAwayLimits = (): void => {
+		if (!awayLimits || !cardWaits || !askerAway()) return clearAwayLimits();
+		if (awayLimits.silence) clearTimeout(awayLimits.silence);
+		awayLimits.silence = null;
+		awayLimits.everyone = false;
+	};
+	/** The bridge's word that a card opened or the last one ended (CardsWaiting): on the desktop the total stands still meanwhile. */
+	const cardsWaitingNow = (waiting: boolean): void => {
+		cardWaits = waiting;
+		if (!waiting) cardEndedAt = Date.now();
+		if (isSharedServer()) {
+			// An absent asker's total counts only while their card waits: one that ended without them leaves the answer to those still there.
+			if (waiting) reviewAskerAway();
+			else if (awayLimits && !awayLimits.everyone) clearAwayLimits();
+			return;
+		}
+		if (!awayLimits) return;
+		if (waiting) holdAwayTotal(awayLimits);
+		else runAwayTotal(awayLimits);
+	};
 	let sessionDisposed = false;
 	let autoSummaryRunning = false;
 	// The workspace policy this connection's session was built against. The
@@ -945,6 +1291,13 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// built at bind time - a grant change rebinds before the next turn so what
 	// the model sees in its manifest matches what it may call.
 	let boundMcpGrantsFingerprint: string | null = null;
+	// The room's connectors as the session read them, by a print of each one's
+	// saved entry and stored sign-in (connector-tool-choices.ts). A key or an
+	// address saved since rebuilds the session before the next answer, so that
+	// answer uses it (connectorsChangedSince in room-scope.ts).
+	let boundConnectorReads: SessionConnectorReads = {};
+	// Reads the room's connector print now, in the same step as the other settings; loaded with the session.
+	let connectorPrintsNow: Awaited<ReturnType<typeof roomConnectorPrintsReader>> | null = null;
 	// And the same discipline for native provider search. Whether the room's own
 	// web_search tool is registered is decided when the session binds, because
 	// both providers' server-side search is itself called web_search and the two
@@ -962,11 +1315,34 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// every frame that needs the session awaits THIS promise instead of racing
 	// past the guards onto the disposed session with the old toolset.
 	let workspaceRebindInFlight: Promise<void> | null = null;
+	// A linked room's snapshot was rebuilt on the room's moved memory and this session not yet rebound on it: kept
+	// across a message refused after the rebuild, whose record already holds the new snapshot, so the next one rebinds.
+	let linkedRebindOwed = false;
+	// When the room's Memory switch had last moved as this session bound: a move since owes a new start text (memory-switch.ts).
+	let boundMemorySwitchAt: number | null = null;
+	// The window of the model this session bound on, so a start text rebuilt before a message holds the notes that fit it.
+	let boundBootFit: PersistentAgentBootFit = {};
+	// A one-chat room's close at a turn's end and the rebind onto the new file after it, while they run: a message that
+	// arrives meanwhile, or a failed message going back, waits for both, so it is checked and written on the new file.
+	let closingAtTurnEnd: Promise<void> | null = null;
+	// The closes this connection made itself, by number: their rebind is the closer's, not the close listener's.
+	const ownCloses = new Set<number>();
+	// A one-chat room's session settings as bound: a pick aims its shortening at the picked model's tail through them.
+	let boundRoomSettings: ReturnType<typeof roomSessionSettings> | null = null;
+	// A turn ended with the runtime about to ask again after its overflow shortening, on this session: the close at the
+	// turn's end waits for that run's end, so its answer is written before the conversation moves on.
+	let closeAfterRetry = false;
+	// Bound before the conversation had its record (a page saves a new conversation as its connection opens): the session
+	// then lives in memory only, and binds again on the conversation's file before a turn, once there is one.
+	let boundWithoutRecord = false;
+	// The start text the session bound with, by its hash in the conversation's record: a Forget on a note rewrites it
+	// (room-word-places.ts), and the session binds again on the new one before its next answer.
+	let boundStartTextSha256: string | null = null;
 	// A message waits on that rebind: the session it binds is the message's, even when every page has left meanwhile.
 	let messageWaitsOnRebind = false;
-	// Every page left while a message waited on its rebind: the session ends once that message is done with it.
+	// Every page left, and none joins, while a message waited on its rebind: the session ends once that message is done with it.
 	const endSessionLeftDuringRebind = () => {
-		if (socket.readyState === socket.OPEN || sessionDisposed || !session) return;
+		if (socket.readyState === socket.OPEN || roomSocket?.joining() || sessionDisposed || !session) return;
 		sessionDisposed = true;
 		void endRoomSession(session as any);
 	};
@@ -989,11 +1365,12 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		toolNameById: Map<string, string>;
 		sawToolResult: boolean;
 		sawAssistantAfterToolResult: boolean;
+		answeredLastResult: boolean;
 		usedRetrievalTools: boolean;
 		finalAssistantText: string;
 		/** The answer's text before a failed attempt the runtime is asking again. */
 		retryFrom?: string;
-	} = { toolCalls: [], toolResults: [], toolNameById: new Map(), sawToolResult: false, sawAssistantAfterToolResult: false, usedRetrievalTools: false, finalAssistantText: "" };
+	} = { toolCalls: [], toolResults: [], toolNameById: new Map(), sawToolResult: false, sawAssistantAfterToolResult: false, answeredLastResult: false, usedRetrievalTools: false, finalAssistantText: "" };
 	// Kept apart from the trace, which the tool-turn recovery resets before a landing reads it.
 	let turnSteps = createTurnStepLog();
 	// The current or last turn the page named (thread-items-by-id.ts): its
@@ -1001,7 +1378,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// goes. Null after a turn without a key.
 	// `editLine`: the not-undone line of an edit, which the landing puts before its message.
 	// `author`: on a shared server, who sent its question, stamped on it when it lands.
-	type KeyedTurn = { key: string; continued: boolean; shown?: ShownPrompt; strippedText: string; startAnchorId: string | null | undefined; startedAt?: number; steps: ReturnType<typeof createTurnStepLog>; editLine?: NotUndoneLine; author?: MessageAuthor };
+	type KeyedTurn = { key: string; continued: boolean; shown?: ShownPrompt; strippedText: string; startAnchorId: string | null | undefined; startedAt?: number; steps: ReturnType<typeof createTurnStepLog>; editLine?: NotUndoneLine; author?: MessageAuthor; connectorLines?: ThreadItem[] };
 	let keyedTurn: KeyedTurn | null = null;
 	// Who sent the messages the running answer took, by the conversation's id of each, for a page that joins mid-answer.
 	let takenAuthors: Array<readonly [string, MessageAuthor | undefined]> = [];
@@ -1042,7 +1419,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			persistentRoomSkillTelemetry.reads = 0;
 			persistentRoomSkillTelemetry.bodyChars = 0;
 		}
-		turnTrace = { toolCalls: [], toolResults: [], toolNameById: new Map(), sawToolResult: false, sawAssistantAfterToolResult: false, usedRetrievalTools: false, finalAssistantText: "" };
+		turnTrace = { toolCalls: [], toolResults: [], toolNameById: new Map(), sawToolResult: false, sawAssistantAfterToolResult: false, answeredLastResult: false, usedRetrievalTools: false, finalAssistantText: "" };
 	};
 
 	const textFromParts = (content: any): string => {
@@ -1092,8 +1469,9 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			prompt,
 		].join("\n");
 	};
+	// Learn now and forget read nothing for the answer: a short answer after them is the whole answer, never asked for again.
 	const isRetrievalTool = (name: string): boolean =>
-		name.startsWith("kb_") || name.startsWith("graph_") || name.startsWith("memory_");
+		name !== PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME && name !== PERSISTENT_ROOM_FORGET_TOOL_NAME && (name.startsWith("kb_") || name.startsWith("graph_") || name.startsWith("memory_"));
 	const flushSessionEvents = () => new Promise<void>((resolve) => setTimeout(resolve, 25));
 	// Only what ended the turn by the time its last frame goes out. Whether a model call's failure ends the turn is
 	// decided after the prompt returns (overflow recovery, the step-back), so a failed call is told by its own `failure`.
@@ -1108,11 +1486,23 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		if (!turn || turn.terminalReason) return;
 		turn.terminalReason = reason;
 	};
+	// The shortening a private conversation's message waits on before its turn exists (followLinkedRoomModel): a Stop
+	// or a cut ends it, and its message is then refused as stopped.
+	let shorteningBeforeMessage: { stopped: boolean } | null = null;
+	// A pick getting the chat ready for its switch (shortenForPick): a Stop ends it, its learn left to run as after an answer.
+	let pickUnderWay: PickUnderWay | null = null;
+	const stopShorteningBeforeMessage = (): void => {
+		pickUnderWay?.stop("stop");
+		if (!shorteningBeforeMessage) return;
+		shorteningBeforeMessage.stopped = true;
+		try { (session as any)?.abortCompaction?.(); } catch (error) { app.log.warn({ err: error }, "stopping the conversation's shortening failed"); }
+	};
 	const abortActivePersistentWebTurn = (reason: "cancelled" | "disconnect_cancelled" | "failed" = "cancelled"): Promise<void> => {
 		const turn = activePersistentWebTurn;
 		const sessionToAbort = session;
 		if (!sessionToAbort) return Promise.resolve();
 		if (!turn) {
+			stopShorteningBeforeMessage();
 			return Promise.resolve((sessionToAbort as any).abort?.()).then(() => undefined);
 		}
 		setActivePersistentWebTurnTerminalReason(reason);
@@ -1139,6 +1529,34 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			turn.abortPromise = Promise.race([aborted, turn.stopLimit.ended]);
 		}
 		return turn.abortPromise;
+	};
+	// The room's answer stopped by the server for the room's people, as a Stop stops it, with no page's say: a private
+	// conversation whose person lost the room, or whose room was archived or deleted (RoomHost.cutAnswer). An answer that
+	// already ended, or was stopped, keeps what ended it.
+	const cutRunningAnswer = (): Promise<void> => {
+		const turn = activePersistentWebTurn;
+		if (!turn) stopShorteningBeforeMessage();
+		if (!turn || turn.promptSettled || turn.terminalReason) return Promise.resolve();
+		returnUntakenSteers(true);
+		markStop(false, undefined);
+		return abortActivePersistentWebTurn("cancelled");
+	};
+	// A page's Stop sent after its own message and before that message's turn begins (while it waits for the last answer
+	// to wind down, or is still being prepared) finds no answer of its own to stop: it is kept for that message, under the
+	// answer key of the frame that carried it, and stops the answer at its start. A Stop once the turn has begun goes to
+	// that turn, as every Stop does.
+	const stopsBeforeStart = new Map<string, { from: RoomPage | undefined; stop?: { by: MessageAuthor | undefined } }>();
+	// A delete from any page of the room waits while one of this page's messages is on its way (forget-messages.ts).
+	socket.on("close", watchMessagesOnTheirWay(persistentAgentIdForSession, () => stopsBeforeStart.size > 0));
+	// `run` is the runtime's start, already asked for: it stops a run whose stop came after that (AgentSession._runUnlessStopped).
+	const withStopKeptBeforeStart = (answerKey: string, run: Promise<void>): Promise<void> => {
+		const kept = stopsBeforeStart.get(answerKey)?.stop;
+		stopsBeforeStart.delete(answerKey);
+		if (kept && activePersistentWebTurn) {
+			if (kept.by) activePersistentWebTurn.stoppedBy = kept.by;
+			void abortActivePersistentWebTurn("cancelled");
+		}
+		return run;
 	};
 	// Before the abort sets the turn's reason: a turn that already ended keeps what ended it.
 	const markStop = (forNext: boolean, shown: number | undefined): void => {
@@ -1240,16 +1658,57 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	};
 	// Messages the person sent into the running answer, oldest first: the
 	// runtime takes all of them at its next check, in the order they came.
-	// `page`: the page that sent it, on a room socket.
+	// `page`: the page that sent it, on a room socket: this connection's, or the one that adopted its answer.
 	// `who`: on a shared server, the person who sent it, whom the model is told of and the message is stamped with when taken.
-	let pendingSteers: { id: string; text: string; page?: RoomPage; who?: RoomPerson }[] = [];
+	// `transfers`: on the desktop, the rooms' answers waiting in the conversation it carries to the model, which leave the
+	// stored queue only once the session file holds it (settleCarriedTransfers).
+	// `memoryOff`: sent with Memory off, which a copy held for it keeps.
+	let pendingSteers: { id: string; text: string; page?: RoomPage; who?: RoomPerson; memoryOff: boolean; transfers?: string[] }[] = [];
+	// On the desktop, the rooms' answers the turn's messages carry (its own, and one taken into it), still in the stored
+	// queue until the session file holds the message (settleCarriedTransfers); the turn's end lets go of the rest, which
+	// wait for the next message.
+	let promptTransfers: string[] = [];
+	// The consults a Stop reached before the server held them (still waiting for this room's answer to wind down), each
+	// with the asker whose Stop it was: one ends stopped when that asker's consult gets there, never asked; another
+	// person's consult under the same id runs. Bounded for each asker (a person, or a page whose person can't be read): an
+	// asker's oldest goes, so nobody's Stops push out another's.
+	let stoppedBeforeHeld: { asker: Asker | undefined; consultId: string }[] = [];
+	// The answers a sent message carries, the turn's own or one sent into it: on their way, so none is taken out of the chat.
+	const claimedTransfers = (): string[] => [...promptTransfers, ...pendingSteers.flatMap((steer) => steer.transfers ?? [])];
+	// On the desktop, the page's copy of the stored queue follows each change this connection makes to it.
+	const tellPendingTransfers = () => { if (!isSharedServer()) send({ type: "pending_transfers", blocks: waitingTransfers() }); };
+	// The entries of a session no file keeps yet, counted as they stand where the session file would be read.
+	const unsavedSessionEntries = (): { sessionEntries: readonly unknown[] } | undefined => {
+		const manager = (session as any)?.sessionManager;
+		return manager && !manager.isPersisted() ? { sessionEntries: manager.getEntries() } : undefined;
+	};
+	// On the desktop, the answers a saved message carried leave the queue, read back from the session file.
+	const settleTransfers = () => {
+		if (isSharedServer()) return;
+		try {
+			if (!settleCarriedTransfers(persistentAgentIdForSession, persistentConversationId, unsavedSessionEntries())) return;
+			const waiting = new Set(waitingTransfers());
+			promptTransfers = promptTransfers.filter((block) => waiting.has(block));
+			tellPendingTransfers();
+		} catch (error) { app.log.warn({ err: error }, "the answers a saved message carried could not be marked taken"); }
+	};
+	// Messages out of the runtime's queue while a withdraw or a hold puts them back one by one: still the answer's, so
+	// every write of its running record names them until they are queued again or handed back.
+	let requeueing: typeof pendingSteers = [];
 	// The provider's own tools (its web search) running inside the message being written: a message sent meanwhile waits for them as for a step.
 	const providerToolsRunning = new Set<string>();
 	// A turn's own message reaches the session as its first user message;
 	// every user message after it in the same run is a steer the runtime took.
 	let turnPromptMessageSeen = false;
+	// A turn kept out of learning only for the answer its message brings (sentAsWhileOff): where the session file is and
+	// what she typed, so her message, once saved, goes on the list a learn reads as she typed it (learnAsTyped).
+	let learnTypedOwed: { sessionFile: string; typed: string } | undefined;
 	// Who sent the person's message the session is taking, from its start until the session has written it.
 	let authorToMark: MessageAuthor | undefined;
+	// The id that message was sent under, for a held message sent again: its sender mark names the held copy (resent).
+	let idToMark: string | undefined;
+	// The screen item that message shows as: its mark lets a delete find the message's entry (forget-messages.ts).
+	let screenItemToMark: string | undefined;
 	// A steer goes in only while this turn's own run streams: before its first
 	// frame or after its last one the runtime would start a run of its own,
 	// outside the turn's bookkeeping. The recovery prompt is the server's and
@@ -1296,22 +1755,45 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		agentSession.agent.state.messages = messages.map((message, index) => (index === at ? { ...last, content } : message));
 	};
 	// Into the runtime's queue, outside the order below: callers go through steerInOrder, or already hold its turn.
-	const steerActiveTurn = async (id: string, text: string, page?: RoomPage, who: RoomPerson | undefined = page && pagePerson(page.req)): Promise<boolean> => {
+	// `keep`: false while a caller queues again what `requeueing` already names in the running record.
+	const steerActiveTurn = async (steer: (typeof pendingSteers)[number], keep = true): Promise<boolean> => {
+		const { id, text, page, memoryOff } = steer;
+		const who = steer.who ?? (page && pagePerson(page.req));
 		if (!id || !text.trim() || !turnTakesSteers() || pendingSteers.length >= MAX_WAITING_STEERS) return false;
-		const wire = withPickedSkill(text, who);
-		pendingSteers.push({ id, text, ...(page ? { page } : {}), ...(who ? { who } : {}) });
+		// On the desktop a message sent into the answer brings the rooms' answers waiting for the next message, as any
+		// message does: those no other waiting message carries. A message withdrawn, handed back or cut by a restart before
+		// the runtime took it leaves them waiting.
+		const transfers = isSharedServer() ? [] : waitingTransfers().filter((block) => !claimedTransfers().includes(block));
+		// What it brings stays out of learning with it, and an answer that joined while off takes it out; when that can't be
+		// written, it waits and goes as its own message.
+		try { noteSteerTransfers(persistentAgentIdForSession, persistentConversationId, { bubble: bubbleIdOf(id), oldFormat: !(session as any)?.sessionManager?.getSessionFile?.(), ...(keyedTurn ? { key: keyedTurn.key } : {}), from: turnSteps.fromNow(), anchor: turnStartAnchorItemId }, transfers); } catch (error) {
+			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a message sent into an answer could not be kept out of learning");
+			return false;
+		}
+		const wire = composeOutgoingPromptWithHandoffs(transfers, withPickedSkill(text, who));
+		pendingSteers.push({ id, text, ...(page ? { page } : {}), ...(who ? { who } : {}), memoryOff, ...(transfers.length ? { transfers } : {}) });
+		// On disk before the runtime queues it, or not queued at all: a kill hands back only what the record names.
+		if (keep && !keepUntaken()) {
+			pendingSteers = pendingSteers.filter((steer) => steer.id !== id);
+			return false;
+		}
 		try {
 			// prompt, not steer(): it carries the registry's options, so a shared server's "/" text reaches the model as written.
 			await session!.prompt(wire, { streamingBehavior: "steer", ...serverHooks().promptOptions?.() });
 			return true;
 		} catch (error) {
 			pendingSteers = pendingSteers.filter((steer) => steer.id !== id);
+			if (keep) keepUntaken();
 			app.log.warn({ err: error }, "steer into the running answer failed");
 			return false;
 		}
 	};
+	// The rooms' answers waiting in this conversation for the person's next message, as the server keeps them.
+	const waitingTransfers = (): string[] => {
+		try { return readConsultHandoffQueue(getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.pendingHandoffs); } catch { return []; }
+	};
 	/** Resolves false when the steer was not taken in, so the page sends it as its own message once the answer ends. */
-	const steerInOrder = (id: string, text: string, page?: RoomPage, who?: RoomPerson): Promise<boolean> => inQueueOrder(() => steerActiveTurn(id, text, page, who));
+	const steerInOrder = (steer: (typeof pendingSteers)[number]): Promise<boolean> => inQueueOrder(() => steerActiveTurn(steer));
 	// The runtime takes its queued messages in all at once, at a run's start
 	// and after every step, and starts each as a user message within the same
 	// stretch of its loop (agent-loop.ts), before any socket message can be
@@ -1330,50 +1812,241 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	const withdrawSteer = (id: string): Promise<boolean> => inQueueOrder(async () => {
 		if (!session || !turnTakesSteers() || steerIntake.runtime !== steerIntake.heard || !pendingSteers.some((steer) => steer.id === id)) return false;
 		const rest = pendingSteers.filter((steer) => steer.id !== id);
+		requeueing = rest;
 		pendingSteers = [];
+		keepUntaken();
 		addTaken({ id, withdrawn: true });
 		try {
 			session.clearQueue();
 		} catch (error) {
 			app.log.warn({ err: error }, "clearing the runtime's message queue failed");
 		}
-		const returned: Array<{ id: string; text: string }> = [];
-		for (const steer of rest) if (!(await steerActiveTurn(steer.id, steer.text, steer.page, steer.who))) returned.push({ id: steer.id, text: steer.text });
-		if (returned.length) sendTurnFrame({ type: "steer_returned", messages: returned });
+		const returned: typeof rest = [];
+		for (const steer of rest) if (!(await steerActiveTurn(steer, false))) returned.push(steer);
+		requeueing = [];
+		keepUntaken();
+		if (returned.length) sendSteersBack(returned, {});
 		return true;
 	});
+	// --- A held message sent again (shared server) ---
+	// Its held copy stays, marked and hidden, with the links to the record's copies of its words, until its own sender
+	// mark is on the conversation's path (it landed) or it comes back (room-held-words.ts settleResending).
+	const resendingCopyOf = (id: string): HeldMessage | undefined => {
+		if (!isSharedServer()) return undefined;
+		try { return readHeldMessages(persistentAgentIdForSession, persistentConversationId).find((message) => message.id === id && message.resending); } catch { return undefined; }
+	};
+	// Still on its way: an answer runs in the conversation (it may take it, or holds it queued), it waits in the line, or
+	// a failed try still stands offered back, not yet held (giveBack joins it to this copy).
+	const resendUnderWay = (id: string): boolean => !!activePersistentWebTurn || (!!session && !!returnedPromptOf(session as any)) || pendingSteers.some((steer) => steer.id === id) || getPersistentAgentActiveTurnState(persistentAgentIdForSession, persistentConversationId).state !== "idle" || readLine(persistentAgentIdForSession, persistentConversationId).some((entry) => entry.id === id);
+	// The held message a page may send on, edit or remove by this id: one sent again counts only once its resend is no longer under way.
+	const heldToSendOn = (id: string): HeldMessage | undefined => {
+		const held = heldMessageOf(persistentAgentIdForSession, persistentConversationId, id);
+		return held && !(held.resending && resendUnderWay(held.id)) ? held : undefined;
+	};
+	// Each held copy sent again settled from what the record and the files say now; the pages are told when it changed.
+	// `tell`: the pages are told; the open's ready frame lists them anyway.
+	const settleResendingNow = (tell = true): void => {
+		if (!isSharedServer() || !session) return;
+		try {
+			if (settleResending(persistentAgentIdForSession, persistentConversationId, { landed: resentOnPath((session as any).sessionManager), underWay: resendUnderWay }) && tell) tellHeld();
+		} catch (error) {
+			app.log.warn({ err: error }, "the held messages sent again could not be settled");
+		}
+	};
+
+	// Messages of people who may not use the room, out of the running answer and not yet held: the hold the disk refused,
+	// and the line too. Their words are only here, so every later call tries again.
+	let steersAway: HeldMessage[] = [];
+	// A call met a message the runtime may have taken unheard of: the session's listener calls again once the counts agree.
+	let steersHoldOwed = false;
+	/**
+	 * On a shared server, the messages the running answer still holds from people who may not use the room now (removed,
+	 * left, switched off) come out of the runtime's queue, with the others queued again, as withdrawSteer does, and become
+	 * their held messages, never read by the model; one whose id is held already with other words is held under an id no
+	 * message has. None comes out while the runtime may have taken one this connection has not heard of yet: the session's
+	 * listener calls again once it has. A hold the disk refuses keeps them in the line, begun, for the next settle
+	 * (keepAwayInLine); where the line refuses too, in `steersAway`, out of the queue, for the next call, the answer's
+	 * end the last (returnUntakenSteers).
+	 */
+	const holdSteersAway = (): Promise<void> => inQueueOrder(async () => {
+		if (!isSharedServer()) return;
+		steersHoldOwed = false;
+		if (session && turnTakesSteers() && pendingSteers.length) {
+			const may = sendersMayUseRoom(persistentAgentIdForSession);
+			const away = pendingSteers.filter((steer) => steer.who && !may(authorOfPerson(steer.who)!));
+			if (away.length && steerIntake.runtime !== steerIntake.heard) steersHoldOwed = true;
+			else if (away.length) {
+				const sentAfter = keyedTurn?.key;
+				steersAway.push(...away.map(({ id, text, who, memoryOff }) => ({ id, text, author: authorOfPerson(who)!, ...(sentAfter ? { sentAfter } : {}), memoryOff })));
+				const rest = pendingSteers.filter((steer) => !away.includes(steer));
+				requeueing = rest;
+				pendingSteers = [];
+				keepUntaken();
+				try {
+					session.clearQueue();
+				} catch (error) {
+					app.log.warn({ err: error }, "clearing the runtime's message queue failed");
+				}
+				const returned: typeof rest = [];
+				for (const steer of rest) if (!(await steerActiveTurn(steer, false))) returned.push(steer);
+				requeueing = [];
+				keepUntaken();
+				if (returned.length) sendSteersBack(returned, {});
+			}
+		}
+		if (steersAway.length === 0) return;
+		try {
+			const refused = holdMoved(persistentAgentIdForSession, persistentConversationId, steersAway);
+			const copies = steersAway.filter((message) => refused.includes(message.id)).map((message) => ({ ...message, id: heldIdFor(message.id) }));
+			if (copies.length && holdMoved(persistentAgentIdForSession, persistentConversationId, copies).length) throw new Error("a message of a person who may not use the room could not be held");
+			steersAway = [];
+		} catch (error) {
+			app.log.warn({ err: error }, "holding the messages of people who may not use the room failed");
+			// Kept in the line instead, begun: no page is shown them, none runs, and the next settle holds them.
+			try {
+				keepAwayInLine(persistentAgentIdForSession, persistentConversationId, steersAway);
+				steersAway = [];
+			} catch {}
+		}
+		if (steersAway.length === 0) keepUntaken();
+	});
 	// What the running answer still holds, as a window that comes back lists it.
-	const waitingSteers = (): Array<{ id: string; text: string }> => pendingSteers.map(({ id, text }) => ({ id, text }));
+	const waitingSteers = (): WaitingMessage[] => pendingSteers.map(({ id, text, who, memoryOff }) => ({ id, text, ...(who ? { author: authorOfPerson(who) } : {}), memoryOff }));
+	// Whether a page may not put forward this id for something new, on a shared server: it is of the server's own form
+	// (isServerItemId), or one of the ids the server would store for it (the id, and its bubble once a running answer
+	// takes it: bubbleIdOf, as the take names it) is someone else's: the conversation's records say so (idOfSomeoneElse),
+	// or another person's message waits under it in the running answer. `heldTheirs`: the sender's own held message is
+	// under the id (heldIsTheirs).
+	const idTakenFrom = (id: string, who: MessageAuthor | undefined, heldTheirs: boolean): boolean => isSharedServer() && (isServerItemId(id)
+		|| [id, bubbleIdOf(id)].some((one) => idOfSomeoneElse(persistentAgentIdForSession, persistentConversationId, one, who, heldTheirs) || pendingSteers.some((steer) => steer.id === one && !sameAuthor(authorOfPerson(steer.who), who))));
+	// Whether this person's own held message is under the id, as the held list judges it.
+	const heldTheirsAt = (id: string, reader: typeof req): boolean => {
+		const held = heldMessageOf(persistentAgentIdForSession, persistentConversationId, id);
+		return !!held && heldIsTheirs(reader, persistentAgentIdForSession)(held);
+	};
+	// A page's messages held for its person (`writer`), none under someone else's id (`theirs`, held nowhere). On the
+	// desktop, a page the room left (another window opened a fresh conversation in it; a Delete conversation tells every
+	// window instead) holds into the conversation the room is in now (`into`), which its next open shows; the one it left
+	// may never open again. `refused`: what the room
+	// could not keep (past its writer's held limits, an id held already with other words, or a write that failed: then all).
+	// `entered`: words the room has taken in already, held past the limits (holdMoved), which they met as they entered.
+	// `threw`: the write failed, so whatever it left on the disk is not the room's to stand behind. `replacing`: the held
+	// message one edit is held in place of, in the same write (holdEditOf).
+	const holdForPage = (reader: typeof req, writer: MessageAuthor | undefined, asked: readonly HeldMessage[], entered = false, replacing?: HeldMessage): { into: string; fresh: HeldMessage[]; theirs: HeldMessage[]; refused: string[]; threw: boolean } => {
+		const fresh = asked.filter((message) => !idTakenFrom(message.id, writer, heldTheirsAt(message.id, reader)));
+		let into = persistentConversationId;
+		if (!isSharedServer()) try { into = getPersistentAgentRuntimeState(persistentAgentIdForSession).activeThreadId || persistentConversationId; } catch {}
+		// One that arrives after a Forget goes with it. Refused, its page would show it as not sent and hold it in the new conversation.
+		if (conversationForgotten(persistentAgentRootPath(persistentAgentIdForSession), into)) return { into, fresh: [], theirs: [], refused: [], threw: false };
+		let refused: string[];
+		let threw = false;
+		try {
+			// Held while an answer runs here, they were sent after its message: a not-sent copy of it goes above them.
+			const sentAfter = into === persistentConversationId && activePersistentWebTurn ? keyedTurn?.key : undefined;
+			const stamped = fresh.map((message) => ({ ...message, ...(writer ? { author: writer } : {}), ...(sentAfter ? { sentAfter } : {}) }));
+			refused = replacing && !entered && into === persistentConversationId && stamped.length === 1 ? holdEditOf(persistentAgentIdForSession, into, stamped[0]!, replacing) : (entered ? holdMoved : holdMessages)(persistentAgentIdForSession, into, stamped);
+		} catch (error) {
+			app.log.warn({ err: error }, "a page's messages could not be held; that page shows them not sent");
+			refused = fresh.map((message) => message.id);
+			threw = true;
+		}
+		return { into, fresh, theirs: asked.filter((message) => !fresh.includes(message)), refused, threw };
+	};
+	// A page is listed only its own person's waiting messages on a shared server, as with held ones (heldIsTheirs): no
+	// other page learns a waiting message's id or words before the answer takes it, and none takes it into its own queue.
+	const waitingShownTo = (reader: typeof req, waiting: readonly WaitingMessage[]): Array<Omit<WaitingMessage, "author">> =>
+		(isSharedServer() ? waiting.filter(heldIsTheirs(reader, persistentAgentIdForSession)) : waiting).map(({ id, text, memoryOff }) => ({ id, text, memoryOff }));
+	// Messages handed back to the pages: on a room socket each page is sent its own person's alone, as the held list shows
+	// them (heldShownTo), and none is kept for a page that joins.
+	const handBackEach = (messages: readonly HeldMessage[], more: { held?: true }): void => {
+		const frame = (shown: HeldMessage[]) => ({ type: "steer_returned", messages: shown, ...more });
+		sendToWatcher(frame(heldAsShown(messages)), (page) => {
+			const mine = heldShownTo(page.req, persistentAgentIdForSession, messages);
+			return mine.length ? JSON.stringify(frame(mine)) : undefined;
+		});
+	};
+	// Messages the room could not keep, to their writers' pages alone, beside the held list as each page may see it.
+	const tellNotKept = (messages: readonly HeldMessage[]): void => {
+		let list: HeldMessage[] = [];
+		try { list = readHeldMessages(persistentAgentIdForSession, persistentConversationId); } catch {}
+		const frame = (held: HeldMessage[], unheld: HeldMessage[]) => ({ type: "held_changed", held, unheld: unheldAsShown(unheld) });
+		sendToWatcher(frame([], []), (page) => {
+			const mine = heldShownTo(page.req, persistentAgentIdForSession, messages);
+			return mine.length ? JSON.stringify(frame(heldShownTo(page.req, persistentAgentIdForSession, list), mine)) : undefined;
+		});
+	};
+	const steersAsHeld = (steers: typeof pendingSteers): HeldMessage[] => steers.map(({ id, text, who, memoryOff }) => ({ id, text, ...(who ? { author: authorOfPerson(who) } : {}), memoryOff }));
+	// Messages the running answer did not take, back to their writers: on a room socket each page its own person's alone.
+	const sendSteersBack = (steers: typeof pendingSteers, more: { held?: true }): void => {
+		if (roomSocket) handBackEach(steersAsHeld(steers), more);
+		else sendTurnFrame({ type: "steer_returned", messages: heldAsShown(steersAsHeld(steers)), ...more });
+	};
 	// The runtime keeps steers it has not taken across Stop and into its next
 	// run. They go back to the page after Stop, at the answer's end and when
 	// the turn settles, so none rides silently into a later message.
-	// `stopped`: the person's Stop sent them back, so on a room socket every page keeps its own in its box.
+	// `stopped`: the person's Stop sent them back: they are held, for the person to send, edit or remove.
 	const returnUntakenSteers = (stopped = false): void => {
+		// The answer ends, and its handle and session may go with it: words of people who may not use the room that no
+		// hold nor the line took yet are tried once more while they are still here.
+		if (steersAway.length) void holdSteersAway();
 		if (!session) return;
 		const returned = pendingSteers;
 		pendingSteers = [];
 		try { session.clearQueue(); } catch (error) { app.log.warn({ err: error }, "clearing the runtime's message queue failed"); }
 		if (returned.length === 0) return;
-		const words = (steers: typeof returned) => steers.map(({ id, text }) => ({ id, text }));
-		// With no window to take them, or the server stopping before a page could send them on, they wait on disk until the person acts.
-		const held = serverStopping() || (detachedFromClient && !detachedCookingHandle?.adopterConnectionId);
-		// On a room socket one whose page has left waits there too, so the pages still on the room list it.
+		// After a Stop, with no window to take them, or the server stopping before a page could send them on, they wait on
+		// disk until the person acts: nothing queued goes on by itself after a Stop, and none goes back into a box.
+		const held = stopped || serverStopping() || (detachedFromClient && !detachedCookingHandle?.adopterConnectionId);
+		// On a room socket one whose page has left waits there too, so the pages still on the room list it: only that page
+		// acts on it. On a shared server the room's live host judges it, so a page in the room that adopted this answer counts.
 		const room = roomSocket;
-		const pageGone = !held && room ? returned.filter((steer) => steer.page && !room.has(steer.page)) : [];
+		const host = isSharedServer() ? roomHosts.get(persistentAgentIdForSession) : undefined;
+		const pageGone = !held && room ? returned.filter((steer) => steer.page && (host ? !host.hasPage((open) => open === steer.page) : !room.has(steer.page))) : [];
 		const kept = held ? returned : pageGone;
+		let heldAll = true;
 		if (kept.length) {
 			try {
-				const refused = holdMessages(persistentAgentIdForSession, persistentConversationId, words(kept));
-				if (refused.length) app.log.warn({ refused: refused.length }, "untaken messages past the held limits stay with the page only");
-			} catch (error) { app.log.warn({ err: error }, "holding the untaken messages failed"); }
+				// A move of words the room already had: the held limits never refuse it. Queued for this answer, they were sent
+				// after its message: a not-sent copy of it goes above them.
+				const sentAfter = keyedTurn?.key;
+				const refused = holdMoved(persistentAgentIdForSession, persistentConversationId, steersAsHeld(kept).map((message) => (sentAfter ? { ...message, sentAfter } : message)));
+				if (refused.length) app.log.warn({ refused: refused.length }, "untaken messages held already under other words stay with the page only");
+			} catch (error) {
+				heldAll = false;
+				app.log.warn({ err: error }, "holding the untaken messages failed");
+			}
 		}
+		// A hold the disk refused leaves them named in the running record, for a settle to hold: after a kill, or after this
+		// end's removal of the record fails (killed-turn-line.ts).
+		if (heldAll) keepUntaken();
 		if (held) {
-			sendTurnFrame({ type: "steer_returned", messages: words(returned), held: true });
+			// On a room socket of a shared server, their pages are told what the room could not keep, as a failed hold's
+			// own page is: shown not sent there and held again at the page's next ready, never shown held.
+			if (!heldAll && roomSocket && isSharedServer()) tellNotKept(steersAsHeld(kept));
+			else sendSteersBack(returned, { held: true });
 			return;
 		}
-		if (pageGone.length) sendTurnFrame({ type: "steer_returned", messages: words(pageGone), held: true });
+		if (pageGone.length) sendSteersBack(pageGone, { held: true });
 		const back = returned.filter((steer) => !pageGone.includes(steer));
-		if (back.length) sendTurnFrame({ type: "steer_returned", messages: words(back), ...(stopped && room ? { stopped: true } : {}) });
+		if (back.length) sendSteersBack(back, {});
+	};
+	// Forget on a shared server takes the running answer's untaken messages with its conversation: held there before the
+	// answer stops, never handed back, so the Forget tells their senders and erases them. One that can't be held stays
+	// with the answer, handed back at its end as before; a Forget refused after this leaves them held.
+	const holdUntakenForBoundary = (): void => {
+		if (!session || pendingSteers.length === 0) return;
+		const kept = pendingSteers;
+		let refused: string[];
+		try {
+			refused = holdMoved(persistentAgentIdForSession, persistentConversationId, steersAsHeld(kept));
+		} catch (error) {
+			app.log.warn({ err: error }, "the running answer's untaken messages could not be held before Forget");
+			return;
+		}
+		// One whose id is held already with other words stays with the answer, handed back at its end.
+		pendingSteers = kept.filter((steer) => refused.includes(steer.id));
+		keepUntaken();
+		try { session.clearQueue(); } catch (error) { app.log.warn({ err: error }, "clearing the runtime's message queue failed"); }
 	};
 	/**
 	 * A message the person sent while the room answers. During a step it goes
@@ -1402,7 +2075,16 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			void abortActivePersistentWebTurn("cancelled");
 			return { type: "steer_cut", id: request.id, quiet: way === "cut-quiet" };
 		}
-		if (!(await steerInOrder(request.id, request.text, page, who))) return refused;
+		try {
+			// A conversation of the old format runs on a session with no file.
+			const oldFormat = !(session as any).sessionManager?.getSessionFile?.();
+			noteSentIntoAnswer(persistentAgentIdForSession, persistentConversationId, { memoryOff: request.memoryOff === true, oldFormat, bubble: bubbleIdOf(request.id), ...(keyedTurn ? { key: keyedTurn.key } : {}), from: turnSteps.fromNow(), anchor: turnStartAnchorItemId });
+		} catch (error) {
+			// It can't be kept out of learning here, so it waits and goes as its own message.
+			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a message sent into an answer could not be kept out of learning");
+			return refused;
+		}
+		if (!(await steerInOrder({ id: request.id, text: request.text, ...(page ? { page } : {}), ...(who ? { who } : {}), memoryOff: request.memoryOff }))) return refused;
 		if (way === "steer-then-decline") uiContext.declineOpenQuestionsOnce(DECLINED_FOR_MESSAGE_SENTENCE);
 		// The model already finished its text: the message goes in right after it, not after a step.
 		return { type: "steer_waiting", id: request.id, ...(phase === "ending" ? { afterText: true as const } : {}) };
@@ -1461,7 +2143,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// What waits to be sent stays with the person, as when the server stops: a page that sent it on opening the room
 		// again, before it heard what the room holds, would list it a second time.
 		const held = readHeldMessages(persistentAgentIdForSession, persistentConversationId);
-		if (held.length) send({ type: "steer_returned", messages: held, held: true });
+		if (held.length) handBackEach(held, { held: true });
 		releaseLiveConnectionForStop();
 		if (persistentRoomLiveSessions.get(persistentAgentIdForSession) === liveSessionHandle) persistentRoomLiveSessions.delete(persistentAgentIdForSession);
 		letRoomGo();
@@ -1473,6 +2155,14 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		if (sessionDisposed) return;
 		const sessionToDispose = session;
 		if (!sessionToDispose) return;
+		// A pick getting the chat ready ends with its session: nothing it started writes into the chat afterwards.
+		if (pickUnderWay) {
+			pickUnderWay.stop("gone");
+			if (shorteningBeforeMessage) {
+				shorteningBeforeMessage.stopped = true;
+				try { (sessionToDispose as any).abortCompaction?.(); } catch (error) { app.log.warn({ err: error }, "stopping a pick's shortening failed"); }
+			}
+		}
 		if (activePersistentWebTurn && !activePersistentWebTurn.promptSettled) {
 			await abortActivePersistentWebTurn(reason);
 		}
@@ -1512,7 +2202,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// A snapshot is of a turn that ended with its person in the room: no away limit stopped it.
 		const awayLimit = options.snapshot || activePersistentWebTurn?.turnId !== turnId ? undefined : activePersistentWebTurn.awayLimit;
 		// A turn with no answer keeps its steps too: they say what became of a question nobody answered.
-		// A handed-back message is back in the box, so its attempts' steps (a call cut off mid-stream reads as "stopped") are no record of it.
+		// A handed-back message is held for its sender, not sent, so its attempts' steps (a call cut off mid-stream reads as "stopped") are no record of it.
 		const landedSteps = options.handedBack ? [] : (options.snapshot ? options.snapshot.stepLog : turnSteps)?.items(`detached-step-${safeTurnId}`) ?? [];
 		// A snapshot whose answer the person stopped before any of it showed still lands its prompt.
 		if (finalText || landedSteps.length > 0 || options.snapshot) {
@@ -1633,6 +2323,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const question = turn.shown?.text ?? turn.strippedText;
 		const files = turn.shown?.files ?? [];
 		if (!turn.continued && (question.trim() || files.length > 0)) own.push({ kind: "user", id: turn.key, text: question, ...(files.length ? { attachments: files } : {}), ...(typeof turn.startedAt === "number" ? { ts: turn.startedAt } : {}), ...(turn.author ? { author: turn.author } : {}) });
+		if (turn.connectorLines) own.push(...turn.connectorLines);
 		return own;
 	};
 	/** The current keyed turn's question (none for a Try again) and the messages it took, as the server holds them, for the ready frame of a page that joins while it runs. */
@@ -1642,11 +2333,21 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	};
 	/**
 	 * The keyed turn's running-turn record (turn-pieces-store.ts): what lands first, and on a shared server each message
-	 * the answer took with who sent it, which a kill would otherwise lose (a page's save of it names nobody).
+	 * the answer took with who sent it, which a kill would otherwise lose (a page's save of it names nobody), and each it
+	 * has not taken yet (queued, being queued again, and the words of people who may not use the room not held yet),
+	 * which a kill hands back to its sender. A message's take moves it from one to the other in this one write.
 	 */
-	const keepKeyedTurnRunning = (turn: KeyedTurn, turnId: string, startedAt: number): void => {
+	const keepKeyedTurnRunning = (turn: KeyedTurn, turnId: string, startedAt: number): boolean => {
 		const taken: ThreadItem[] = turn.steps.keyedItems().filter((item) => item.kind === "user" && "author" in item).map((item) => ({ ...item }));
-		keepRunningTurn(persistentAgentIdForSession, persistentConversationId, { turnId, key: turn.key, startedAt, continued: turn.continued, ...(turn.startAnchorId ? { startAnchorId: turn.startAnchorId } : {}), own: [...keyedTurnFirstItems(turn), ...taken] });
+		const waiting = [...pendingSteers, ...requeueing.filter((steer) => !pendingSteers.some((queued) => queued.id === steer.id))];
+		const untaken: UntakenMessage[] = isSharedServer() ? [...waiting.flatMap(({ id, text, who, memoryOff }) => (who ? [{ id, text, author: authorOfPerson(who)!, memoryOff }] : [])), ...steersAway.flatMap(({ id, text, author, memoryOff }) => (author ? [{ id, text, author, memoryOff }] : []))] : [];
+		return keepRunningTurn(persistentAgentIdForSession, persistentConversationId, { turnId, key: turn.key, startedAt, continued: turn.continued, ...(turn.startAnchorId ? { startAnchorId: turn.startAnchorId } : {}), own: [...keyedTurnFirstItems(turn), ...taken], ...(untaken.length ? { untaken } : {}) });
+	};
+	/** On a shared server, the running keyed turn's record names what it has not taken yet; false when that write failed. */
+	const keepUntaken = (): boolean => {
+		const turn = keyedTurn && keyedTurn.steps === turnSteps ? keyedTurn : null;
+		if (!isSharedServer() || !turn || !activePersistentWebTurn) return true;
+		return keepKeyedTurnRunning(turn, activePersistentWebTurn.turnId, activePersistentWebTurn.startedAt ?? turn.startedAt ?? Date.now());
 	};
 	/**
 	 * A keyed turn's landing, by id (thread-items-by-id.ts), built at its
@@ -1661,12 +2362,13 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	 * have: the page draws its own line at that end, so one that went before it
 	 * left none, unless it saved one as it left (a line, or a part marked cut).
 	 * A page's own line has no name of its turn, and none is drawn before the
-	 * Stop, so one the conversation held by then is an earlier answer's.
+	 * Stop, so one the conversation held by then is an earlier answer's. A line
+	 * about a change to the room is the server's, and says nothing of the stop.
 	 */
 	const cutLeftUntold = (key: string, linesAtStop: ReadonlySet<string> | undefined, seen: boolean): boolean => {
 		if (seen) return false;
 		const items = (getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items ?? []) as ThreadItem[];
-		return !items.some((item) => (item.kind === "system" && !linesAtStop?.has(String(item.id))) || (ofTurn(item, key) && item.stoppedAt !== undefined));
+		return !items.some((item) => (item.kind === "system" && item.roomChange === undefined && !linesAtStop?.has(String(item.id))) || (ofTurn(item, key) && item.stoppedAt !== undefined));
 	};
 	const keyedLandingItemsOf = (turn: KeyedTurn, terminalReason: PersistentWebTurnTerminalReason, options: { watched: boolean; stopCut: boolean; awayLimit?: AwayLimit; cutUntold?: boolean }): KeyedLanding => {
 		const { key } = turn;
@@ -1676,7 +2378,13 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		if ((terminalReason === "failed" && !options.watched) || options.cutUntold) {
 			const answered = made.some((item) => item.kind === "assistant" && String(item.text ?? "").trim());
 			const id = answered ? partialLineId(key) : failureLineId(key);
-			own.push(options.awayLimit ? awayLimitLine(id, options.awayLimit, answered || made.some((item) => item.kind === "tool")) : { kind: "system", id, text: options.stopCut || options.cutUntold ? STOP_CUT_ANSWER_SENTENCE : answered ? AWAY_PARTIAL_SENTENCE : AWAY_FAILURE_SENTENCE, level: "error" });
+			const stopLine = options.stopCut || options.cutUntold;
+			const line: ThreadItem = options.awayLimit ? awayLimitLine(id, options.awayLimit, answered || made.some((item) => item.kind === "tool")) : { kind: "system", id, text: stopLine ? STOP_CUT_ANSWER_SENTENCE : answered ? AWAY_PARTIAL_SENTENCE : AWAY_FAILURE_SENTENCE, level: "error" };
+			// On a shared server the line of an answer that failed or hit a limit unwatched is the person's who started the turn, as
+			// its start kept them, a schedule's nobody's; a stop's is told to everyone, and its saved line asks only that person to send again.
+			let owner: MessageAuthor | null | undefined;
+			if (isSharedServer()) try { owner = turnAskerOf(persistentAgentIdForSession, persistentConversationId, key); } catch {}
+			own.push(!isSharedServer() ? line : !stopLine ? { ...line, concerns: concernsFor(owner) } : options.awayLimit ? line : { ...line, askedBy: owner ?? null });
 		}
 		try {
 			own.push(...autoDeclinedQuestions.noticeItems(declinedNoticeIdPrefix(key)));
@@ -1724,14 +2432,16 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// closure; quiescing this session must stop that turn too, or Memento
 		// would dispose an idle session while the room keeps cooking.
 		quiesceForBoundary: async () => {
+			// Set first: the line starts no message into a conversation that is closing.
 			endingForBoundary = true;
+			if (isSharedServer()) holdUntakenForBoundary();
 			const cooking = claimedCookingTurn;
 			if (cooking && !cooking.settled) { try { await cooking.stop(connectionId); } catch {} }
 			await disposeSessionAfterAbortIfNeeded("cancelled");
 		},
 		notify: (message: string) => { try { socket.send(JSON.stringify({ type: "ui_request", kind: "notify", id: `memento_${Date.now().toString(36)}`, message, level: "info" })); } catch {} },
 		closeSocket: () => { try { socket.close(); } catch {} },
-		switchModel: async (lock, notice) => {
+		switchModel: async (lock, notice, change, shortenFirst) => {
 			if (workspaceRebindInFlight) { try { await workspaceRebindInFlight; } catch {} }
 			if (activePersistentWebTurn || autoSummaryRunning || (claimedCookingTurn && !claimedCookingTurn.settled)) {
 				throw Object.assign(new Error(SWITCH_WHILE_ANSWERING_MESSAGE), { statusCode: 409, code: "switch_answering" });
@@ -1739,7 +2449,11 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			const runtimeCwd = persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(resolvePersistentRoomEffectiveWorkspacePolicy(persistentAgentIdForSession, persistentConversationId), REPO_ROOT);
 			let noticeId = "";
 			let replaces: string | null = null;
+			// A pick's refusal before the switch moved anything is the route's answer, not a failed bind.
+			let shortened = shortenFirst === undefined;
 			const rebind = (async () => {
+				if (shortenFirst) await shortenForPick(shortenFirst);
+				shortened = true;
 				const ending = session;
 				session = null;
 				if (!sessionDisposed) {
@@ -1747,21 +2461,58 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 					// Waited for before the next binds: its end lets go of what the model's provider keeps for this conversation, which the next one shares.
 					await endRoomSession(ending as any);
 				}
-				const switched = switchPersistentAgentThreadModel(persistentAgentIdForSession, persistentConversationId, lock, { notice, runtimeCwd });
+				const switched = switchPersistentAgentThreadModel(persistentAgentIdForSession, persistentConversationId, lock, { notice, runtimeCwd, ...(change ? { change } : {}) });
 				persistentAgentThreadForSession = switched.thread;
 				const last = switched.thread.items[switched.thread.items.length - 1] as { id?: string } | undefined;
 				noticeId = String(last?.id ?? "");
 				replaces = switched.replaces;
 				await bindSession();
+				// The frame below tells the page of this switch.
+				movedAtBind = null;
 			})();
 			workspaceRebindInFlight = rebind;
-			rebind.catch(reportRebindRefusal).finally(() => {
+			rebind.catch((error) => { if (shortened) reportRebindRefusal(error); }).finally(() => {
 				if (workspaceRebindInFlight === rebind) workspaceRebindInFlight = null;
 			});
 			await rebind;
-			send({ type: "model_switched", model: modelStatusPayload((session as any)?.model), contextHealth: initialContextHealthForSession(session), effort: roomEffortStatusPayload(persistentAgentIdForSession, persistentConversationId, session), notice: { id: noticeId, text: notice, ...(replaces ? { replaces } : {}) } });
+			// A waiting message whose start the old model refused may go now.
+			resumeLine(true);
+			const switchedFrame = { type: "model_switched", model: modelStatusPayload((session as any)?.model), contextHealth: initialContextHealthForSession(session), effort: roomEffortStatusPayload(persistentAgentIdForSession, persistentConversationId, session), notice: { id: noticeId, text: notice, ...(replaces ? { replaces } : {}) } };
+			// Who switched: each page reads the line in its own words ("You switched..." on the switcher's).
+			const line = change ? { kind: "system", id: noticeId, text: notice, roomChange: change } : undefined;
+			if (line && roomSocket) roomSocket.sendEach((page) => JSON.stringify({ ...switchedFrame, notice: { ...switchedFrame.notice, text: String((itemsShownTo(page.req, persistentAgentIdForSession, [line])[0] as { text?: unknown }).text ?? notice) } }));
+			else send(switchedFrame);
 			return { noticeId, replaces };
 		},
+		// Within OVERFLOW_RECOVERY_CEILING_MS, as the runtime's own shortening after an overflow, so one that never ends
+		// cannot hold the room's reservation.
+		shorten: async () => {
+			if (!session || typeof (session as any).compact !== "function") throw new Error("no session to shorten");
+			const shortening = { stopped: false };
+			shorteningBeforeMessage = shortening;
+			let ceiling: NodeJS.Timeout | undefined;
+			let failure: unknown;
+			try {
+				await Promise.race([
+					(session as any).compact(),
+					new Promise<never>((_, reject) => {
+						ceiling = setTimeout(() => {
+							try { (session as any)?.abortCompaction?.(); } catch {}
+							reject(new Error("the conversation's shortening took too long"));
+						}, OVERFLOW_RECOVERY_CEILING_MS);
+						ceiling.unref?.();
+					}),
+				]);
+			} catch (error) {
+				failure = error ?? new Error("the conversation's shortening failed");
+			} finally {
+				clearTimeout(ceiling);
+				if (shorteningBeforeMessage === shortening) shorteningBeforeMessage = null;
+			}
+			if (shortening.stopped) throw Object.assign(new Error(LINKED_ROOM_STOPPED.message), { code: LINKED_ROOM_STOPPED.code });
+			if (failure) throw failure;
+		},
+		stillWriting: () => !!closingAtTurnEnd || !!shorteningBeforeMessage,
 		measuredContextTokens: () => {
 			const usage = typeof (session as any)?.getContextUsage === "function" ? (session as any).getContextUsage() : undefined;
 			return typeof usage?.tokens === "number" ? usage.tokens : null;
@@ -1771,9 +2522,17 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			const tools = typeof (session as any).getAllTools === "function" ? (session as any).getAllTools() : [];
 			return estimateTokens(JSON.stringify(tools.map((tool: any) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))));
 		},
+		roomChangeLines: (lines, after) => {
+			try { socket.send(JSON.stringify({ type: "room_change_line", items: itemsShownTo(req, persistentAgentIdForSession, lines), ...(after !== undefined ? { after } : {}) })); } catch {}
+		},
 	};
 	persistentRoomLiveSessions.set(persistentAgentIdForSession, liveSessionHandle);
+	const stopHearingMemory = hearMemoryChanges(persistentAgentIdForSession, () => { try { socket.send(JSON.stringify({ type: MEMORY_CHANGED_FRAME, agentId: persistentAgentIdForSession })); } catch {} });
+	// A delete from another window reaches this page too, though the room's live session is that window's.
+	const stopHearingDeletes = hearConversationDeleted(persistentAgentIdForSession, liveSessionHandle);
 	socket.on("close", () => {
+		stopHearingMemory();
+		stopHearingDeletes();
 		// A detached cooking turn keeps its handle registered so Memento can
 		// still quiesce it; the prompt handler unregisters after landing.
 		if (turnKeepsCookingOnClose()) return;
@@ -2000,32 +2759,31 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// once: the same string is counted, kept for a replay and written out.
 	const deliverTurnFrame = (msg: unknown) => {
 		// A turn a server stop ended says so on its end events.
-		const turnEvent = (msg as { type?: unknown; event?: { type?: unknown } } | null)?.event;
+		const turnEvent = (msg as { type?: unknown; event?: { type?: unknown; message?: { role?: unknown } } } | null)?.event;
+		// On a shared server a page is sent only the runtime events it reads.
+		if (isSharedServer() && (msg as { type?: unknown }).type === "event" && !PAGE_EVENT_TYPES.has(String(turnEvent?.type))) return;
 		if (activePersistentWebTurn?.stoppedByServer && (msg as { type?: unknown }).type === "event" && (turnEvent?.type === "message_end" || turnEvent?.type === "agent_end")) msg = { ...(msg as object), event: { ...turnEvent, stoppedByServer: true } };
 		if (activePersistentWebTurn) msg = { ...(msg as object), seq: ++turnFrameSeq };
+		// On a shared server the provider's own words reach only the asker's pages: every other page, and the record a page
+		// that joins later is replayed, gets the frame without them.
+		// A failure is told whole only to the person it concerns: every other page is sent the end of the answer marked as not theirs.
+		const asker = activePersistentWebTurn?.asker;
+		const withoutWords = isSharedServer() ? withoutProviderWords(msg, () => turnFailureLine((session as any)?.model ? webChatModelLabel((session as any).model.provider, (session as any).model) : "This model", undefined).cause) : null;
+		const plain = (isSharedServer() && asker ? failureForOthers(withoutWords ?? msg) : null) ?? withoutWords;
 		let text: string;
-		try { text = JSON.stringify(msg); } catch { return; }
-		if (activePersistentWebTurn && !turnReplayOverflowed) {
-			const frameBytes = text.length;
-			turnFrameBufferBytes += frameBytes;
-			if (turnFrameBufferBytes > REATTACH_REPLAY_CAP_BYTES) {
-				// Replay is off the table for this turn: free what was held and
-				// remember why, so a reattach bounces honestly instead of
-				// replaying a truncated stream.
-				turnReplayOverflowed = true;
-				turnFrameBuffer = [];
-				app.log.warn({ agentId: persistentAgentIdForSession, capBytes: REATTACH_REPLAY_CAP_BYTES }, "turn exceeded the reattach replay cap; replay disabled for this turn");
-			} else {
-				turnFrameBuffer.push(text);
-			}
-			updateReattachBufferProbe();
-		}
+		let whole: string | undefined;
+		try {
+			whole = plain ? JSON.stringify(msg) : undefined;
+			text = JSON.stringify(plain ?? msg);
+		} catch { return; }
+		if (activePersistentWebTurn) recordTurnFrame(text, (msg as { type?: unknown }).type === "event" && turnEvent?.type === "message_start" && turnEvent.message?.role === "assistant");
+		const perPage: PageFrame | undefined = whole !== undefined ? (page) => (asker && answersFor(page, asker) ? whole : text) : undefined;
 		const sink = cookingTurnSink;
 		if (sink) {
-			try { sink(text); } catch {}
+			try { sink(text, perPage); } catch {}
 			return;
 		}
-		sendSerialised(text);
+		sendSerialised(text, perPage);
 	};
 	const turnFrameCoalescer = createTurnFrameCoalescer(deliverTurnFrame);
 	const sendTurnFrame = (msg: unknown) => turnFrameCoalescer.push(msg);
@@ -2035,7 +2793,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	};
 	// Who sent these messages, by id, to every page each its own way, after the frames before it; nothing where no message has an author.
 	const sendSenders = (authors: ReadonlyArray<readonly [string, MessageAuthor | undefined]>): void => {
-		const frame = sendersFrame(authors);
+		const frame = sendersFrame(persistentAgentIdForSession, authors);
 		if (frame) sendToWatcher(frame(req), (page) => JSON.stringify(frame(page.req)));
 	};
 	// Questions the detached bridge answered for the user. The landing writes
@@ -2048,9 +2806,31 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// A question in a person's answer reaches every page, and on anyone else's it waits for that person.
 	const sendQuestionFrame = (msg: unknown) => {
 		const asker = activePersistentWebTurn?.asker;
-		sendToWatcher(msg, asker ? (page) => questionFor(page, msg, asker) : undefined);
+		const account = activePersistentWebTurn?.account;
+		sendToWatcher(msg, asker || isSharedServer() ? (page) => questionFor(page, msg, asker, persistentAgentIdForSession, account) : undefined);
+		// A card asked once its account's person may no longer use the room closes as soon as it is open.
+		if (account !== undefined) queueMicrotask(declineGoneAccountCards);
 	};
-	const uiContext = createWebUiContext(sendQuestionFrame, (question) => { if (!declinedByStop) autoDeclinedQuestions.note(question); }, remoteDeviceForSession ? "phone" : "computer", { closesAnsweredCards: isSharedServer() });
+	// Declines a scheduled run's account cards once the account's person may no longer use the room: nobody says yes for that account.
+	const declineGoneAccountCards = () => {
+		const account = activePersistentWebTurn?.account;
+		if (account === undefined) return;
+		for (const card of uiContext.openCards()) if (scheduledCardStand(persistentAgentIdForSession, account, card.payload) === "declined") uiContext.resolveResponse(card.id, "decline", "computer", false);
+	};
+	// How a scheduled run's open card stands for this page (scheduledCardStand), its account cards declined first once that
+	// person may no longer use the room; undefined for no such card, or an answer no schedule started.
+	const scheduledCardStandOf = (page: RoomPage, id: string): ScheduledCardStand | undefined => {
+		const account = activePersistentWebTurn?.account;
+		if (account === undefined) return undefined;
+		declineGoneAccountCards();
+		const card = uiContext.openCards().find((open) => open.id === id);
+		return card && cardStandFor(page, persistentAgentIdForSession, account, card.payload);
+	};
+	// On a shared server a member's save keeps a stored card as stored, so the server writes a card's answer itself.
+	const cardAnswered = (id: string, closing: CardClosing) => {
+		try { keepAnsweredCard(persistentAgentIdForSession, persistentConversationId, id, closing); } catch {}
+	};
+	const uiContext = createWebUiContext(sendQuestionFrame, (question) => { if (!declinedByStop) autoDeclinedQuestions.note(question); }, remoteDeviceForSession ? "phone" : "computer", { closesAnsweredCards: isSharedServer(), cardsWaiting: cardsWaitingNow, ...(isSharedServer() ? { cardAnswered } : {}) });
 	// Whether the room's own folder ask is offered here, for the box and the file tools; each also checks that someone is there to answer it.
 	const folderAskOffered = () => roomAsks !== null && roomAsksOffered(!remoteDeviceForSession);
 	// The folders the running answer was given this time: a new holder as each answer starts, ended with it, Stop included. A message sent mid-answer joins the answer, and so keeps them; a page that leaves and comes back doesn't end the answer.
@@ -2071,6 +2851,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const names = resolvePersistentRoomEffectiveWorkspacePolicy(persistentAgentIdForSession, persistentConversationId)?.allowedToolNames ?? [];
 		return { canChangeFiles: names.includes("write") || names.includes("edit"), skillFolders: roomSkillFolders(persistentAgentIdForSession).map((skill) => skill.skillDir) };
 	};
+	// The app's own Python for the room's commands, boxed or not: its wait and its step per answer, on computers that get it.
+	const roomPython = new RoomPython((detail, message) => app.log.warn({ ...detail, roomId: persistentAgentIdForSession }, message));
 	const roomBox = roomBoxComputer() === "mac" ? new RoomBox({
 		roomId: persistentAgentIdForSession,
 		conversationId: () => persistentConversationId,
@@ -2081,6 +2863,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		answer: runningAnswerFolders,
 		sites: runningAnswerSites,
 		free: runningAnswerFree,
+		python: () => roomPython.forCommand(),
 	}) : null;
 	let windowsBox: WindowsRoomBox | null = null;
 	/** The box a bind gives the room's commands where protection is on: the Mac's, or Windows' where its check didn't say off (broken runs nothing). */
@@ -2094,7 +2877,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			answer: runningAnswerFolders,
 			warn: (detail, message) => app.log.warn(detail, message),
 			sites: windowsSiteDecision({ roomId: persistentAgentIdForSession, questions: uiContext, sites: runningAnswerSites, free: runningAnswerFree }),
-			asks: () => folderAskOffered() && uiContext.watcher() !== "none",
+			asks: () => folderAskOffered() && uiContext.canAsk(),
+			python: () => roomPython.forCommand(),
 		});
 		return windowsBox;
 	};
@@ -2124,7 +2908,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	 */
 	const unprotectedAutoLetsThrough = (): boolean => {
 		const lets = unprotectedOnAutoNow();
-		if (lets && uiContext.watcher() === "none" && !serverStopping() && awayTotalTimer === null) armAwayLimits();
+		if (lets && uiContext.watcher() === "none" && !serverStopping() && !awayLimits?.everyone) armAwayLimits();
 		return lets;
 	};
 	// The Not nows the room's cards share, and the reasons only a card may see: both belong to the running answer.
@@ -2134,7 +2918,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	/** The room as its asks see it now, read from its settings at each ask. */
 	const roomAskView = (): RoomAskView => {
 		const live = resolvePersistentRoomEffectiveWorkspacePolicy(persistentAgentIdForSession, persistentConversationId);
-		const folder = live.policy && live.workspaceToolsEnabled ? roomFence(live.policy, () => []).room?.path ?? null : null;
+		// A shared server offers no ask (roomAsksOffered), so it never judges the folder: the desktop's rule asks the system for its own folders.
+		const folder = live.policy && live.workspaceToolsEnabled && !isSharedServer() ? roomFence(live.policy, () => []).room?.path ?? null : null;
 		const commands = commandsAskState({ on: live.bashEnabled, atComputer: !remoteDeviceForSession, folder, fullAccess: live.workspaceAccessMode === "localFiles" && live.policy !== null && persistentRoomCommandsCanRun(live.policy), switchedOff: () => persistentRoomCommandsSwitchedOff(persistentAgentIdForSession, persistentConversationId) });
 		return { folder, canChangeFiles: live.allowedToolNames.includes("write") || live.allowedToolNames.includes("edit"), commands, boxed: boundBoxed(), unprotected: unprotectedByRoom(boundProtection) };
 	};
@@ -2171,8 +2956,234 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 	// Attached before the first await, so a connection that closes during its bind, or whose bind fails, is released too.
 	socket.on("close", () => { if (!turnKeepsCookingOnClose()) releaseLiveConnectionForStop(); });
 
-	const bindSession = async () => {
+	// A private conversation moved to its room's model by a bind after the first, whose page has not been told yet.
+	let movedAtBind: { id: string; text: string } | null = null;
+	const sendMovedAtBind = (): void => {
+		const moved = movedAtBind;
+		movedAtBind = null;
+		if (!moved || !session) return;
+		send({ type: "model_switched", model: modelStatusPayload((session as any)?.model), contextHealth: initialContextHealthForSession(session), effort: roomEffortStatusPayload(persistentAgentIdForSession, persistentConversationId, session), notice: { id: moved.id, text: moved.text } });
+	};
+	// Whether the bound session is on a file the conversation's record no longer names: a one-chat room's segment close
+	// (room-segment-close.ts) moved the conversation on, and the session binds on the new file before the next message.
+	const boundOnClosedFile = (): boolean => {
+		const bound = (session as any)?.sessionManager?.getSessionFile?.() as string | undefined;
+		if (!bound || !oneChatOn(persistentAgentIdForSession)) return false;
+		try {
+			const runtime = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.runtime;
+			return runtime?.kind === "pi-session-jsonl" && createPersistentAgentInstance(persistentAgentIdForSession).resolveRootRelativePath(runtime.sessionFileRelPath) !== bound;
+		} catch {
+			return false;
+		}
+	};
+	// Another window's answer moved the chat on past this session: it reads the chat again before it writes to it. Not while
+	// an answer runs there, which refuses the message anyway.
+	const chatWentOn = (): boolean => getPersistentAgentActiveTurnState(persistentAgentIdForSession, persistentConversationId).state === "idle" && chatWentOnWithout((session as any)?.sessionManager);
+	// The pause clock (memory-pause.ts): set as each chat call of her turn ends. Its learn comes after the last answer,
+	// whether a page has the room open by then or not.
+	const noteChatCall = (began: number): void => {
+		if (isSharedServer()) return;
+		const model = (session as any)?.model;
+		if (!model?.provider) return;
+		try {
+			recordChatCall(persistentAgentIdForSession, persistentConversationId, { provider: model.provider, cost: { cacheWrite: Number(model.cost?.cacheWrite) || 0 }, ...(typeof model.baseUrl === "string" ? { baseUrl: model.baseUrl } : {}) }, new Date(), new Date(began));
+		} catch (error) {
+			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "the pause clock could not be set");
+		}
+	};
+	// Before her message: the close a cut left half done, then the shortening at the net and the segment's close.
+	const shortenOneChatBeforeMessage = async (): Promise<void> => {
+		// While Remember reads the conversation the message is refused below, and nothing here may change what it read.
+		try {
+			assertNoRememberGeneration(persistentAgentIdForSession, persistentConversationId);
+		} catch {
+			return;
+		}
+		// A half-done close is finished first, on the file it set aside, and the session moves to the new file: a shortening
+		// of the old file would cut past where the finished part's stretch ends, and recall would read the cut stretch nowhere.
+		try {
+			const finished = await withRoomSaveLock(persistentAgentIdForSession, () => finishCutCloseLocked(persistentAgentIdForSession, persistentConversationId));
+			if (finished) {
+				ownCloses.add(finished.seq);
+				await startSessionRebind();
+			}
+		} catch (error) {
+			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a one-chat room's half-done close could not be finished before a message");
+			return;
+		}
+		if (!session) return;
+		const file = (session as any)?.sessionManager?.getSessionFile?.() as string | undefined;
+		let due = false;
+		let summary = false;
+		try {
+			// At the net, or after a pause once the cut is learned (memory-pause.ts). A summary at the net that failed since the
+			// last pause is not paid for again before the next one: the message goes as the runtime's own check sends it.
+			const check = file ? shorteningDueForSession(session as any, file, { atPause: chatAtPause(persistentAgentIdForSession, persistentConversationId) }) : { due: false as const };
+			summary = check.due && !check.cutLearned;
+			due = check.due && !(summary && netSummaryHeld(persistentAgentIdForSession, persistentConversationId));
+		} catch (error) {
+			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a one-chat room could not tell whether to shorten");
+		}
+		if (due) {
+			try {
+				await liveSessionHandle.shorten();
+			} catch (error) {
+				// A Stop is no failure: the next message may try again.
+				if (summary && (error as { code?: unknown } | null)?.code !== LINKED_ROOM_STOPPED.code) {
+					try { noteNetSummaryFailed(persistentAgentIdForSession, persistentConversationId); } catch {}
+				}
+				app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a one-chat room's shortening before a message failed; the message goes unshortened");
+				return;
+			}
+		}
+		// This shortening, or one the runtime wrote after an earlier turn's end, owes its close: the file says which.
+		try {
+			const closed = await withRoomSaveLock(persistentAgentIdForSession, () => closeOwedLocked(persistentAgentIdForSession, persistentConversationId, { storage: false }));
+			// The message's own rebind, below the check, moves the session to the new file.
+			if (closed) ownCloses.add(closed.seq);
+		} catch (error) {
+			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a one-chat room's segment could not close before a message");
+		}
+	};
+	// Before a pick's switch, inside its rebind (a message waits for it): a chat the pick doesn't fit is cut to the
+	// picked model's tail, then its part closes. A close left half done is finished first and the session bound on the
+	// new file, as before a message. A cut not yet learned is learned first, by the learn an answer would ask for now;
+	// one still not learned (Memory off, the learn refused or failed) is summarised in one call on the model being left,
+	// keeping a turn whole rather than paying a second call for its start. A Stop ends it at the next step; a chat still
+	// too long after its cut stays shortened on the model it was on.
+	const shortenForPick = async (pick: PickShortening): Promise<void> => {
+		let stop = (): void => {};
+		const stopped = new Promise<void>((resolve) => { stop = resolve; });
+		const underWay: PickUnderWay = { stopped: null, whenStopped: stopped, stop: (why) => { underWay.stopped ??= why; stop(); } };
+		pickUnderWay = underWay;
+		try {
+			await shortenForPickUnderWay(pick, underWay);
+		} finally {
+			if (pickUnderWay === underWay) pickUnderWay = null;
+		}
+	};
+	const shortenForPickUnderWay = async (pick: PickShortening, underWay: PickUnderWay): Promise<void> => {
+		const ended = () => (underWay.stopped === "stop" ? pick.stopped() : pick.gone());
+		if (pick.fits()) return;
+		const finished = await withRoomSaveLock(persistentAgentIdForSession, () => finishCutCloseLocked(persistentAgentIdForSession, persistentConversationId));
+		if (finished) ownCloses.add(finished.seq);
+		if (finished || boundOnClosedFile()) {
+			const ending = session;
+			session = null;
+			if (!sessionDisposed) {
+				sessionDisposed = true;
+				await endRoomSession(ending as any);
+			}
+			await bindSession();
+			if (pick.fits()) return;
+		}
+		const file = (session as any)?.sessionManager?.getSessionFile?.() as string | undefined;
+		if (!session || !file || !boundRoomSettings) throw pick.stillTooLong();
+		const settings = boundRoomSettings;
+		// The picked model's numbers read the start text it would start with, its notes cut to its window; the close below writes it.
+		const pickLock = { provider: pick.target.provider, model: pick.target.id };
+		const aim = { model: pick.target, systemPrompt: startTextNow(persistentAgentIdForSession, persistentConversationId, pickLock).systemPrompt };
+		settings.aimAt(aim);
+		// Nothing left to cut: the chat goes over whole, on the start text the pick starts with, where the two fit together;
+		// no model call, and nothing on the page says it was shortened.
+		let whole = false;
+		try {
+			const tail = (session as any).settingsManager.getCompactionSettings().keepRecentTokens as number;
+			whole = !nextCut((session as any).sessionManager.getBranch(), tail);
+			if (whole && !pick.fitsCut(aim.systemPrompt)) throw pick.stillTooLong();
+			const learned = () => {
+				const branch = (session as any)?.sessionManager?.getBranch?.() ?? [];
+				const cut = nextCut(branch, tail);
+				if (!cut) throw pick.stillTooLong();
+				return cutIsLearned(file, cut.entries, branch);
+			};
+			if (!whole && !learned() && learnNowState(persistentAgentIdForSession, persistentConversationId) === "ready") {
+				const stillDue = () => underWay.stopped === null && !sessionDisposed;
+				await Promise.race([learnBeforePick(persistentAgentIdForSession, persistentConversationId, stillDue), underWay.whenStopped]);
+				// A Stop starts no learn call: the learn under way stops, the parts it answered kept for the room's next learn.
+				if (!stillDue()) stopLearn(persistentAgentIdForSession, persistentConversationId);
+			}
+			if (underWay.stopped || sessionDisposed) throw ended();
+			if (!whole) {
+				if (!learned()) {
+					// One summary call where the newest turn kept whole leaves the pick room; else the runtime splits that turn and
+					// summarises its start in a second call, as the room's own shortening does.
+					const oneCall = oneCallTail((session as any).sessionManager.getBranch(), tail);
+					if (oneCall !== null && oneCall < pick.chatRoom(aim.systemPrompt)) settings.aimAt({ ...aim, keepRecentTokens: oneCall });
+				}
+				try {
+					await liveSessionHandle.shorten();
+				} catch (error) {
+					throw (error as { code?: unknown } | null)?.code === LINKED_ROOM_STOPPED.code ? ended() : pick.notShortened();
+				}
+			}
+		} finally {
+			settings.aimAt(null);
+		}
+		// A Stop or a session that ended meanwhile, before the save lock or while it waited for it, leaves the close its
+		// shortening owes to the next one (finishCutCloseLocked), on the start text of the model it stays on, and switches nothing.
+		const endedNow = () => underWay.stopped !== null || sessionDisposed;
+		if (endedNow()) throw ended();
+		// A cut that still leaves the pick too little room closes on the start text of the model it stays on.
+		const fits = whole || pick.fitsCut(startTextNow(persistentAgentIdForSession, persistentConversationId, pickLock).systemPrompt);
+		const startTextFor = fits ? { startTextFor: pickLock } : {};
+		const closed = await withRoomSaveLock(persistentAgentIdForSession, () => (endedNow() ? null : whole ? closeLiveSegmentLocked(persistentAgentIdForSession, persistentConversationId, { reason: "model", startTextFor: pickLock }) : closeOwedLocked(persistentAgentIdForSession, persistentConversationId, { storage: false, ...startTextFor })));
+		if (closed) ownCloses.add(closed.seq);
+		if (endedNow()) throw ended();
+		if (!fits || !pick.fitsCut()) throw pick.stillTooLong();
+	};
+	// When a turn ends: the close a shortening inside it owes, or one for storage at 1,500 items or 30 MiB.
+	const closeOneChatSegmentAtTurnEnd = async (): Promise<void> => {
+		if (!oneChatOn(persistentAgentIdForSession)) return;
+		// A summary the runtime began as the turn ended writes into the file it read: the close waits for it, or stops it
+		// at the ceiling, then reads from the file what it owes.
+		if (session) await settleSummary(session as any);
+		let closed: SegmentClosed | null = null;
+		try {
+			closed = await withRoomSaveLock(persistentAgentIdForSession, () => closeOwedLocked(persistentAgentIdForSession, persistentConversationId, { storage: true }));
+		} catch (error) {
+			// A turn begun meanwhile holds the conversation: what is owed stays in the file, for the next message or turn's end.
+			app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a one-chat room's segment could not close at a turn's end");
+		}
+		if (!closed) return;
+		ownCloses.add(closed.seq);
+		// The session moves to the new file now, so nothing after the close writes into the part it set aside.
+		if (session && boundOnClosedFile() && socket.readyState === socket.OPEN) {
+			try { await startSessionRebind(); } catch {}
+		}
+	};
+	/** The close at a turn's end, with its rebind; a message arriving meanwhile waits for it (closingAtTurnEnd). */
+	const startCloseAtTurnEnd = (): Promise<void> => {
+		const closing = closeOneChatSegmentAtTurnEnd().catch(() => {});
+		closingAtTurnEnd = closing;
+		void closing.finally(() => { if (closingAtTurnEnd === closing) closingAtTurnEnd = null; });
+		return closing;
+	};
+	/** The conversation as it is now, for a window that is behind; `before`: the message it just sent, which what it missed goes above. */
+	const chatWentOnFrame = (reader: typeof req, before?: string) => {
+		const thread = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId);
+		return { type: "chat_went_on", conversationId: persistentConversationId, items: itemsShownTo(reader, persistentAgentIdForSession, thread?.items ?? []), editedAway: thread?.editedAway ?? [], deleted: deletedItemsOf(persistentAgentIdForSession, persistentConversationId), ...(before ? { before } : {}) };
+	};
+	// A shared server's room has one such window, its host, for all its pages; they see its answers as they run (tellLanded is the desktop's).
+	const stopWatchingLandings = watchLandings({ roomId: persistentAgentIdForSession, conversationId: persistentConversationId, connectionId, landed: () => { if (!activePersistentWebTurn) try { send(chatWentOnFrame(req)); } catch (error) { app.log.warn({ err: error }, "a window was not shown an answer that landed in another"); } }, takesMessages: (now) => send({ type: "room_takes_messages", now }), deleted: (removedFrom) => send({ type: "messages_deleted", conversationId: persistentConversationId, removedFrom }) });
+	socket.on("close", stopWatchingLandings);
+	// The page moves a closed segment's items to the chat's earlier parts, which no save carries.
+	// A close made elsewhere (another host of the conversation) moves this session to the new file too, when no turn runs.
+	const stopFollowingSegments = onSegmentClosed(persistentAgentIdForSession, persistentConversationId, (closed: SegmentClosed) => {
+		// `segment`, not `seq`: the page reads a frame's `seq` as the turn's frame order and drops one it has passed.
+		send({ type: "segment_closed", segment: closed.seq });
+		if (ownCloses.delete(closed.seq)) return;
+		if (!activePersistentWebTurn && !closingAtTurnEnd && session && boundOnClosedFile() && socket.readyState === socket.OPEN) void startSessionRebind().catch(() => {});
+	});
+	socket.on("close", stopFollowingSegments);
+	const dropPastCredentialCauses = (past: (cause: HeldCause) => boolean): void => {
+		try { dropCredentialCauses(persistentAgentIdForSession, persistentConversationId, past); } catch (error) { app.log.warn({ err: error }, "a held message's key notice could not be dropped"); }
+	};
+	// `opening`: the connection's first bind, whose ready frame tells the page the conversation's model.
+	const bindSession = async (opening = false) => {
 		const persistentAgentId = persistentAgentIdForSession;
+		// A room the start's pass left waiting, or one opened before the pass reached it, finishes its update first (desktop only).
+		try { await runMemoryUpdate(persistentAgentId); } catch (error) { app.log.warn({ err: error, agentId: persistentAgentId }, "a room's update did not finish before its bind"); }
 		// The record as it is now: a page saves its conversation after the room's connection opened.
 		try { persistentAgentThreadForSession = getPersistentAgentThread(persistentAgentId, persistentConversationId) ?? persistentAgentThreadForSession; } catch {}
 		// An empty conversation (the one Remember or Forget prepared) boots on
@@ -2197,12 +3208,28 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			}
 			if (waits) throw waits;
 		}
+		// A private conversation follows the room it reads at each bind: moved to that room's pick before the check below,
+		// so a model taken off the server never keeps it shut. At open the ready frame names the model; a later bind's
+		// caller sends the switch's frame once the session is bound (sendMovedAtBind). Switching refuses while an answer
+		// runs or Remember reads it.
+		try {
+			const followed = followLinkedRoomModelAtOpen(persistentAgentId, persistentConversationId);
+			if (followed) {
+				persistentAgentThreadForSession = followed;
+				const line = followed.items[followed.items.length - 1] as { id?: unknown; text?: unknown } | undefined;
+				if (!opening) movedAtBind = { id: String(line?.id ?? ""), text: String(line?.text ?? "") };
+			}
+		} catch (error) {
+			app.log.warn({ err: (error as Error).message, roomId: persistentAgentId, threadId: persistentConversationId }, "a private conversation could not follow the room's model at a bind");
+		}
 		// A model no longer offered is refused here; a key gone, by the resolver below, in its own words.
 		const modelGone = sharedServerConversationModelRefusal(persistentAgentThreadForSession?.model);
 		if (modelGone?.reason === "not-offered") throw modelGone;
 		const webChatModelRegistry = getWebChatModelRegistry();
 		const webChatModel = resolvePersistentAgentBindModel(webChatModelRegistry, params, { agentId: persistentAgentId, conversationId: persistentConversationId });
 		if (!webChatModel) throw new Error("persistent-agent model could not be resolved");
+		// The room has this model's key: a notice of a missing one is past, and so is one about a provider the conversation left.
+		dropPastCredentialCauses((cause) => cause.key === "missing" || cause.model?.provider !== webChatModel.provider);
 		// Read with the model, before any wait, so a save during the bind is still a change.
 		const resolvedGatewayAddress = readGatewayProviderBaseUrl(webChatModel.provider);
 		const persistentRoomModel = { provider: webChatModel.provider, model: webChatModel.id, label: webChatModelLabel(webChatModel.provider, webChatModel) };
@@ -2222,6 +3249,10 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		const asksOffered = roomAsksOffered(!remoteDeviceForSession) && asksAtBind.folder !== null;
 		const commandsAskOffered = asksAtBind.commands === "may-ask";
 		const bashOffered = persistentRoomEffectiveWorkspacePolicy?.bashEnabled === true || commandsAskOffered;
+		// Where the room learns, the chat model may ask for a learn.
+		const learnNowOffered = learnNowOfferedTo(persistentAgentId);
+		// With Learning on or off, and on a shared server, the room takes a "forget" in the person's message.
+		const forgetOffered = forgetOfferedTo(persistentAgentId);
 		const persistentRoomToolPolicy = getPersistentRoomToolPolicy(persistentAgentId, {
 			workspaceToolsEnabled: persistentRoomWorkspaceToolsEnabled,
 			workspaceToolNames: persistentRoomEffectiveWorkspacePolicy?.allowedToolNames ?? [],
@@ -2231,6 +3262,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			// A live turn at the computer, where a box runs and commands are on: a phone's connection is never offered the way out.
 			outsideToolOffered: boundBox !== null && !remoteDeviceForSession && persistentRoomEffectiveWorkspacePolicy?.bashEnabled === true,
 			asks: { folder: asksOffered, commands: commandsAskOffered },
+			learnNow: learnNowOffered,
+			forget: forgetOffered,
 		});
 		// The tool that would run commands without protection in this bind: beside a box, the way out of it.
 		const plainToolName = boundBox ? RUN_OUTSIDE_BOX_TOOL_NAME : PERSISTENT_ROOM_BASH_TOOL_NAME;
@@ -2258,7 +3291,7 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 				localFilesCwd: persistentRoomRuntimeCwdForEffectiveWorkspacePolicy(persistentRoomEffectiveWorkspacePolicy, REPO_ROOT),
 				terminalOn: persistentRoomTerminalOn,
 				answer: runningAnswerFolders,
-				asks: () => folderAskOffered() && uiContext.watcher() !== "none",
+				asks: () => folderAskOffered() && uiContext.canAsk(),
 				asksNothing: unprotectedAutoLetsThrough,
 				commandsTemp: () => windowsBox?.ownTemp(),
 			})
@@ -2280,14 +3313,31 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		if (persistentAgentThreadLoadError) throw new Error(`failed to load persistent-agent thread runtime: ${persistentAgentThreadLoadError.message}`);
 		// A prepared conversation nobody has spoken in yet boots on the room's
 		// memory as it is now, not as it was when Remember or Forget prepared it
-		// (Maintain may have run in between). Best effort: on failure the thread
-		// boots on its snapshot exactly as before.
+		// (Maintain may have run in between); a linked room's conversation does,
+		// turns or none, so one cut between its snapshot and its record binds
+		// again. One with turns shows the same quiet line a message that took the
+		// memory afresh shows, since its next message finds nothing left to take.
+		// Best effort: on failure the thread boots on its snapshot exactly as before.
+		// The window of the model this conversation binds on: a start text built here holds the notes that fit it (desktop only).
+		const bootFit = { window: { contextWindow: webChatModel.contextWindow, maxOutputTokens: webChatModel.maxTokens } };
+		boundBootFit = bootFit;
+		boundMemorySwitchAt = memorySwitchChangedAt(persistentAgentId)?.getTime() ?? null;
 		if (persistentAgentThreadForSession?.runtime.kind === "pi-session-jsonl") {
 			try {
-				const refresh = refreshEmptyPersistentAgentThreadBootSnapshot(persistentAgentId, persistentConversationId);
+				const spoken = threadHasUserVisibleTurns(persistentAgentThreadForSession.items);
+				// A start text from before the Memory switch last moved is rebuilt, turns or none, so the rules say what is true now.
+				// So is one written before a forget in it took notes out, so the room no longer reads them.
+				const afterForget = refreshPersistentAgentThreadAfterForget(persistentAgentId, persistentConversationId, bootFit);
+				const refresh = refreshLinkedPersistentAgentThreadBootSnapshot(persistentAgentId, persistentConversationId, bootFit) ?? afterForget ?? refreshPersistentAgentThreadForMemorySwitch(persistentAgentId, persistentConversationId, bootFit) ?? refreshEmptyPersistentAgentThreadBootSnapshot(persistentAgentId, persistentConversationId, bootFit);
 				if (refresh?.rebuilt) {
 					persistentAgentThreadForSession = refresh.thread;
-					app.log.info({ roomId: persistentAgentId, threadId: persistentConversationId, l1bFingerprintBefore: refresh.rebuilt.before.value, l1bFingerprintAfter: refresh.rebuilt.after.value }, "rebuilt the boot snapshot of an empty prepared conversation on the current memory");
+					if (refresh.rebuilt.notesCut > 0) {
+						try { appendFewerNotesLine(persistentAgentId, persistentConversationId, refresh.thread.model); } catch (error) { app.log.warn({ err: error }, "failed to write that the model reads fewer notes"); }
+					}
+					app.log.info({ roomId: persistentAgentId, threadId: persistentConversationId, l1bFingerprintBefore: refresh.rebuilt.before.value, l1bFingerprintAfter: refresh.rebuilt.after.value }, "rebuilt a conversation's boot snapshot on the current memory");
+					if (spoken && (isLinkedRoomId(persistentAgentId) || (afterForget?.rebuilt && afterForget.rebuilt.before.value !== afterForget.rebuilt.after.value))) {
+						try { appendRoomChangeLine(persistentAgentId, { kind: "memory" }); } catch (error) { app.log.warn({ err: error }, "failed to write that the room's memory was taken afresh"); }
+					}
 				}
 			} catch (error) {
 				app.log.warn({ err: (error as Error).message, roomId: persistentAgentId, threadId: persistentConversationId }, "empty conversation boot snapshot refresh failed");
@@ -2299,22 +3349,21 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 		// every turn (the per-turn prompt assembly below calls this), so enabling a
 		// skill mid-session lands on the very next message; the read_skill tool
 		// re-checks the live set on every call regardless.
-		const resolvePersistentRoomEnabledSkillEntries = (): { name: string; description: string; manifest: string }[] => {
+		const resolvePersistentRoomEnabledSkillEntries = (): { name: string; description: string; version: string }[] => {
 			try {
-				const skillSettings = readPersistentRoomSkillSettings(persistentAgentId);
-				const effective = effectiveEnabledSkills(skillSettings.enabledSkills, skillLibraryFingerprint);
+				const effective = effectiveEnabledSkills(roomSkillEntries(persistentAgentId), skillLibraryFingerprint);
 				if (effective.length === 0) return [];
 				// Description comes from the skill's current manifest.
 				// A skill whose author disabled model invocation is withheld from the
 				// index entirely: the model is never told about it, so it cannot
 				// auto-invoke it. It reaches the model only with a message the person
 				// starts with its name (skill-pick.ts).
-				// Its manifest gives its line the version a conversation compares with what read_skill gave it.
-				const entries: { name: string; description: string; manifest: string }[] = [];
+				// Its version is the one its line names, which a conversation compares with what read_skill gave it.
+				const entries: { name: string; description: string; version: string }[] = [];
 				for (const skill of effective) {
 					const manifest = resolveLibrarySkillManifest(skill.name);
 					if (!manifest || manifest.disableModelInvocation) continue;
-					entries.push({ name: skill.name, description: manifest.description, manifest: manifest.manifest });
+					entries.push({ name: skill.name, description: manifest.description, version: manifest.version });
 				}
 				return entries;
 			} catch (error) {
@@ -2362,6 +3411,8 @@ app.get("/ws", { websocket: true, exposeHeadRoute: false }, async (socket, req) 
 			lookupSkill: skillLibraryFingerprint,
 			telemetry: persistentRoomSkillTelemetry,
 			resolveSkillFiles: skillFilesView,
+			// A by-hand skill reads on only in a conversation where the person picked it.
+			pickedHere: pickedInConversation,
 		})];
 		// The shelf pair (files core slice): default-on for every room, fenced to
 		// the room's own files/ folder by the tools themselves — deliberately
@@ -2418,8 +3469,19 @@ ${lines.join("\n")}`;
 				try {
 					const livePolicy = resolvePersistentRoomEffectiveWorkspacePolicy(persistentAgentId, persistentConversationId);
 					const free = runningAnswerFree();
-					const boxLine = boundBox && livePolicy.workspaceToolsEnabled && livePolicy.capability?.bashEnabled ? (windowsBoxed ? windowsBoxModelLine : boxModelLine)(readAlsoAllowed(persistentAgentId), asksOffered, free) : "";
-					workspace = `${buildPersistentRoomCurrentWorkspaceSection(livePolicy, { ...(asksOffered ? { asks: { commands: roomAskView().commands } } : {}), asksNothing: unprotectedOnAutoNow() })}${boxLine}${pagesOpenFreely() ? FREE_READER_LINE : ""}`;
+					const commandsHere = livePolicy.workspaceToolsEnabled && livePolicy.capability?.bashEnabled;
+					const boxLine = boundBox && commandsHere ? (windowsBoxed ? windowsBoxModelLine : boxModelLine)(readAlsoAllowed(persistentAgentId), asksOffered, free) : "";
+					// Where the room's commands run on this computer and it gets the app's Python: ready, or why not yet.
+					const store = commandsHere && pythonOffered() ? storeView() : null;
+					const pythonLine = store ? pythonModelLine(store.state === "ready" ? "ready" : store.state === "failed" ? store.reason : "preparing") : "";
+					const changedFiles = await changedSinceReadSection(ctx.sessionManager.getBranch(), {
+						attached: (name) => attachedFileVersion(persistentAgentId, name),
+						inFolder: async (paths) => (livePolicy.policy && livePolicy.workspaceToolsEnabled ? workspaceFileVersions(livePolicy.policy, paths, { asksNothing: unprotectedOnAutoNow(), folderWait: fileToolsWait() }) : new Map()),
+					}).catch((error: Error) => {
+						app.log.warn({ err: error.message }, "the files read earlier could not be compared");
+						return "";
+					});
+					workspace = `${buildPersistentRoomCurrentWorkspaceSection(livePolicy, { ...(asksOffered ? { asks: { commands: roomAskView().commands } } : {}), asksNothing: unprotectedOnAutoNow() })}${boxLine}${pythonLine}${pagesOpenFreely() ? FREE_READER_LINE : ""}${changedFiles}`;
 				} catch (error) {
 					app.log.warn({ err: (error as Error).message }, "current workspace section build failed");
 				}
@@ -2430,7 +3492,9 @@ ${lines.join("\n")}`;
 					app.log.warn({ err: (error as Error).message }, "shelf manifest build failed");
 				}
 				const message = nextRoomStateMessage({
+					run: scheduledTurn ? "scheduled-in-open-room" : "chat",
 					identity: buildPersistentAgentCurrentIdentitySection(persistentAgentId),
+					rules: kernelRulesNowInForceSection(event.systemPrompt),
 					instructions: readPersistentRoomInstructionsNow(persistentAgentId, event.systemPrompt, bootedFingerprint !== undefined ? { bootedFingerprint } : {}),
 					workspace,
 					skills: buildEnabledSkillsIndexSection(resolvePersistentRoomEnabledSkillEntries()),
@@ -2446,7 +3510,7 @@ ${lines.join("\n")}`;
 				sessionId: null,
 				model: persistentRoomModel,
 				...(persistentRoomWorkspaceCapability ? { workspaceCapability: persistentRoomWorkspaceCapability } : {}),
-			})
+			}, bootFit)
 			: undefined;
 		// The enabled-skills index (skills MR-5, spec §5) used to be appended here
 		// at connect; it now rides the per-turn assembly above, so a skill enabled
@@ -2494,7 +3558,7 @@ ${lines.join("\n")}`;
 		// folded conversation's transcript through the session manager, so it
 		// needs the SAME working directory the room's own session was opened
 		// with, or it would resolve a session file the room never wrote.
-		const persistentRoomMemoryTools = [createPersistentRoomMemoryRecallTool({
+		const persistentRoomMemoryTools: ReturnType<typeof createPersistentRoomMemoryRecallTool>[] = [createPersistentRoomMemoryRecallTool({
 			roomId: persistentAgentId,
 			runtimeCwd: persistentRoomRuntimeCwd,
 			// How much of the room's context one recall may spend is a share of
@@ -2514,6 +3578,45 @@ ${lines.join("\n")}`;
 				}
 			},
 		})];
+		if (learnNowOffered) persistentRoomMemoryTools.push(createPersistentRoomLearnNowTool({ roomId: persistentAgentId, conversationId: persistentConversationId, scheduled: () => scheduledTurn !== null, ask: () => { learnNowAsked = true; } }));
+		if (forgetOffered) {
+			persistentRoomMemoryTools.push(createPersistentRoomForgetTool({
+				roomId: persistentAgentId,
+				conversationId: persistentConversationId,
+				scheduled: () => scheduledTurn !== null,
+				typed: () => forgetTurn.typed,
+				// This answer's reads as they start, and every earlier answer's from the conversation's path; a path that
+				// can't be read counts as read.
+				readBesidesThePerson: () => {
+					if (forgetTurn.read) return true;
+					try {
+						const manager = (session as any)?.sessionManager;
+						if (isSharedServer()) {
+							const authors = (getPersistentAgentThread(persistentAgentId, persistentConversationId)?.items ?? []).filter((item) => (item as { kind?: unknown })?.kind === "user").map((item) => readMessageAuthor((item as { author?: unknown }).author));
+							if (anotherPersonWrote(authors, forgetTurn.from ? authorOfPerson(pagePerson(forgetTurn.from.req)) : undefined)) return true;
+						}
+						return sessionReadBesidesThePerson(manager);
+					} catch {
+						return true;
+					}
+				},
+				// The role is read now, from the page the answer's message came from.
+				mayChangeMemory: () => mayChangeRoomMemory(persistentAgentId, forgetTurn.from?.req),
+				by: () => (isSharedServer() && forgetTurn.from ? authorOfPerson(pagePerson(forgetTurn.from.req)) : undefined),
+				// What the answer adds after her last message, the call and the result with the notes' words included, is kept out of
+				// learning, Remember and search from the moment it runs, so a kill before the answer ends keeps it out too. Her message stays.
+				ran: () => {
+					forgetTurn.ran = true;
+					const branch: Array<{ id?: unknown; type?: unknown; message?: { role?: unknown } }> = (session as any)?.sessionManager?.getBranch?.() ?? [];
+					const hers = [...branch].reverse().find((entry) => entry.type === "message" && entry.message?.role === "user")?.id;
+					if (!forgetTurn.sent) return;
+					const keptOutFrom = typeof hers === "string" ? { ...forgetTurn.sent.at, leafBefore: hers, sentAt: Date.now() } : forgetTurn.sent.at;
+					noteAnswerOutOfLearning(forgetTurn.sent.sessionFile, keptOutFrom, branch as any);
+					// The turn's end marks from the same place, or her message would be marked with the answer. Sent while off, all of it is.
+					if (!forgetTurn.sent.at.memoryOff) forgetTurn.sent.at = keptOutFrom;
+				},
+			}));
+		}
 		const permissionsExtForSession = async (pi: any) => {
 			if (persistentRoomWorkspaceToolsEnabled) {
 				process.env.EXXETA_PERSISTENT_ROOM_SESSION = "1";
@@ -2538,6 +3641,8 @@ ${lines.join("\n")}`;
 		// connection: any such edit now differs from the captured fingerprint
 		// and rebinds before the next turn.
 		let mcpGrantsFingerprintAtBind: string | null = null;
+		let connectorsDescribedAtBind: string | null | undefined;
+		connectorPrintsNow ??= await roomConnectorPrintsReader();
 		// Read once here and used for both halves of the same decision: which
 		// search tool this session registers, and what the prompt path compares
 		// against to notice the setting changed under it. Two reads could
@@ -2547,6 +3652,16 @@ ${lines.join("\n")}`;
 		const nativeSearchDecisionAtBind = resolveNativeProviderSearchDecision(webChatModel.provider);
 		const registerClientWebSearchAtBind = shouldRegisterClientWebSearch(nativeSearchDecisionAtBind);
 		const nativeProviderSearchAtBind = nativeSearchDecisionAtBind.active;
+		const oneChatAtBind = oneChatOn(persistentAgentId);
+		// Whether the shortening starting now is the room's own cut, by what it would cut.
+		const roomCutAhead = (): boolean => {
+			try {
+				const file = (session as any)?.sessionManager?.getSessionFile?.() as string | undefined;
+				return Boolean(file) && nextShorteningIsRoomCut(session as any, file!);
+			} catch {
+				return false;
+			}
+		};
 		const extensionFactories = [
 			// First, so no other extension, listener or save sees the room's reason on an ask.
 			reasonKeeper.extension as any,
@@ -2582,7 +3697,13 @@ ${lines.join("\n")}`;
 			artifactsExt as any,
 			// Per-room MCP: the session's connector surface goes through the shared
 			// room-scope wrapper, keyed to this room.
-			createRoomScopedMcpExtension(persistentAgentId, { onBoundGrants: (fingerprint) => { mcpGrantsFingerprintAtBind = fingerprint; }, asksNothing: unprotectedAutoLetsThrough }) as any,
+			createRoomScopedMcpExtension(persistentAgentId, {
+				onBoundGrants: (fingerprint) => { mcpGrantsFingerprintAtBind = fingerprint; },
+				onBoundConnectors: (print) => { connectorsDescribedAtBind = print; },
+				// Its library's start read happens in bindExtensions below; a later start of the same session reads again.
+				onStartedConnectors: (print) => { boundConnectorReads.started = print; },
+				asksNothing: unprotectedAutoLetsThrough,
+			}) as any,
 			// The room's own web search and the provider's own are the same name
 			// on the wire, so exactly one of them is offered per session. When the
 			// model searches for itself the local tool stands down; fetch_url is
@@ -2596,10 +3717,14 @@ ${lines.join("\n")}`;
 			createRoomWebReaderExtension({ roomId: persistentAgentId, questions: uiContext, answer: runningAnswerSites, free: () => runningAnswerFree() || unprotectedAutoLetsThrough() }) as any,
 			fetchUrlExt as any,
 			liveRoomStateExtForSession as any,
-			// Ages the room's own bulky tool results out of the replayed context.
+			// A one-chat room's cut where it is learned, and never an empty summary sent (room-shortening.ts).
+			...(oneChatAtBind ? [roomShorteningExtension(persistentAgentId, persistentConversationId) as any] : []),
+			// The cache each call asks for, and the room's own bulky tool results aged out of the replayed context.
 			// Ordered ahead of the diagnostics extension so what diagnostics
 			// measures is the message list the provider will actually receive.
-			toolResultAgingExt as any,
+			// A room whose Memory the person switched off asks what it asks today; Memory is not offered on a shared server.
+			chatCacheExtension(() => scheduledTurn !== null, () => !isSharedServer() && !memoryOn(persistentAgentId), { roomDir: createPersistentAgentInstance(persistentAgentId).rootDir, conversationId: persistentConversationId }) as any,
+			declinedTurnsExt as any,
 			...(promptDiagnosticsEnabledForConnection && persistentRoomModel ? [persistentRoomPromptDiagnosticsExt(persistentRoomModel) as any] : []),
 		];
 		const sessionRuntimeCwd = persistentRoomRuntimeCwd;
@@ -2614,7 +3739,7 @@ ${lines.join("\n")}`;
 				},
 				notNow: roomNotNow,
 			},
-		} : undefined, commandsOffLine, plain, (raw) => app.log.warn({ detail: raw }, "shell commands: Windows PowerShell could not be started"));
+		} : undefined, commandsOffLine, plain, (raw) => app.log.warn({ detail: raw }, "shell commands: Windows PowerShell could not be started"), { room: roomPython, plainSetup: path.join(persistentAgentRootPath(persistentAgentId), "runtime", SETUP_FOLDER) });
 		const asks = createRoomAsks({
 			roomId: persistentAgentId,
 			reasonOf: reasonKeeper.take,
@@ -2641,9 +3766,13 @@ ${lines.join("\n")}`;
 			appendSystemPromptOverride: (base) => base,
 		});
 		await loader.reload();
+		// A one-chat room's session reads the room's kept tail; every other room's builds its own settings, as today.
+		const roomSettings = oneChatAtBind ? roomSessionSettings(sessionRuntimeCwd, getAgentDir()) : null;
+		boundRoomSettings = roomSettings;
 		const created = await createAgentSession({
 			cwd: sessionRuntimeCwd,
 			resourceLoader: loader,
+			...(roomSettings ? { settingsManager: roomSettings.settingsManager } : {}),
 			sessionManager: persistentRoomSessionManager ?? SessionManager.inMemory(sessionRuntimeCwd),
 			modelRegistry: webChatModelRegistry,
 			model: webChatModel,
@@ -2665,6 +3794,12 @@ ${lines.join("\n")}`;
 			customTools: [...persistentRoomCustomTools, ...persistentRoomSkillTools, ...persistentRoomShelfTools, ...persistentRoomMemoryTools, ...roomCommandTools.tools, ...asks.tools],
 		});
 		session = created.session;
+		roomSettings?.attach(session as any);
+		// The erase of a held message's record copy writes through this session's own writer while it holds the conversation.
+		if (isSharedServer() && !lentRecord) lentRecord = registerRecordHost(persistentAgentIdForSession, persistentConversationId, {
+			writer: () => (session ? (session as any).sessionManager : undefined),
+			endWithdrawnOffer: () => { if (!activePersistentWebTurn) void giveBackOffered().catch((error) => app.log.warn({ err: error }, "an offer whose words were deleted could not be ended")); },
+		});
 		// Steers go in all at once: messages the person sent while one step ran
 		// all land after that step, not one per model call. Set on the agent,
 		// not through setSteeringMode, which would write the person's settings.json.
@@ -2673,14 +3808,17 @@ ${lines.join("\n")}`;
 		const boundAgent = session.agent;
 		boundAgent.subscribe((event) => {
 			if (event.type === "message_start" && event.message.role === "user") steerIntake.runtime++;
+			// Each chat call of her turn sets the pause clock as it ends; a scheduled run's and a summary's never do.
+			if (event.type === "message_end" && event.message.role === "assistant" && activePersistentWebTurn && scheduledTurn === null && !autoSummaryRunning) noteChatCall(event.message.timestamp);
 			// A turn stopped before the model was asked stops as soon as the runtime starts asking it.
 			if (event.type === "agent_start" && turnWasStopped()) boundAgent.abort();
 		});
 		sessionDisposed = false;
 		// Every page left while this bound (a rebind first waits for the old session's end): their close found no session to
 		// end, so this one ends here, before its extensions start anything. A room socket stays open while any page is on it.
-		// A message waiting on this bind keeps it, and it ends once that message is done with it.
-		if (socket.readyState !== socket.OPEN && !messageWaitsOnRebind) {
+		// A message waiting on this bind keeps it, and it ends once that message is done with it; a page joining the room
+		// keeps it too, and the room's close ends it if that page is not let in.
+		if (socket.readyState !== socket.OPEN && !roomSocket?.joining() && !messageWaitsOnRebind) {
 			const unwatched = session;
 			session = null;
 			sessionDisposed = true;
@@ -2691,9 +3829,12 @@ ${lines.join("\n")}`;
 		// leave the old fingerprint in place, so the next prompt frame still sees
 		// the mismatch and retries instead of prompting a disposed session forever.
 		boundWorkspaceFingerprint = persistentRoomEffectiveWorkspacePolicy.fingerprint.value;
+		boundWithoutRecord = !persistentRoomThreadRuntime;
+		boundStartTextSha256 = persistentRoomThreadRuntime?.kind === "pi-session-jsonl" ? persistentRoomThreadRuntime.bootPromptSha256 : null;
 		// Prefer the fingerprint of the read the manifest description used; the
 		// fresh-read fallback only covers configs where no proxy tool registered.
 		boundMcpGrantsFingerprint = mcpGrantsFingerprintAtBind ?? persistentRoomMcpGrantsFingerprint(persistentAgentId);
+		boundConnectorReads = { described: connectorsDescribedAtBind };
 		boundNativeProviderSearch = nativeProviderSearchAtBind;
 		boundSessionProviderId = webChatModel.provider;
 		boundGatewayAddress = resolvedGatewayAddress;
@@ -2730,40 +3871,97 @@ ${lines.join("\n")}`;
 			}
 		}
 		const projectAgentEventForWebClient = createWebClientEventProjector();
+		followAsks(session);
+		if (oneChatAtBind) followRuns(session as any, { agentId: persistentAgentIdForSession, conversationId: persistentConversationId });
+		const bound = session;
 		session.subscribe((event) => {
-			if (activePersistentWebTurn && !activePersistentWebTurn.promptSettled) noteTurnProgress(event as { type?: string; toolCallId?: string });
+			// Each summary call a shortening makes, the pick's and the room's own, is spent like a learn call: a row of its own.
+			if (event.type === "compaction_usage") {
+				recordSummaryUsage(persistentAgentIdForSession, event);
+				return;
+			}
+			if (event.type === "compaction_start") {
+				const written = summaryBegins(bound as any);
+				const tell = (now: boolean) => tellTakesMessages(persistentAgentIdForSession, persistentConversationId, now);
+				tell(false);
+				void written.then(() => tell(true));
+			}
+			// The runtime's ask-again after its overflow shortening has ended, past its turn: the close that turn owes.
+			if (event.type === "agent_end" && closeAfterRetry && !activePersistentWebTurn) {
+				closeAfterRetry = false;
+				void startCloseAtTurnEnd();
+			}
+			if (activePersistentWebTurn && !activePersistentWebTurn.promptSettled) noteTurnProgress(event as { type?: string; toolCallId?: string; toolName?: string });
 			// A keyed turn's frames name the item each opens, and its step log keeps the answer by stretch.
 			const keyedSteps = keyedTurn && activePersistentWebTurn && keyedTurn.steps === turnSteps ? turnSteps : null;
 			const frameIds = keyedSteps ? keyedSteps.frame(event) : {};
 			const providerTool = event?.type === "message_update" ? (event as any).assistantMessageEvent : undefined;
 			if (providerTool?.type === "server_tool_start" && providerTool.id) providerToolsRunning.add(String(providerTool.id));
+			// The provider's own search reads pages too.
+			if (providerTool?.type === "server_tool_start" && activePersistentWebTurn && !activePersistentWebTurn.promptSettled) forgetTurn.read = true;
 			else if (providerTool?.type === "server_tool_end") providerToolsRunning.delete(String(providerTool.id));
 			else if (event?.type === "message_end" || event?.type === "agent_end") providerToolsRunning.clear();
 			if (event?.type === "message_start" && event.message?.role === "user") steerIntake.heard++;
-			// The session writes a message right after this listener, in the same step: the mark goes in just after it, where an edit reads it.
-			if (event?.type === "message_end" && event.message?.role === "user" && authorToMark) {
-				const author = authorToMark;
+			if (steersHoldOwed && steerIntake.runtime === steerIntake.heard) void holdSteersAway();
+			// The turn's own message, saved in this same step, is found by itself, whatever marks go in after it.
+			if (event?.type === "message_end" && event.message?.role === "user" && learnTypedOwed) {
+				const owed = learnTypedOwed;
 				const message = event.message;
-				authorToMark = undefined;
+				learnTypedOwed = undefined;
 				queueMicrotask(() => {
-					try {
-						if (!markMessageAuthor(session as any, message, author)) app.log.warn({ agentId: persistentAgentIdForSession }, "a message's sender could not be marked in the session; any page may edit it");
-					} catch (error) {
-						app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a message's sender could not be marked in the session; any page may edit it");
+					const saved = ((session as any)?.sessionManager?.getBranch?.() ?? []).findLast((entry: { type?: string; message?: unknown }) => entry.type === "message" && entry.message === message);
+					if (saved) void learnAsTyped(persistentAgentIdForSession, owed.sessionFile, { id: saved.id, content: (message as { content?: unknown }).content }, owed.typed).catch((error) => app.log.warn({ err: error }, "a message that brought an answer learning keeps out could not be kept to learn as typed, so it stays out"));
+				});
+			}
+			// The session writes a message right after this listener, in the same step: the mark goes in just after it, where an edit reads it.
+			if (event?.type === "message_end" && event.message?.role === "user" && (authorToMark || screenItemToMark)) {
+				const author = authorToMark;
+				const item = screenItemToMark;
+				const message = event.message;
+				const resent = idToMark && resendingCopyOf(idToMark) ? idToMark : undefined;
+				authorToMark = undefined;
+				idToMark = undefined;
+				screenItemToMark = undefined;
+				queueMicrotask(() => {
+					// Read before either mark goes in: each mark becomes the newest entry.
+					const saved = savedMessageEntryId(session as any, message);
+					if (author) {
+						try {
+							if (!markMessageAuthor(session as any, message, author, resent)) app.log.warn({ agentId: persistentAgentIdForSession }, "a message's sender could not be marked in the session; any page may edit it");
+						} catch (error) {
+							app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a message's sender could not be marked in the session; any page may edit it");
+						}
+					}
+					if (item && saved) {
+						try {
+							markScreenItem(session as any, saved, item);
+						} catch (error) {
+							app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a message's screen item could not be marked in the session; a delete matches it by its text");
+						}
 					}
 				});
 			}
+			// A message carrying answers is saved after its end reaches here: the file is read once that write is done, and
+			// what it lacks waits for the turn's end.
+			if (event?.type === "message_end" && event.message?.role === "user" && promptTransfers.length) setImmediate(settleTransfers);
 			if (event?.type === "message_start" && event.message?.role === "user" && activePersistentWebTurn && !autoSummaryRunning) {
 				const taken = turnPromptMessageSeen ? pendingSteers.shift() : undefined;
+				// Taken while a take-back puts the others back: the running record names it as taken only.
+				if (taken) requeueing = requeueing.filter((steer) => steer.id !== taken.id);
 				// The turn's own prompt is the asker's; a taken message its sender's.
 				const sender = taken ? taken.who : turnPromptMessageSeen ? undefined : activePersistentWebTurn.asker?.kind === "person" ? activePersistentWebTurn.asker.who : undefined;
+				idToMark = taken ? taken.id : turnPromptMessageSeen ? undefined : keyedTurn?.key;
+				screenItemToMark = taken ? bubbleIdOf(taken.id) : turnPromptMessageSeen || !keyedTurn || keyedTurn.continued ? undefined : keyedTurn.key;
 				turnPromptMessageSeen = true;
 				authorToMark = sender ? authorOfPerson(sender) : undefined;
 				if (taken) {
 					const author = authorOfPerson(taken.who);
-					turnSteps.tookMessage(bubbleIdOf(taken.id), taken.text, author);
+					// A message the asker sent while it ran is theirs to ask a forget in; on a shared server, only the asker's.
+					if (!isSharedServer() || (forgetTurn.from && sameAuthor(author, authorOfPerson(pagePerson(forgetTurn.from.req))))) forgetTurn.typed.push(userAuthoredPromptText(taken.text));
+					const { afterAnswer } = turnSteps.tookMessage(bubbleIdOf(taken.id), taken.text, author);
 					addTaken({ id: taken.id });
-					sendTurnFrame({ type: "steer_taken", id: taken.id, text: taken.text });
+					if (taken.transfers) promptTransfers = [...promptTransfers, ...taken.transfers];
+					sendTurnFrame({ type: "steer_taken", id: taken.id, text: taken.text, ...(afterAnswer ? { afterAnswer: true } : {}) });
 					takenAuthors.push([bubbleIdOf(taken.id), author]);
 					sendSenders([[bubbleIdOf(taken.id), author]]);
 					if (author && keyedSteps && keyedTurn && activePersistentWebTurn) keepKeyedTurnRunning(keyedTurn, activePersistentWebTurn.turnId, activePersistentWebTurn.startedAt ?? keyedTurn.startedAt ?? Date.now());
@@ -2778,6 +3976,7 @@ ${lines.join("\n")}`;
 			const credential = ended?.stopReason === "error" ? failedTurnCredential(String(ended.provider ?? ""), String(ended.errorMessage ?? ""), codes) : undefined;
 			const credentialKey = credential === "signed-out" ? undefined : credential;
 			if (ended?.provider && ended.stopReason !== "aborted") noteKeyOutcome(String(ended.provider), ended.stopReason === "error" ? credential : "answered", ended.timestamp);
+			if (ended?.provider && ended.stopReason !== "aborted" && ended.stopReason !== "error") dropPastCredentialCauses((cause) => cause.model?.provider === ended.provider);
 			// A spent quota will not come back within the runtime's retries: they are stopped once its wait starts, and the usage-limit line stays.
 			const quotaStopsRetry = (words: string) => turnFailureOf(words, false, "", false, codes) === "quota";
 			if (event?.type === "auto_retry_start" && quotaStopsRetry(String((event as any).errorMessage ?? ""))) {
@@ -2809,8 +4008,15 @@ ${lines.join("\n")}`;
 				turnWindingDown = { turnId: activePersistentWebTurn.turnId, done, finish };
 			}
 			const keyedEnd = keyedSteps && event?.type === "message_end" && (event as any).message?.role === "assistant" ? keyedSteps.note((event as any).message, { retrying, shownAtStop: activePersistentWebTurn?.shownAtStop }) : {};
-			const projected = withFrameIds(projectAgentEventForWebClient(event), frameIds, keyedEnd.echoOf);
-			sendTurnFrame({ type: "event", event: credentialKey || failure || retryModel || retrying || endedBy ? { ...projected, ...(credentialKey ? { credentialKey } : {}), ...(failure ? { failure } : {}), ...(retryModel ? { model: retryModel } : {}), ...(failure === "quota" ? { quotaWay: quotaWayOf(String(ended?.provider ?? ""), String(ended?.errorMessage ?? "")) } : {}), ...(retrying ? { retrying: true } : {}), ...(endedBy ? { endedBy } : {}) } : projected });
+			const projectedEvent = withFrameIds(projectAgentEventForWebClient(event), frameIds, keyedEnd.echoOf);
+			// A shortening before her message cuts only what came before it: the page keeps her new message's pencil.
+			// The room's own cut makes no call: the page gets no start, so it shows no line, and an end marked roomCut, which
+			// blocks no edit, since the kept tail holds her newest message. Where the cut can't be told in advance, the line
+			// shows until that end.
+			const quietStart = event.type === "compaction_start" && oneChatAtBind && roomCutAhead();
+			const roomCut = event.type === "compaction_end" && (event as any).result?.details?.roomCut === true;
+			const projected = event.type === "compaction_end" && ((shorteningBeforeMessage && oneChatAtBind) || roomCut) ? { ...projectedEvent, ...(shorteningBeforeMessage && oneChatAtBind ? { beforeMessage: true } : {}), ...(roomCut ? { roomCut: true } : {}) } : projectedEvent;
+			if (!quietStart) sendTurnFrame({ type: "event", event: credentialKey || failure || retryModel || retrying || endedBy ? { ...projected, ...(credentialKey ? { credentialKey } : {}), ...(failure ? { failure } : {}), ...(retryModel ? { model: retryModel } : {}), ...(failure === "quota" ? { quotaWay: quotaWayOf(String(ended?.provider ?? ""), String(ended?.errorMessage ?? "")) } : {}), ...(retrying ? { retrying: true } : {}), ...(endedBy ? { endedBy } : {}) } : projected });
 			// A failed auto-compaction used to vanish here: the client ignores the
 			// event, nothing was logged, and the room quietly paid for the same
 			// summary again on every later turn. Say it once per attempt. This is
@@ -2837,8 +4043,8 @@ ${lines.join("\n")}`;
 					return;
 				}
 			}
-			// A shortening the stop ended says nothing: the turn's own line says it was stopped.
-			if (event.type === "compaction_end" && turnWasStopped()) return;
+			// A shortening the stop ended says nothing: the turn's own line, or the pick's, says it was stopped.
+			if (event.type === "compaction_end" && (turnWasStopped() || pickUnderWay?.stopped)) return;
 			if (event.type === "compaction_end" && (event as any).errorMessage) {
 				const compactionError = String((event as any).errorMessage);
 				const compactionModel = (session as any)?.model;
@@ -2873,7 +4079,7 @@ ${lines.join("\n")}`;
 				const landed = landedTextAfter({ text: turnTrace.finalAssistantText, retryFrom: turnTrace.retryFrom }, text, retrying);
 				turnTrace.finalAssistantText = landed.text;
 				turnTrace.retryFrom = landed.retryFrom;
-				if (turnTrace.sawToolResult && text) turnTrace.sawAssistantAfterToolResult = true;
+				if (turnTrace.sawToolResult && text.trim()) turnTrace.sawAssistantAfterToolResult = turnTrace.answeredLastResult = true;
 				if (Array.isArray(msg.content)) {
 					for (const part of msg.content) {
 						if (part?.type !== "toolCall") continue;
@@ -2901,6 +4107,7 @@ ${lines.join("\n")}`;
 				const toolCallId = msg.toolCallId ? String(msg.toolCallId) : "";
 				const name = String(msg.toolName ?? (toolCallId ? turnTrace.toolNameById.get(toolCallId) : undefined) ?? "tool");
 				turnTrace.sawToolResult = true;
+				turnTrace.answeredLastResult = false;
 				if (isRetrievalTool(name)) turnTrace.usedRetrievalTools = true;
 				const resultText = textFromParts(msg.content);
 				turnTrace.toolResults.push({ name, text: resultText, isError: !!msg.isError });
@@ -2934,13 +4141,9 @@ ${lines.join("\n")}`;
 
 		const usedRetrieval = turnTrace.usedRetrievalTools || calls.some((c) => isRetrievalTool(c.name)) || results.some((r) => isRetrievalTool(r.name));
 		const finalAssistantText = turnTrace.finalAssistantText.trim();
-		const needsToolOnlyRecovery = !turnTrace.sawAssistantAfterToolResult;
-		// Only synthesize when the visible answer is essentially absent. The old
-		// <500-char threshold re-prompted after perfectly adequate short replies,
-		// and models often answered the internal request by repeating themselves
-		// — the user saw the same message twice.
 		const needsRetrievalSynthesis = usedRetrieval && finalAssistantText.length < 80;
-		if (!needsToolOnlyRecovery && !needsRetrievalSynthesis) {
+		// Any words after the last result, however short, are the answer: asked again for a thin one, models repeat it and it shows twice.
+		if (turnTrace.answeredLastResult || (turnTrace.sawAssistantAfterToolResult && !needsRetrievalSynthesis)) {
 			app.log.info({
 				activeOwner,
 				usedRetrieval,
@@ -3011,6 +4214,10 @@ ${lines.join("\n")}`;
 		autoSummaryRunning = true;
 		resetTurnTrace();
 		try {
+			// The shortening that began after the answer is waited for: the runtime would begin a second one beside it.
+			await summaryUnderWay(session.sessionId);
+			// A Stop after the answer ended leaves it completed: its abort says so.
+			if (turnWasStopped() || activePersistentWebTurn?.abortPromise || serverStopping()) return;
 			// The request is the server's, not the person's: an edit after it goes to the person's message.
 			markAppPrompt(session as any);
 			await session!.prompt(lines.join("\n"), serverHooks().promptOptions?.());
@@ -3020,29 +4227,96 @@ ${lines.join("\n")}`;
 		}
 	};
 
+	// In a shared room, the failed message the room offers back is its writer's to keep, to try again and to be offered, whatever
+	// their role, and the owner's when it names nobody. A message still offered back is read where the conversation stepped back
+	// from it; once kept, it is the newest again.
+	const returnedPromptIsTheirs = (reader: typeof req): boolean => {
+		if (!session || !isSharedServer()) return true;
+		const writer = lastMessageAuthor(session as any, returnedPromptFrom(session as any));
+		const me = authorOfPerson(pagePerson(reader));
+		// No writer named: the owner's (roomRoleOf).
+		return writer ? writer.person === me?.person && writer.space === me?.space : roomRoleOf(reader, persistentAgentIdForSession) === "owner";
+	};
+	// Whether this page's person wrote the conversation's newest message: on a shared server, whose an answer that has ended
+	// is (mayStop). Not when the message names nobody, or no session can say.
+	const wroteNewestMessage = (reader: typeof req): boolean => {
+		const writer = session ? lastMessageAuthor(session as any) : undefined;
+		const me = authorOfPerson(pagePerson(reader));
+		return !!writer && !!me && writer.person === me.person && writer.space === me.space;
+	};
 	// The ready frame, the first page's and a joining page's alike. On a shared server it carries the conversation and its
 	// pending transfers as the server holds them, which the page shows in place of the copy it read before its socket opened.
 	// `reader`: the request of the page it goes to, whose person the conversation is shown to.
 	// `running`: a running answer's messages (runningMessages), which stand over a copy a page saved under their ids.
-	const readyFrame = (open: { returnedPrompt?: ReturnedPrompt; notEditable?: string; waiting: Array<{ id: string; text: string }>; reattaching: boolean; items: unknown[] | undefined; running?: readonly ThreadItem[]; pendingHandoffs: unknown }, reader: typeof req) => {
+	// The messages whose turns the room began lately, by their keys: a page lets go of its own copy of a send only for the
+	// room's word that it took it, never for a bubble the page saved itself. On a shared server only the reader's own:
+	// a message the conversation or the running answer names them the writer of, one of theirs in the line, or one their
+	// held copy came from. Another person's ids are theirs. Read leniently: none when unreadable.
+	const turnKeysTaken = (reader: typeof req, messages: readonly unknown[], line: readonly LineEntry[], held: readonly HeldMessage[]): string[] => {
+		let keys: string[];
+		try { keys = recentTurnKeys(persistentAgentIdForSession, persistentConversationId); } catch { return []; }
+		if (!isSharedServer()) return keys;
+		const who = authorOfPerson(pagePerson(reader));
+		const own = new Set([
+			...messages.flatMap((item) => ((item as ThreadItem | null)?.kind === "user" && sameAuthor(readMessageAuthor((item as ThreadItem).author), who) ? [String((item as ThreadItem).id)] : [])),
+			...line.filter((entry) => sameAuthor(entry.author, who)).map((entry) => entry.id),
+			...held.flatMap((message) => (message.from ? [message.id, message.from] : [message.id])),
+		]);
+		return keys.filter((key) => own.has(key));
+	};
+	// `consult`: the reader's consult held in this conversation, running or ended, which their card shows again.
+	const readyFrame = (open: { notEditable?: string; waiting: readonly WaitingMessage[]; reattaching: boolean; items: unknown[] | undefined; running?: readonly ThreadItem[]; pendingHandoffs: unknown; joined?: unknown[]; consult: HeldConsult | undefined }, reader: typeof req) => {
 		const taken = readTakenSteers(persistentAgentIdForSession, persistentConversationId);
-		return { type: "ready", persona, agent: persistentAgentIdForSession, persistentAgentId: persistentAgentIdForSession, conversationId: persistentConversationId, model: modelStatusPayload((session as any)?.model), contextHealth: initialContextHealthForSession(session), effort: roomEffortStatusPayload(persistentAgentIdForSession, persistentConversationId, session), ...(open.returnedPrompt ? { returnedPrompt: open.returnedPrompt } : {}), ...(open.notEditable ? { notEditable: open.notEditable } : {}), waiting: open.waiting, taken: taken.map((steer) => steer.id), withdrawn: taken.filter((steer) => steer.withdrawn).map((steer) => steer.id), reattaching: open.reattaching, held: readHeldMessages(persistentAgentIdForSession, persistentConversationId), ...(isSharedServer() ? { items: itemsShownTo(reader, withRunningMessages(open.items ?? [], open.running ?? [])), pendingTransfers: readConsultHandoffQueue(open.pendingHandoffs) } : {}) };
+		const line = isSharedServer() ? readLine(persistentAgentIdForSession, persistentConversationId) : [];
+		const held = heldShownTo(reader, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId));
+		return { type: "ready", persona, agent: persistentAgentIdForSession, persistentAgentId: persistentAgentIdForSession, conversationId: persistentConversationId, model: modelStatusPayload((session as any)?.model), contextHealth: initialContextHealthForSession(session), effort: roomEffortStatusPayload(persistentAgentIdForSession, persistentConversationId, session), ...(open.notEditable ? { notEditable: open.notEditable } : {}), waiting: waitingShownTo(reader, open.waiting), taken: [...taken.map((steer) => steer.id), ...begunInLineOf(reader, line), ...turnKeysTaken(reader, [...(open.items ?? []), ...(open.running ?? [])], line, held)], withdrawn: taken.filter((steer) => steer.withdrawn).map((steer) => steer.id), reattaching: open.reattaching, held, takesMessages: !summaryUnderWay((session as any)?.sessionId), ...(open.consult ? { consult: consultSnapshot(open.consult) } : {}), pendingTransfers: readConsultHandoffQueue(open.pendingHandoffs), ...(open.joined?.length ? { joined: open.joined } : {}), ...(isSharedServer() ? { items: itemsShownTo(reader, persistentAgentIdForSession, withRunningMessages(open.items ?? [], open.running ?? [])), line: lineShownTo(reader, persistentAgentIdForSession, line), forgets: roomForgets ?? null, forgetNotice: forgetNoticeFor(persistentAgentIdForSession, authorOfPerson(pagePerson(reader))) ?? null } : {}) };
 	};
 	try {
-		await bindSession();
-		// The page left while the session bound: bindSession ended it, and nothing is left to open.
-		if (!session) return;
+		await bindSession(true);
+		// The page left while the session bound: bindSession ended it, and nothing is left to open. A page that joins
+		// meanwhile (the first page's close begun, not yet taken in) is not let in: the room closes, and it opens the room again.
+		if (!session) {
+			roomSocket?.close();
+			return;
+		}
+		// What a Forget could not erase yet goes as the room's host starts, the notes waiting for an answer with it.
+		if (isSharedServer()) {
+			try {
+				eraseForgetCleanup(createPersistentAgentInstance(persistentAgentIdForSession).rootDir, persistentConversationId, await serverHooks().waitingNotes?.(persistentAgentIdForSession));
+			} catch (error) {
+				app.log.warn({ err: error }, "what a Forget left to erase could not be erased yet");
+			}
+		}
+		// Before the ready, which then lists them.
+		await takeBack();
 		// A message left unanswered while the app was not running (it stopped mid-retry) goes back too.
 		// A scheduled run that failed before its turns were marked is told by its item id.
 		const threadAtOpen = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId);
 		const threadItemsAtOpen = threadAtOpen?.items;
 		// One an away limit stopped stays above under its line.
 		const returnedAtOpen = (getPersistentAgentActiveTurnState(persistentAgentIdForSession, persistentConversationId).state === "idle" && !lastUserItemIsScheduledPrompt(threadItemsAtOpen) && !endsOnAwayLimitStop(threadItemsAtOpen) ? await stepBackFromFailedPrompt(session as any, { shown: lastShownUserText(threadItemsAtOpen) }) : undefined) ?? returnedPromptOf(session as any);
+		// Held messages sent again that landed, or came back unsent after a cut, settled before the ready lists what is held,
+		// and after a failure the cut left is stepped back: until then its try is on the path and would read as landed.
+		settleResendingNow(false);
 		// A new connection holds no messages of its own yet: what waits is the running answer's it steps back into.
 		const reattachingTurn = claimedCookingTurn;
 		// The newest message's bubble, when it cannot be edited: the page shows no pencil on it.
 		const notEditable = notEditableMessageId(session as any, threadItemsAtOpen, !!returnedAtOpen || lastUserItemIsScheduledPrompt(threadItemsAtOpen));
-		send(readyFrame({ returnedPrompt: returnedAtOpen, notEditable, waiting: reattachingTurn?.waiting(connectionId) ?? [], reattaching: reattachingTurn !== null, items: threadItemsAtOpen, running: reattachingTurn?.messages() ?? [], pendingHandoffs: threadAtOpen?.pendingHandoffs }, req));
+		// Its words are held once giveBack is set, below; on a shared server the line's runner gives it to its sender.
+		// The queue and the joined answers are read in the tick the consults' watch starts, so an answer that joins in between
+		// is in the frame or in a frame after it.
+		// A message saved before a kill took its answers in: they no longer wait.
+		settleTransfers();
+		const threadAtReady = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId);
+		send(readyFrame({ notEditable, waiting: reattachingTurn?.waiting(connectionId) ?? [], reattaching: reattachingTurn !== null, items: threadItemsAtOpen, running: reattachingTurn?.messages() ?? [], pendingHandoffs: threadAtReady?.pendingHandoffs, joined: isSharedServer() ? [] : joinedConsultItems(threadAtReady?.items), consult: consultShownOn(persistentAgentIdForSession, persistentConversationId, firstPage) }, req));
+		// A pause that began while the app was not running: its learn is asked from the clock's file, at once when overdue,
+		// still once per pause.
+		armPauseLearn(persistentAgentIdForSession, persistentConversationId);
+		// The pages' consults (room-live-sessions.ts, heldConsults), watched from the ready frame's tick, so their words
+		// since its snapshot are neither missed nor sent twice, until the connection closes; a consult outlives it.
+		const unwatchConsults = watchConsults(persistentAgentIdForSession, persistentConversationId, (consult, frame) => sendSerialised(frame, (page) => (consultShownTo(consult, page) ? frame : undefined)));
+		socket.on("close", unwatchConsults);
+		if (socket.readyState !== socket.OPEN) unwatchConsults();
 	} catch (e) {
 		if (e instanceof PersistentAgentMemoryOverflowError || e instanceof RoomModelUnavailableError || (e as { code?: unknown })?.code === "provider_signed_out") {
 			// Named so the client can stand its reconnect loop down: redialing
@@ -3053,13 +4327,40 @@ ${lines.join("\n")}`;
 			const provider = (e as { provider?: unknown }).provider;
 			// A key connection's state, so the page names the key without the sign-in list.
 			const credentialKey = (e as { code?: unknown }).code === "provider_signed_out" && typeof provider === "string" ? credentialKeyOf("signed-out", provider) : undefined;
-			send({ type: "error", code: (e as { code: string }).code, message: (e as Error).message, ...(typeof provider === "string" ? { provider } : {}), ...(credentialKey ? { credentialKey } : {}), ...(e instanceof RoomModelUnavailableError && e.model ? { model: e.model } : {}) });
+			// The person's held and not-sent messages come with it, as a ready would bring them: the room can't answer, but
+			// they can still see, edit or remove what they sent.
+			let held: HeldMessage[] = [];
+			try { held = heldShownTo(req, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId)); } catch {}
+			send({ type: "error", code: (e as { code: string }).code, message: (e as Error).message, ...(typeof provider === "string" ? { provider } : {}), ...(credentialKey ? { credentialKey } : {}), ...(e instanceof RoomModelUnavailableError && e.model ? { model: e.model } : {}), ...(e instanceof RoomModelUnavailableError && e.reason === "damaged" ? { reason: e.reason } : {}), held });
 		} else {
 			send({ type: "error", message: `failed to create session: ${(e as Error).message}` });
 		}
 		socket.close();
 		return;
 	}
+
+	/** Binds the session again, on the file the conversation's record names now, or joins the bind under way; its failure is reported once, here. */
+	const startSessionRebind = (): Promise<void> => {
+		if (!workspaceRebindInFlight) {
+			const rebind = (async () => {
+				const ending = session;
+				session = null;
+				linkedRebindOwed = false;
+				if (!sessionDisposed) {
+					sessionDisposed = true;
+					// Waited for before the next binds: its end lets go of what the model's provider keeps for this conversation, which the next one shares.
+					await endRoomSession(ending as any);
+				}
+				await bindSession();
+				sendMovedAtBind();
+			})();
+			workspaceRebindInFlight = rebind;
+			rebind.catch(reportRebindRefusal).finally(() => {
+				if (workspaceRebindInFlight === rebind) workspaceRebindInFlight = null;
+			});
+		}
+		return workspaceRebindInFlight;
+	};
 
 	// This session's agent session was bound while (or right after)
 	// an adopted turn was writing to the room's session history, so its context
@@ -3069,7 +4370,8 @@ ${lines.join("\n")}`;
 	// A rebind that fails on the memory guard must reach the client with its
 	// code: swallowing it leaves a silently dead room, and the generic
 	// "failed to apply" wrapper hides the only sentence that names the exit.
-	const reportRebindRefusal = (error: unknown): void => {
+	// `refused`: the message the refusal is for, named by its id to its own sender's page only, which shows it not sent.
+	const reportRebindRefusal = (error: unknown, refused?: { id: string; page?: RoomPage }): void => {
 		if (!(error instanceof PersistentAgentMemoryOverflowError) && !(error instanceof RoomModelUnavailableError)) {
 			// Other rebind failures are retried on the next prompt rather than
 			// surfaced to the client; leave a trace so they at least reach the
@@ -3077,7 +4379,16 @@ ${lines.join("\n")}`;
 			app.log.warn({ err: error }, "persistent room rebind failed");
 			return;
 		}
-		send({ type: "error", code: error.code, message: error.message, ...(error instanceof RoomModelUnavailableError ? { provider: error.provider, ...(error.model ? { model: error.model } : {}) } : {}) });
+		// A message waiting on this bind says it itself, by its id, once the bind's failure reaches it.
+		if (!refused && messageWaitsOnRebind) return;
+		const refusal = { type: "error", code: error.code, message: error.message, ...(error instanceof RoomModelUnavailableError ? { provider: error.provider, ...(error.model ? { model: error.model } : {}), ...(error.reason === "damaged" ? { reason: error.reason } : {}) } : {}) };
+		const named = refused ? { ...refusal, id: refused.id } : refusal;
+		if (roomSocket) {
+			const text = JSON.stringify(refusal);
+			const namedText = JSON.stringify(named);
+			turnFrameCoalescer.flush();
+			sendSerialised(text, (page) => (refused?.page && page === refused.page ? namedText : text));
+		} else send(named);
 		try { socket.close(); } catch {}
 	};
 
@@ -3091,10 +4402,14 @@ ${lines.join("\n")}`;
 				await endRoomSession(ending as any);
 			}
 			await bindSession();
+			sendMovedAtBind();
 		})();
 		workspaceRebindInFlight = rebind;
-		rebind.catch(reportRebindRefusal).finally(() => {
+		// The adopted answer has ended and the session is bound again: the line goes on behind it.
+		void rebind.catch(reportRebindRefusal).finally(() => {
 			if (workspaceRebindInFlight === rebind) workspaceRebindInFlight = null;
+		}).then(() => {
+			if (session) resumeLine(true);
 		});
 	};
 
@@ -3116,9 +4431,10 @@ ${lines.join("\n")}`;
 	// synchronous block, so no frame can slip between the replayed snapshot
 	// and the live sink: the seam is gapless and duplicate-free by
 	// construction. If the turn settled while this session was binding, the
-	// buffer already ends with the turn's terminal frames and the replay alone
-	// carries the whole answer; the landing was written exactly once by the
-	// settle path either way.
+	// record already ends with the turn's terminal frames and the replay
+	// carries the answer to its end, from a message on when the record
+	// restarted (turn_reattach's fromMessage says so); the landing was written
+	// exactly once by the settle path either way.
 	if (claimedCookingTurn) {
 		const cooking = claimedCookingTurn;
 		if (cooking.claimantConnectionId !== connectionId) {
@@ -3131,17 +4447,16 @@ ${lines.join("\n")}`;
 			send({ type: "error", code: "room_displaced", message: "This room is now open in another window." });
 			try { socket.close(); } catch {}
 			return;
-		} else if (cooking.replayUnavailable()) {
-			// The turn overflowed the replay cap between the claim and this
-			// adopt (narrow window), still cooking OR already settled: a
-			// half-blind adoption would render a gappy stream, and a SETTLED
-			// adoption would replay the freed (empty) buffer, superseding the
-			// client's partial with nothing so its persist could overwrite the
-			// landed answer. Both degrade to the honest bounce, late but safe;
-			// the landing carries the whole answer and reopening finds it. The
-			// close handler does the right thing either way: a cooking turn
-			// re-detaches (this connection is the claimant) keeping the lock
-			// held until the settle releases it, a settled one releases now.
+		} else if (!clientFollowsRecord && cooking.record() !== "whole") {
+			// The record passed the limit between the claim and this adopt
+			// (narrow window), still cooking OR already settled, and this page
+			// can't follow a record that may start at a message: its persist
+			// could overwrite the landed answer with a partial view. It gets
+			// the honest bounce, late but safe; the landing carries the whole
+			// answer and reopening finds it. The close handler does the right
+			// thing either way: a cooking turn re-detaches (this connection is
+			// the claimant) keeping the lock held until the settle releases
+			// it, a settled one releases now.
 			send({ type: "error", code: "room_cooking", message: "This room is currently finishing a response in the background. The answer is saved into the conversation when it is done; open the room again then." });
 			try { socket.close(); } catch {}
 			return;
@@ -3167,7 +4482,7 @@ ${lines.join("\n")}`;
 			});
 			let reattachAnchorItemId = cooking.anchorItemId;
 			try { reattachAnchorItemId = earlierTurnsAnchorItemId(getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items ?? [], cooking.anchorItemId, cooking.earlierPromptsAfterAnchor); } catch {}
-			send({ type: "turn_reattach", turnId: cooking.turnId, conversationId: persistentConversationId, settled: !adopted, ...(cooking.promptId !== undefined ? { promptId: cooking.promptId, promptFiles: cooking.promptFiles ?? [], userText: cooking.userText } : cooking.userText ? { userText: cooking.userText } : {}), ...(reattachAnchorItemId !== undefined ? { anchorItemId: reattachAnchorItemId } : {}), ...(typeof cooking.startedAt === "number" ? { startedAt: cooking.startedAt } : {}), now: Date.now(), waiting: adopted ? cooking.waiting(connectionId) : [] });
+			send({ type: "turn_reattach", turnId: cooking.turnId, conversationId: persistentConversationId, settled: !adopted, ...(cooking.promptId !== undefined ? { promptId: cooking.promptId, promptFiles: cooking.promptFiles ?? [], userText: cooking.userText } : cooking.userText ? { userText: cooking.userText } : {}), ...(reattachAnchorItemId !== undefined ? { anchorItemId: reattachAnchorItemId } : {}), ...(typeof cooking.startedAt === "number" ? { startedAt: cooking.startedAt } : {}), ...(cooking.record() === "from-message" ? { fromMessage: true } : {}), now: Date.now(), waiting: adopted ? waitingShownTo(req, cooking.waiting(connectionId)) : [] });
 			for (const frame of cooking.bufferedTurnFrames()) sendSerialised(frame);
 			// Close the replay window before any live frame can follow (this
 			// whole block is synchronous, so the agent cannot interleave): the
@@ -3175,7 +4490,7 @@ ${lines.join("\n")}`;
 			// instantly instead of re-animating the caught-up text at reading
 			// pace, and only post-seam live tokens reveal paced.
 			send({ type: "turn_reattach_replay_done", turnId: cooking.turnId });
-			const senders = sendersFrame(cooking.authors());
+			const senders = sendersFrame(persistentAgentIdForSession, cooking.authors());
 			if (senders) send(senders(req));
 			if (adopted) {
 				// After the replay window, so a question asked again shows as a live card.
@@ -3234,18 +4549,74 @@ ${lines.join("\n")}`;
 	// The checked sender makes the registry's `noticed` signal honest: a
 	// terminal frame sent while this socket is closing reports undelivered.
 	bindSpecialistSink(persistentAgentIdForSession, sendChecked);
+	// Every page on the room is shown the waiting line as it is now, each in its reader's words (lineShownTo).
+	const tellLine = () => {
+		if (!roomSocket) return;
+		try {
+			const line = readLine(persistentAgentIdForSession, persistentConversationId);
+			roomSocket.sendEach((page) => JSON.stringify({ type: "line", entries: lineShownTo(page.req, persistentAgentIdForSession, line) }));
+		} catch {}
+	};
+	// The people who may not use the room now (removed, left, switched off): their waiting messages become their held
+	// messages, and every page is shown the line without them, a move that failed too (lineShownTo hides them, and the
+	// next settle tries again), which then throws. One claimed for its start asks again before it begins. Synchronous, so
+	// a caller that gives a role back next finds none of theirs in the line.
+	const holdLineOfThoseAway = (): void => {
+		let changed: boolean;
+		try {
+			changed = holdWaitingOfThoseAway(persistentAgentIdForSession, persistentConversationId);
+		} catch (error) {
+			tellLine();
+			throw error;
+		}
+		if (changed) { tellLine(); tellHeld(); }
+	};
+	// A person's Stop: their messages waiting their turn are held for them, before the stopped answer ends and the line goes on.
+	const holdLineOfPerson = (who: MessageAuthor) => {
+		let moved = false;
+		try { moved = holdWaitingOf(persistentAgentIdForSession, persistentConversationId, who); } catch (error) { app.log.warn({ err: error }, "holding a stopper's waiting messages failed"); }
+		if (moved) { tellLine(); tellHeld(); }
+	};
+	// Every page on the room lists what is held now: its own person's messages only (heldShownTo); on the desktop its one
+	// page, the one watching this turn (a reload while it ran adopted it), after the turn's own frames. `unkept`: ids a
+	// hold whose write threw named not kept, left out whatever that write left on the disk.
+	const tellHeld = (unkept: readonly string[] = []) => {
+		try {
+			const held = readHeldMessages(persistentAgentIdForSession, persistentConversationId).filter((message) => !unkept.includes(message.id));
+			if (roomSocket) roomSocket.sendEach((page) => JSON.stringify({ type: "held_changed", held: heldShownTo(page.req, persistentAgentIdForSession, held) }));
+			else sendToWatcher({ type: "held_changed", held: heldShownTo(req, persistentAgentIdForSession, held) });
+		} catch {}
+	};
 
 	// `from`: the page that sent the message, on a room socket; its own answers go to it alone, and it is judged by its
 	// own request. Without one, this connection's.
 	// `fromSchedule`: a due schedule's prompt the host runs (runScheduledAnswer), never a frame; what would answer a sender is kept on it.
-	const handleSocketMessage = async (raw: Buffer, from?: RoomPage, fromSchedule?: ScheduledTurn) => {
+	// `held`: what the frame leaves for its end, whether it asked for an answer (receiveSocketMessage).
+	// `fromLine`: a waiting message of the line the host answers as its sender (resumeLine), never a frame; what would answer a
+	// sender is kept on it, as for a schedule.
+	const handleSocketMessage = async (raw: Buffer, from: RoomPage | undefined, fromSchedule: ScheduledTurn | undefined, answerKey: string, held: HeldHandBack, fromLine?: LineTurn) => {
 		let msg: any;
 		try { msg = JSON.parse(raw.toString()); } catch { return; }
+		held.askedForAnswer = msg?.type === "prompt" || msg?.type === "continue";
+		// The held messages a page's message is sent in place of (`sendsOn`) go only once its words are kept elsewhere: in the
+		// turn's running record or the waiting line, or in the conversation once its turn has run; each as the page's own
+		// Remove of it would. Refused, its words are held under its own id in their place, in one write (keepRefusedInPlace).
+		// A server stopped before either keeps them.
+		const sentInPlaceOf: string[] = msg?.type === "prompt" && !fromSchedule && !fromLine && Array.isArray(msg.sendsOn) ? msg.sendsOn.filter((id: unknown): id is string => typeof id === "string" && id.length <= 128).slice(0, MAX_HELD_MESSAGES) : [];
+		if (sentInPlaceOf.length) {
+			let gone = false;
+			held.letHeldGo = () => {
+				if (gone) return;
+				gone = true;
+				if (held.refused && !held.began) return keepRefusedInPlace(held.refused.waits);
+				for (const id of sentInPlaceOf) void receiveSocketMessage(Buffer.from(JSON.stringify({ type: "held_drop", id })), from);
+			};
+		}
 		streamTrace.frameIn(msg);
 		const fromReq = from?.req ?? req;
-		const reply = fromSchedule
+		const replyFrame = fromSchedule || fromLine
 			? (frame: any) => {
-				if (frame?.type === "error") fromSchedule.refused ??= { code: String(frame.code ?? "refused"), message: String(frame.message ?? "") };
+				if (frame?.type === "error") (fromSchedule ?? fromLine)!.refused ??= { code: String(frame.code ?? "refused"), message: String(frame.message ?? "") };
 			}
 			: from
 			? (frame: unknown) => {
@@ -3254,15 +4625,222 @@ ${lines.join("\n")}`;
 				try { from.socket.send(JSON.stringify(frame)); } catch {}
 			}
 			: send;
+		// A refusal of a message sent in place of held messages, by its id, decides what becomes of them (letHeldGo): only once
+		// its id is known to be the writer's own (`idChecked`); one refused before that leaves them as they were.
+		let idChecked = false;
+		const reply = (frame: any): void => {
+			if (idChecked && sentInPlaceOf.length && typeof msg.id === "string" && frame?.id === msg.id && (frame.type === "error" || frame.type === "line_refused")) held.refused = { waits: frame.next === true || frame.scheduledAnswer === true };
+			replyFrame(frame);
+		};
+		// The refused message's words, held under its id in place of the writer's own held messages it was sent in place of:
+		// waiting, as its page keeps it, or not sent. A running-turn record that still names one of them lets it go first, as a
+		// Remove does; one that can't be rewritten, or a write that fails, keeps them all as they were.
+		const keepRefusedInPlace = (waits: boolean): void => {
+			if (typeof msg.id !== "string" || !msg.id) return;
+			const writer = authorOfPerson(from ? pagePerson(from.req) : undefined);
+			// Never under an id that is someone else's or of the server's own form, whichever refusal brought it here.
+			if (idTakenFrom(msg.id, writer, heldTheirsAt(msg.id, fromReq)) || isServerItemId(msg.id)) return;
+			try {
+				const copies = readHeldMessages(persistentAgentIdForSession, persistentConversationId).filter((message) => sentInPlaceOf.includes(message.id) && !message.resending && heldIsTheirs(fromReq, persistentAgentIdForSession)(message));
+				if (copies.length === 0) return;
+				for (const copy of copies) {
+					const author = copy.author;
+					if (author) withdrawUntakenOf(persistentAgentIdForSession, persistentConversationId, (message) => message.id === copy.id && message.author.person === author.person && message.author.space === author.space);
+				}
+				const shown = readShownPrompt(msg.shown);
+				const files = (shown?.files ?? []).map((file) => file.name);
+				holdRefusedInPlaceOf(persistentAgentIdForSession, persistentConversationId, { id: msg.id, text: shown?.text ?? String(msg.text ?? ""), ...(writer ? { author: writer } : {}), ...(waits ? {} : { notSent: true as const }), ...(files.length ? { files } : {}), memoryOff: msg.memoryOff === true }, copies);
+			} catch (error) {
+				app.log.warn({ err: error }, "a refused message could not be held in place of the held messages it was sent for; they stay held");
+			}
+			tellHeld();
+		};
 		if (retired) return;
-		if (!fromSchedule && serverHooks().frameRefusal?.(fromReq, persistentAgentIdForSession, msg, (from?.socket ?? socket) as Parameters<NonNullable<ReturnType<typeof serverHooks>["frameRefusal"]>>[3])) return;
+		// Asked as the message arrives, and again once a message or a consult has waited for an answer to wind down: the person
+		// can lose the room, or the role the message needs, meanwhile.
+		const refusedNow = (): boolean => !fromSchedule && !fromLine && serverHooks().frameRefusal?.(fromReq, persistentAgentIdForSession, msg, (from?.socket ?? socket) as Parameters<NonNullable<ReturnType<typeof serverHooks>["frameRefusal"]>>[3]) === true;
+		if (refusedNow()) return;
+		if ((msg.type === "prompt" || msg.type === "continue") && !fromSchedule && !fromLine) stopsBeforeStart.set(answerKey, { from });
+		// On a shared server an answer is stopped by the person it is for, the owner and editors: a member's Stop of an
+		// answer that isn't theirs, a schedule's run included, is refused as the marks refuse a message, and the answer runs
+		// on (roomRoleOf). An answer that has ended is cut where it shows on the same terms: a member's only when they wrote
+		// the conversation's newest message, which started it. A Stop that goes on is noted on the turn, so the line after
+		// it says who stopped it.
+		const mayStop = (): boolean => {
+			const running = claimedCookingTurn ?? activePersistentWebTurn;
+			const asker = running?.asker;
+			if (from && roomRoleOf(from.req, persistentAgentIdForSession) === "member" && !(running ? !!asker && answersFor(from, asker) : wroteNewestMessage(from.req))) {
+				reply({ type: "frame_refused", code: "not_your_answer", message: NOT_YOUR_ANSWER, refused: msg.type, ...(typeof msg.id === "string" ? { id: msg.id } : {}) });
+				return false;
+			}
+			const stopper = stopperOf();
+			if (stopper && activePersistentWebTurn) activePersistentWebTurn.stoppedBy = stopper;
+			return true;
+		};
+		// Who stops, on a shared server: noted on this connection's turn, and handed to an answer it took over (cooking.stop).
+		// The asker cutting their own answer for their own next message (Send now) stops nobody's answer, so names nobody, as
+		// a cut for a next message does (steer_cut).
+		const stopperOf = (): MessageAuthor | undefined => {
+			if (!from || !isSharedServer()) return undefined;
+			const asker = (claimedCookingTurn ?? activePersistentWebTurn)?.asker;
+			if (msg.type === "abort" && msg.forNext === true && asker && answersFor(from, asker)) return undefined;
+			return authorOfPerson(pagePerson(from.req));
+		};
+		// A failed message is its writer's to keep and to try again (returnedPromptIsTheirs): true for anyone else's page.
+		const notTheWriter = (): boolean => !!from && !returnedPromptIsTheirs(from.req);
+		// A held message a page sends on goes under its own id, and only from its writer's page; once taken it leaves the list.
+		const heldOne = !fromLine && (msg.type === "prompt" || msg.type === "steer") && typeof msg.id === "string" && msg.edit === undefined ? heldToSendOn(msg.id) : undefined;
+		if (heldOne && !heldIsTheirs(fromReq, persistentAgentIdForSession)(heldOne)) {
+			reply(msg.type === "steer" ? { type: "steer_refused", id: heldOne.id } : { type: "held_changed", held: heldShownTo(fromReq, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId)) });
+			return;
+		}
+		// An edit of a held message goes as a new message: the held one it replaces leaves once the room takes it (heldSentOn).
+		const replaced = !fromLine && !heldOne && typeof msg.replacesHeld === "string" ? heldToSendOn(msg.replacesHeld) : undefined;
+		if (replaced && !heldIsTheirs(fromReq, persistentAgentIdForSession)(replaced)) return;
+		// The writer's held copies this message stands for as it arrives, its own sent on and those it is sent in place of,
+		// each still unsent: asked again right before its turn starts.
+		const copiesAtArrival = heldOne || sentInPlaceOf.length ? readHeldMessages(persistentAgentIdForSession, persistentConversationId).filter((message) => (message.id === heldOne?.id || sentInPlaceOf.includes(message.id)) && heldIsTheirs(fromReq, persistentAgentIdForSession)(message) && !!heldToSendOn(message.id)) : [];
+		// The writer's held copies this message stands for, its own sent on and those it is sent in place of (`sendsOn`), are
+		// read before any goes: sent with Memory off in any of them, it goes with Memory off (offWins). Read as it arrives,
+		// and again as its turn starts, after every wait: another window may mark one off meanwhile. An edit's replaced one
+		// is not among them: the edit is the person's new send.
+		const takeHeldMarks = (): void => {
+			if (!heldOne && !sentInPlaceOf.length) return;
+			const standsFor = readHeldMessages(persistentAgentIdForSession, persistentConversationId).filter((message) => (message.id === heldOne?.id || sentInPlaceOf.includes(message.id)) && heldIsTheirs(fromReq, persistentAgentIdForSession)(message));
+			msg.memoryOff = offWins({ memoryOff: msg.memoryOff === true }, ...standsFor);
+		};
+		takeHeldMarks();
+		// What a message stood for went from another window first: the pages list the held messages as they are now, and its
+		// sender's page ends its send without a word (HELD_SENT_ELSEWHERE_CODE). Never a refusal that holds its words.
+		const refuseSentElsewhere = (): void => {
+			reply({ type: "held_changed", held: heldShownTo(fromReq, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId)) });
+			if (typeof msg.id === "string") replyFrame({ type: "error", code: HELD_SENT_ELSEWHERE_CODE, id: msg.id, ...(msg.sendOn === true ? { sentOn: true } : {}) });
+		};
+		// A held message sent on that is held no more went from another window first: it is never sent twice.
+		if (!fromLine && !heldOne && msg.sendOn === true && (msg.type === "prompt" || msg.type === "steer") && typeof msg.id === "string") {
+			if (msg.type === "steer") reply({ type: "steer_refused", id: msg.id, reason: "sent" });
+			else refuseSentElsewhere();
+			return;
+		}
+		// A new message enters under the held words' bound (newMessageRefusal), the held messages it goes in place of counted
+		// as gone; an edit under its length alone. Refused by its id: its page shows it not sent.
+		if (!fromLine && !fromSchedule && !heldOne && (msg.type === "prompt" || msg.type === "steer") && typeof msg.id === "string") {
+			const refusal = msg.edit === undefined ? newMessageRefusal(persistentAgentIdForSession, persistentConversationId, authorOfPerson(from ? pagePerson(from.req) : undefined), String(msg.text ?? ""), [...(replaced ? [replaced.id] : []), ...sentInPlaceOf]) : tooLongRefusal(String(msg.text ?? ""));
+			if (refusal) {
+				reply(msg.type === "steer" ? { type: "steer_refused", id: msg.id, reason: refusal } : { type: "error", code: refusal === "held-full" ? HELD_FULL_CODE : MESSAGE_TOO_LONG_CODE, message: refusal === "held-full" ? HELD_FULL_WORDS : MESSAGE_TOO_LONG_WORDS, id: msg.id });
+				return;
+			}
+		}
+		// A failed message whose words are held nowhere yet (its hold failed) is held before any new turn: the turn's start
+		// would drop the step back its words are in. Still not held, the new message is refused, by its id.
+		if (!fromLine && msg.type === "prompt" && session && returnedPromptOf(session as any)) {
+			try { await giveBackOffered(); } catch (error) { app.log.warn({ err: error }, "a failed message could not be held for its sender"); }
+			if (session && returnedPromptOf(session as any)) {
+				reply({ type: "error", code: EARLIER_MESSAGE_KEPT_CODE, message: EARLIER_MESSAGE_KEPT_WORDS, ...(typeof msg.id === "string" ? { id: msg.id } : {}) });
+				return;
+			}
+		}
+		// A page's new message never goes under someone else's id or one of the server's form, before anything is kept.
+		// A message to a running answer is judged by the id the steer is read with (readSteerRequest).
+		const proposedId = msg.type === "steer" ? readSteerRequest(msg).id : (msg.type === "prompt" || msg.type === "continue") && typeof msg.id === "string" ? msg.id : undefined;
+		if (from && proposedId && idTakenFrom(proposedId, authorOfPerson(pagePerson(from.req)), !!heldOne)) {
+			reply(msg.type === "steer" ? { type: "steer_refused", id: proposedId } : { type: "error", code: ID_OF_SOMEONE_ELSE.code, message: ID_OF_SOMEONE_ELSE.error, id: proposedId });
+			return;
+		}
+		idChecked = true;
+		// A held message sent on leaves the held list once the room takes it (its turn starts, the answer or the line takes it),
+		// and so does the one an edit of it replaces (`replacesHeld`). Refused, it stays held: its words never go back into
+		// a box, and a page shows it held as before.
+		const heldSentOn = () => {
+			const gone = [heldOne?.id, replaced?.id].filter((id): id is string => !!id);
+			if (gone.length === 0) return;
+			// On a shared server it stays, marked and hidden with the links to its record's copies, until it is known to have
+			// landed or comes back (settleResending); an edit's copy takes the edit's id, words and files, its former id kept.
+			if (isSharedServer()) {
+				const shown = readShownPrompt(msg.shown);
+				try {
+					if (heldOne) markResending(persistentAgentIdForSession, persistentConversationId, heldOne.id);
+					if (replaced) markResending(persistentAgentIdForSession, persistentConversationId, replaced.id, { id: String(msg.id), text: shown ? shown.text : String(msg.text ?? ""), ...(shown?.files.length ? { files: shown.files.map((file) => file.name) } : {}) });
+				} catch (error) { app.log.warn({ err: error }, "a held message sent again could not be marked; it stays held"); }
+			} else try { takeHeldMessages(persistentAgentIdForSession, persistentConversationId, gone); } catch {}
+			// Sent on under its own id, a message its page once took out of the conversation (shown not sent) lands again.
+			if (heldOne) try { markSentOn(persistentAgentIdForSession, persistentConversationId, [heldOne.id]); } catch (error) { app.log.warn({ err: error }, "a message sent again could not be let back into the conversation"); }
+			// The failure line that said where the message was is no longer true: it leaves the conversation, by the held id
+			// (or the failed message's own) it is marked with, and a failure of this try draws a line of its own. After the held
+			// drop, never before: a cut between the two leaves that line standing, never the message held twice or sent twice.
+			// The frame goes through this conversation's own socket, so a private side's reaches only its person's pages.
+			const marks = [heldOne, replaced].flatMap((message) => (message ? [message.id, ...(message.from ? [message.from] : [])] : []));
+			try {
+				const items = (getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items ?? []) as ThreadItem[];
+				const lines = items.flatMap((item) => (item.kind === "system" && typeof (item as { returnedId?: unknown }).returnedId === "string" && marks.includes((item as { returnedId: string }).returnedId) ? [String(item.id)] : []));
+				if (lines.length) {
+					removeEditedAwayItems(persistentAgentIdForSession, persistentConversationId, lines);
+					const frame = { type: "lines_gone", ids: lines };
+					if (roomSocket) roomSocket.send(JSON.stringify(frame));
+					else sendToWatcher(frame);
+				}
+			} catch (error) {
+				app.log.warn({ err: error }, "a failed message's line could not leave the conversation");
+			}
+			tellHeld();
+			if (roomSocket) void takeBack(tellHeld);
+		};
+		// On a shared server a page's new message may wait in the room's line for an answer of its own (resumeLine): not an
+		// edit, a Try again, a schedule's run or a message of the line itself.
+		// Only where the edition can say whether a sender may still use the room: without it no waiting message could run.
+		const mayJoinLine = (): boolean => isSharedServer() && !!serverHooks().personMayUseRoom && !!roomSocket && !!from && !fromSchedule && !fromLine && msg.type === "prompt" && msg.edit === undefined && typeof msg.id === "string";
+		// It does when the answer running isn't its sender's own (a colleague's, or a schedule's run), or with no answer
+		// running when messages wait already (first come, first served). One's own running answer comes first, whatever
+		// waits: a message to it meets that answer, as on the desktop.
+		const meetsLine = (): boolean => {
+			if (!mayJoinLine()) return false;
+			// One its page sent to the line (`line`) is the line's, even when the answer it met has ended meanwhile: it never
+			// starts as a message that page doesn't show as sent.
+			if (msg.line === true) return true;
+			const running = (claimedCookingTurn && !claimedCookingTurn.settled ? claimedCookingTurn : null) ?? activePersistentWebTurn;
+			if (running) return !(running.asker && answersFor(from!, running.asker));
+			return lineMayHoldMessages(persistentAgentIdForSession, persistentConversationId);
+		};
+		// Puts the message at the line's end, as its sender's, in the same step as it checks the conversation is still the
+		// room's open one (Remember and a new conversation refuse while the line holds a message, in one step too).
+		const joinTheLine = (): void => {
+			const author = authorOfPerson(pagePerson(from!.req));
+			const text = String(msg.text ?? "");
+			const refuse = (frame: Record<string, unknown>) => reply({ ...frame, id: msg.id });
+			if (!author || !text.trim()) return refuse({ type: "error", code: "turn_running", message: ANSWER_RUNNING });
+			if (getPersistentAgentRuntimeState(persistentAgentIdForSession).activeThreadId !== persistentConversationId) return refuse({ type: "error", code: "conversation_moved", message: conversationMovedError().message });
+			const shown = readShownPrompt(msg.shown);
+			const transfers = Array.isArray(msg.transfers) ? msg.transfers.filter((id: unknown): id is string => typeof id === "string" && !!id) : [];
+			let joined: ReturnType<typeof joinLine>;
+			try {
+				joined = joinLine(persistentAgentIdForSession, persistentConversationId, { id: msg.id, text, ...(shown ? { shown } : {}), ...(transfers.length ? { transfers } : {}), author, at: Date.now(), memoryOff: msg.memoryOff === true });
+			} catch (error) {
+				app.log.warn({ err: error }, "putting a message in the waiting line failed");
+				// The page shows the message not sent, as for any room that can't read or write its own files.
+				return refuse({ type: "error", code: "room_files_unreadable", message: roomFilesUnreadableError(true).message });
+			}
+			if (joined !== "joined") return refuse({ type: "line_refused", reason: joined });
+			heldSentOn();
+			held.letHeldGo?.();
+			reply({ type: "line_joined", id: msg.id });
+			tellLine();
+			// A new message is a change: a line paused by its head's refusal tries that head again.
+			resumeLine(true);
+		};
 		// What a page sends starts the room's quiet spell again; an open page that sends nothing does not.
 		if (from && (msg.type === "prompt" || msg.type === "continue" || msg.type === "steer")) roomActiveAt = Date.now();
+		// The page showed the notice that a Forget took words of its person's (room-held-words.ts): told, unless a newer
+		// Forget is noted since.
+		if (msg.type === "forget_notice_seen") {
+			if (typeof msg.forget === "string") try { forgetNoticeSeen(persistentAgentIdForSession, authorOfPerson(pagePerson(fromReq)), msg.forget); } catch (error) { app.log.warn({ err: error }, "a Forget notice could not be marked shown"); }
+			return;
+		}
 		// The page came into view on this conversation: it clears the "Response
 		// ready" mark it loaded as it bound, for this conversation only; a
 		// landing after the bind came from another window, which this page never
 		// showed. Looking is no interaction, so a viewing-only device says it too.
 		if (msg.type === "conversation_seen") {
+			serverHooks().conversationSeen?.(fromReq, persistentAgentIdForSession, msg.upTo);
 			if (unseenLandingAtBind) try { clearPersistentAgentUnseenLandedAnswerLoaded(persistentAgentIdForSession, persistentConversationId, unseenLandingAtBind); } catch {}
 			// On a room's one session every landing in its conversation reached every page, so a page in view has seen it.
 			if (roomSocket) try {
@@ -3285,11 +4863,17 @@ ${lines.join("\n")}`;
 		// the page saved meanwhile.
 		let lastItemIdAtArrival: string | null | undefined;
 		let earlierPromptsAtArrival = 0;
+		// The runtime asks again after this turn's end, once its overflow shortening is done.
+		let askedAgainPastTurn = false;
 		// The note after a server stop comes from the file too, before the page saves this message after the cut answer.
 		let serverStopNoteAtArrival: AnswerNote | null = null;
 		if (msg.type === "prompt") {
+			// Whether the conversation is of the old format, from the same read; unknown when the record can't be read.
+			let oldFormatAtArrival = false;
 			try {
-				const priorItems = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items ?? [];
+				const priorThread = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId);
+				oldFormatAtArrival = priorThread?.runtime.kind === "transcript-recap-v1";
+				const priorItems = priorThread?.items ?? [];
 				lastItemIdAtArrival = lastThreadItemId(priorItems);
 				earlierPromptsAtArrival = earlierPromptsAwaitingSave(priorItems, lastPromptTurnStart);
 				const edited = readEditFrame(msg.edit);
@@ -3306,21 +4890,48 @@ ${lines.join("\n")}`;
 			} catch {
 				lastItemIdAtArrival = undefined;
 			}
+			// In a conversation of the old format, a message sent while off is marked as it arrives, before any wait: the page
+			// saves its own copy meanwhile, which Remember would read after a stop before its turn starts. A Try again carries
+			// its message's own decision, as its turn start decides it.
+			if (oldFormatAtArrival) {
+				const sentAgain = msg.again === true || typeof msg.again === "string";
+				const atArrival = sentAgain ? carriedOnTurn(null, messageSentOff(persistentAgentIdForSession, persistentConversationId, readTurnKey(msg.again))) : turnAtSend(persistentAgentIdForSession, null, msg.memoryOff === true);
+				try {
+					noteOldTurnAtSend(persistentAgentIdForSession, persistentConversationId, readTurnKey(msg.id), lastItemIdAtArrival, String(msg.text ?? ""), atArrival);
+				} catch (error) {
+					app.log.warn({ err: error, roomId: persistentAgentIdForSession }, "a message sent while off could not be marked as it arrived");
+					reply({ type: "error", code: "room_files_unreadable", message: roomFilesUnreadableError(undefined).message, ...(typeof msg.id === "string" ? { id: msg.id } : {}) });
+					return;
+				}
+			}
 		}
 		// A turn this window adopted and that has not landed yet lands in the closure that runs it, after this arrival.
 		const adoptedAtArrival = msg.type === "prompt" && claimedCookingTurn && !claimedCookingTurn.settled && claimedCookingTurn.claimantConnectionId === connectionId ? claimedCookingTurn : null;
 		if (testPromptStartDelayMs > 0 && (msg.type === "prompt" || msg.type === "continue")) await new Promise((resolve) => setTimeout(resolve, testPromptStartDelayMs));
 		if (msg.type === "ui_response") {
 			// Only the asker's pages answer a question of their answer; another person's page is told whose it is, and nothing else happens.
-			const asker = claimedCookingTurn ? claimedCookingTurn.asker : activePersistentWebTurn?.asker;
+			// A schedule's run is no one's answer: a card that acts under its account is that person's alone, whatever their role,
+			// a lasting yes included; any other card is the owner's and editors', as its Stop is (mayStop).
+			const running = claimedCookingTurn ?? activePersistentWebTurn;
+			const asker = running?.asker;
 			if (from && asker && !answersFor(from, asker)) {
 				reply({ type: "ui_request_refused", id: msg.id, waitingFor: askedByOf(asker) });
 				return;
 			}
+			const stand = from && running && !asker && running.account !== undefined ? (claimedCookingTurn ? claimedCookingTurn.cardStand : scheduledCardStandOf)(from, String(msg.id)) : undefined;
+			if (stand === "the holder's" || stand === "declined") {
+				reply(notYoursFrame(msg.id, running!.account!));
+				return;
+			}
+			if (stand === "owner and editors'" || (from && running && !asker && running.account === undefined && roomRoleOf(from.req, persistentAgentIdForSession) === "member")) {
+				reply({ type: "ui_request_refused", id: msg.id, waitingFor: OWNER_AND_EDITORS });
+				return;
+			}
 			// A turn this connection took over asked the question, not this connection's own session.
 			const answeredBy = remoteDeviceForSession ? "phone" : "computer";
-			if (claimedCookingTurn) claimedCookingTurn.answerQuestion(connectionId, msg.id, msg.value, answeredBy);
-			else uiContext.resolveResponse(msg.id, msg.value, answeredBy);
+			const lasting = !from || stand === "yes" || answersLast(from, persistentAgentIdForSession);
+			if (claimedCookingTurn) claimedCookingTurn.answerQuestion(connectionId, msg.id, msg.value, answeredBy, lasting);
+			else uiContext.resolveResponse(msg.id, msg.value, answeredBy, lasting);
 			return;
 		}
 		// The ways back after the room's asks, at the computer only: each takes access away, or puts back what this connection took.
@@ -3349,7 +4960,14 @@ ${lines.join("\n")}`;
 		// `session` is null for the whole window, so racing past here would drop
 		// the frame or, before the null, run it on the disposed session.
 		if (workspaceRebindInFlight) {
+			// A Stop ends a pick getting the chat ready at once, since that pick is the rebind it would wait for.
+			if (msg.type === "abort" && pickUnderWay) {
+				if (!mayStop()) return;
+				stopShorteningBeforeMessage();
+			}
 			try { await workspaceRebindInFlight; } catch {}
+			// The sender may have lost the room, or their role in it, while it waited.
+			if (refusedNow()) return;
 		}
 		// The composer's effort control, chosen between turns. Kept per
 		// conversation: the choice is stored and every following turn in this
@@ -3376,22 +4994,116 @@ ${lines.join("\n")}`;
 		}
 		// Held messages need no session: they are the conversation's, on disk.
 		if (msg.type === "hold" || msg.type === "held_drop") {
+			// On a shared server, a hold whose write threw: a list read now may name what the failed write left, which a page
+			// would then take for kept and never hold again, so the list sent for this hold leaves those ids out; its own page
+			// keeps them as not sent. The desktop's one page keeps what it lists.
+			let unkept: string[] = [];
 			try {
-				if (msg.type === "hold") holdMessages(persistentAgentIdForSession, persistentConversationId, readHeldMessageList(msg.messages));
-				else if (typeof msg.id === "string") dropHeldMessages(persistentAgentIdForSession, persistentConversationId, [msg.id]);
+				const writer = authorOfPerson(from ? pagePerson(from.req) : undefined);
+				if (msg.type === "hold") {
+					// An edit of the writer's own held message, held in its place (`replacesHeld`). A running-turn record that still
+					// names that one lets it go first, as a Remove does; one that can't be rewritten keeps it, and the edit is held beside it.
+					let replaced = typeof msg.replacesHeld === "string" ? heldToSendOn(msg.replacesHeld) : undefined;
+					if (replaced && (replaced.resending || !heldIsTheirs(fromReq, persistentAgentIdForSession)(replaced))) replaced = undefined;
+					const replacedAuthor = replaced?.author;
+					if (replaced && replacedAuthor) {
+						const id = replaced.id;
+						try {
+							withdrawUntakenOf(persistentAgentIdForSession, persistentConversationId, (message) => message.id === id && message.author.person === replacedAuthor.person && message.author.space === replacedAuthor.space);
+						} catch (error) {
+							app.log.warn({ err: error }, "an edited held message could not come out of a running-turn record; both are kept");
+							replaced = undefined;
+						}
+					}
+					const { into, fresh, theirs, refused, threw } = holdForPage(fromReq, writer, readHeldMessageList(msg.messages), false, replaced);
+					if (threw && isSharedServer()) unkept = refused;
+					for (const message of theirs) reply({ type: "frame_refused", code: ID_OF_SOMEONE_ELSE.code, message: ID_OF_SOMEONE_ELSE.error, refused: msg.type, id: message.id });
+					// What the room could not keep is named back by id, so the page shows it as not sent, on that page only, never as held.
+					const unheld = unheldAsShown(fresh.filter((message) => refused.includes(message.id)));
+					let heldNow: HeldMessage[] = [];
+					try { heldNow = heldShownTo(fromReq, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, into)); } catch {}
+					heldNow = heldNow.filter((message) => !unkept.includes(message.id));
+					if (unheld.length) reply({ type: "held_changed", held: heldNow, unheld });
+				}
+				else if (typeof msg.id === "string") {
+					// Only its writer's page removes a held message (or takes it back into the box to edit). On a shared server that
+					// ends it: noted, its record's copy erased, then it goes (endHeldCopies); one sent again is no page's to remove.
+					const dropped = heldMessageOf(persistentAgentIdForSession, persistentConversationId, msg.id);
+					if (dropped && !dropped.resending && heldIsTheirs(fromReq, persistentAgentIdForSession)(dropped)) {
+						// A running-turn record that still names it would have the next settle hold it again: it comes out of that record first,
+						// and a record that can't be rewritten refuses the Remove, on this page alone, with the held copy kept.
+						const author = dropped.author;
+						if (author) {
+							try {
+								withdrawUntakenOf(persistentAgentIdForSession, persistentConversationId, (message) => message.id === dropped.id && message.author.person === author.person && message.author.space === author.space);
+							} catch (error) {
+								app.log.warn({ err: error }, "removing a held message from a running-turn record failed");
+								reply({ type: "frame_refused", code: "room_files_unreadable", message: roomFilesUnreadableError(true).message, refused: msg.type, id: msg.id });
+								tellHeld();
+								return;
+							}
+						}
+						if (isSharedServer()) endHeldCopies(persistentAgentIdForSession, persistentConversationId, [msg.id], true, true);
+						else takeHeldMessages(persistentAgentIdForSession, persistentConversationId, [msg.id]);
+					} else if (!dropped && writer && isSharedServer()) {
+						// Not held, only named by an ended answer's record (a Stop whose hold failed): it is noted for a restore and comes
+						// out of the record (endUntakenOf), or goes back to this page alone as not sent, so a later settle never holds
+						// what its writer removed.
+						const id = msg.id;
+						const theirs = (message: UntakenMessage): boolean => message.id === id && message.author.person === writer.person && message.author.space === writer.space;
+						let recorded: UntakenMessage | undefined;
+						try {
+							recorded = readRunningTurn(persistentAgentIdForSession, persistentConversationId)?.untaken?.find(theirs);
+							endUntakenOf(persistentAgentIdForSession, persistentConversationId, theirs);
+						} catch (error) {
+							app.log.warn({ err: error }, "removing a message from a running-turn record failed");
+							if (recorded) reply({ type: "held_changed", held: heldShownTo(fromReq, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId)), unheld: unheldAsShown([recorded]) });
+							else reply({ type: "frame_refused", code: "room_files_unreadable", message: roomFilesUnreadableError(true).message, refused: msg.type, id });
+							return;
+						}
+					}
+				}
 			} catch (error) {
 				app.log.warn({ err: error }, "changing the held messages failed");
 			}
-			// Every page on the room lists what is held now.
-			if (roomSocket) try { send({ type: "held_changed", held: readHeldMessages(persistentAgentIdForSession, persistentConversationId) }); } catch {}
+			tellHeld(unkept);
+			if (msg.type === "held_drop" && roomSocket) void takeBack(tellHeld);
+			return;
+		}
+		// A waiting message of the line changes only by its sender's page, and only until its answer begins: new words in
+		// place (it keeps its place), or out of the line. Anyone else's, or one that began, is refused with nothing changed.
+		if (msg.type === "line_edit" || msg.type === "line_withdraw") {
+			if (!isSharedServer() || !roomSocket || typeof msg.id !== "string") return;
+			const who = authorOfPerson(from ? pagePerson(from.req) : undefined);
+			const shown = readShownPrompt(msg.shown);
+			const change = msg.type === "line_withdraw" ? null : { text: String(msg.text ?? ""), ...(shown ? { shown } : {}) };
+			let outcome: LineChange = "gone";
+			try {
+				// A held message sent again into the line, withdrawn by its writer before its turn: an ending. Its held copy is
+				// noted, its record's copy erased and the copy gone first, all in this synchronous call with the entry's own change.
+				const entry = change === null ? readLine(persistentAgentIdForSession, persistentConversationId).find((each) => each.id === msg.id) : undefined;
+				if (entry && !entry.claimed && sameAuthor(entry.author, who) && resendingCopyOf(entry.id)) endHeldCopies(persistentAgentIdForSession, persistentConversationId, [entry.id]);
+				// An edit of it is the copy's words too, so a Stop that holds it again finds the copy as it is now. Words the line
+				// refuses change neither; shown words the copy can't keep change the entry only.
+				const copyWords = change?.shown ? change.shown.text : change?.text;
+				if (change && copyWords !== undefined && !lineChangeRefused(change) && !lineChangeRefused({ text: copyWords }) && resendingCopyOf(msg.id)) {
+					const line = readLine(persistentAgentIdForSession, persistentConversationId).find((each) => each.id === msg.id);
+					if (line && !line.claimed && sameAuthor(line.author, who)) markResending(persistentAgentIdForSession, persistentConversationId, msg.id, { id: msg.id, text: copyWords, ...(change.shown?.files.length ? { files: change.shown.files.map((file) => file.name) } : {}) });
+				}
+				outcome = changeLineEntry(persistentAgentIdForSession, persistentConversationId, msg.id, who, change);
+			} catch (error) {
+				app.log.warn({ err: error }, "changing a waiting message failed");
+			}
+			if (outcome !== "done") reply({ type: "line_refused", id: msg.id, reason: outcome });
+			tellLine();
 			return;
 		}
 		// Stop on a named part reaches the turn that wrote it, also from a window whose session is not bound yet.
 		if (msg.type === "stop_reveal" && typeof msg.itemId === "string" && isAnswerPartId(msg.itemId)) {
 			const shown = readShownChars(msg.shown);
-			if (shown === undefined) return;
+			if (shown === undefined || !mayStop()) return;
 			const cooking = claimedCookingTurn;
-			if (cooking && !cooking.settled && cooking.claimantConnectionId === connectionId) cooking.stopRevealPart(connectionId, msg.itemId, shown);
+			if (cooking && !cooking.settled && cooking.claimantConnectionId === connectionId) cooking.stopRevealPart(connectionId, msg.itemId, shown, stopperOf());
 			else stopRevealPart(msg.itemId, shown);
 			return;
 		}
@@ -3401,26 +5113,78 @@ ${lines.join("\n")}`;
 		// a second time (AgentSession.continueAfterFailure).
 		if (msg.type === "prompt" || msg.type === "continue") {
 			const continuing = msg.type === "continue";
+			// A page's new message refused because the room's model can't run (gone, or its provider signed out) is kept for
+			// its sender, not sent, as the page's own hold would keep it: that refusal closes the connection, so the page's hold
+			// can't reach the room, and a reload would lose the words. It passed the entry bound, so the limits don't refuse it
+			// now. Not for a full memory, whose message the page keeps as sent; a Try again's message is kept already. After the
+			// rebind's wait, a sender the room now refuses is kept nothing (their own door, as for the message itself), but one
+			// who may not use the room now (removed, left, switched off) has it held (heldForSenderAway), and a room deleted
+			// meanwhile stays gone (held-messages-store.ts hold).
+			const keepRefusedMessage = (): void => {
+				if (continuing || fromSchedule || fromLine || typeof msg.id !== "string" || !msg.id) return;
+				if (refusedNow()) return heldForSenderAway();
+				const writer = authorOfPerson(from ? pagePerson(from.req) : undefined);
+				const shown = readShownPrompt(msg.shown);
+				const files = (shown?.files ?? []).map((file) => file.name);
+				// A Try again (`again`) is off as the message it sends again was, as its turn would have been.
+				const sentOff = msg.memoryOff === true || ((msg.again === true || typeof msg.again === "string") && messageSentOff(persistentAgentIdForSession, persistentConversationId, readTurnKey(msg.again)));
+				holdForPage(fromReq, writer, [{ id: msg.id, text: shown?.text ?? String(msg.text ?? ""), notSent: true, ...(files.length ? { files } : {}), memoryOff: sentOff }], true);
+			};
+			// A page's new message that waited (a rebind, an answer winding down) while its sender lost the room: on a shared
+			// server it becomes their held message, never sent and shown to nobody else, as their waiting messages do; never
+			// deleted for it. A move of words the room had: the limits never refuse it.
+			const heldForSenderAway = (): void => {
+				if (!isSharedServer() || continuing || fromSchedule || fromLine || typeof msg.id !== "string" || !msg.id) return;
+				const writer = authorOfPerson(from ? pagePerson(from.req) : undefined);
+				if (!writer || senderMayUseRoom(persistentAgentIdForSession, writer)) return;
+				const shown = readShownPrompt(msg.shown);
+				const files = (shown?.files ?? []).map((file) => file.name);
+				try {
+					holdMoved(persistentAgentIdForSession, persistentConversationId, [{ id: msg.id, text: shown?.text ?? String(msg.text ?? ""), author: writer, ...(files.length ? { files } : {}), memoryOff: msg.memoryOff === true }]);
+				} catch (error) {
+					app.log.warn({ err: error }, "a message of a person who lost the room could not be held for them");
+				}
+			};
 			// What the model is sent: the frame's text, with the transfers it carries once the turn takes them.
 			let promptText = String(msg.text ?? "");
-			// A second run inside the same turn (the recovery prompt) can hold it longer: past the cap the guard below answers as before.
+			const closedMeanwhile = (): boolean => (socket.readyState !== socket.OPEN && !roomSocket?.joining()) || sessionDisposed;
 			const windingDown = windingDownForThisWindow();
 			if (windingDown) {
-				await Promise.race([windingDown, new Promise((resolve) => setTimeout(resolve, TURN_WINDING_DOWN_WAIT_MS))]);
+				await withinLimit(windingDown, TURN_WINDING_DOWN_WAIT_MS, () => undefined);
 				// The adopted turn's settle rebinds this window's session against the landed history.
 				if (workspaceRebindInFlight) {
 					try { await workspaceRebindInFlight; } catch {}
 				}
-				// The connection closed while it waited: its close gave the room up, so nothing starts from it.
-				if (socket.readyState !== socket.OPEN || sessionDisposed) return;
+				// The connection closed while it waited: its close gave the room up, so nothing starts from it. A page joining the
+				// room keeps it, as it keeps the session at the bind.
+				if (closedMeanwhile()) return;
+			}
+			// The last answer is being asked again, or the chat is being shortened after it, in this window or another. That can
+			// take minutes, so the page keeps its message as its next one, on disk, and hears when the room takes it. A Try again,
+			// the line's message and a schedule's hold no words of a page: they wait here.
+			const roomBusy = windingDown && (autoSummaryRunning || overflowRecovery) ? windingDown
+				: getPersistentAgentActiveTurnState(persistentAgentIdForSession, persistentConversationId).state === "idle" ? summaryUnderWay((session as any)?.sessionId) : undefined;
+			if (roomBusy && !continuing && !fromSchedule && !fromLine) {
+				void roomBusy.then(() => reply({ type: "room_takes_messages", now: true }));
+				reply({ type: "error", code: "turn_running", message: ANSWER_RUNNING, ...(typeof msg.id === "string" ? { id: msg.id } : {}), next: true });
+				return;
+			}
+			// A one-chat room's close at the last turn's end, and its rebind: the message is checked and sent on the new file.
+			if (oneChatOn(persistentAgentIdForSession)) {
+				while (closingAtTurnEnd) await closingAtTurnEnd;
+				if (workspaceRebindInFlight) {
+					try { await workspaceRebindInFlight; } catch {}
+				}
 			}
 			// An earlier session of this conversation still ending (its window closed, a program slow to exit) closes what the
 			// model's provider keeps under the conversation's id once it ends: the message asks the model after that.
 			const earlierEnd = endUnderWay((session as any)?.sessionId);
-			if (earlierEnd) {
+			if (earlierEnd || roomBusy) {
 				await earlierEnd;
-				if (socket.readyState !== socket.OPEN || sessionDisposed) return;
+				await roomBusy;
+				if (closedMeanwhile()) return;
 			}
+			if ((windingDown || earlierEnd || roomBusy) && refusedNow()) return heldForSenderAway();
 			// The adopted turn landed its prompt and answer meanwhile: this message starts right after what that landing wrote.
 			// Never after the file's last item: the page may have saved this very message, and it would become its own anchor.
 			const adoptedLanding = continuing ? undefined : adoptedAtArrival?.landedItemId();
@@ -3432,6 +5196,114 @@ ${lines.join("\n")}`;
 			if (serverStopping()) {
 				reply({ type: "error", code: SERVER_STOPPING_CODE, message: SERVER_STOPPING_SENTENCE });
 				return;
+			}
+			if (meetsLine()) return joinTheLine();
+			// A schedule's run waits while messages wait in the line: they were sent first.
+			if (fromSchedule && isSharedServer() && lineMayHoldMessages(persistentAgentIdForSession, persistentConversationId)) {
+				reply({ type: "error", code: "turn_running", message: ANSWER_RUNNING, scheduledAnswer: true, ...(typeof msg.id === "string" ? { id: msg.id } : {}) });
+				return;
+			}
+			// On a shared server the answer is for the person whose message starts it, or for the person whose account the
+			// schedule's run acts under, as the run recorded it at its start, and the room's connectors are theirs: reserved
+			// before anything reads them. A message that meets another one still being prepared is refused as one that meets a running
+			// answer; one that meets a running answer goes on to the turn's own refusal, leaving the reservation alone.
+			if (isSharedServer() && !reserveAnswerAsker(persistentAgentIdForSession, answerKey, fromSchedule ? (fromSchedule.ask.account === "room owner" ? undefined : fromSchedule.ask.account) : fromLine ? fromLine.entry.author : authorOfPerson(from ? pagePerson(from.req) : undefined)) && !activePersistentWebTurn) {
+				// Another person's message is being prepared: this one waits in the line behind it. One's own being prepared
+				// is refused as before, as no answer of theirs runs yet to join.
+				const preparing = answerAskerOf(persistentAgentIdForSession);
+				if (mayJoinLine() && !(preparing && preparing !== "nobody" && sameAuthor(preparing, authorOfPerson(pagePerson(from!.req))))) return joinTheLine();
+				reply({ type: "error", code: "turn_running", message: ANSWER_BEING_PREPARED, ...(typeof msg.id === "string" ? { id: msg.id } : {}), ...(fromSchedule ? { scheduledAnswer: true } : {}) });
+				return;
+			}
+			// A private conversation (a linked room, room-content-source.ts) reads
+			// the room it is linked to as it is at each message: never while that
+			// room is archived or has a memory save to finish; its snapshot rebuilt when that
+			// room's memory moved, and its session rebound on it below; and on the
+			// model that room picks now (room-thread-routes.ts, followLinkedRoomModel).
+			// Any of them failing refuses the message.
+			// A conversation in which a forget took notes out takes its start text afresh before its next message, with the
+			// same quiet line; the rebind below follows, as its start text moved.
+			if (!activePersistentWebTurn && !autoSummaryRunning && !isLinkedRoomId(persistentAgentIdForSession)) {
+				try {
+					const refreshed = refreshPersistentAgentThreadAfterForget(persistentAgentIdForSession, persistentConversationId, boundBootFit);
+					if (refreshed?.rebuilt) {
+						persistentAgentThreadForSession = refreshed.thread;
+						if (refreshed.rebuilt.before.value !== refreshed.rebuilt.after.value) {
+							try {
+								const at = Date.now();
+								const line = roomChangeLineItem({ kind: "memory" }, at);
+								appendRoomChangeLine(persistentAgentIdForSession, { kind: "memory" }, at, String(line.id));
+								// A shared server's host is told as it is written; the desktop's page here.
+								if (!isSharedServer()) tellRoomOfLinesAfter(persistentAgentIdForSession, persistentConversationId, [line]);
+							} catch (error) {
+								app.log.warn({ err: error }, "failed to write that the room's memory was taken afresh");
+							}
+						}
+					}
+				} catch (error) {
+					app.log.warn({ err: (error as Error).message, roomId: persistentAgentIdForSession }, "taking the start text afresh after a forget failed");
+				}
+			}
+			if (!activePersistentWebTurn && !autoSummaryRunning && isLinkedRoomId(persistentAgentIdForSession)) {
+				try {
+					refuseWhileContentArchived(persistentAgentIdForSession);
+					refuseWhileContentSaving(persistentAgentIdForSession);
+					const refreshed = refreshLinkedPersistentAgentThreadBootSnapshot(persistentAgentIdForSession, persistentConversationId);
+					if (refreshed?.rebuilt) {
+						persistentAgentThreadForSession = refreshed.thread;
+						linkedRebindOwed = true;
+						// One quiet line, before the message, says the room's memory was taken afresh.
+						try { appendRoomChangeLine(persistentAgentIdForSession, { kind: "memory" }); } catch (error) { app.log.warn({ err: error }, "failed to write that the room's memory was taken afresh"); }
+					}
+					if (await followLinkedRoomModel(persistentAgentIdForSession, persistentConversationId, liveSessionHandle)) linkedRebindOwed = false;
+				} catch (e) {
+					if (e instanceof RoomModelUnavailableError) {
+						keepRefusedMessage();
+						reportRebindRefusal(e, typeof msg.id === "string" ? { id: msg.id, page: from } : undefined);
+						return;
+					}
+					// A shortening a removal cut: the message is refused as the lost room's, never as a Stop. (A sign-out's cut closes
+					// the connection, so its refusal reaches nobody.)
+					if ((e as { code?: unknown } | null)?.code === LINKED_ROOM_STOPPED.code && refusedNow()) {
+						heldForSenderAway();
+						endSessionLeftDuringRebind();
+						return;
+					}
+					reply({ type: "error", message: (e as Error).message, ...(typeof (e as { code?: unknown }).code === "string" ? { code: (e as { code: string }).code } : {}), ...(typeof msg.id === "string" ? { id: msg.id } : {}) });
+					return;
+				}
+				// The sender may have lost the room while the conversation followed its model, which can ask the model to shorten it.
+				if (refusedNow()) {
+					heldForSenderAway();
+					endSessionLeftDuringRebind();
+					return;
+				}
+			}
+			// A save left pending (a delete that failed before its close, say) is finished now, not first as the turn begins: one
+			// that closes the part does so before the checks below, which then bind the session on the chat's current file.
+			// A delete that can't finish yet refuses the turn where it begins, and nothing shortens the chat before it.
+			// A record may still name the sender's own message, sent now under its own id (a Try again of a note whose hold
+			// failed): no settle before the turn's start holds it, and the turn's record replaces it.
+			const sender = isSharedServer() ? authorOfPerson(from ? pagePerson(from.req) : undefined) : undefined;
+			const resent = sender && typeof msg.id === "string" ? { conversationId: persistentConversationId, id: msg.id, author: sender } : undefined;
+			let deleteWaitsNow = false;
+			if (!activePersistentWebTurn && !autoSummaryRunning) {
+				try { settleRoom(persistentAgentIdForSession, resent); } catch { /* the turn's own start settles again and refuses */ }
+				deleteWaitsNow = deleteWaits(createPersistentAgentInstance(persistentAgentIdForSession).rootDir);
+			}
+			// A one-chat room shortens before the message once its chat has reached the net (room-shortening.ts), and the
+			// conversation goes on in a new session file, bound below. A shortening that fails or is stopped sends the message
+			// unshortened, as the runtime's own check before a message does. A session still on a file a close set aside (at
+			// a turn's end, or by a scheduled run) is bound to the new one below first: the check waits for the next message,
+			// so it never shortens a closed part. Nor while the runtime asks again after its overflow shortening: the message
+			// then meets the session's own refusal, as without the switch, and the part closes once that answer has landed.
+			if (!activePersistentWebTurn && !autoSummaryRunning && !deleteWaitsNow && !continuing && !closeAfterRetry && session && !session.isStreaming && oneChatOn(persistentAgentIdForSession) && !boundOnClosedFile() && !chatWentOn()) {
+				await shortenOneChatBeforeMessage();
+				if (refusedNow()) {
+					heldForSenderAway();
+					endSessionLeftDuringRebind();
+					return;
+				}
 			}
 			// Workspace settings apply from the next message: when the room's
 			// effective workspace policy changed since this session was built
@@ -3449,6 +5321,10 @@ ${lines.join("\n")}`;
 					// manifest description is bind-time, so a grant change rebuilds
 					// the session before the next turn.
 					const liveMcpGrantsFingerprint = persistentRoomMcpGrantsFingerprint(persistentAgentIdForSession);
+					// A connector's saved key, address or sign-in rides along too: the session's connector library connects
+					// from its start's read until the session ends. Compared with both of the session's reads, so a save
+					// landing between them, and then taken back, still rebuilds. A print that can't be read is no change.
+					const connectorsChanged = connectorsChangedSince(connectorPrintsNow?.(persistentAgentIdForSession)?.room ?? null, boundConnectorReads);
 					// Native provider search rides along for the same reason: the
 					// choice of which web_search this room offers is made at bind,
 					// so switching it in settings has to rebuild the session before
@@ -3468,41 +5344,69 @@ ${lines.join("\n")}`;
 					if (persistentAgentThreadForSession?.runtime.kind === "pi-session-jsonl") {
 						try {
 							// A room model that cannot run any more is named too: the
-							// rebind then refuses with the room's sentence.
+							// rebind then refuses with the room's sentence. A room whose
+							// choices can't be read names none, and rebinds to refuse the same way.
+							let damaged = false;
 							emptyConversationMoves = emptyPersistentAgentThreadModelTarget(persistentAgentIdForSession, persistentConversationId, () => {
 								const resolved = resolveRoomModel(persistentAgentIdForSession, "conversation");
+								damaged = resolved.reason === "damaged";
 								return resolved.effective ?? resolved.chosen;
-							}) !== null;
+							}) !== null || (damaged && persistentAgentThreadFollowsConversationPick(persistentAgentIdForSession, persistentConversationId));
 						} catch {
 							emptyConversationMoves = false;
 						}
 					}
+					// A session bound before the page's save made the conversation keeps nothing it is told: once the conversation
+					// has its file, and while nothing has been said in that session, it binds on the file, so what is said is kept.
+					let recordSinceBind = false;
+					if (boundWithoutRecord && session && session.agent.state.messages.length === 0) {
+						try {
+							recordSinceBind = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.runtime.kind === "pi-session-jsonl";
+						} catch {
+							recordSinceBind = false;
+						}
+					}
+					let startTextMoved = false;
+					if (boundStartTextSha256) {
+						try {
+							const runtime = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.runtime;
+							startTextMoved = runtime?.kind === "pi-session-jsonl" && runtime.bootPromptSha256 !== boundStartTextSha256;
+						} catch {
+							startTextMoved = false;
+						}
+					}
 					const modelBeforeRebind = promptDiagnosticsCurrentModel;
+					let wentOn = chatWentOn();
 					// `!session` here means an earlier rebind failed after disposing
 					// the old session; retry rather than bricking the connection.
 					// An address it cannot read is no move: the bound one stands, as the search setting does above.
 					const liveGatewayAddress = (boundSessionProviderId ? readGatewayProviderBaseUrl(boundSessionProviderId) : "") || boundGatewayAddress;
-					// On a shared server, a model taken away since the bind: the rebind refuses with the room's line.
-					const boundModelGone = sharedServerConversationModelRefusal(promptDiagnosticsCurrentModel) !== null;
-					if (!session || emptyConversationMoves || boundModelGone || liveWorkspacePolicy.fingerprint.value !== boundWorkspaceFingerprint || liveMcpGrantsFingerprint !== boundMcpGrantsFingerprint || liveNativeProviderSearch !== boundNativeProviderSearch || liveGatewayAddress !== boundGatewayAddress) {
-						if (!workspaceRebindInFlight) {
-							const rebind = (async () => {
-								const ending = session;
-								session = null;
-								if (!sessionDisposed) {
-									sessionDisposed = true;
-									// Waited for before the next binds: its end lets go of what the model's provider keeps for this conversation, which the next one shares.
-									await endRoomSession(ending as any);
-								}
-								await bindSession();
-							})();
-							workspaceRebindInFlight = rebind;
-							rebind.catch(reportRebindRefusal).finally(() => {
-								if (workspaceRebindInFlight === rebind) workspaceRebindInFlight = null;
-							});
-						}
+					// A model taken away since the bind, on a shared server by its admin, elsewhere removed with its gateway or alone:
+					// the rebind refuses with the room's line.
+					const bound = promptDiagnosticsCurrentModel;
+					const registryNow = getWebChatModelRegistry();
+					const boundModelGone = sharedServerConversationModelRefusal(bound) !== null || (!!bound && !registryNow.getError() && !registryNow.find(bound.provider, bound.model));
+					const memorySwitchMoved = (memorySwitchChangedAt(persistentAgentIdForSession)?.getTime() ?? null) !== boundMemorySwitchAt;
+					if (!session || linkedRebindOwed || memorySwitchMoved || startTextMoved || boundOnClosedFile() || wentOn || recordSinceBind || emptyConversationMoves || boundModelGone || liveWorkspacePolicy.fingerprint.value !== boundWorkspaceFingerprint || liveMcpGrantsFingerprint !== boundMcpGrantsFingerprint || connectorsChanged || liveNativeProviderSearch !== boundNativeProviderSearch || liveGatewayAddress !== boundGatewayAddress) {
+						void startSessionRebind().catch(() => {});
 						messageWaitsOnRebind = true;
-						try { await workspaceRebindInFlight; } finally { messageWaitsOnRebind = false; }
+						try {
+							await workspaceRebindInFlight;
+							// Another window's answer can end while this session binds.
+							while (chatWentOn()) {
+								wentOn = true;
+								void startSessionRebind().catch(() => {});
+								await workspaceRebindInFlight;
+							}
+						} finally { messageWaitsOnRebind = false; }
+						// The sender may have lost the room, or their role in it, while the session was bound again.
+						if (refusedNow()) {
+							heldForSenderAway();
+							endSessionLeftDuringRebind();
+							return;
+						}
+						// The window shows what the other one sent, before its own message.
+						if (wentOn && session) reply(chatWentOnFrame(fromReq, typeof msg.id === "string" ? msg.id : undefined));
 						// The room shows the model the conversation now runs on: the
 						// same frame a switch sends, without a line (nothing was said
 						// on the old model, so nothing continues).
@@ -3515,11 +5419,12 @@ ${lines.join("\n")}`;
 					// A bind that failed after its session was installed leaves that session to the message, which goes no further.
 					endSessionLeftDuringRebind();
 					if (e instanceof PersistentAgentMemoryOverflowError || e instanceof RoomModelUnavailableError) {
-						reportRebindRefusal(e);
+						if (e instanceof RoomModelUnavailableError) keepRefusedMessage();
+						reportRebindRefusal(e, typeof msg.id === "string" ? { id: msg.id, page: from } : undefined);
 						return;
 					}
 					app.log.warn({ err: e }, "persistent room settings rebind failed");
-					reply({ type: "error", ...persistentRoomSettingsNotAppliedFrame(e, isSharedServer(), requestGetsLocalPaths(fromReq)) });
+					reply({ type: "error", ...persistentRoomSettingsNotAppliedFrame(e, isSharedServer(), requestGetsLocalPaths(fromReq)), ...(typeof msg.id === "string" ? { id: msg.id } : {}) });
 					return;
 				}
 			}
@@ -3536,6 +5441,25 @@ ${lines.join("\n")}`;
 				endSessionLeftDuringRebind();
 				return;
 			}
+			// Try again answers its message's writer again, as them.
+			if (continuing && notTheWriter()) {
+				reply({ type: "error", code: "not_your_message", message: NOT_YOUR_MESSAGE });
+				return;
+			}
+			// Whether learning keeps out the newest answer on the conversation's path, which an edit replaces or a Stop's note
+			// quotes to the assistant. One that can't be told is.
+			const answersKeptOut = (): boolean => {
+				const sessionFile: string | undefined = (session as any)?.sessionManager?.getSessionFile?.();
+				try {
+					return sessionFile ? answersMessageSentOff(sessionFile, (session as any).sessionManager.getBranch()) : answersOldMessageSentOff(persistentAgentIdForSession, persistentConversationId, readTurnKey(msg.id));
+				} catch {
+					return true;
+				}
+			};
+			// The note an answer's cut or Stop left for the next message: the one kept, or after exxperts stopped mid-answer the one
+			// found at arrival, while the model's own history (`last`, its newest message) still ends on the stopped answer.
+			const answerNoteFor = (last: { role?: string; stopReason?: string } | undefined): AnswerNote | undefined =>
+				readAnswerNote(persistentAgentIdForSession, persistentConversationId) ?? (last?.role === "assistant" && last.stopReason === "aborted" ? serverStopNoteAtArrival ?? undefined : undefined);
 			// An edit steps the conversation back before the turn begins, so a refused edit begins no turn and lands nothing.
 			const edit = continuing ? undefined : readEditFrame(msg.edit);
 			let editTaken = false;
@@ -3546,7 +5470,8 @@ ${lines.join("\n")}`;
 				// Whatever would refuse the turn (a Remember reading, a running answer) refuses the edit before it changes anything.
 				let canBegin = !autoSummaryRunning;
 				// A scheduled run's prompt was the app's, not the person's. The saved message the edit names, which it takes out of the
-				// conversation, must not be another person's either (the session's own mark decides the message stepped back).
+				// conversation, must not be another person's, or nobody's, either (the session's own mark decides the message stepped
+				// back), compared by the stored id's string form, as the removal takes it out (removalsOfOthers, replacedItemIds).
 				let scheduled = false;
 				let namesAnothers = false;
 				const editor = authorOfPerson(from ? pagePerson(from.req) : undefined);
@@ -3555,39 +5480,97 @@ ${lines.join("\n")}`;
 						assertPersistentAgentTurnCanBegin(persistentAgentIdForSession, persistentConversationId);
 						const items = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items;
 						scheduled = lastUserItemIsScheduledPrompt(items);
-						const named = readMessageAuthor((items?.find((item) => (item as { id?: unknown } | null)?.id === edit.replaces) as { author?: unknown } | undefined)?.author);
-						namesAnothers = !!named && (named.person !== editor?.person || named.space !== editor?.space);
+						namesAnothers = removalsOfOthers(items ?? [], [edit.replaces], editor, !!from && roomRoleOf(from.req, persistentAgentIdForSession) === "member").length > 0;
 					}
 				} catch { canBegin = false; }
-				// A held message waits to go after the newest one: the edit would go before it.
+				// The editor's own held message waits to go after the newest one: the edit would go before it. Another person's,
+				// which the editor can neither see nor clear, waits for its own writer and stops nothing (heldIsTheirs).
 				const stepped = !canBegin ? { ok: false as const, refused: "running" as const }
-					: readHeldMessages(persistentAgentIdForSession, persistentConversationId).length > 0 ? { ok: false as const, refused: "held" as const }
+					: readHeldMessages(persistentAgentIdForSession, persistentConversationId).some(heldIsTheirs(fromReq, persistentAgentIdForSession)) ? { ok: false as const, refused: "held" as const }
 					: scheduled ? { ok: false as const, refused: "not-typed" as const }
 					: namesAnothers ? { ok: false as const, refused: "not-yours" as const }
-					: await stepBackForEdit(session as any, edit.text, editor);
+					// In a room shared with anyone else nobody takes back an answer others have read. Read now, as an add or a
+					// removal changes the room: a person added a moment ago counts.
+					: roomSharedWithOthers(fromReq, persistentAgentIdForSession) ? { ok: false as const, refused: "shared" as const }
+					: await stepBackForEdit(session as any, edit.text, editor, answersKeptOut(), { conversationId: persistentConversationId, keys: undoneInChat(persistentAgentIdForSession) });
 				if (!stepped.ok) {
-					reply({ type: "edit_refused", replaces: edit.replaces, reason: stepped.refused, held: readHeldMessages(persistentAgentIdForSession, persistentConversationId) });
+					reply({ type: "edit_refused", replaces: edit.replaces, reason: stepped.refused, held: heldShownTo(fromReq, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId)) });
 					endSessionLeftDuringRebind();
 					return;
 				}
 				editTaken = true;
+				// A message a learn read: that part's notes go back before the new answer starts, and the part is learned again
+				// from what is left behind it (memory-learn.ts). A message no learn read finds no save and waits for nothing.
+				await learnAgainAfterEdit(persistentAgentIdForSession, persistentConversationId, stepped.entryId).catch((error) => app.log.warn({ err: error }, "an edited message's learned part was not taken back"));
 				// Named by the message's key, so the page's copy and the landing's are one item; an unkeyed message gets the line live only.
 				editLine = notUndoneLine(readTurnKey(msg.id) ?? `edit-${Date.now().toString(36)}`, stepped.ran);
-				try { editedAwayIds = replacedItemIds(getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items ?? [], edit.replaces); } catch {}
+				// Another room's answer that joined stays: it goes with the edited message.
+				try {
+					const items = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items ?? [];
+					const joined = new Set(joinedConsultItems(items).map((item) => (item as { id: string }).id));
+					editedAwayIds = replacedItemIds(items, edit.replaces).filter((id) => !joined.has(id));
+				} catch {}
 				// The replaced answer's Stop or cut note went with it.
 				setAnswerNote(undefined);
 			}
+			// What the message stands for is asked again here, after every wait, as it was as it arrived: another window may have
+			// sent one of its held copies meanwhile, or before it arrived, and a copy is never sent twice. One gone since it
+			// arrived, or one a send or a Remove took already (readTakenCopies: a page that still listed it), leaves the message's
+			// words (wordsWithout); with none left, or words that can't be told apart, nothing is sent. No wait comes between
+			// this and its turn's start.
+			const takenNow = sentInPlaceOf.length ? readTakenCopies(persistentAgentIdForSession, persistentConversationId).filter((copy) => sentInPlaceOf.includes(copy.id)) : [];
+			const goneMeanwhile = [...new Set([...copiesAtArrival.filter((copy) => !heldToSendOn(copy.id)).map((copy) => copy.id), ...takenNow.map((copy) => copy.id)])];
+			if (goneMeanwhile.length) {
+				const shown = readShownPrompt(msg.shown);
+				const left = heldOne || shown?.files.length || (shown && shown.text !== promptText) ? undefined : wordsWithout(promptText, sentInPlaceOf, copiesAtArrival, takenNow, goneMeanwhile);
+				if (left === undefined) {
+					refuseSentElsewhere();
+					endSessionLeftDuringRebind();
+					return;
+				}
+				promptText = left;
+				msg.text = left;
+				if (shown) msg.shown = { ...msg.shown, text: left };
+				// The ones gone are another window's to settle: this message lets go only of those it still stands for.
+				sentInPlaceOf.splice(0, sentInPlaceOf.length, ...sentInPlaceOf.filter((id) => !goneMeanwhile.includes(id)));
+			}
 			let persistentTurnId: string | undefined;
+			// Whether Memory was off as the turn was sent, and where the path stood: such a turn's entries are kept out of learning.
+			let sentForMarks: TurnAtSend | null = null;
 			const stopLimit = createStopLimit();
 			let endedByForce = false;
 			let returnedPrompt: ReturnedPrompt | undefined;
 			let leafBeforePrompt: string | null | undefined;
 			// The note this message carries, kept for it should the message go back to the box.
 			let sentNote: AnswerNote | undefined;
+			// A waiting message waited for its start (a rebind, an answer winding down): its sender may have lost the room
+			// meanwhile, or an add-back held it for them. A line that can't be read refuses at the mark below.
+			if (fromLine && !senderMayUseRoom(persistentAgentIdForSession, fromLine.entry.author)) return;
+			if (fromLine && claimedInLine(persistentAgentIdForSession, persistentConversationId, fromLine.entry.id) === false) {
+				fromLine.gone = true;
+				return;
+			}
+			// Marked before its turn begins, so a cut from here on gives it back to its sender and never asks the model it
+			// twice. A mark that can't be written refuses the start, and the line waits.
+			if (fromLine) {
+				try {
+					markLineEntryBegun(persistentAgentIdForSession, persistentConversationId, fromLine.entry.id);
+				} catch (error) {
+					app.log.warn({ err: error }, "marking a waiting message's answer as begun failed");
+					fromLine.refused = { code: "room_files_unreadable", message: "" };
+					return;
+				}
+			}
+			let notesGiven: (() => void) | undefined;
 			try {
+				// The turn's start neither holds the message sent again (resent) nor counts it against the start.
 				const askedKey = readTurnKey(msg.id);
-				const turnKey = askedKey && keyFreeInConversation(persistentAgentIdForSession, persistentConversationId, askedKey, continuing) ? askedKey : undefined;
-				const startedTurn = beginPersistentAgentTurn(persistentAgentIdForSession, persistentConversationId, { connectionId, key: turnKey });
+				const turnKey = askedKey && keyFreeInConversation(persistentAgentIdForSession, persistentConversationId, askedKey, continuing, !!fromLine) ? askedKey : undefined;
+				// A scheduled answer is no person's: a card that acts under its account is that person's, any other is for any page that may change the room (ui_response).
+				const asker = fromLine ? fromLine.asker : from && !fromSchedule ? askerOf(from) : undefined;
+				// On a shared server the turn's failure line is the person's who started it, a schedule's nobody's: kept with its key.
+				const askedBy = !isSharedServer() ? undefined : fromSchedule ? null : asker?.kind === "person" ? authorOfPerson(asker.who) : undefined;
+				const startedTurn = beginPersistentAgentTurn(persistentAgentIdForSession, persistentConversationId, { connectionId, key: turnKey, ...(resent ? { resent } : {}), ...(askedBy !== undefined ? { askedBy } : {}) });
 				if (!startedTurn.turnId) throw new Error("persistent-agent turn id was not created");
 				persistentTurnId = startedTurn.turnId;
 				if (fromSchedule) {
@@ -3599,16 +5582,41 @@ ${lines.join("\n")}`;
 					fromSchedule.declinedBefore = autoDeclinedQuestions.titles().length;
 					uiContext.declineUnansweredAfter(roomQuietSpell(), SCHEDULED_QUESTION_DECLINED);
 				}
+				if (fromLine) {
+					fromLine.began = true;
+					// A question no page answers within the quiet spell is declined, so the line never waits on a sender who is away.
+					uiContext.declineUnansweredAfter(roomQuietSpell(), LINE_QUESTION_DECLINED);
+				}
+				turnsBegun++;
+				held.began = true;
 				// Out of the saved conversation now, and out of every later write, however late an older copy of the page's arrives.
-				if (editedAwayIds.length) try { removeEditedAwayItems(persistentAgentIdForSession, persistentConversationId, editedAwayIds); } catch {}
-				// A scheduled answer is no person's: any page answers it.
-				const asker = from && !fromSchedule ? askerOf(from) : undefined;
-				activePersistentWebTurn = { turnId: persistentTurnId, stopLimit, promptSettled: false, ...(typeof startedTurn.startedAt === "number" ? { startedAt: startedTurn.startedAt } : {}), ...(asker ? { asker } : {}) };
+				if (editedAwayIds.length) {
+					try { removeEditedAwayItems(persistentAgentIdForSession, persistentConversationId, editedAwayIds); } catch {}
+				}
+				activePersistentWebTurn = { turnId: persistentTurnId, stopLimit, promptSettled: false, ...(typeof startedTurn.startedAt === "number" ? { startedAt: startedTurn.startedAt } : {}), ...(asker ? { asker } : {}), ...(fromSchedule ? { account: fromSchedule.ask.account } : {}) };
+				// What the forget tool reads for this answer: only a message a person typed asks it (a Try again's is the failed
+				// answer's), and a waiting message's sender is read from a page of theirs in the room now.
+				let askerPage: RoomPage | undefined = fromSchedule ? undefined : from;
+				if (fromLine) roomHosts.get(persistentAgentIdForSession)?.hasPage((page) => (answersFor(page, fromLine.asker) ? ((askerPage = page), true) : false));
+				forgetTurn = { ...(fromSchedule ? { typed: [] } : continuing ? typedSinceLastAnswer((session as any)?.sessionManager) : { typed: [userAuthoredPromptText(String(msg.text ?? ""))] }), from: askerPage, read: false, ran: false };
+				// For the rooms list and the room's status, which say whose answer a card waits for, and for the asker's removal.
+				releaseRoomQuestions = trackRoomQuestions(persistentAgentIdForSession, { asker, waiting: () => uiContext.hasOpenQuestions(), pagesChanged: reviewAskerAway, accountLooked: declineGoneAccountCards, nobodyCanAnswer: (sentence) => {
+					// Its asker was removed: nobody may answer this answer's questions, and nobody who may stop it is left, so the away limits count from here.
+					uiContext.detach(sentence, true);
+					if (!awayLimits?.everyone && !serverStopping()) armAwayLimits();
+				} });
 				turnProgress.toolsRunning.clear();
 				// The last turn's Stop answered its questions; this turn asks again.
 				uiContext.reopen();
 				answerFolders = new AnswerFolders();
 				answerSites = new AnswerSites();
+				roomPython.newAnswer();
+				// A room whose Commands are on starts getting the app's Python ready now, so the answer's thinking covers the download.
+				try {
+					if (resolvePersistentRoomEffectiveWorkspacePolicy(persistentAgentIdForSession, persistentConversationId)?.bashEnabled === true) roomPython.prepare();
+				} catch {
+					// An unreadable policy runs no command, so nothing to prepare.
+				}
 				try {
 					answerFree = boundBoxed() && roomReachesFreely(persistentAgentIdForSession, persistentConversationId, boundProtection, conversationFolderNow());
 				} catch {
@@ -3627,6 +5635,7 @@ ${lines.join("\n")}`;
 				resetTurnTrace();
 				turnSteps = createTurnStepLog(turnKey);
 				pendingSteers = [];
+				requeueing = [];
 				takenAuthors = [];
 				// The last turn's pieces end here: its taken messages, and a landing the page never answered for.
 				keepPiece("taken messages", () => dropTakenSteers(persistentAgentIdForSession, persistentConversationId));
@@ -3641,7 +5650,9 @@ ${lines.join("\n")}`;
 				// unknown and clients fall back to their conservative rule.
 				turnFrameBuffer = [];
 				turnFrameBufferBytes = 0;
-				turnReplayOverflowed = false;
+				turnRecord = "whole";
+				turnOpeningFrames = null;
+				newestMessageAt = 0;
 				turnFrameSeq = 0;
 				updateReattachBufferProbe();
 				if (continuing) {
@@ -3657,10 +5668,36 @@ ${lines.join("\n")}`;
 					lastPromptTurnStart = { anchorItemId: turnStartAnchorItemId, earlierPromptsAfterAnchor: earlierPromptsAtArrival, promptKept: true, ...(turnKey ? { questionId: turnKey } : {}) };
 				}
 				const author = asker?.kind === "person" ? authorOfPerson(asker.who) : undefined;
+				// Before its held copies go, and before the turn's Memory decision is read below: no wait comes between.
+				try { takeHeldMarks(); } catch (error) { app.log.warn({ err: error }, "the held copies' Memory marks could not be read again as the turn starts; their marks as it arrived stand"); }
+				heldSentOn();
+				// The room's connectors this answer can't use, as the person it is for may not: a line each, after the message.
+				const connectorLines = isSharedServer() && turnKey && !continuing ? connectorLinesFor(persistentAgentIdForSession, answerAskerOf(persistentAgentIdForSession), fromSchedule !== undefined, turnKey) : [];
 				keyedTurn = turnKey
-					? { key: turnKey, continued: continuing, ...(continuing ? {} : { shown: readShownPrompt(msg.shown) }), strippedText: continuing ? "" : userAuthoredPromptText(String(msg.text ?? "")), startAnchorId: turnStartAnchorItemId, ...(typeof startedTurn.startedAt === "number" ? { startedAt: startedTurn.startedAt } : {}), steps: turnSteps, ...(editLine ? { editLine } : {}), ...(author ? { author } : {}) }
+					? { key: turnKey, continued: continuing, ...(continuing ? {} : { shown: readShownPrompt(msg.shown) }), strippedText: continuing ? "" : userAuthoredPromptText(String(msg.text ?? "")), startAnchorId: turnStartAnchorItemId, ...(typeof startedTurn.startedAt === "number" ? { startedAt: startedTurn.startedAt } : {}), steps: turnSteps, ...(editLine ? { editLine } : {}), ...(author ? { author } : {}), ...(connectorLines.length ? { connectorLines } : {}) }
 					: null;
-				if (keyedTurn) keepKeyedTurnRunning(keyedTurn, persistentTurnId, startedTurn.startedAt ?? Date.now());
+				// Try again follows the switch as its message first reached the assistant: carrying on the failed turn, the turn's
+				// own; sending it again whole (`again`, the page's id for it), that message's decision as it was kept, whatever was
+				// said since. One the room can't find stays out.
+				const sentAgain = msg.type === "prompt" && (msg.again === true || typeof msg.again === "string");
+				// A message whose note tells the assistant of an answer learning keeps out (what an edit's replaced answer did, what
+				// was seen of an answer a Stop or a cut ended) is sent as while off: that note is lost, never the answer let in.
+				const tellsOfKeptOut = (): boolean => !continuing && (editNoteKeptOut(session as any) || (!!answerNoteFor(session!.agent.state.messages.at(-1)) && answersKeptOut()));
+				const decideAtSend = (leaf: string | null, sessionFile: string | undefined, branch: readonly any[]): TurnAtSend => continuing ? carriedOnTurn(leaf, sessionFile ? answersMessageSentOff(sessionFile, branch) : answersOldMessageSentOff(persistentAgentIdForSession, persistentConversationId))
+					: sentAgain ? carriedOnTurn(leaf, messageSentOff(persistentAgentIdForSession, persistentConversationId, readTurnKey(msg.again)) || tellsOfKeptOut())
+					: turnAtSend(persistentAgentIdForSession, leaf, msg.memoryOff === true || tellsOfKeptOut());
+				// A conversation of the old format has no session file: its turn's items are marked by their ids, before the
+				// running record keeps its question, which a restart lands.
+				const oldAtSend = !(session as any).sessionManager?.getSessionFile?.() && !session!.isStreaming ? decideAtSend(null, undefined, []) : undefined;
+				if (oldAtSend) noteOldTurnAtSend(persistentAgentIdForSession, persistentConversationId, keyedTurn?.key, turnStartAnchorItemId, continuing ? "" : String(msg.text ?? ""), oldAtSend);
+				const keptRunning = !!keyedTurn && keepKeyedTurnRunning(keyedTurn, persistentTurnId, startedTurn.startedAt ?? Date.now());
+				if (keptRunning) held.letHeldGo?.();
+				// The waiting message is the turn's once its running record holds it, which is how a cut finds it: it leaves the
+				// line. Without that record it stays, marked begun and shown to nobody, until its turn ends (runLineHead).
+				if (fromLine) {
+					if (keptRunning) try { dropLineEntries(persistentAgentIdForSession, persistentConversationId, [fromLine.entry.id]); } catch (error) { app.log.warn({ err: error }, "taking an answered message out of the waiting line failed"); }
+					tellLine();
+				}
 				// Every other page on the room is shown the question and how its parts are named before the answer's first
 				// frame, marked as a new answer's start, not a catch-up into one it already shows.
 				if (roomSocket) {
@@ -3669,6 +5706,7 @@ ${lines.join("\n")}`;
 					roomSocket.sendToOthers(JSON.stringify({ type: "turn_reattach_replay_done", turnId: persistentTurnId }), from);
 				}
 				if (keyedTurn && !continuing) sendSenders([[keyedTurn.key, keyedTurn.author]]);
+				tellHostOfRoomLines(persistentAgentIdForSession, persistentConversationId, connectorLines);
 				const sessionAtPromptStart = session;
 				// Reasoning effort for this turn. `effort` on a prompt frame behaves
 				// exactly like the effort frame: the raw level is stored for this
@@ -3696,47 +5734,101 @@ ${lines.join("\n")}`;
 				// On a shared server the page lists its transfers beside its text (`transfers`), and the server puts them in
 				// front, from the stored queue and the page's own not yet saved, in the same step that takes them: a
 				// transfer another page's message carried, or one a page names again, is never sent twice.
-				const listsTransfers = !continuing && !fromSchedule && isSharedServer() && Array.isArray(msg.transfers);
+				// On the desktop every new message takes them, listed or not: the server joins answers into the queue itself, and
+				// the page may not know of the newest yet.
+				const listsTransfers = !continuing && !fromSchedule && (!isSharedServer() || Array.isArray(msg.transfers));
+				promptTransfers = [];
 				if (listsTransfers) {
-					try { promptText = composeOutgoingPromptWithHandoffs(takePendingTransfersForMessage(persistentAgentIdForSession, persistentConversationId, msg.transfers), promptText); } catch (error) { app.log.warn({ err: error }, "failed to take the consult pending-transfer queue on prompt"); }
+					try {
+						const carried = isSharedServer() ? takePendingTransfersForMessage(persistentAgentIdForSession, persistentConversationId, msg.transfers) : claimTransfersForMessage(persistentAgentIdForSession, persistentConversationId, msg.transfers);
+						if (!isSharedServer()) promptTransfers = carried;
+						promptText = composeOutgoingPromptWithHandoffs(carried, promptText);
+					} catch (error) { app.log.warn({ err: error }, "failed to take the consult pending-transfer queue on prompt"); }
 				}
+				// In a conversation of the old format, an answer that joined while off, now in front of the message, takes the turn out
+				// of learning with it, before the assistant reads it; the task results in front stay out with a turn sent while off.
+				const oldDecided = oldAtSend && sentAsWhileOff(persistentAgentIdForSession, persistentConversationId, promptTransfers, oldAtSend);
+				if (oldDecided?.memoryOff && !oldAtSend?.memoryOff) noteOldTurnAtSend(persistentAgentIdForSession, persistentConversationId, keyedTurn?.key, turnStartAnchorItemId, "", oldDecided);
+				if (oldDecided) noteOldTransfersAtSend(persistentAgentIdForSession, persistentConversationId, promptTransfers, oldDecided);
 				const userText = continuing ? "" : promptText;
 				// Only what the person typed lands: never the model-written handoff
 				// blocks or app-written attachment notes the client prepends.
 				currentTurnUserTextForLanding = userAuthoredPromptText(userText);
-				// Consult MR-5 hardening: this prompt has consumed any queued handoff
-				// blocks (the client prepended them to userText; a message that lists
-				// them apart took them above). Clear the persisted
-				// queue now, atomically with the consume, so a crash or a reordered
-				// client save can never re-queue an already-sent block. Best-effort:
-				// never let it break the turn.
-				// A scheduled prompt carries none of them: they wait for the person's next message.
-				// On a shared server only a message that lists its transfers takes them: one the box did not send leaves the queue for the next.
-				if (!continuing && !fromSchedule && !isSharedServer()) try { clearPersistentAgentThreadPendingHandoffs(persistentAgentIdForSession, persistentConversationId); } catch (error) { app.log.warn({ err: error }, "failed to clear consult pending-transfer queue on prompt"); }
+				// On a shared server the take above records the blocks as carried and clears the stored queue in the same step, so
+				// a crash or a reordered save never queues a sent block again; on the desktop they leave it once the session file
+				// holds the message (settleCarriedTransfers). A scheduled prompt carries none of them: they wait for the person's next message. On a
+				// shared server only a message that lists its transfers takes them.
 				preparePromptDiagnosticsTurn("user");
 				// The session read the sign-ins when it bound; one made since (after
 				// a turn failed on a key that no longer worked) is read now, so this
 				// message runs on it. One file read per message.
 				try { session!.modelRegistry.authStorage.reload(); } catch (error) { app.log.warn({ err: error }, "reading the sign-ins before the turn failed"); }
 				leafBeforePrompt = (session as any).sessionManager?.getLeafId?.();
+				// While the runtime still asks an earlier message again, the session refuses this one: the earlier note stands.
+				const sessionFileAtSend: string | undefined = (session as any).sessionManager?.getSessionFile?.();
+				const branchAtSend = (session as any).sessionManager?.getBranch?.() ?? [];
+				// An answer that joined while off, now in front of the message, takes the turn out of learning with it.
+				const atSend = oldDecided ? undefined : decideAtSend(leafBeforePrompt ?? null, sessionFileAtSend, branchAtSend);
+				const decided = oldDecided ?? sentAsWhileOff(persistentAgentIdForSession, persistentConversationId, promptTransfers, atSend!);
+				// Kept out only for that answer, with Learning on, her own words are learned as she typed them.
+				learnTypedOwed = atSend && !atSend.memoryOff && decided.memoryOff && !continuing && !fromSchedule && !session!.isStreaming && sessionFileAtSend ? { sessionFile: sessionFileAtSend, typed: currentTurnUserTextForLanding } : undefined;
+				if (!continuing) {
+					try { noteMessageAtSend(persistentAgentIdForSession, persistentConversationId, askedKey, decided); } catch (error) { app.log.warn({ err: error }, "a message's Memory decision could not be kept, so a Try again of it stays out of learning"); }
+				}
+				sentForMarks = session!.isStreaming ? null : decided;
+				if (sentForMarks && sessionFileAtSend) await noteTurnAtSend(persistentAgentIdForSession, sessionFileAtSend, sentForMarks, branchAtSend);
+				if (sentForMarks) forgetTurn.sent = { sessionFile: sessionFileAtSend, at: continuing && forgetTurn.startsAfter !== undefined ? { ...sentForMarks, leafBefore: forgetTurn.startsAfter } : sentForMarks };
 				// The sites the person names count from this message on; a carried-on turn's first message is already in, so its last one alone counts.
 				if (!continuing && leafBeforePrompt !== undefined) answerSites.startsAfter(leafBeforePrompt);
 				if (continuing) {
 					pickedSkillAgain(session!);
-					await stopLimit.race(session!.continueAfterFailure());
+					await stopLimit.race(withStopKeptBeforeStart(answerKey, session!.continueAfterFailure()));
 				}
 				else {
 					// The note goes only to the model: the consent text above and the bubble keep the person's words.
 					// After a server stop, only while the model was told nothing since: its own history still ends on the stopped answer,
 					// also after a refused message went back to the box, and after another restart. The file may not hold the last exchange yet.
 					const stoppedLast = session!.agent.state.messages.at(-1) as { role?: string; stopReason?: string } | undefined;
-					sentNote = readAnswerNote(persistentAgentIdForSession, persistentConversationId) ?? (stoppedLast?.role === "assistant" && stoppedLast.stopReason === "aborted" ? serverStopNoteAtArrival ?? undefined : undefined);
+					// Best effort: notes that can't be read now go with a later message, and this one goes without them.
+					let roomNotes: { readonly notes: readonly RoomNoteForModel[]; given(): void } | undefined;
+					if (!fromSchedule) {
+						try { roomNotes = await serverHooks().notesBeforeMessage?.(persistentAgentIdForSession, persistentConversationId); } catch (error) { app.log.warn({ err: error }, "the room's notes could not be read before the message, which goes without them"); }
+					}
+					notesGiven = roomNotes?.given;
+					// Notes an Undo under a forget's answer brought back, notes she added or reworded by hand, and where the Memory
+					// switch stands after a flip: the chat above may say otherwise, so the line in front of her message says what
+					// changed. Told once, with a message that stays.
+					// A note deleted again since is not told; memory that can't be read now leaves them for a later message.
+					let memoryChanges = continuing ? [] : memoryToTell(persistentAgentIdForSession, persistentConversationId);
+					let memoryBack: string[] = [];
+					let memoryByHand: string[] = [];
+					const memorySwitched = memoryChanges.filter((change) => change.switched !== undefined).at(-1)?.switched;
+					if (memoryChanges.some((change) => change.back.length > 0 || change.byHand?.length)) {
+						try {
+							const notes = new Map(loadMemoryDocument(persistentAgentIdForSession, { migrate: false }).doc.topics.flatMap((topic) => topic.entries.map((entry) => [entry.id, entry.text] as const)));
+							memoryBack = [...new Set(memoryChanges.flatMap((change) => change.back))].flatMap((noteId) => notes.get(noteId) ?? []);
+							memoryByHand = [...new Set(memoryChanges.flatMap((change) => change.byHand ?? []))].flatMap((noteId) => notes.get(noteId) ?? []);
+						} catch (error) {
+							app.log.warn({ err: (error as Error).message }, "memory could not be read before the message, which goes without saying what changed in it");
+							memoryChanges = memoryChanges.filter((change) => change.back.length === 0 && !change.byHand?.length);
+						}
+					}
+					if (memoryChanges.length) {
+						const roomNotesGiven = notesGiven;
+						const toldWith = keyedTurn?.key;
+						notesGiven = () => {
+							try { roomNotesGiven?.(); } finally { memoryTold(persistentAgentIdForSession, persistentConversationId, memoryChanges, toldWith); }
+						};
+					}
+					sentNote = answerNoteFor(stoppedLast);
 					setAnswerNote(undefined);
 					// Before the answer's first frame: the page takes the replaced message and answer out, and says what was not undone.
 					if (edit && editTaken) sendTurnFrame({ type: "edit_applied", replaces: edit.replaces, ...(editLine ? { line: editLine } : {}) });
+					// A scheduled run's prompt and steps are the app's, never learned as hers (memory-off-marks.ts).
+					if (fromSchedule && !continuing) markScheduledPrompt(session!.sessionManager);
 					// What an edit's step back left done, for the edited message and for the same text sent again after a failed attempt.
 					// A scheduled prompt is the app's text, not the person's: a "/name" at its start is never read for a pick.
-					await stopLimit.race(session!.prompt(withPersistentRoomRestoredLiveThreadContext(withAnswerNote(sentNote, withEditNote(continuing ? [] : keptBeforeNextMessage(session as any), fromSchedule ? userText : withPickedSkill(userText, asker?.kind === "person" ? asker.who : undefined)))), serverHooks().promptOptions?.()));
+					await stopLimit.race(withStopKeptBeforeStart(answerKey, session!.prompt(withPersistentRoomRestoredLiveThreadContext(withMemoryChanged({ back: memoryBack, byHand: memoryByHand, ...(memorySwitched === undefined ? {} : { switched: memorySwitched }) }, withRoomNotes(roomNotes?.notes ?? [], withAnswerNote(sentNote, withEditNote(continuing ? [] : keptBeforeNextMessage(session as any), fromSchedule ? userText : withPickedSkill(userText, asker?.kind === "person" ? asker.who : undefined)))))), serverHooks().promptOptions?.())));
 				}
 				if (!activePersistentWebTurn?.terminalReason) setActivePersistentWebTurnTerminalReason("completed");
 				await flushSessionEvents();
@@ -3746,16 +5838,24 @@ ${lines.join("\n")}`;
 				// A message the runtime is about to ask again, once it shortened the conversation, stays where it is.
 				const askedAgain = overflowRecovery ? await stopLimit.race(overflowRecovery) : false;
 				overflowRecovery = undefined;
+				askedAgainPastTurn = askedAgain;
 				// A turn an away limit stopped, even in a wait to ask again, keeps its message above under the stop's line.
 				// A scheduled prompt was the app's: it is never handed to anyone.
-				if (!fromSchedule && session === sessionAtPromptStart && !askedAgain && !activePersistentWebTurn?.awayLimit) returnedPrompt = await stopLimit.race(stepBackFromFailedPrompt(session as any, { stopped: activePersistentWebTurn?.terminalReason === "cancelled" || activePersistentWebTurn?.stoppedByServer === true, shown: userText }));
+				if (!fromSchedule && session === sessionAtPromptStart && !askedAgain && !activePersistentWebTurn?.awayLimit) {
+					// A message with files goes back with their names when nothing was put in front of it (a transfer is the room's).
+					const shownAtSend = readShownPrompt(msg.shown);
+					const withFiles = shownAtSend?.files.length && userText === String(msg.text ?? "") ? { typed: shownAtSend.text, wire: userText, files: shownAtSend.files.map((file) => file.name) } : undefined;
+					returnedPrompt = await stopLimit.race(stepBackFromFailedPrompt(session as any, { stopped: activePersistentWebTurn?.terminalReason === "cancelled" || activePersistentWebTurn?.stoppedByServer === true, shown: userText, ...(withFiles ? { withFiles } : {}) }));
+				}
+				// The notes in front of a message that stayed in the conversation were given; one handed back gave none.
+				if (returnedPrompt === undefined && session === sessionAtPromptStart) try { notesGiven?.(); } catch (error) { app.log.warn({ err: error }, "failed to mark the conversation's notes as given"); }
 				// A message handed back to the box got no answer, and a turn whose last attempt failed did not finish, whatever stayed above:
 				// either ends failed, never as a finished response.
 				const lastMessage = sessionAtPromptStart?.agent.state.messages.at(-1);
 				const endedFailed = stoppedForQuota || (lastMessage?.role === "assistant" && lastMessage.stopReason === "error");
 				if ((returnedPrompt || endedFailed) && activePersistentWebTurn?.turnId === persistentTurnId && activePersistentWebTurn.terminalReason === "completed") activePersistentWebTurn.terminalReason = "failed";
 				// A detached turn skips the auto-summarize recovery prompt: it is a
-				// rescue for a user watching a thin answer, and nobody is watching.
+				// rescue for a user watching an answer that never came, and nobody is watching.
 				// A turn that did not finish cleanly skips it too: after Stop, the
 				// tool-only shape IS the cancellation, not a missing answer, and the
 				// recovery would start a fresh paid turn the user just declined. So
@@ -3768,13 +5868,19 @@ ${lines.join("\n")}`;
 			} catch (e) {
 				// The turn was refused after the edit's guard passed: the saved conversation still holds the message and its answer.
 				if (edit && !persistentTurnId) {
-					reply({ type: "edit_refused", replaces: edit.replaces, reason: "running", held: readHeldMessages(persistentAgentIdForSession, persistentConversationId) });
+					reply({ type: "edit_refused", replaces: edit.replaces, reason: "running", held: heldShownTo(fromReq, persistentAgentIdForSession, readHeldMessages(persistentAgentIdForSession, persistentConversationId)) });
 					return;
 				}
-				// Sent while an answer is still running: only this window hears of it, and the running turn is left alone.
+				// Sent while an answer is still running: only this window hears of it, and the running turn is left alone. The page
+				// puts back the message the refusal names, its own; on a shared room, an answer for someone else is named as a
+				// message sent into it is. The store's own sentence never reaches a page.
 				if ((e as any)?.code === "turn_running" && !persistentTurnId) {
+					const runningFor = claimedCookingTurn?.asker ?? activePersistentWebTurn?.asker;
+					// An answer that isn't the sender's own took the room first: the message waits in the line.
+					if (mayJoinLine() && !(runningFor && answersFor(from!, runningFor))) return joinTheLine();
+					const answering = isSharedServer() && from && runningFor && !answersFor(from, runningFor) ? askedByOf(runningFor) : undefined;
 					// While a scheduled answer runs the page keeps the message queued, to go next, instead of in its box.
-					reply({ type: "error", code: "turn_running", message: (e as Error).message, ...(scheduledTurn ? { scheduledAnswer: true } : {}) });
+					reply({ type: "error", code: "turn_running", message: ANSWER_RUNNING, ...(typeof msg.id === "string" ? { id: msg.id } : {}), ...(answering ? { answering } : {}), ...(scheduledTurn ? { scheduledAnswer: true } : {}) });
 					return;
 				}
 				promptDiagnosticsPendingTurn = undefined;
@@ -3786,7 +5892,11 @@ ${lines.join("\n")}`;
 				if (!activePersistentWebTurn?.terminalReason) setActivePersistentWebTurnTerminalReason("failed");
 				// A room that can't read its own files says so with its code, so the page can put the message back.
 				if ((e as any)?.code === "room_files_unreadable") {
-					sendTurnFrame({ type: "error", message: (e as Error).message, code: "room_files_unreadable" });
+					const refused = { type: "error", message: (e as Error).message, code: "room_files_unreadable", ...(typeof msg.id === "string" ? { id: msg.id } : {}) };
+					// On a shared server, a page's message refused before its turn began: no other page saw it, so only its own hears
+					// of it. A schedule's or the line's start keeps the turn's frame, which its own refusal reads.
+					if (!persistentTurnId && isSharedServer() && !fromSchedule && !fromLine) reply(refused);
+					else sendTurnFrame(refused);
 					return;
 				}
 				// The turn's failure frame belongs to the turn stream, so a
@@ -3795,10 +5905,15 @@ ${lines.join("\n")}`;
 				const credential = failedTurnCredential(String((session as any)?.model?.provider ?? ""), (e as Error).message);
 				const credentialKey = credential === "signed-out" ? undefined : credential;
 				noteKeyOutcome(String((session as any)?.model?.provider ?? ""), credential, activePersistentWebTurn?.startedAt);
-				sendTurnFrame({ type: "error", message: (e as Error).message, ...(credentialKey ? { credentialKey } : {}), ...((e as any)?.code === "conversation_moved" ? { code: "conversation_moved" } : {}) });
-				// Refused before the message reached the conversation (no key at all): the room said why, and only typed text goes back in the box.
+				const failed = { type: "error", message: (e as Error).message, ...(credentialKey ? { credentialKey } : {}), ...((e as any)?.code === "conversation_moved" ? { code: "conversation_moved" } : {}), ...(typeof msg.id === "string" ? { id: msg.id } : {}) };
+				// On a shared server, a page's start refused before its turn began (a Remember reading, a room moved on) says so in
+				// the room's own words, on that page alone: no other page saw the message, and no model was asked yet. A schedule's
+				// or the line's start keeps the turn's frame, so a schedule refused this way waits for its next tick.
+				if (!persistentTurnId && isSharedServer() && !fromSchedule && !fromLine) reply(failed);
+				else sendTurnFrame(failed);
+				// Refused before the message reached the conversation (no key at all): the room said why, and only typed text is held for its sender, not sent.
 				const typedOnly = userAuthoredPromptText(String(msg.text ?? ""));
-				if (!fromSchedule && (e as any)?.code !== "conversation_moved" && leafBeforePrompt !== undefined && (session as any)?.sessionManager?.getLeafId?.() === leafBeforePrompt && typedOnly.trim() && typedOnly.trim() === promptText.trim()) returnedPrompt = { text: typedOnly.trim(), notice: true };
+				if (!fromSchedule && (e as any)?.code !== "conversation_moved" && leafBeforePrompt !== undefined && (session as any)?.sessionManager?.getLeafId?.() === leafBeforePrompt && typedOnly.trim() && typedOnly.trim() === promptText.trim()) returnedPrompt = { text: typedOnly.trim(), ...refusedCredential((session as any)?.model, credential) };
 				sendContextReading();
 			} finally {
 				// Refused before its turn began: no settle comes to end a session bound for it.
@@ -3807,7 +5922,10 @@ ${lines.join("\n")}`;
 					returnUntakenSteers();
 					const turn = activePersistentWebTurn?.turnId === persistentTurnId ? activePersistentWebTurn : null;
 					if (turn) turn.promptSettled = true;
+					// Read before the turn ends, while no switch can move it.
+					const answeredOn = (session as any)?.model as { provider: string; id: string } | undefined;
 					roomActiveAt = Date.now();
+					if (fromLine) uiContext.declineUnansweredAfter(null, "");
 					if (fromSchedule && scheduledTurn === fromSchedule) {
 						scheduledTurn = null;
 						uiContext.declineUnansweredAfter(null, "");
@@ -3827,10 +5945,11 @@ ${lines.join("\n")}`;
 					}
 					// Handed back unanswered, the message carries its note again when it is sent again.
 					if (returnedPrompt && sentNote) setAnswerNote(sentNote);
-					// After the finish, so the message it hands back can be sent at once.
-					// On a room socket it goes back into its sender's box alone, while that page is there.
-					if (returnedPrompt && roomSocket && from && roomSocket.has(from)) reply({ type: "prompt_returned", ...returnedPrompt });
-					else if (returnedPrompt) sendTurnFrame({ type: "prompt_returned", ...returnedPrompt });
+					// After the finish, so the message it hands back can be sent at once. It goes to no box, where the next answer
+					// would bury it and a reload lose it: its words become its sender's held message, marked not sent, page open or not
+					// (giveBack: a line turn's from runLineHead, a page's once its turn has landed, below).
+					const sender = returnedPrompt && roomSocket && !fromLine && from ? authorOfPerson(pagePerson(from.req)) : undefined;
+					if (returnedPrompt && fromLine) fromLine.returned = returnedPrompt;
 					if (returnedPrompt && lastPromptTurnStart) lastPromptTurnStart.promptKept = false;
 					// Land the detached outcome right after the turn-state finish:
 					// writePersistentAgentThread asserts no turn is in flight (the
@@ -3858,6 +5977,8 @@ ${lines.join("\n")}`;
 						if (detachedCookingTurnHandles.get(persistentAgentIdForSession) === cookingHandle) detachedCookingTurnHandles.delete(persistentAgentIdForSession);
 					}
 					const keyedSettle = keyedTurn?.steps === turnSteps ? keyedTurn : null;
+					// Who stopped it, only when their Stop ended it: one that came as it ended on its own did nothing.
+					const stoppedBy = turn?.terminalReason === "cancelled" ? turn.stoppedBy : undefined;
 					if (keyedSettle) {
 						// Stop after the model finished: the last message lands as the page showed it.
 						if (revealCutAtSettle !== undefined) {
@@ -3877,7 +5998,7 @@ ${lines.join("\n")}`;
 								const watched = (!detachedFromClient && !stopCut) || watchedByAdopter;
 								const terminalReason = turn?.terminalReason ?? "failed";
 								const stopped = terminalReason === "cancelled" || terminalReason === "disconnect_cancelled";
-								const cutUntold = endedByForce && stopped && !stopCut && cutLeftUntold(keyedSettle.key, turn?.linesAtStop, detachedFromClient ? watchedByAdopter : socket.readyState === socket.OPEN);
+								const cutUntold = endedByForce && stopped && !stopCut && !stoppedBy && cutLeftUntold(keyedSettle.key, turn?.linesAtStop, detachedFromClient ? watchedByAdopter : socket.readyState === socket.OPEN);
 								landKeyed(keyedLandingItemsOf(keyedSettle, terminalReason, { watched, stopCut, awayLimit: turn?.awayLimit, cutUntold }), watched ? null : { turnId: persistentTurnId, terminalReason });
 							}
 						} catch (error) {
@@ -3909,9 +6030,45 @@ ${lines.join("\n")}`;
 						if (settledTurnLandingSnapshot && socket.readyState !== socket.OPEN) landSettledTurnIfUnpersisted();
 					}
 					revealCutAtSettle = undefined;
-					if (activePersistentWebTurn?.turnId === persistentTurnId) activePersistentWebTurn = null;
+					if (activePersistentWebTurn?.turnId === persistentTurnId) {
+						// What the session file holds is the model's; the answers of a message it lacks (refused, or lost before
+						// the save) stay in the stored queue, and a take-out after it goes through.
+						settleTransfers();
+						promptTransfers = [];
+						learnTypedOwed = undefined;
+						activePersistentWebTurn = null;
+					}
+					releaseRoomQuestions();
+					// Sent with Memory off: what the turn added is marked before any close carries the marks to a new file. One the
+					// runtime asks again keeps its note, which holds the answer still to come until the close or the next message.
+					// An answer that took a "forget" is marked the same way from right after her message, whatever it did, so no learn
+					// saves a note about the request from its steps; her message stays to be learned.
+					const markedOff = sentForMarks && (sentForMarks.memoryOff || (forgetTurn.ran && !isSharedServer())) ? { ...(forgetTurn.ran && forgetTurn.sent ? forgetTurn.sent.at : sentForMarks), memoryOff: true } : null;
+					if (markedOff && session && !askedAgainPastTurn) {
+						try {
+							await markTurnSentWhileOff(persistentAgentIdForSession, (session as any).sessionManager?.getSessionFile?.(), markedOff, (session as any).sessionManager?.getBranch?.() ?? []);
+						} catch (error) {
+							app.log.warn({ err: error, agentId: persistentAgentIdForSession }, "a turn sent with Memory off could not be marked");
+						}
+					}
+					// A one-chat room's close waits for the runtime's ask-again, which runs on this session past the turn.
+					const closesAtEnd = oneChatOn(persistentAgentIdForSession);
+					closeAfterRetry = closesAtEnd && askedAgainPastTurn;
+					const closing = closesAtEnd && !askedAgainPastTurn ? startCloseAtTurnEnd() : Promise.resolve();
+					// A failed message goes back once that close is done, so its offer settles in the file the conversation goes on in.
+					if (returnedPrompt && !fromLine) {
+						await closing;
+						await giveBack(returnedPrompt, sender);
+					}
+					// Said in a line after the answer, in each reader's words; a line that can't be written changes nothing else.
+					if (stoppedBy) try { appendRoomChangeLine(persistentAgentIdForSession, { kind: "stopped", by: stoppedBy }); } catch (error) { app.log.warn({ err: error }, "failed to write who stopped the answer"); }
+					serverHooks().answerLanded?.(persistentAgentIdForSession);
+					// A window that stepped back into the answer (its claimant) was shown it whole, as this connection was.
+					if (!isSharedServer()) tellLanded(persistentAgentIdForSession, persistentConversationId, [connectionId, ...(cookingHandle?.claimantConnectionId ? [cookingHandle.claimantConnectionId] : [])]);
 					// The message is done, so a session bound for it after every page left ends with it.
 					if (!detachedFromClient) endSessionLeftDuringRebind();
+					// The answer is over, and with it any away limit a removal or an absent asker armed while others stayed in the room.
+					if (!detachedFromClient) clearAwayLimits();
 					// Detached settle: this connection's ownership ends here — the
 					// away limits, the cooking flag, this closure's own lock record
 					// (owner-checked, so inert after an adoption takeover) and the
@@ -3959,32 +6116,17 @@ ${lines.join("\n")}`;
 						uiContext.detach(LEFT_ROOM_QUESTIONS_SENTENCE);
 						if (!detachedFromClient && !endingForBoundary) retireConnection();
 					}
+					// The answer has landed: the room learns behind it (memory-learn.ts), never in front of her next message. Only
+					// a turn that ended with an answer: a message offered back to the box, or one left above with no answer, is
+					// never learned, and a learn's line must not land between it and its failure line.
+					if (returnedPrompt === undefined && turn?.terminalReason !== "failed") requestLearn(persistentAgentIdForSession, persistentConversationId, learnNowAsked && !fromSchedule ? "now" : "mark");
+					// The room's old summaries become notes behind a message of hers that was answered, never behind a schedule's.
+					if (returnedPrompt === undefined && !fromSchedule && answeredOn && turn?.terminalReason === "completed") convertSummariesAfterAnswer(persistentAgentIdForSession, persistentConversationId, { provider: answeredOn.provider, model: answeredOn.id });
+					// Her next pause begins with this answer, whatever becomes of this connection.
+					armPauseLearn(persistentAgentIdForSession, persistentConversationId);
+					learnNowAsked = false;
 				}
 			}
-		} else if (msg.type === "returned_prompt_handled") {
-			const outcome = { type: "returned_prompt_outcome", kept: msg.kept === true, ...(lastPromptTurnStart?.questionId ? { id: lastPromptTurnStart.questionId } : {}) };
-			// On a room socket the sender took the question back into its box: every page takes it away now, and it is still offered until the box is cleared.
-			if (roomSocket && msg.kept !== true && msg.stillOffered === true) {
-				send(outcome);
-				return;
-			}
-			// The page keeps the message where it was when the box holds other text.
-			if (msg.kept === true && lastPromptTurnStart) lastPromptTurnStart.promptKept = true;
-			// The offer is answered, kept or not: its landing ends here. It lands before it goes, and lands alike if a kill makes it land twice.
-			const keptLanding = readKeptLanding(persistentAgentIdForSession, persistentConversationId);
-			if (keptLanding) {
-				try {
-					if (msg.kept === true) landKeyed(keptLanding, null);
-					dropKeptLanding(persistentAgentIdForSession, persistentConversationId);
-				} catch (error) { app.log.warn({ err: error }, "failed to land the kept persistent-room turn"); }
-			}
-			if (session && getPersistentAgentActiveTurnState(persistentAgentIdForSession, persistentConversationId).state === "idle") {
-				await settleReturnedPrompt(session as any, msg.kept === true);
-				// Kept, the message is in the conversation again.
-				if (msg.kept === true) sendContextReading();
-			}
-			// The sender's box decided: every page keeps the question, or takes it away.
-			if (roomSocket) send(outcome);
 		} else if (msg.type === "abort") {
 			// Stop after a reattach cancels the ADOPTED turn, which runs in
 			// the detaching connection's closure, through the same cancelling
@@ -3993,8 +6135,13 @@ ${lines.join("\n")}`;
 			// so its Stop can never abort a stream someone else is watching.
 			const cooking = claimedCookingTurn;
 			const shown = readShownChars(msg.shown);
+			if (!mayStop()) return;
+			// Send now cuts the answer for the person's next message, which then goes; a plain Stop keeps theirs from starting.
+			const stopper = from && isSharedServer() && msg.forNext !== true ? authorOfPerson(pagePerson(from.req)) : undefined;
+			if (stopper) holdLineOfPerson(stopper);
+			if (msg.forNext !== true) for (const waiting of stopsBeforeStart.values()) if (waiting.from === from) waiting.stop = { by: stopper };
 			if (cooking && !cooking.settled && cooking.claimantConnectionId === connectionId) {
-				await cooking.stop(connectionId, shown, msg.forNext === true);
+				await cooking.stop(connectionId, shown, msg.forNext === true, stopperOf());
 			} else {
 				returnUntakenSteers(msg.forNext !== true);
 				markStop(msg.forNext === true, shown);
@@ -4006,21 +6153,43 @@ ${lines.join("\n")}`;
 			// handle, claimant-checked like its Stop.
 			const read = readSteerRequest(msg);
 			const cooking = claimedCookingTurn;
-			// Another person's message goes in as any message does, and declines no question of the asker's.
+			// Only the person the answer is for adds to it; another person's message is refused, naming them, and goes back to their box.
 			const asker = cooking ? cooking.asker : activePersistentWebTurn?.asker;
-			const request = from && asker && !answersFor(from, asker) ? { ...read, declines: false } : read;
-			reply(cooking && !cooking.settled && cooking.claimantConnectionId === connectionId
-				? await cooking.steerTurn(connectionId, request, from && pagePerson(from.req))
-				: await routeSteer(request, from));
+			if (from && asker && !answersFor(from, asker)) {
+				reply({ type: "steer_refused", id: read.id, answering: askedByOf(asker) });
+				return;
+			}
+			const request = read;
+			const routed = cooking && !cooking.settled && cooking.claimantConnectionId === connectionId
+				? await cooking.steerTurn(connectionId, request, from && pagePerson(from.req), from)
+				: await routeSteer(request, from);
+			if (routed.type !== "steer_refused") heldSentOn();
+			reply(routed);
 		} else if (msg.type === "steer_withdraw") {
 			const id = typeof msg.id === "string" ? msg.id : "";
 			const cooking = claimedCookingTurn;
+			// Only the person the answer is for takes back what they added to it.
+			const asker = cooking ? cooking.asker : activePersistentWebTurn?.asker;
+			if (from && asker && !answersFor(from, asker)) {
+				reply({ type: "steer_withdraw_refused", id });
+				return;
+			}
 			const out = cooking && !cooking.settled && cooking.claimantConnectionId === connectionId
 				? await cooking.withdrawSteer(connectionId, id)
 				: await withdrawSteer(id);
+			// A held message sent again and taken back out of the answer: removed, an ending (noted, its record's copy erased,
+			// then gone); taken back to edit, held again as it was, for the page's edit of it to replace.
+			if (out && resendingCopyOf(id)) {
+				try {
+					if (msg.edit === true) clearResending(persistentAgentIdForSession, persistentConversationId, [id]);
+					else endHeldCopies(persistentAgentIdForSession, persistentConversationId, [id]);
+				} catch (error) { app.log.warn({ err: error }, "a held message taken back out of the answer could not be settled"); }
+				tellHeld();
+			}
 			reply(out ? { type: "steer_withdrawn", id, edit: msg.edit === true } : { type: "steer_withdraw_refused", id });
 		} else if (msg.type === "stop_reveal") {
 			// Stop after the model finished, while the page still showed the rest: the page's frozen copy is the record.
+			if (!mayStop()) return;
 			stopReveal(readShownChars(msg.shown));
 		} else if (msg.type === "consult") {
 			const consultId = String(msg.consultId ?? "").trim();
@@ -4030,112 +6199,265 @@ ${lines.join("\n")}`;
 			// state without string-matching the message. The stop's refusal carries
 			// its own code; other errors carry none.
 			const consultError = (message: string, code?: string) => reply({ type: "consult_error", consultId, message, ...(code ? { code } : {}) });
-			// Awaited only when it answers later, so that a Stop read with its consult still finds it.
-			const answer = serverHooks().roomRefusal?.(fromReq, String(msg.targetRoomId ?? "").trim());
-			const refused = answer instanceof Promise ? await answer : answer;
-			if (refused) return consultError(refused.message, refused.code);
+			// The rooms' answers waiting in this conversation for the person's next message, as the server keeps them.
+			const storedTransfers = (): string[] => {
+				try { return readConsultHandoffQueue(getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.pendingHandoffs); } catch { return []; }
+			};
 			// A consult queued behind the answer is sent the moment it ends: it waits for that turn to wind down, as a message does.
 			const windingDown = windingDownForThisWindow();
 			if (windingDown) {
-				await Promise.race([windingDown, new Promise((resolve) => setTimeout(resolve, TURN_WINDING_DOWN_WAIT_MS))]);
-				if (socket.readyState !== socket.OPEN || sessionDisposed) return;
+				await withinLimit(windingDown, TURN_WINDING_DOWN_WAIT_MS, () => undefined);
+				if (socket.readyState !== socket.OPEN || sessionDisposed || refusedNow()) return;
 			}
+			// Asked after the wait, so a person whose access to it ended meanwhile is refused: once the consult is registered below,
+			// the end of their access ends it. Awaited only when it answers later, so that a Stop read with its consult still finds it.
+			const answer = serverHooks().roomRefusal?.(fromReq, String(msg.targetRoomId ?? "").trim());
+			const refused = answer instanceof Promise ? await answer : answer;
+			if (refused) return consultError(refused.message, refused.code);
 			if (serverStopping()) {
 				consultError(SERVER_STOPPING_SENTENCE, SERVER_STOPPING_CODE);
 				return;
 			}
 			// Start gate: a consult may not start while this room is answering.
 			// (The reverse is allowed — prompts process normally during a consult.)
-			// An adopted cooking turn counts as answering too.
-			if (activePersistentWebTurn || (claimedCookingTurn && !claimedCookingTurn.settled)) {
+			// An adopted cooking turn counts as answering too. On a shared server
+			// only the person's own answer holds it back: a consult writes into
+			// this room only through the transfers a later message of theirs lists.
+			const answering = claimedCookingTurn && !claimedCookingTurn.settled ? claimedCookingTurn : activePersistentWebTurn;
+			// A page's message on its way to its turn counts as answering too: in a one-chat room it waits for the close at the
+			// last turn's end and the shortening before it, and its turn begins only after. Each such message is kept in
+			// stopsBeforeStart from its arrival until its turn begins or its handling ends, however it ends.
+			const starting = [...stopsBeforeStart.values()].some((waiting) => !isSharedServer() || !from || (!!waiting.from && answersFor(from, askerOf(waiting.from))));
+			if (starting || (answering && (!isSharedServer() || !from || (!!answering.asker && answersFor(from, answering.asker))))) {
 				consultError("This room is answering right now. Wait for the current turn to finish, then consult.");
 				return;
 			}
-			if (activeWebConsult) {
-				consultError("A consult is already running. One consult at a time — stop it or wait for it to finish.");
+			// One consult at a time for each person in a conversation; one that ended stays on their card until they dismiss or add it.
+			const asker = from ? askerOf(from) : undefined;
+			const before = heldConsultOf(persistentAgentIdForSession, persistentConversationId, asker);
+			if (before?.outcome.phase === "streaming") {
+				consultError(CONSULT_ALREADY_RUNNING);
 				return;
 			}
-			const consult: ActiveWebConsult = { consultId, abortController: new AbortController(), stoppedByUser: false };
-			activeWebConsult = consult;
-			const releaseConsultForStop = trackRunningWork("consult", () => consult.abortController.abort());
+			// On the desktop its answer joins the conversation's queue for the next message: with the queue full it could join nowhere.
+			if (!isSharedServer() && storedTransfers().length >= CONSULT_HANDOFF_MAX_PENDING) {
+				consultError(ANSWERS_WAITING_FULL);
+				return;
+			}
+			// On the desktop the asked room reads this chat: a delete left half done is finished first, as before a message, so its
+			// close comes before the read below; while it can't finish, this window's session may still hold the words.
+			if (!isSharedServer()) {
+				try { settleRoom(persistentAgentIdForSession); } catch { /* still waiting: refused below */ }
+				if (deleteWaits(createPersistentAgentInstance(persistentAgentIdForSession).rootDir)) {
+					consultError(DELETE_MESSAGES_WAITS_SENTENCE);
+					return;
+				}
+			}
+			// Stopped while it waited: it ends as stopped, and the asked room is never asked.
+			const stoppedEarly = stoppedBeforeHeld.findIndex((stop) => stop.consultId === consultId && sameAsker(stop.asker, asker));
+			if (stoppedEarly >= 0) {
+				stoppedBeforeHeld.splice(stoppedEarly, 1);
+				consultError(CONSULT_STOPPED_BY_YOU);
+				return;
+			}
+			const targetRoomId = String(msg.targetRoomId ?? "").trim();
+			// Asked as sent, so buildConsultAnswer refuses one over its length before any model call; the card keeps the length a consult takes.
+			const question = String(msg.question ?? "");
+			// Whether Memory was off as the question arrived, or the page showed it off: with the switch as it is when the answer
+			// joins, it decides whether the answer stays out.
+			const askedOff = turnAtSend(persistentAgentIdForSession, null, msg.memoryOff === true).memoryOff;
+			// Held for its asker from here: it runs on when they leave, and their card shows it when they come back.
+			const consult: HeldConsult = { roomId: persistentAgentIdForSession, conversationId: persistentConversationId, asker, consultId, targetRoomId, question: question.slice(0, CONSULT_QUESTION_MAX_CHARS), card: readConsultCard(msg.card, before, targetRoomId), started: null, text: "", outcome: { phase: "streaming" }, abort: new AbortController(), stoppedBy: null, ...(askedOff ? { askedOff: true as const } : {}) };
+			holdConsult(consult);
+			const releaseConsultForStop = trackRunningWork("consult", () => consult.abort.abort());
+			// Its end, as its card shows it now and when its asker comes back.
+			const consultEnded = (message: string, code?: string) => {
+				consult.outcome = { phase: consult.stoppedBy === "you" ? "stopped" : "failed", message, ...(code ? { code } : {}) };
+				sendConsultFrame(consult, { type: "consult_error", consultId, message, ...(code ? { code } : {}) });
+			};
+			const consultStopped = () => (consult.stoppedBy && consult.stoppedBy !== "you" ? consultEnded(consult.stoppedBy.message, consult.stoppedBy.code) : consultEnded(consult.stoppedBy === "you" ? CONSULT_STOPPED_BY_YOU : "The consult was cancelled."));
+			// The whole answer joins the conversation (joinConsultAnswer), and every page of its asker shows it from the frame.
+			// One the conversation already holds joins nothing more; one that cannot join ends failed, saying why, and nothing
+			// of it is written.
+			const joinConsult = (end: { text: string; l1bFingerprint: unknown; generatedAt: unknown }) => {
+				const fingerprint = end.l1bFingerprint as { algorithm?: unknown; value?: unknown } | undefined;
+				// What keeps it here, as its block tells the room: noteConsultAtJoin's own rule, read once for both.
+				const keptOut = askedOff || consult.readKeptOut === true || turnAtSend(persistentAgentIdForSession, null).memoryOff;
+				const { item, block } = consultJoinOf({
+					consultId,
+					targetRoomId: consult.targetRoomId,
+					displayName: consult.started?.targetDisplayName ?? consult.targetRoomId,
+					exchanges: [...consult.card.exchanges, {
+						question: consult.question,
+						answer: String(end.text ?? ""),
+						l1bFingerprint: typeof fingerprint?.algorithm === "string" && typeof fingerprint.value === "string" ? { algorithm: fingerprint.algorithm, value: fingerprint.value } : null,
+						generatedAt: typeof end.generatedAt === "string" ? end.generatedAt : null,
+						asOfCheckpointAt: consult.card.asOfCheckpointAt,
+						requestedAt: consult.card.requestedAt,
+					}],
+					now: new Date(),
+					keeping: isSharedServer() ? "remember" : keptOut ? "out" : "learns",
+				});
+				let joined: ReturnType<typeof joinConsultAnswer>;
+				// Read from a chat holding a message learning never reads, its item is marked kept out too (refeedsKeptOutAnswer).
+				const joining = consult.readKeptOut ? { ...item, keptOut: true } : item;
+				try {
+					noteConsultAtJoin(persistentAgentIdForSession, persistentConversationId, { itemId: item.id, block }, keptOut);
+					joined = joinConsultAnswer(persistentAgentIdForSession, persistentConversationId, { item: joining, block });
+				} catch (error) {
+					app.log.warn({ err: error }, "an asked room's answer could not join the conversation");
+					joined = { joined: false, reason: "missing" };
+				}
+				if (!joined.joined && joined.reason !== "already") return consultEnded(joined.reason === "full" ? ANSWERS_WAITING_FULL : CONSULT_NOT_JOINED);
+				dropConsult(consult, "you");
+				const stored = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId);
+				const shown = stored?.items.find((each) => String((each as { id?: unknown } | null)?.id ?? "") === item.id) ?? item;
+				sendConsultFrame(consult, { type: "consult_joined", consultId, item: shown, pendingTransfers: readConsultHandoffQueue(stored?.pendingHandoffs) });
+			};
 			let consulted: { room: string; model: PersistentAgentModelLock } | undefined;
 			try {
-				const targetStatus = getPersistentAgentStatusForMaintenance(String(msg.targetRoomId ?? "").trim());
-				const selection = roomMemoryModelSelection(targetStatus.id, targetStatus.displayName || targetStatus.id);
-				consulted = { room: targetStatus.displayName || targetStatus.id, model: selection.modelLock };
-				reply({ type: "consult_started", consultId, targetRoomId: targetStatus.id, targetDisplayName: targetStatus.displayName ?? targetStatus.id, model: selection.modelLock });
+				// A room hidden from the paired device that asks ends as a missing room does, before anything of it is read.
+				if ((fromReq as any).exxRemoteDevice) {
+					const targetId = validatePersistentAgentId(targetRoomId);
+					if (remoteRoomExposure.isHidden(targetId)) throw new Error(`persistent agent not found: ${targetId}`);
+				}
+				const targetStatus = getPersistentAgentStatusForMaintenance(targetRoomId);
+				const model = consultedRoomModel(targetStatus.id, targetStatus.displayName || targetStatus.id);
+				// A room someone else owns is named with whose it is, as on its card (shared-room-label.ts).
+				const label = sharedRoomLabel(targetStatus.displayName || targetStatus.id, roomSharingOf(fromReq, targetStatus.id).sharing);
+				consulted = { room: label, model };
+				consult.started = { targetDisplayName: label, model };
+				sendConsultFrame(consult, { type: "consult_started", consultId, targetRoomId: targetStatus.id, targetDisplayName: label, model });
+				// The asked room reads this chat too, on the desktop, with the rooms' answers that joined it: those the person's
+				// next message will bring come from the conversation's stored queue, as answer blocks only. On a shared server the
+				// asked room's members may not be in this chat: it stays here. When the chat held what learning keeps out, the answer,
+				// which can repeat it, joins kept out too, and so does a follow-up's, which re-feeds an answer that joined kept out.
+				// A part closed since this window bound (a delete's, say) leaves its session on the old file, which may still hold
+				// what the close left out: the chat is read from the file the conversation names now, as a message's turn is.
+				if (!isSharedServer() && (workspaceRebindInFlight || boundOnClosedFile())) await startSessionRebind().catch(() => {});
+				const chatSession = (session as any)?.sessionManager;
+				const waiting = storedTransfers();
+				const read = isSharedServer() ? undefined : consultChatOf(chatSession, waiting);
+				const refed = Array.isArray(msg.priorExchanges) ? msg.priorExchanges.map((exchange: { answerMarkdown?: unknown } | null) => String(exchange?.answerMarkdown ?? "")) : [];
+				if (read && (chatHeldKeptOut(persistentAgentIdForSession, persistentConversationId, read, waiting, !!chatSession && !chatSession.getSessionFile?.()) || refeedsKeptOutAnswer(persistentAgentIdForSession, persistentConversationId, refed))) consult.readKeptOut = true;
 				const response = await buildConsultAnswer(
 					// §8.1: the client holds the conversation; `priorExchanges` re-feeds
-					// B's own earlier Q/A. The server stays stateless — buildConsultAnswer
-					// validates the wire shape + backstop cap (§8.6) before use.
-					{ targetAgentId: targetStatus.id, fromRoomId: persistentAgentIdForSession, question: String(msg.question ?? ""), priorExchanges: msg.priorExchanges, targetLifecycleStatus: targetStatus.status },
-					selection.modelLock,
+					// B's own earlier Q/A. buildConsultAnswer validates the wire shape
+					// + backstop cap (§8.6) before use.
+					{ targetAgentId: targetStatus.id, fromRoomId: persistentAgentIdForSession, question, priorExchanges: msg.priorExchanges, targetLifecycleStatus: targetStatus.status },
+					model,
 					async (prompt, modelLock) => {
-						const workerResult = await runIsolatedPersistentAgentWorker({
-							workerSystemPrompt: prompt,
-							triggerPrompt: CONSULT_TRIGGER_PROMPT,
-							modelLock,
-							resolveExpectedModel: resolveConsultModel,
-							workerLabel: "consult worker",
-							callKind: "consult",
-							attribution: { agent: persistentAgentIdForSession, kind: "consult" },
-							emptyTextError: "consult worker produced no text",
-							cwd: REPO_ROOT,
-							agentDir: getAgentDir(),
-							modelRegistry: getWebChatModelRegistry(),
-							signal: consult.abortController.signal,
-							onEvent: (event: any) => {
-								if (event?.type !== "message_update") return;
-								const update = event.assistantMessageEvent;
-								if (update?.type === "text_delta" && typeof update.delta === "string") {
-									reply({ type: "consult_delta", consultId, delta: update.delta });
-								}
-							},
-						});
+						// Whose bill it is, taken while room A stands: deleting it cuts the consult, whose usage is written after.
+						const billedTo = serverHooks().usageOwner?.(persistentAgentIdForSession, "consult");
+						let workerResult: Awaited<ReturnType<typeof runIsolatedPersistentAgentWorker>>;
+						try {
+							workerResult = await runIsolatedPersistentAgentWorker({
+								workerSystemPrompt: prompt,
+								triggerPrompt: CONSULT_TRIGGER_PROMPT,
+								modelLock,
+								resolveExpectedModel: resolveConsultModel,
+								workerLabel: "consult worker",
+								callKind: "consult",
+								attribution: { agent: persistentAgentIdForSession, kind: "consult" },
+								emptyTextError: "consult worker produced no text",
+								cwd: REPO_ROOT,
+								agentDir: getAgentDir(),
+								modelRegistry: getWebChatModelRegistry(),
+								signal: consult.abort.signal,
+								// Nobody may be watching: an unwatched answer's limits bound what it spends.
+								timeoutMs: DETACHED_TURN_LIMIT_MS,
+								idleTimeoutMs: DETACHED_TURN_SILENCE_MS,
+								firstIdleTimeoutMs: DETACHED_TURN_SILENCE_MS,
+								onEvent: (event: any) => {
+									if (event?.type !== "message_update") return;
+									const update = event.assistantMessageEvent;
+									if (update?.type === "text_delta" && typeof update.delta === "string" && !consult.abort.signal.aborted) {
+										consult.text += update.delta;
+										sendConsultFrame(consult, { type: "consult_delta", consultId, delta: update.delta });
+									}
+								},
+							});
+						} catch (error) {
+							// A call cut short is paid for too: what it used bills to this room, as a finished one does.
+							const spent = (error as { usage?: Parameters<typeof recordWorkerUsage>[3] }).usage;
+							if (spent) recordWorkerUsage(persistentAgentIdForSession, "consult", modelLock, spent, undefined, billedTo);
+							if (error instanceof IsolatedPersistentAgentWorkerTurnError && error.reason !== undefined) consult.stoppedBy ??= CONSULT_TOO_LONG;
+							throw error;
+						}
 						// Consult usage bills to this room (room A), not the consulted room.
-						recordWorkerUsage(persistentAgentIdForSession, "consult", modelLock, workerResult.usage);
+						recordWorkerUsage(persistentAgentIdForSession, "consult", modelLock, workerResult.usage, undefined, billedTo);
 						return workerResult;
 					},
-					{ resolveModelWindow: consultModelWindow },
+					{ resolveModelWindow: consultModelWindow, ...(read ? { chat: read.chat } : {}) },
 				);
-				if (consult.abortController.signal.aborted) {
-					consultError(consult.stoppedByUser ? "Consult stopped by you." : "The consult was cancelled.");
+				if (consult.abort.signal.aborted) {
+					consultStopped();
 				} else {
-					reply({
-						type: "consult_end",
-						consultId,
+					const end = {
 						text: response.answerMarkdown,
 						l1bFingerprint: response.source.l1bFingerprint,
 						generatedAt: response.source.generatedAt,
 						...(response.consultUsage ? { usage: response.consultUsage } : {}),
 						warnings: response.warnings,
-					});
+					};
+					consult.outcome = { phase: "done", end };
+					// On the desktop the whole answer then joins this conversation here, the server its only writer: the item and its
+					// block in one write, then the consult is the conversation's and no longer held. On a shared server it stays on
+					// its asker's card until they add it.
+					sendConsultFrame(consult, { type: "consult_end", consultId, ...end });
+					if (!isSharedServer()) joinConsult(end);
 				}
 			} catch (e) {
-				if (consult.abortController.signal.aborted) {
-					consultError(consult.stoppedByUser ? "Consult stopped by you." : "The consult was cancelled.");
+				if (consult.stoppedBy || consult.abort.signal.aborted) {
+					consultStopped();
 				} else if (e instanceof ConsultPromptOverflowError) {
 					// §8.6: the stacked conversation no longer fits B's context. Tag the
 					// error so the card disables the follow-up input and shows the
 					// "no longer fits" state instead of a generic failure.
-					consultError((e as Error).message, "prompt_overflow");
+					consultEnded((e as Error).message, "prompt_overflow");
 				} else {
-					// The consulted room's Memory model not on this account, or no longer served: the plain line, the codes to the log.
+					// The consulted room's model not on this account, or no longer served: the plain line, the codes to the log.
 					const refused = consulted && (notOnAccountLine(e, consulted.model, { room: consulted.room }) ?? notOfferedLine(e, consulted.model, { room: consulted.room }));
-					if (refused) app.log.warn({ ...providerFailureLogFields(e, consulted?.model.provider) }, "the provider refused the consulted room's Memory model");
-					consultError(refused || (e as Error).message);
+					if (refused) app.log.warn({ ...providerFailureLogFields(e, consulted?.model.provider) }, "the provider refused the consulted room's model");
+					consultEnded(refused || (e as Error).message);
 				}
 			} finally {
 				releaseConsultForStop();
-				if (activeWebConsult === consult) activeWebConsult = null;
 			}
 		} else if (msg.type === "consult_abort") {
 			// Unknown or stale consult ids are ignored — same discipline the
-			// client applies to stale consult events.
+			// client applies to stale consult events. A stopped consult stays on its card.
 			const consultId = String(msg.consultId ?? "").trim();
-			if (!activeWebConsult || activeWebConsult.consultId !== consultId) return;
-			activeWebConsult.stoppedByUser = true;
-			activeWebConsult.abortController.abort();
+			const held = heldConsultOf(persistentAgentIdForSession, persistentConversationId, from ? askerOf(from) : undefined);
+			if (!held || held.consultId !== consultId) {
+				if (!consultId) return;
+				const asker = from ? askerOf(from) : undefined;
+				const theirs = stoppedBeforeHeld.filter((stop) => sameAsker(stop.asker, asker));
+				const oldest = theirs.length >= STOPPED_BEFORE_HELD_KEPT ? theirs[0] : undefined;
+				stoppedBeforeHeld = [...stoppedBeforeHeld.filter((stop) => stop !== oldest), { asker, consultId }];
+				return;
+			}
+			if (held.outcome.phase !== "streaming") return;
+			held.stoppedBy ??= "you";
+			held.abort.abort();
+		} else if (msg.type === "consult_done") {
+			// Dismiss or Add: the consult is no longer kept, and every page of its asker drops its card; one still answering stops.
+			const consultId = String(msg.consultId ?? "").trim();
+			const held = heldConsultOf(persistentAgentIdForSession, persistentConversationId, from ? askerOf(from) : undefined);
+			if (!held || held.consultId !== consultId) return;
+			dropConsult(held, "you");
+			sendConsultFrame(held, { type: "consult_gone", consultId });
+		} else if (msg.type === "consult_remove") {
+			// On the desktop, the person takes an answer that joined this conversation back out, before any message brought it
+			// to this chat's model: on this connection, so it is settled before a message sent after it. Once one did, it stays.
+			if (isSharedServer()) return;
+			const consultId = String(msg.consultId ?? "").trim();
+			let removed: { pendingHandoffs: string[] } | null = null;
+			// A turn finishing without a page, or one this page stepped back into, carries its messages' answers too: they live in the connection that began it.
+			const cooking = claimedCookingTurn ?? detachedCookingTurnHandles.get(persistentAgentIdForSession) ?? null;
+			const onTheirWay = [...claimedTransfers(), ...(cooking && !cooking.settled && cooking.conversationId === persistentConversationId ? cooking.claimedTransfers() : [])];
+			try { removed = removeJoinedConsult(persistentAgentIdForSession, persistentConversationId, consultId, onTheirWay, unsavedSessionEntries()); } catch (error) { app.log.warn({ err: error }, "an answer that joined the conversation could not be taken out"); }
+			if (removed) reply({ type: "consult_removed", consultId, pendingTransfers: removed.pendingHandoffs });
 		} else if (msg.type === "task_abort") {
 			// Same stale-id discipline. Artifacts already on disk are kept — only
 			// the running worker dies. Registry-resolved (option 4): this
@@ -4153,7 +6475,136 @@ ${lines.join("\n")}`;
 			reply({ type: "task_iterate_result", ok: false, reason: SPECIALISTS_OFF_SENTENCE });
 		}
 	};
+	// Each frame's handling has its own key for who an answer it begins is for (room-answer-asker.ts). A message's
+	// handling waits for the turn it began to end, so its end lets the reservation go, however it ended.
+	let answerKeys = 0;
+	const receiveSocketMessage = async (raw: Buffer, from?: RoomPage, fromSchedule?: ScheduledTurn, fromLine?: LineTurn) => {
+		const answerKey = `${connectionId}:${++answerKeys}`;
+		const begunBefore = turnsBegun;
+		const held: HeldHandBack = {};
+		try {
+			await handleSocketMessage(raw, from, fromSchedule, answerKey, held, fromLine);
+		} finally {
+			// Its turn ran, so its words are the conversation's; or it was refused, and its words are held in their place.
+			if (held.began || held.refused) held.letHeldGo?.();
+			// A turn or a message to it may have ended a resend: landed, back, or taken back.
+			settleResendingNow();
+			stopsBeforeStart.delete(answerKey);
+			releaseAnswerAsker(persistentAgentIdForSession, answerKey);
+			// The room may be free for the line's next message now. A refused head may start after a turn that ran, or after
+			// another message that ended without one (it may have held the room as it was prepared); never after its own try.
+			if (roomSocket) setImmediate(() => resumeLine(turnsBegun !== begunBefore || (!fromLine && held.askedForAnswer === true)));
+		}
+	};
 
+	// The room's waiting line pauses while a failed message's words are nowhere else but its step back (giveBack).
+	let linePaused = false;
+	// The failed message offered back is no longer offered: its landing goes, and every page is told it was handed back,
+	// to its sender's held messages (`held`) or to the line. Its question is out of the stored conversation first, and
+	// out of every later write, whichever way its words went: a page that saved it while its answer ran would otherwise
+	// keep it beside the held copy, every other page's save naming it removed would be refused as another person's
+	// message, and a begun one back in the line would read as taken. Its id comes from the landing, so a host that
+	// started after the offer was kept names it too.
+	// `stored`: with no landing (an offer the host found at open, after a kill), the stored question its words are.
+	const endOffer = async (held: boolean, stored?: string): Promise<void> => {
+		const landing = readKeptLanding(persistentAgentIdForSession, persistentConversationId);
+		const question = [...(landing?.own ?? []).filter((item) => item.kind === "user" && (String(item.id) === landing?.key || String(item.id) === lastPromptTurnStart?.questionId)).map((item) => String(item.id)), ...(!landing && stored ? [stored] : [])];
+		if (question.length) removeEditedAwayItems(persistentAgentIdForSession, persistentConversationId, question);
+		const id = (landing?.own ?? []).find((item) => item.kind === "user" && String(item.id) === landing?.key)?.id ?? (!landing ? stored : undefined) ?? lastPromptTurnStart?.questionId;
+		// The offer is settled first: a cut before its landing goes leaves a landing no offer names, which reserves its ids
+		// until the next turn's start drops it; never an offer with no landing, which a host would give back again.
+		if (session) await settleReturnedPrompt(session as any, false);
+		dropKeptLanding(persistentAgentIdForSession, persistentConversationId);
+		const outcome = { type: "returned_prompt_outcome", kept: false, ...(held ? { held: true } : {}), ...(id ? { id: String(id) } : {}) };
+		if (roomSocket) roomSocket.send(JSON.stringify(outcome));
+		// On the desktop, the page watching the turn: a reload while it ran adopted it.
+		else sendToWatcher(outcome);
+	};
+	// The stored question an offer's words are: the conversation's newest message, its writer's (on the desktop, the one
+	// person's), in those words, with no answer after it. None otherwise: an earlier message in the same words that had
+	// its answer is never taken for it.
+	const storedQuestionOf = (returned: ReturnedPrompt, author: MessageAuthor | undefined): string | undefined => {
+		let items: unknown[] = [];
+		try { items = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId)?.items ?? []; } catch { return undefined; }
+		const kindOf = (item: unknown) => (item as { kind?: unknown } | null)?.kind;
+		const at = items.map(kindOf).lastIndexOf("user");
+		const newest = items[at] as { id?: unknown; text?: unknown; author?: unknown } | undefined;
+		if (!newest || items.slice(at + 1).some((item) => kindOf(item) === "assistant")) return undefined;
+		const writer = readMessageAuthor(newest.author);
+		return typeof newest.id === "string" && (writer || author ? sameAuthor(writer, author) : true) && String(newest.text ?? "").trim() === returned.text.trim() ? newest.id : undefined;
+	};
+	const nameOf = (author: MessageAuthor): string => {
+		try { return serverHooks().personName?.(author) ?? ""; } catch { return ""; }
+	};
+	// The one way a failed message's words go back to its sender, on both editions, a waiting message's (`entry`) and a
+	// page's alike: held and marked not sent first, under an id no turn has used (heldIdFor, the same on a repeat after a
+	// cut), and only then does its step back settle, and every page hears it (returned_prompt_outcome, held_changed). A
+	// write that fails, or an id held already with other words, keeps the step back (`kept back`, tried again by
+	// giveBackOffered) and a waiting message in the line, and the line waits: nothing runs past words that are nowhere else.
+	giveBack = async (returned, author, entry, into = persistentConversationId) => {
+		// From the message's own id (the waiting entry's, or the key of the landing its offer keeps), as serverHeldIds
+		// reserves it for its sender while the message is the server's; with neither, the stored question it is (an offer
+		// found at open after a kill keeps no landing), and the step back's own id only when none is there.
+		const landingKey = readKeptLanding(persistentAgentIdForSession, persistentConversationId)?.key;
+		const stored = entry || landingKey ? undefined : storedQuestionOf(returned, author);
+		const source = entry?.id ?? landingKey ?? stored;
+		const id = heldIdFor(source ?? returned.id ?? `${persistentConversationId}:${Date.now()}:${Math.random()}`);
+		const files = (entry ? filesOfEntry(entry).files : returned.files) ?? [];
+		const cause = heldCauseOf(returned);
+		// On a shared server the held copy names the record's copy of its words, by the server's own id of the step back, which its ending erases.
+		const record = isSharedServer() && returned.id ? [{ conversation: persistentConversationId, stepBack: returned.id }] : [];
+		// Sent with Memory off, its held copy goes with it off, as a Try again of it would (messageSentOff: one the room can't find stays out).
+		const sentOff = messageSentOff(persistentAgentIdForSession, persistentConversationId, source);
+		const outcome = holdFailedWords(persistentAgentIdForSession, persistentConversationId, { id, text: entry ? lineWordsOf(entry) : returned.text, author, ...(source ? { from: source } : {}), ...(files.length ? { files } : {}), ...(cause ? { cause } : {}), ...(record.length ? { record } : {}), memoryOff: offWins(entry, { memoryOff: sentOff }) }, entry, into);
+		if ("unwritten" in outcome) {
+			app.log.warn({ err: outcome.unwritten }, "a failed message could not be held for its sender; the line waits");
+			linePaused = true;
+			return "kept back";
+		}
+		const { held } = outcome;
+		if (!held && !entry) {
+			linePaused = true;
+			return "kept back";
+		}
+		try { await endOffer(held, stored); } catch (error) { app.log.warn({ err: error }, "a failed message's offer could not be ended"); }
+		if (held && into === persistentConversationId) tellHeld();
+		return held ? "held" : "in line";
+	};
+	// A failed message the conversation still holds stepped back, its words not yet held (a write that failed, or a cut
+	// before it): back to its writer the same way, tried again whenever a host opens, a page joins, or a turn is about to
+	// begin, whether a page of theirs is open or not. Until then the step back stays as it is, with its kept landing.
+	const giveBackOffered = async (into = persistentConversationId): Promise<void> => {
+		// Its words were deleted from its kept landing once its writer's period after losing the room ended (room-held-words.ts
+		// deleteWordsOf): the offer ends, held for nobody, its record's copy erased through this session's writer.
+		const withdrawn = readKeptLanding(persistentAgentIdForSession, persistentConversationId);
+		if (isSharedServer() && withdrawn?.withdrawn && session) {
+			endWithdrawnOffer(persistentAgentIdForSession, persistentConversationId, { sessionManager: (session as any).sessionManager });
+			const outcome = { type: "returned_prompt_outcome", kept: false, id: withdrawn.key };
+			if (roomSocket) roomSocket.send(JSON.stringify(outcome));
+			return;
+		}
+		const offered = session ? returnedPromptOf(session as any) : undefined;
+		if (!offered) return;
+		if (readKeptLanding(persistentAgentIdForSession, persistentConversationId)?.withdrawn) {
+			await endOffer(false);
+			return;
+		}
+		let writer = lastMessageAuthor(session as any, returnedPromptFrom(session as any));
+		// On a shared server a message the session names no writer for is held for the owner the room's record names, page
+		// or none. With no owner on the record it stays as it is, and the line waits while it stands, as for one kept back:
+		// the next turn's start would drop the landing its words are in.
+		if (isSharedServer() && !writer) {
+			try { writer = serverHooks().roomOwnerOnRecord?.(persistentAgentIdForSession); } catch {}
+			if (!writer) {
+				linePaused = true;
+				return;
+			}
+		}
+		await giveBack(offered, writer, undefined, into);
+	};
+	// On the desktop a step back found at open (a message left unanswered while the app was not running) is held now,
+	// before the frames that waited for the room: its page hears it (held_changed) and takes its bubble away.
+	if (!isSharedServer()) try { await giveBackOffered(); } catch (error) { app.log.warn({ err: error }, "a failed message could not be held for its sender"); }
 	// The listener is live from here, so the hold ends: the queued frames go
 	// through the same handler, in the order they arrived and before anything
 	// that lands from now on, which makes an early first message merely early
@@ -4161,27 +6612,36 @@ ${lines.join("\n")}`;
 	// connection that silently ate some of its frames is worse than one that
 	// says it could not keep them.
 	pageSocket.off("message", holdFrameUntilListener);
-	if (roomSocket) roomSocket.on("message", handleSocketMessage);
-	else socket.on("message", (raw: Buffer) => handleSocketMessage(raw));
+	if (roomSocket) roomSocket.on("message", receiveSocketMessage);
+	else socket.on("message", (raw: Buffer) => receiveSocketMessage(raw));
 	const replayHeldFrames = (frames: Buffer[], overflowed: boolean, from: RoomPage | undefined, to: (frame: unknown) => void) => {
 		if (overflowed) {
 			to({ type: "error", message: "too many messages arrived before the room finished opening; reload the room and send that again" });
 		}
 		if (frames.length > 0) {
 			const held = frames.splice(0, frames.length);
+			const failed = (e: unknown) => { app.log.warn({ err: e }, "failed to replay a frame received before the room finished opening"); };
+			// A question to another room is handled until its answer ends: the frames after it go on once it is taken up, as
+			// they would have arrived, so its Stop reaches it while it runs (or, before it is held, ends it as stopped).
 			void held.reduce(
-				(chain, raw) => chain.then(() => handleSocketMessage(raw, from)).catch((e) => { app.log.warn({ err: e }, "failed to replay a frame received before the room finished opening"); }),
+				(chain, raw) => chain.then(() => {
+					const handled = receiveSocketMessage(raw, from);
+					if (!isConsultFrame(raw)) return handled;
+					handled.catch(failed);
+				}).catch(failed),
 				Promise.resolve(),
 			);
 		}
 	};
-	replayHeldFrames(framesBeforeListener, framesBeforeListenerOverflowed, firstPage, send);
+	// A first page that left while the room opened, its host kept by a page joining, took its frames with it.
+	if (!(roomSocket && firstPage && !roomSocket.has(firstPage))) replayHeldFrames(framesBeforeListener, framesBeforeListenerOverflowed, firstPage, send);
 
 	// A page joining this room's live session (shared server): another person's is refused before any frame; one
 	// joining mid-answer gets, in one synchronous block, the ready frame, the answer so far, the answered and waiting
 	// questions, and only then the live frames, so none is missed and none comes twice.
 	if (roomSocket) {
 		const room = roomSocket;
+		roomQuietSince = () => (roomAnswerReserved(persistentAgentIdForSession) || consultRunningIn(persistentAgentIdForSession) || autoSummaryRunning ? null : roomActiveAt);
 		runScheduledAnswer = async (ask) => {
 			if (ask.signal?.aborted) throw ask.signal.reason;
 			const turn: ScheduledTurn = { ask };
@@ -4191,7 +6651,7 @@ ${lines.join("\n")}`;
 			};
 			ask.signal?.addEventListener("abort", cut, { once: true });
 			try {
-				await handleSocketMessage(Buffer.from(JSON.stringify({ type: "prompt", id: scheduledAnswerKey(ask.runId), text: ask.prompt })), undefined, turn);
+				await receiveSocketMessage(Buffer.from(JSON.stringify({ type: "prompt", id: scheduledAnswerKey(ask.runId), text: ask.prompt })), undefined, turn);
 			} finally {
 				ask.signal?.removeEventListener("abort", cut);
 			}
@@ -4248,6 +6708,8 @@ ${lines.join("\n")}`;
 			if (workspaceRebindInFlight) {
 				try { await workspaceRebindInFlight; } catch {}
 			}
+			// Words left behind for this page's person (switched on again since the host opened, say) come along before its ready.
+			await takeBack(tellHeld);
 			if (page.socket.readyState !== page.socket.OPEN) return;
 			if (retired) {
 				try { page.socket.close(); } catch {}
@@ -4255,16 +6717,18 @@ ${lines.join("\n")}`;
 			}
 			const cooking = claimedCookingTurn && !claimedCookingTurn.settled && claimedCookingTurn.claimantConnectionId === connectionId ? claimedCookingTurn : null;
 			const running = cooking !== null || (activePersistentWebTurn !== null && !activePersistentWebTurn.promptSettled);
-			if (running && (cooking ? cooking.replayUnavailable() : turnReplayOverflowed)) {
+			// Words still merging go into the record first, so the record this page is judged by is the one it is sent.
+			turnFrameCoalescer.flush();
+			if (running && !followsRecord(new URLSearchParams(connectQuery(page.req))) && (cooking ? cooking.record() : turnRecord) !== "whole") {
 				toPage({ type: "error", code: "room_cooking", message: "This room is currently finishing a response in the background. The answer is saved into the conversation when it is done; open the room again then." });
 				try { page.socket.close(); } catch {}
 				return;
 			}
-			turnFrameCoalescer.flush();
+			settleTransfers();
 			let thread: ReturnType<typeof getPersistentAgentThread> | undefined;
 			try { thread = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId); } catch {}
 			const items: unknown[] | undefined = thread?.items;
-			toPage(readyFrame({ notEditable: notEditableMessageId(session as any, items, lastUserItemIsScheduledPrompt(items)), waiting: cooking ? cooking.waiting(connectionId) : running ? waitingSteers() : [], reattaching: running, items, running: cooking ? cooking.messages() : running ? runningMessages() : [], pendingHandoffs: thread?.pendingHandoffs }, page.req));
+			toPage(readyFrame({ notEditable: notEditableMessageId(session as any, items, lastUserItemIsScheduledPrompt(items)), waiting: cooking ? cooking.waiting(connectionId) : running ? waitingSteers() : [], reattaching: running, items, running: cooking ? cooking.messages() : running ? runningMessages() : [], pendingHandoffs: thread?.pendingHandoffs, consult: consultShownOn(persistentAgentIdForSession, persistentConversationId, page) }, page.req));
 			if (running) {
 				const keyedPrompt = keyedTurn && keyedTurn.steps === turnSteps && !keyedTurn.continued ? keyedTurn : null;
 				const turnId = cooking?.turnId ?? activePersistentWebTurn?.turnId ?? "";
@@ -4273,38 +6737,116 @@ ${lines.join("\n")}`;
 				let anchorItemId = cooking ? cooking.anchorItemId : turnStartAnchorItemId;
 				try { anchorItemId = earlierTurnsAnchorItemId(items ?? [], anchorItemId, cooking ? cooking.earlierPromptsAfterAnchor : turnStartEarlierPrompts); } catch {}
 				const startedAt = cooking ? cooking.startedAt : activePersistentWebTurn?.startedAt;
-				toPage({ type: "turn_reattach", turnId, conversationId: persistentConversationId, settled: false, ...prompt, ...(userText ? { userText } : {}), ...(anchorItemId !== undefined ? { anchorItemId } : {}), ...(typeof startedAt === "number" ? { startedAt } : {}), now: Date.now(), waiting: cooking ? cooking.waiting(connectionId) : waitingSteers() });
+				const fromMessage = (cooking ? cooking.record() : turnRecord) === "from-message";
+				toPage({ type: "turn_reattach", turnId, conversationId: persistentConversationId, settled: false, ...prompt, ...(userText ? { userText } : {}), ...(anchorItemId !== undefined ? { anchorItemId } : {}), ...(typeof startedAt === "number" ? { startedAt } : {}), ...(fromMessage ? { fromMessage: true } : {}), now: Date.now(), waiting: waitingShownTo(page.req, cooking ? cooking.waiting(connectionId) : waitingSteers()) });
 				for (const frame of cooking ? cooking.bufferedTurnFrames() : turnFrameBuffer) {
 					try { page.socket.send(frame); } catch {}
 				}
 				toPage({ type: "turn_reattach_replay_done", turnId });
-				const senders = sendersFrame(cooking ? cooking.authors() : runningTurnAuthors());
+				const senders = sendersFrame(persistentAgentIdForSession, cooking ? cooking.authors() : runningTurnAuthors());
 				if (senders) toPage(senders(page.req));
 				const sendText = (text: string) => { try { page.socket.send(text); } catch {} };
 				const asker = activePersistentWebTurn?.asker;
+				const account = activePersistentWebTurn?.account;
 				if (cooking) cooking.catchUpQuestions(connectionId, page, sendText);
-				else uiContext.catchUp((frame) => sendText(asker ? questionFor(page, frame, asker) : JSON.stringify(frame)));
+				else {
+					declineGoneAccountCards();
+					uiContext.catchUp((frame) => sendText(questionFor(page, frame, asker, persistentAgentIdForSession, account)));
+				}
 			}
 			held.stopHolding();
+			// The room was closed while this page joined (its conversation moved, it went, its session ended): the page opens
+			// the room again at once, saying nothing, as nothing was lost.
 			if (!room.add(page)) {
-				try { page.socket.close(); } catch {}
+				try { page.socket.close(RECONNECT_QUIETLY_CLOSE_CODE, "room_host_ended"); } catch {}
 				return;
 			}
 			replayHeldFrames(held.frames, held.overflowed(), page, toPage);
 		});
 		followRoom = (conversationId) => {
 			// After the whole move is written: a Forget has closed the old conversation, with its reason, by then.
-			setImmediate(() => {
+			setImmediate(async () => {
 				let forgot = false;
 				try {
 					const old = getPersistentAgentThread(persistentAgentIdForSession, persistentConversationId);
 					forgot = old?.state === "closed" && old.closedReason === "memento";
 				} catch {}
+				// An offer still standing here goes back to its writer in the conversation the room is in now, before the pages
+				// follow it there: no page opens this one again. Forget erases it with the rest.
+				if (!forgot && !(activePersistentWebTurn && !activePersistentWebTurn.promptSettled)) {
+					try { await giveBackOffered(conversationId); } catch (error) { app.log.warn({ err: error }, "a failed message's offer could not go with the room"); }
+				}
 				send({ type: "room_moved", conversationId, forgot });
 				if (activePersistentWebTurn && !activePersistentWebTurn.promptSettled) endHostAfterAnswer = true;
 				else room.close();
 			});
 		};
+		// The waiting line (held-messages-store.ts): one message at a time, first come, first served, each answered as its
+		// sender, while anyone is in the room; with nobody there it waits on disk for the next host. Before each start a
+		// message whose sender may no longer use the room (personMayUseRoom: anything but yes) goes to their held list, and a
+		// claimed one the conversation or the kept running turn already holds leaves the line (a cut came after its turn took it). A head refused
+		// before any turn began (the room's model unavailable, say) waits in its place, and the line pauses until something
+		// changes (`again`): nothing is dropped for it.
+		let lineRunning = false;
+		const mayUseRoom = (entry: LineEntry): boolean => senderMayUseRoom(persistentAgentIdForSession, entry.author);
+		// The begun messages already said to stay in the line, so a full held list is logged once, not on every pass.
+		const stayLogged = new Set<string>();
+		const runLineHead = async (): Promise<void> => {
+			for (;;) {
+				const settled = settleLine(persistentAgentIdForSession, persistentConversationId);
+				if ("unwritten" in settled) {
+					// Its words are in the line alone: nothing runs past them until something changes.
+					app.log.warn({ err: settled.unwritten }, "a failed message could not be held for its sender; the line waits");
+					linePaused = true;
+					return;
+				}
+				const newlyStaying = settled.staying.filter((id) => !stayLogged.has(id));
+				for (const id of newlyStaying) stayLogged.add(id);
+				if (newlyStaying.length) app.log.warn({ count: newlyStaying.length }, "a begun waiting message could not be held for its sender; it stays in the line");
+				if (settled.out.length) tellLine();
+				if (settled.held.length) tellHeld();
+				if (settled.endsOffer) await endOffer(true);
+				await giveBackOffered();
+				if (linePaused) return;
+				const head = claimLineHead(persistentAgentIdForSession, persistentConversationId);
+				if (!head) return;
+				tellLine();
+				const turn: LineTurn = { entry: head, asker: { kind: "person", who: { ...head.author, name: nameOf(head.author) } } };
+				const frame = { type: "prompt", id: head.id, text: head.text, ...(head.shown ? { shown: head.shown } : {}), ...(head.transfers ? { transfers: head.transfers } : {}) };
+				await receiveSocketMessage(Buffer.from(JSON.stringify(frame)), undefined, undefined, turn);
+				// Its turn ended: whatever became of it, the conversation has it now.
+				if (turn.began) {
+					// Handed back unanswered: the next message would bury the offer, so its words become its sender's held message
+					// now, whether a page of theirs is open or not; past the held limits it goes back in the line, begun, until that
+					// list has room.
+					const back = turn.returned ? await giveBack(turn.returned, head.author, head) : "held";
+					if (back === "held") try { dropLineEntries(persistentAgentIdForSession, persistentConversationId, [head.id]); } catch (error) { app.log.warn({ err: error }, "taking an answered message out of the waiting line failed"); }
+					tellLine();
+					return;
+				}
+				// Its sender lost the room while it waited to start, or an add-back held it for them: the settle holds it, and the
+				// next one goes.
+				if (!mayUseRoom(head) || turn.gone) continue;
+				unclaimLineEntry(persistentAgentIdForSession, persistentConversationId, head.id);
+				linePaused = true;
+				tellLine();
+				app.log.warn({ code: turn.refused?.code ?? "refused" }, "a waiting message could not start; the line waits");
+				return;
+			}
+		};
+		resumeLine = (again = false) => {
+			if (again) linePaused = false;
+			// A session ended on an open host (a rebind that failed, a cut) binds again with the head's message, as a page's would;
+			// a page joining the room keeps it open for this, as it keeps the session at the bind.
+			if (lineRunning || linePaused || retired || (sessionDisposed && socket.readyState !== socket.OPEN && !roomSocket?.joining()) || endingForBoundary || endHostAfterAnswer || serverStopping()) return;
+			if (activePersistentWebTurn || scheduledTurn || autoSummaryRunning || (claimedCookingTurn && !claimedCookingTurn.settled)) return;
+			lineRunning = true;
+			void runLineHead()
+				.catch((error) => { app.log.warn({ err: error }, "answering the waiting line failed"); })
+				.finally(() => { lineRunning = false; });
+		};
+		// A line left on disk (the last page left, or the server stopped) goes on once this host is bound.
+		resumeLine(true);
 	}
 
 	// Only a newer session on THIS conversation is watching a landing (a
@@ -4345,14 +6887,14 @@ ${lines.join("\n")}`;
 
 	socket.on("close", () => {
 		app.log.info("ws client disconnected");
-		// A consult answer that was never transferred is re-derivable: kill the
-		// worker and discard silently.
-		activeWebConsult?.abortController.abort();
 		// A specialist task started before they were switched off survives the
 		// connection (it belongs to the room, not to the tab). This connection merely stops being the room's sink;
 		// endings nobody hears finalize with noticed:false and arrive as
 		// away-notices on the next connect.
 		unbindSpecialistSink(persistentAgentIdForSession, sendChecked);
+		// The record's writer goes back with the host; a turn that cooks on keeps lending it until its session ends (then
+		// the erase opens the record itself), or a host that opens next lends its own.
+		if (!turnKeepsCookingOnClose()) lentRecord?.();
 		// A disconnect no longer cancels an in-flight
 		// turn. The session keeps cooking with the room lock held; pending and
 		// future interactive dialogs reject the way scheduled background work
@@ -4364,7 +6906,9 @@ ${lines.join("\n")}`;
 			leftAfterAnswerEndedInStop = serverStopping() && answerAlreadyEnded((session as any)?.agent?.state?.messages);
 			detachedCookingRooms.add(persistentAgentIdForSession);
 			declinedByStop = false;
-			uiContext.detach(LEFT_ROOM_QUESTIONS_SENTENCE);
+			// The questions wait for the person, unless only the page that left could answer them.
+			if (activePersistentWebTurn?.asker?.kind === "page") uiContext.detach(LEFT_ROOM_QUESTIONS_SENTENCE);
+			else uiContext.away();
 			armAwayLimits();
 			// Register the reattach handle, so a session stepping
 			// back into the room adopts this cooking turn instead of bouncing.
@@ -4381,11 +6925,13 @@ ${lines.join("\n")}`;
 				earlierPromptsAfterAnchor: turnStartEarlierPrompts,
 				...(typeof activePersistentWebTurn?.startedAt === "number" ? { startedAt: activePersistentWebTurn.startedAt } : {}),
 				...(activePersistentWebTurn?.asker ? { asker: activePersistentWebTurn.asker } : {}),
+				...(activePersistentWebTurn?.account !== undefined ? { account: activePersistentWebTurn.account } : {}),
+				cardStand: scheduledCardStandOf,
 				settled: false,
 				claimantConnectionId: null,
 				adopterConnectionId: null,
 				bufferedTurnFrames: () => [...turnFrameBuffer],
-				replayUnavailable: () => turnReplayOverflowed,
+				record: () => turnRecord,
 				releaseReplayBuffer: () => releaseTurnFrameBuffer(),
 				claim: (claimant, releaseLock, onDisplaced) => {
 					if (handle.claimantConnectionId !== claimant) {
@@ -4432,61 +6978,68 @@ ${lines.join("\n")}`;
 					cookingTurnSink = null;
 					adopterOnSettled = null;
 					adopterOnDisplaced = null;
-					// Nobody is inside again; a stop's own words stay, and what it declines from here is noted as away.
+					// Nobody is inside again: the questions wait for the person; a stop's own words stay, and what it declines from here is noted as away.
 					declinedByStop = false;
-					if (!serverStopping()) uiContext.detach(LEFT_ROOM_QUESTIONS_SENTENCE);
+					if (!serverStopping()) uiContext.away();
 					detachedCookingRooms.add(persistentAgentIdForSession);
 					// Memento must still be able to quiesce the re-detached turn.
 					persistentRoomLiveSessions.set(persistentAgentIdForSession, liveSessionHandle);
 					// Limits a viewing-only device left running keep counting from the person's own leave.
-					if (awayTotalTimer === null) armAwayLimits();
+					if (!awayLimits?.everyone) armAwayLimits();
 				},
 				attachQuestions: (claimant, canAnswer, authority) => {
 					if (handle.settled || handle.adopterConnectionId !== claimant) return;
 					// Somebody is watching again: the away limits stand down, except where a viewing-only device, which can't
 					// stop the answer, watches a room on Auto without protection, whose commands go on with nobody to stop them:
 					// there they keep counting, or start again where someone who could stop it stood them down.
-					if (canAnswer || !unprotectedOnAutoNow()) clearAwayLimits();
-					else if (awayTotalTimer === null) armAwayLimits();
+					if (canAnswer || !unprotectedOnAutoNow()) standDownAwayLimits();
+					else if (!awayLimits?.everyone) armAwayLimits();
 					if (serverStopping()) return;
-					// Every frame a viewing-only device sends is dropped, so a card there would wait for nobody. Nor can any page
-					// answer an answer that only its own page, gone with everyone, could: its questions are declined, the room's own too.
-					if (canAnswer && handle.asker?.kind !== "page") uiContext.attach(authority);
-					else uiContext.detach(LEFT_ROOM_QUESTIONS_SENTENCE);
-					if (handle.asker?.kind === "page") uiContext.declineOpenQuestionsOnce(LEFT_ROOM_QUESTIONS_SENTENCE);
+					// No page can answer an answer that only its own page, gone with everyone, could: its questions are declined, the room's own too.
+					// A viewing-only device sees the cards, and every frame it sends is dropped: they keep waiting for the person.
+					if (handle.asker?.kind === "page") uiContext.detach(LEFT_ROOM_QUESTIONS_SENTENCE);
+					else if (canAnswer) uiContext.attach(authority);
+					else uiContext.away(authority);
 				},
 				catchUpQuestions: (claimant, page, sendTo) => {
 					if (handle.settled || handle.adopterConnectionId !== claimant) return;
 					const asker = activePersistentWebTurn?.asker;
-					uiContext.catchUp((frame) => sendTo(asker ? questionFor(page, frame, asker) : JSON.stringify(frame)));
+					const account = activePersistentWebTurn?.account;
+					declineGoneAccountCards();
+					uiContext.catchUp((frame) => sendTo(questionFor(page, frame, asker, persistentAgentIdForSession, account)));
 				},
-				answerQuestion: (claimant, id, value, answeredBy) => {
+				answerQuestion: (claimant, id, value, answeredBy, lasting) => {
 					if (handle.adopterConnectionId !== claimant) return;
-					uiContext.resolveResponse(id, value, answeredBy);
+					uiContext.resolveResponse(id, value, answeredBy, lasting);
 				},
-				stop: (claimant, shown, forNext = false) => {
+				stop: (claimant, shown, forNext = false, stopper) => {
 					// Claimant-checked exactly like adopt/redetach: a displaced
 					// connection's Stop must never abort the stream the CURRENT
 					// adopter is watching.
 					if (handle.settled || handle.claimantConnectionId !== claimant) return Promise.resolve();
+					if (stopper && activePersistentWebTurn) activePersistentWebTurn.stoppedBy = stopper;
 					returnUntakenSteers(!forNext);
 					markStop(forNext, shown);
 					return abortActivePersistentWebTurn("cancelled");
 				},
-				stopRevealPart: (claimant, partId, shown) => {
+				cut: () => (handle.settled ? Promise.resolve() : cutRunningAnswer()),
+				stopRevealPart: (claimant, partId, shown, stopper) => {
 					if (handle.settled || handle.claimantConnectionId !== claimant) return;
+					if (stopper && activePersistentWebTurn) activePersistentWebTurn.stoppedBy = stopper;
 					stopRevealPart(partId, shown);
 				},
 				windingDown: windingDownOfThisTurn,
 				landedItemId: () => landedThroughItemId,
 				waiting: (claimant) => (handle.settled || handle.claimantConnectionId !== claimant ? [] : waitingSteers()),
-				steerTurn: (claimant, request, who) => {
+				steerTurn: (claimant, request, who, page) => {
 					if (handle.settled || handle.claimantConnectionId !== claimant) return Promise.resolve({ type: "steer_refused" as const, id: request.id });
-					return routeSteer(request, undefined, who);
+					return routeSteer(request, page, who);
 				},
 				withdrawSteer: (claimant, id) => (handle.settled || handle.claimantConnectionId !== claimant ? Promise.resolve(false) : withdrawSteer(id)),
+				holdSteersAway: () => (handle.settled ? Promise.resolve() : holdSteersAway()),
 				authors: runningTurnAuthors,
 				messages: runningMessages,
+				claimedTransfers: () => (handle.settled ? [] : claimedTransfers()),
 			};
 			detachedCookingHandle = handle;
 			detachedCookingTurnHandles.set(persistentAgentIdForSession, handle);
@@ -4518,3 +7071,4 @@ ${lines.join("\n")}`;
 		});
 	});
 });
+

@@ -9,12 +9,13 @@
 // when the client names the delisted one, and the fresh thread after a Forget
 // and after a Remember starts on the room's model (the first curated one, by
 // default).
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { askForget, authedFetch, SMOKE_AUTH_HEADERS, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -109,7 +110,7 @@ try {
 	assert(!roomModels.isRoomModelOffered(delisted, "conversation"), "the delisted model is offered to no room");
 	assert(roomModels.resolveScheduledRoomModel(agentId).model === curatedFirst.model, "a scheduled run's fresh conversation starts on the room's model, the first curated one");
 
-	server = spawn("npx", ["tsx", "src/index.ts"], { shell: process.platform === "win32", ...SMOKE_SERVER_SPAWN_TREE_OPTIONS, cwd: webServerDir, env: smokeEnv() });
+	server = startSmokeServer({ env: smokeEnv() });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 	await waitForServer(server, baseUrl, 20000).catch((error: Error) => {
@@ -135,8 +136,8 @@ try {
 	assert(otherModel.type === "ready" && otherModel.model?.model === delisted.model, `a client naming another model still binds on the conversation's own lock, got ${JSON.stringify(otherModel)}`);
 
 	// Forget: the old conversation closes and the fresh thread starts on the room's model.
-	const memento = await requestJson(`/api/persistent-agents/${agentId}/memento`, { method: "POST", body: JSON.stringify({ conversationId }) });
-	assert(memento.status === 200, `Forget should succeed on the delisted conversation, got ${memento.status}: ${JSON.stringify(memento.body)}`);
+	const memento = await (await askForget(`${baseUrl}/api/persistent-agents/${agentId}/memento`, conversationId))();
+	assert(memento.status === 200, `Forget should succeed on the delisted conversation, got ${memento.status}: ${await memento.text()}`);
 	const afterMemento = (await requestJson("/api/persistent-agents")).body.find((row: any) => row.id === agentId);
 	assert(afterMemento.runtime.activeThreadId?.startsWith("postmem_") && afterMemento.runtime.model?.model === curatedFirst.model, `the fresh thread after Forget should start on the first curated model, got ${JSON.stringify(afterMemento.runtime)}`);
 	const oldThread = await requestJson(`/api/persistent-agents/${agentId}/threads/${conversationId}`);

@@ -7,15 +7,16 @@
 // the provider call from the dialog. A Remember that fills the room, quick or
 // reviewed, offers Memorize on its page and never bounces to Home through the
 // full room's refusal; its Memorize starts Memorize. Offline: one synthetic provider.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
-import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { chromium, type Request } from "playwright";
+import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 
@@ -53,6 +54,8 @@ process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = agentsRoot;
 
 const CLAUDE = { provider: "fake-claude", model: "claude-fake" };
+// Every patience wait of the server lasts this long, not 15 s: the notice for a Memory model nothing answers comes after it.
+const PATIENCE_WAIT_MS = 5_000;
 // Twelve points to keep: the review shows every one of them.
 const POINTS = ["The launch moves to May.", ...Array.from({ length: 11 }, (_, i) => `Launch step ${i + 2} is agreed with the team and needs no further review before the launch.`)];
 const PAGE = `TITLE:\nThe launch plan\n\nSESSION_ARC:\nWe planned the launch.\n\nBODY:\n${POINTS.map((point) => `- ${point}`).join("\n")}\n\nPARKED:\nNone\n`;
@@ -97,12 +100,9 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 
 function startServer(): void {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
-		env: smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot }) as NodeJS.ProcessEnv,
-	});
+	const env = smokeHomeEnv(tempHome, { PORT: String(port), ...SMOKE_SERVER_AUTH_ENV, EXXETA_HOME: repoRoot, EXXPERTS_CODING_AGENT_DIR: agentDir, EXXETA_PERSISTENT_AGENTS_ROOT: agentsRoot, EXXPERTS_TEST_PATIENCE_WAIT_MS: String(PATIENCE_WAIT_MS) }) as NodeJS.ProcessEnv;
+	// A shared server, the one place Remember stays (the desktop learns from the chat).
+	server = startSmokeServer({ env }, { shared: true });
 	server.stdout.on("data", (chunk) => serverOutput.push(String(chunk)));
 	server.stderr.on("data", (chunk) => serverOutput.push(String(chunk)));
 }
@@ -133,10 +133,13 @@ try {
 
 	startServer();
 	await waitUntil(() => fetch(`${baseUrl}/healthz`).then((r) => r.ok).catch(() => false), "server ready");
+	// Seen once here, What's new never covers the page, so no page load waits to find out whether it comes.
+	const whatsNewSeen = await authedFetch(`${baseUrl}/api/whats-new/seen`, { method: "POST" });
+	assert(whatsNewSeen.ok, `What's new is marked seen, got ${whatsNewSeen.status}`);
 
 	const browser = await chromium.launch();
 	try {
-		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
 		const page = await ctx.newPage();
 		// Each room socket in the order opened, and the newest that the server said ready on: the room takes a message once it has.
 		let roomSocketsOpened = 0;
@@ -147,15 +150,18 @@ try {
 			socket.on("framereceived", (frame) => { try { if (JSON.parse(String(frame.payload))?.type === "ready") readyOn = Math.max(readyOn, n); } catch {} });
 		});
 		const readyAfter = (opened: number) => waitUntil(() => readyOn > opened, "the room's server says it is ready");
-		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}`);
-		await page.waitForLoadState("networkidle");
-		const dismiss = page.locator(".whats-new-close");
-		if (await dismiss.count()) await dismiss.click();
+		// The page's reads of a room's Remember still on their way: entering a room reads it, and the answer decides whether the dialog opens by itself.
+		let progressReadsOut = 0;
+		const isProgressRead = (request: Request) => request.method() === "GET" && new URL(request.url()).pathname.endsWith("/checkpoint/progress");
+		page.on("request", (request) => { if (isProgressRead(request)) progressReadsOut += 1; });
+		page.on("requestfinished", (request) => { if (isProgressRead(request)) progressReadsOut -= 1; });
+		page.on("requestfailed", (request) => { if (isProgressRead(request)) progressReadsOut -= 1; });
+		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		const enterRoom = async () => {
-			// A reload on the room's address opens the room by itself; from Home, its card does.
+			// A reload on the room's address opens the room by itself; from All rooms, its door does.
 			const card = page.locator(".persistent-agent-card").filter({ hasText: "Remember Room" });
 			const composerBox = page.locator("textarea").first();
-			if (!(await page.evaluate(() => window.location.hash)).startsWith("#/room/")) await card.getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			if (!(await page.evaluate(() => window.location.hash)).startsWith("#/room/")) await card.getByRole("link").click();
 			await waitUntil(async () => (await composerBox.isVisible().catch(() => false)) && !(await card.count()), "the room is open");
 		};
 		await enterRoom();
@@ -182,8 +188,9 @@ try {
 
 		const dialog = page.getByRole("dialog", { name: "Remember this conversation" });
 		const openDialog = async () => {
-			// Entering a room whose Remember finished opens the dialog on the entry by itself.
-			await page.waitForTimeout(500);
+			// Entering a room whose Remember finished opens the dialog on the entry by itself, once the read has answered and the page has drawn it.
+			await waitUntil(() => progressReadsOut === 0, "the page's read of the room's Remember has answered");
+			await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 			if (await dialog.isVisible().catch(() => false)) return;
 			await arrow.click();
 			await dialog.waitFor({ timeout: 10000 });
@@ -328,7 +335,6 @@ try {
 		await waitUntil(() => requests.some((request) => request.remember), "the Remember call reaches the provider");
 		const first = requests.find((request) => request.remember)!;
 		await page.reload({ waitUntil: "domcontentloaded" });
-		if (await dismiss.count()) await dismiss.click();
 		await page.waitForTimeout(1500);
 		assert(!first.aborted, "a reload does not stop the Remember: its provider call is still open");
 		assert((await progress()).body?.state === "reading", "the server still reads after the reload");
@@ -409,12 +415,12 @@ try {
 		const homeCard = (name: string) => page.locator(".persistent-agent-card").filter({ hasText: name });
 		await page.goBack();
 		await homeCard("Remember Room").waitFor({ timeout: 10000 });
-		await homeCard("Remember Room").getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await homeCard("Remember Room").getByRole("link").click();
 		await dialog.getByRole("button", { name: "Cancel" }).waitFor({ timeout: 10000 }).catch(() => { throw new Error("entering the room again after Back opens the dialog in its reading state"); });
 		const beforeOther = roomSocketsOpened;
 		await page.goBack();
 		await homeCard("Other Room").waitFor({ timeout: 10000 });
-		await homeCard("Other Room").getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await homeCard("Other Room").getByRole("link").click();
 		await waitUntil(async () => (await page.evaluate(() => window.location.hash)) === `#/room/${otherId}` && (await composer.isVisible().catch(() => false)), "the other room is open");
 		await page.locator('button[title="Send"]').first().waitFor({ timeout: 15000 });
 		await readyAfter(beforeOther);
@@ -436,7 +442,7 @@ try {
 			const before = roomSocketsOpened;
 			await page.goBack();
 			await homeCard("Remember Room").waitFor({ timeout: 10000 });
-			await homeCard("Remember Room").getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+			await homeCard("Remember Room").getByRole("link").click();
 			await waitUntil(async () => (await page.evaluate(() => window.location.hash)) === `#/room/${agentId}` && (await composer.isVisible().catch(() => false)), "back in the first room");
 			await readyAfter(before);
 		};
@@ -446,7 +452,7 @@ try {
 		await dialog.getByText("The launch moves to May.").first().waitFor({ timeout: 15000 });
 		const beforeOtherAgain = roomSocketsOpened;
 		await page.goBack();
-		await homeCard("Other Room").getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await homeCard("Other Room").getByRole("link").click();
 		await waitUntil(async () => (await page.evaluate(() => window.location.hash)) === `#/room/${otherId}` && (await composer.isVisible().catch(() => false)), "the other room again");
 		await readyAfter(beforeOtherAgain);
 		await openDialog();
@@ -469,7 +475,7 @@ try {
 		await page.route("**/checkpoint/approve", async (route) => { await saveHeld; await route.continue(); });
 		await dialog.getByRole("button", { name: "Save to memory" }).click({ timeout: 15000 });
 		await page.goBack();
-		await homeCard("Other Room").getByRole("button", { name: /^(Enter|Resume)$/ }).click();
+		await homeCard("Other Room").getByRole("link").click();
 		await waitUntil(async () => (await page.evaluate(() => window.location.hash)) === `#/room/${otherId}` && (await composer.isVisible().catch(() => false)), "the other room while the save is on its way");
 		releaseSave();
 		await waitUntil(async () => (await activeConversation()) !== conversationId, "the first room's save lands");
@@ -526,7 +532,7 @@ try {
 		roomModels.writeRoomModels(agentId, { memory: { provider: "fake-dead", model: "dead-fake" } });
 		if (!(await dialog.count())) await openDialog();
 		await dialog.getByRole("button", { name: "Generate memory proposal" }).click();
-		// A model nothing answers for: the wait is said as it is at once, and the notice comes after about 15 s.
+		// A model nothing answers for: the wait is said as it is at once, and the notice comes after the first wait (15 s, PATIENCE_WAIT_MS here).
 		await dialog.getByText(/^Can't reach the Memory model right now\. Trying again at .+\.$/).waitFor({ timeout: 10000 });
 		assert(await dialog.getByText(/is busy/).count() === 0, "the wait for a model nothing answers for never says busy");
 		await dialog.locator(".model-notice").waitFor({ timeout: 30000 });
@@ -571,7 +577,6 @@ try {
 		const reenter = async () => {
 			const before = roomSocketsOpened;
 			await page.reload({ waitUntil: "domcontentloaded" });
-			if (await dismiss.count()) await dismiss.click();
 			await enterRoom();
 			await readyAfter(before);
 		};

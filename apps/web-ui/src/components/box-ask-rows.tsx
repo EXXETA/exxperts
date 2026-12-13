@@ -1,7 +1,6 @@
 import { createContext, useContext, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { CARD_DECLINE, COMMANDS_ASK_LINES, NOT_NOW, SITE_ALLOW_ONCE, SITE_ALLOW_ROOM, TURN_ON_ANYWAY, TURN_ON_COMMANDS, COMMANDS_OFF_LINE, COMMANDS_ON_LINE, folderAlreadyLine, folderPickedLine, folderPickedThisTimeLine, folderRemovedLine, FOLDER_PANEL_PRESSES, type FolderPanelPress, REMOVE, TURN_OFF, UNDO } from "../../../web-server/src/room-box/card-text";
-import { CONNECTOR_CHOICE_WORDS } from "../../../web-server/src/room-approval-titles";
-import { FORM_SEND, readConnectorFormFields } from "../../../web-server/src/connector-form-ask";
+import { COMMANDS_ASK_LINES, COMMANDS_OFF_LINE, COMMANDS_ON_LINE, folderAlreadyLine, folderPickedLine, folderPickedThisTimeLine, folderRemovedLine, FOLDER_PANEL_PRESSES, type FolderPanelPress, REMOVE, TURN_OFF, UNDO } from "../../../web-server/src/room-box/card-text";
+import { readConnectorFormFields } from "../../../web-server/src/connector-form-ask";
 import { useRemoteClientContext } from "../remote-client-context";
 import type { RoomAskGiven } from "../work-look";
 import type { ChatItem } from "../types";
@@ -139,7 +138,7 @@ export function roomAskReplies(post: (frame: object) => boolean) {
 
 const COMMANDS_LINE_KEYS = new Set(Object.keys(COMMANDS_ASK_LINES));
 
-type RoomAskFrame = { kind?: unknown; access?: unknown; roomHasFolder?: unknown; canChoose?: unknown; line?: unknown; anyway?: unknown; choosing?: unknown; failure?: unknown; suggested?: unknown; connector?: unknown; sent?: unknown; cut?: unknown; readOnly?: unknown; destructive?: unknown; toolCallId?: unknown; fields?: unknown; fieldLines?: unknown };
+type RoomAskFrame = { kind?: unknown; access?: unknown; roomHasFolder?: unknown; canChoose?: unknown; line?: unknown; anyway?: unknown; choosing?: unknown; failure?: unknown; suggested?: unknown; connector?: unknown; sent?: unknown; readOnly?: unknown; destructive?: unknown; toolCallId?: unknown; fields?: unknown; fieldLines?: unknown };
 
 /** A form's lines from the server, by field: each a line of words, read where it enters. */
 function fieldLinesOf(value: unknown): Record<string, string> | undefined {
@@ -189,7 +188,6 @@ export function roomAskFields(frame: RoomAskFrame): Partial<ApprovalItem> {
 		return {
 			connector: typeof frame.connector === "string" ? frame.connector : "",
 			sent: typeof frame.sent === "string" ? frame.sent : "",
-			cut: typeof frame.cut === "number" && frame.cut > 0 ? frame.cut : 0,
 			...(frame.readOnly === true ? { readOnly: true as const } : frame.destructive === false ? { destructive: false as const } : {}),
 			...(typeof frame.toolCallId === "string" && frame.toolCallId ? { toolCallId: frame.toolCallId } : {}),
 			...failure,
@@ -198,11 +196,3 @@ export function roomAskFields(frame: RoomAskFrame): Partial<ApprovalItem> {
 	return {};
 }
 
-/** The answer a card reads as once the server took it, from what the server says it took: the same words its buttons give. */
-export function answeredLabel(ask: ApprovalItem, taken: unknown): string {
-	if (ask.uiKind === "connector") return taken === "room" ? CONNECTOR_CHOICE_WORDS.allow : taken === "once" ? SITE_ALLOW_ONCE : CARD_DECLINE;
-	if (ask.uiKind === "form") return taken === "sent" ? FORM_SEND : CARD_DECLINE;
-	if (ask.uiKind === "site") return taken === "room" ? SITE_ALLOW_ROOM : taken === "once" ? SITE_ALLOW_ONCE : CARD_DECLINE;
-	if (ask.uiKind === "commands" && taken === true) return ask.anyway ? TURN_ON_ANYWAY : TURN_ON_COMMANDS;
-	return NOT_NOW;
-}

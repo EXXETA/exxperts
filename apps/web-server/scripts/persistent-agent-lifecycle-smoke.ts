@@ -4,12 +4,14 @@
 // schedules), and purge permanently removing the room plus every per-room
 // store OUTSIDE the room dir, while refusing whenever the room is busy and
 // never touching workspace roots or the agent-state side.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { authedFetch, freePort, type AuthedFetchInit, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
+import { startSmokeServer } from "./smoke-server-start.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxeta-agent-lifecycle-home-"));
@@ -74,10 +76,7 @@ let server: ChildProcessWithoutNullStreams | null = null;
 const serverOutput: string[] = [];
 
 try {
-	server = spawn("npx", ["tsx", "src/index.ts"], {
-		shell: process.platform === "win32",
-		...SMOKE_SERVER_SPAWN_TREE_OPTIONS,
-		cwd: webServerDir,
+	server = startSmokeServer({
 		env: {
 			...process.env,
 			HOME: tempHome, USERPROFILE: tempHome,
@@ -480,6 +479,149 @@ try {
 	const swept = agents.sweepPersistentAgentPurgeTombstones();
 	assert(swept >= 1, `the boot sweep should reclaim the stranded tombstone, got ${swept}`);
 	assert(!fs.existsSync(strandedTombstone), "the swept tombstone must be gone");
+
+	// The sweep finishes a cut delete, but a living room of the same id keeps its tasks: one made
+	// before the sweep, and one whose folder cannot be read at that moment.
+	const guardTasks = path.join(appStateDir, "persistent-room-schedules", guardId, "schedules.json");
+	writeJson(guardTasks, { version: 1, roomId: guardId, jobs: [] });
+	writeText(path.join(strandedTombstone, "agent.json"), "{}\n");
+	if (canForceFsRefusal) {
+		// Its names can be listed, and nothing in it looked at.
+		fs.chmodSync(tempAgentsRoot, 0o400);
+		try {
+			agents.sweepPersistentAgentPurgeTombstones();
+		} finally {
+			fs.chmodSync(tempAgentsRoot, 0o700);
+		}
+		assert(fs.existsSync(guardTasks), "a room whose folder cannot be read keeps its tasks");
+		assert(fs.existsSync(strandedTombstone), "and the cut delete waits for the next start");
+	}
+	agents.sweepPersistentAgentPurgeTombstones();
+	assert(fs.existsSync(guardTasks), "a living room of the same id keeps its tasks");
+	assert(!fs.existsSync(strandedTombstone), "and the cut delete's folder goes");
+
+	const cutId = "lifecycle-cut-delete";
+	const cutTombstone = path.join(tempAgentsRoot, `${cutId}.purging-123`);
+	const cutTasks = path.join(appStateDir, "persistent-room-schedules", cutId, "schedules.json");
+	const cutRun = path.join(appStateDir, "background-runs", "runs", `bg_${"c".repeat(32)}`);
+	const cutFolders = () => fs.readdirSync(tempAgentsRoot).filter((name) => name.startsWith(`${cutId}.purging-`));
+	const leaveCutDelete = () => {
+		writeText(path.join(cutTombstone, "agent.json"), "{}\n");
+		writeJson(cutTasks, { version: 1, roomId: cutId, jobs: [] });
+		writeJson(path.join(cutRun, "run.json"), { scope: { kind: "persistent-room", roomId: cutId } });
+		writeText(path.join(cutRun, "kept", "output.md"), "synthetic answer\n");
+	};
+
+	// Something the OS refuses to remove keeps the cut delete for the next start, and its id for no one else.
+	if (canForceFsRefusal) {
+		leaveCutDelete();
+		fs.chmodSync(path.dirname(cutTasks), 0o500);
+		fs.chmodSync(path.join(cutRun, "kept"), 0o500);
+		agents.sweepPersistentAgentPurgeTombstones();
+		const left = cutFolders();
+		assert(left.length === 1, `a refused clean-up must leave its folder for the next start, got ${left.join(", ")}`);
+		assert(fs.existsSync(path.join(cutRun, "run.json")), "a run only half removed must still say whose it is");
+		assert(!fs.existsSync(path.join(tempAgentsRoot, left[0], "agent.json")), "and the room's own files go all the same");
+		const beside = agents.createPersistentAgentFromScaffoldInput({ displayName: "Lifecycle Cut Delete", userName: "Synthetic User" } as any).agent.agentId;
+		assert(beside === `${cutId}-2`, `a new room must not take the id of an unfinished delete, got ${beside}`);
+		fs.chmodSync(path.dirname(cutTasks), 0o700);
+		fs.chmodSync(path.join(cutRun, "kept"), 0o700);
+		agents.sweepPersistentAgentPurgeTombstones();
+		assert(cutFolders().length === 0 && ![path.dirname(cutTasks), cutRun].some((file) => fs.existsSync(file)), "the next start must finish the delete");
+	}
+
+	// Another server finishes the same delete, and a new room of that id gets a task, just before this one takes the lock.
+	leaveCutDelete();
+	const roomLock = createRequire(import.meta.url)(path.join(repoRoot, "bin", "lib", "room-lock.cjs"));
+	const realTryAcquire = roomLock.tryAcquire;
+	roomLock.tryAcquire = (...args: unknown[]) => {
+		roomLock.tryAcquire = realTryAcquire;
+		fs.rmSync(cutTombstone, { recursive: true });
+		writeText(path.join(tempAgentsRoot, cutId, "agent.json"), "{}\n");
+		return realTryAcquire(...args);
+	};
+	try {
+		agents.sweepPersistentAgentPurgeTombstones();
+	} finally {
+		roomLock.tryAcquire = realTryAcquire;
+	}
+	assert(fs.existsSync(cutTasks), "a room made while the clean-up waited for the lock keeps its tasks");
+	for (const left of [path.join(tempAgentsRoot, cutId), path.dirname(cutTasks), cutRun]) fs.rmSync(left, { recursive: true, force: true });
+
+	// A create that looked before a delete began still sees its id as free. It meets the clean-up of that
+	// delete, which has found no room there and is held just before it goes on.
+	const raceId = "lifecycle-cut-race";
+	writeText(path.join(tempAgentsRoot, `${raceId}.purging-123`, "agent.json"), "{}\n");
+	const realRename = fs.renameSync;
+	const realReaddir = fs.readdirSync;
+	let raceTasks = "";
+	fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+		if (!raceTasks && String(to).startsWith(path.join(tempAgentsRoot, `${raceId}.purging-`))) {
+			fs.readdirSync = ((...args: Parameters<typeof realReaddir>) => (realReaddir(...args) as unknown as Array<string | fs.Dirent>).filter((entry) => !String(typeof entry === "string" ? entry : entry.name).includes(".purging-"))) as unknown as typeof realReaddir;
+			const made = agents.createPersistentAgentFromScaffoldInput({ displayName: "Lifecycle Cut Race", userName: "Synthetic User" } as any).agent.agentId;
+			fs.readdirSync = realReaddir;
+			raceTasks = path.join(appStateDir, "persistent-room-schedules", made, "schedules.json");
+			writeJson(raceTasks, { version: 1, roomId: made, jobs: [] });
+		}
+		return realRename(from, to);
+	}) as typeof realRename;
+	try {
+		agents.sweepPersistentAgentPurgeTombstones();
+	} finally {
+		fs.renameSync = realRename;
+		fs.readdirSync = realReaddir;
+	}
+	assert(raceTasks !== "" && fs.existsSync(raceTasks), "a room made while the clean-up runs keeps its tasks");
+
+	// Runs that cannot be listed may be the room's: the cut delete waits for a start that can.
+	if (canForceFsRefusal) {
+		leaveCutDelete();
+		const runs = path.dirname(cutRun);
+		fs.chmodSync(runs, 0o300);
+		agents.sweepPersistentAgentPurgeTombstones();
+		fs.chmodSync(runs, 0o700);
+		assert(cutFolders().length === 1, "runs that cannot be listed must leave the cut delete for the next start");
+		agents.sweepPersistentAgentPurgeTombstones();
+		assert(cutFolders().length === 0 && !fs.existsSync(cutRun), "the next start must finish the delete, its runs too");
+
+		// Nor is a task record, or a store, that cannot be read taken for a room without tasks.
+		const cutTaskFiles = path.join(appStateDir, "artifacts", "tasks", "tsk-cut");
+		const ledgerRow = (folder: string) => path.join(tempAgentsRoot, folder, "runtime", "task-ledger", "tsk-cut.json");
+		const stores: Record<string, string> = { "task store": path.dirname(cutTaskFiles), "schedule store": path.dirname(path.dirname(cutTasks)) };
+		for (const refused of ["task record", "task store", "schedule store"]) {
+			leaveCutDelete();
+			writeJson(ledgerRow(path.basename(cutTombstone)), { schemaVersion: 1, taskId: "tsk-cut", roomId: cutId, conversationId: "conv", startedAt: "2026-01-01T00:00:00.000Z", outcome: "ok" });
+			writeText(path.join(cutTaskFiles, "report.html"), "<html></html>\n");
+			fs.chmodSync(stores[refused] ?? ledgerRow(path.basename(cutTombstone)), 0o000);
+			agents.sweepPersistentAgentPurgeTombstones();
+			for (const store of Object.values(stores)) fs.chmodSync(store, 0o700);
+			assert(cutFolders().length === 1, `a ${refused} that cannot be read must leave the cut delete for the next start`);
+			fs.chmodSync(ledgerRow(cutFolders()[0]), 0o600);
+			agents.sweepPersistentAgentPurgeTombstones();
+			assert(cutFolders().length === 0 && !fs.existsSync(cutTaskFiles) && !fs.existsSync(cutTasks), `the next start must finish the delete, once the ${refused} can be read`);
+		}
+	}
+
+	// Tasks a delete cut by an earlier version left, with no folder to say so: a new room of that name never gets them.
+	const leftTasks = path.join(appStateDir, "persistent-room-schedules", "lifecycle-left-tasks", "schedules.json");
+	writeJson(leftTasks, { version: 1, roomId: "lifecycle-left-tasks", jobs: [] });
+	if (canForceFsRefusal) {
+		// Nor while they cannot be looked at: the create fails, and leaves no lock on the id.
+		fs.chmodSync(path.dirname(path.dirname(leftTasks)), 0o000);
+		let made = "";
+		try {
+			made = agents.createPersistentAgentFromScaffoldInput({ displayName: "Lifecycle Left Tasks", userName: "Synthetic User" } as any).agent.agentId;
+		} catch {
+			// the refused look
+		} finally {
+			fs.chmodSync(path.dirname(path.dirname(leftTasks)), 0o700);
+		}
+		assert(made === "", `a room must not take an id whose tasks cannot be looked at, got ${made}`);
+		assert(!fs.existsSync(path.join(appStateDir, ".room-locks", "lifecycle-left-tasks.json")), "a failed create must leave no lock on the id");
+	}
+	const besideLeft = agents.createPersistentAgentFromScaffoldInput({ displayName: "Lifecycle Left Tasks", userName: "Synthetic User" } as any).agent.agentId;
+	assert(besideLeft === "lifecycle-left-tasks-2", `a new room must not take the id whose tasks are still there, got ${besideLeft}`);
+	fs.rmSync(path.dirname(leftTasks), { recursive: true, force: true });
 
 	// A target the OS refuses AFTER the room dir is gone is reported, never
 	// swallowed. chmod has no teeth on Windows, so the shape is only forced here.

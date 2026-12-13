@@ -146,13 +146,13 @@ try {
 					boxed: () => protection.persistentRoomProtected(agentId),
 					runsWhileAway: () => bashSettings.unprotectedRoomOnAuto(agentId, "conversation-1"),
 				});
-				// A card still open after a moment waits for the person; the bridge of a person who left rejects the card with their leave's words.
+				// A card still open after a moment waits for the person; a bridge nobody can answer any more rejects the card with its words.
 				const decision = await Promise.race([guard.beforeBashCall("ls", { hasUI, ui: bridge }).catch((error: Error) => ({ allow: false, reason: error.message })), new Promise<"card">((resolve) => setTimeout(() => resolve("card"), 200))]);
 				return { decision, cards: frames.filter((f) => f?.type === "ui_request" && f?.kind === "run").length };
 			};
 			const LEFT = "The person left the room.";
 			const away = (bridge: { detach(message: string): void }) => bridge.detach(LEFT);
-			/** Refused with nobody there: by the guard's line on a yes, or by the leave's words on the card of Ask. */
+			/** Refused once nobody can answer: by the guard's line on a yes, or by the bridge's words on the card of Ask. */
 			const refusedAway = (result: { decision: unknown; cards: number }, reason: string) => typeof result.decision === "object" && !(result.decision as { allow: boolean }).allow && (result.decision as { reason: string }).reason === reason && result.cards === 0;
 			const runs = (result: { decision: unknown; cards: number }) => typeof result.decision === "object" && (result.decision as { allow: boolean }).allow && result.cards === 0;
 			roomWithFolder(agentId, true);
@@ -164,7 +164,7 @@ try {
 				const there = await run(platform, "auto", () => {});
 				assert(runs(there), `[${platform}] with no protection and the person at the computer, Auto runs the command with no card, got ${JSON.stringify(there)}`);
 				const askLeft = await run(platform, "ask", away);
-				assert(refusedAway(askLeft, LEFT), `[${platform}] with no protection, Ask and nobody there, a command is refused with the left-the-room words, got ${JSON.stringify(askLeft)}`);
+				assert(refusedAway(askLeft, LEFT), `[${platform}] with no protection, Ask and nobody left who can answer, a command is refused with the bridge's words, got ${JSON.stringify(askLeft)}`);
 				const askThere = await run(platform, "ask", () => {});
 				assert(askThere.decision === "card" && askThere.cards === 1, `[${platform}] with no protection, Ask and the person there, a command asks, got ${JSON.stringify(askThere)}`);
 			}

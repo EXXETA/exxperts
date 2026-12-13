@@ -1,11 +1,20 @@
+import type { FastifyRequest } from "fastify";
+
 import { validatePersistentAgentId, getPersistentAgentStatus, isPersistentAgentArchived } from "./persistent-agents.js";
 import { settledRoomStatus } from "./room-status.js";
 import { browserSafeDiagnosticText } from "./status-diagnostics.js";
-import { type BackgroundRunStatus, listBackgroundRunsWithNewestPerSchedule } from "./background-runs.js";
-import { buildPersistentRoomBackgroundRunsResponse } from "./persistent-room-background-run-history.js";
-import { type AddPersistentRoomScheduleJobInput, type UpdatePersistentRoomScheduleJobInput, type PersistentRoomScheduleJob, type PersistentRoomScheduleSummary, type PersistentRoomScheduleType, SCHEDULE_PATTERN_CANNOT_RUN_CODE, listPersistentRoomScheduleJobs, summarizePersistentRoomScheduleJobs, addPersistentRoomScheduleJob, updatePersistentRoomScheduleJob, removePersistentRoomScheduleJob } from "../../../pi-package/extensions/schedule-prompt/index.js";
+import { type BackgroundRunRecord, type BackgroundRunStatus, listBackgroundRunsWithNewestPerSchedule } from "./background-runs.js";
+import { buildPersistentRoomBackgroundRunsResponse, projectPersistentRoomBackgroundRun } from "./persistent-room-background-run-history.js";
+import { type AddPersistentRoomScheduleJobInput, type UpdatePersistentRoomScheduleJobInput, type PersistentRoomScheduleJob, type PersistentRoomScheduleSummary, type PersistentRoomScheduleType, SCHEDULE_CHANGED_SINCE_CODE, SCHEDULE_CREATED_THEN_GONE_CODE, SCHEDULE_PATTERN_CANNOT_RUN_CODE, type ScheduleSender, listPersistentRoomScheduleJobs, summarizePersistentRoomScheduleJobs, addPersistentRoomScheduleJob, updatePersistentRoomScheduleJob, removePersistentRoomScheduleJob } from "../../../pi-package/extensions/schedule-prompt/index.js";
+import { requestIdOf } from "./memory-entries-api.js";
+import { readScheduledPromptBackgroundRunAnswer } from "./scheduled-prompt-background-artifacts.js";
+import { listedRoomsFor } from "./room-routes.js";
 import { app } from "./server-app.js";
 import { roomModelsPayload } from "./ai-models.js";
+import { isSharedServer, roomRoleOf, roomSharingOf, serverHooks } from "./server-hooks.js";
+import { pagePerson, sendersFor, waitsForAnswerOf } from "./room-live-sessions.js";
+import { answerScheduledQuestion, NOT_YOURS_TO_ALLOW, notNowScheduledQuestion, scheduledQuestionsOf, type ScheduledAnswerer, type ScheduledAnswerOutcome } from "./scheduled-run-questions.js";
+import type { MessageSender } from "./thread-items-by-id.js";
 
 const PERSISTENT_ROOM_SCHEDULE_MANAGEMENT_PROMPT_MAX_LENGTH = 20_000;
 
@@ -13,9 +22,12 @@ const PERSISTENT_ROOM_SCHEDULE_MANAGEMENT_NOTICE = "Enabled schedules can run as
 
 const PERSISTENT_ROOM_SCHEDULE_JOB_ID_PATTERN = /^sched_[a-f0-9]{32}$/;
 
-const PERSISTENT_ROOM_SCHEDULE_CREATE_FIELDS = new Set(["name", "type", "schedule", "prompt", "enabled"]);
+// On a shared server no room learns and a run can go through an open room, so a task has neither choice there: both fields are refused as unknown.
+const SCHEDULE_CHOICE_FIELDS = ["tellOnlyNew", "memoryOff"] as const;
 
-const PERSISTENT_ROOM_SCHEDULE_PATCH_FIELDS = new Set(["name", "type", "schedule", "prompt", "enabled"]);
+function scheduleFields(): Set<string> {
+	return new Set(["name", "type", "schedule", "prompt", "enabled", ...(isSharedServer() ? [] : SCHEDULE_CHOICE_FIELDS)]);
+}
 
 const PERSISTENT_ROOM_BACKGROUND_RUN_HISTORY_DEFAULT_LIMIT = 50;
 
@@ -23,20 +35,25 @@ const PERSISTENT_ROOM_BACKGROUND_RUN_HISTORY_MAX_LIMIT = 200;
 
 const PERSISTENT_ROOM_BACKGROUND_RUN_HISTORY_SCHEDULE_ID_MAX_LENGTH = 120;
 
+const ANSWER_LINE_LENGTH = 220;
+
 const BACKGROUND_RUN_STATUSES: readonly BackgroundRunStatus[] = ["queued", "running", "deferred", "blocked", "succeeded", "failed", "cancelled"];
 
-type PersistentRoomScheduleCreateRequest = Pick<AddPersistentRoomScheduleJobInput, "name" | "type" | "schedule" | "prompt" | "enabled">;
+type PersistentRoomScheduleCreateRequest = Pick<AddPersistentRoomScheduleJobInput, "name" | "type" | "schedule" | "prompt" | "enabled" | "tellOnlyNew" | "memoryOff" | "requestId">;
 
-type PersistentRoomSchedulePatchRequest = Pick<UpdatePersistentRoomScheduleJobInput, "name" | "type" | "schedule" | "prompt" | "enabled">;
+type PersistentRoomSchedulePatchRequest = Pick<UpdatePersistentRoomScheduleJobInput, "name" | "type" | "schedule" | "prompt" | "enabled" | "switchOnIfMissed" | "tellOnlyNew" | "memoryOff">;
+
+/** A job as one person reads it: who set it up by the name the conversation shows them, never the stored ids. */
+type ShownScheduleJob = Omit<PersistentRoomScheduleJob, "setUpBy" | "requestId"> & { setUpBy?: MessageSender };
 
 type PersistentRoomScheduleManagementResponse = {
 	roomId: string;
 	executionEnabled: false;
 	managementOnly: true;
 	notice: string;
-	job?: PersistentRoomScheduleJob;
-	removed?: PersistentRoomScheduleJob;
-	jobs: PersistentRoomScheduleJob[];
+	job?: ShownScheduleJob;
+	removed?: ShownScheduleJob;
+	jobs: ShownScheduleJob[];
 	summary: PersistentRoomScheduleSummary;
 	timeZone: string;
 };
@@ -91,27 +108,35 @@ function parsePersistentRoomScheduleTypeField(body: Record<string, unknown>): Pe
 	throw persistentRoomScheduleManagementHttpError("type must be once, interval, or cron", 400);
 }
 
-function parsePersistentRoomScheduleEnabledField(body: Record<string, unknown>): boolean | undefined {
-	if (!hasPersistentRoomScheduleField(body, "enabled")) return undefined;
-	if (typeof body.enabled !== "boolean") throw persistentRoomScheduleManagementHttpError("enabled must be a boolean", 400);
-	return body.enabled;
+function parsePersistentRoomScheduleBooleanField(body: Record<string, unknown>, field: "enabled" | "switchOnIfMissed" | (typeof SCHEDULE_CHOICE_FIELDS)[number]): boolean | undefined {
+	if (!hasPersistentRoomScheduleField(body, field)) return undefined;
+	const value = body[field];
+	if (typeof value !== "boolean") throw persistentRoomScheduleManagementHttpError(`${field} must be a boolean`, 400);
+	return value;
+}
+
+function parseScheduleChoices(body: Record<string, unknown>): Pick<PersistentRoomSchedulePatchRequest, (typeof SCHEDULE_CHOICE_FIELDS)[number]> {
+	return Object.fromEntries(SCHEDULE_CHOICE_FIELDS.map((field) => [field, parsePersistentRoomScheduleBooleanField(body, field)]).filter(([, value]) => value !== undefined));
 }
 
 function parsePersistentRoomScheduleCreateBody(bodyRaw: unknown): PersistentRoomScheduleCreateRequest {
 	const body = requirePersistentRoomScheduleManagementBody(bodyRaw);
-	rejectUnknownPersistentRoomScheduleFields(body, PERSISTENT_ROOM_SCHEDULE_CREATE_FIELDS);
+	rejectUnknownPersistentRoomScheduleFields(body, new Set([...scheduleFields(), "requestId"]));
+	const requestId = requestIdOf(body.requestId);
 	return {
 		name: parsePersistentRoomScheduleStringField(body, "name", { required: true }),
 		type: parsePersistentRoomScheduleTypeField(body),
 		schedule: parsePersistentRoomScheduleStringField(body, "schedule", { required: true }),
 		prompt: parsePersistentRoomScheduleStringField(body, "prompt", { required: true, maxLength: PERSISTENT_ROOM_SCHEDULE_MANAGEMENT_PROMPT_MAX_LENGTH }),
-		enabled: parsePersistentRoomScheduleEnabledField(body),
+		enabled: parsePersistentRoomScheduleBooleanField(body, "enabled"),
+		...parseScheduleChoices(body),
+		...(requestId === undefined ? {} : { requestId }),
 	};
 }
 
 function parsePersistentRoomSchedulePatchBody(bodyRaw: unknown): PersistentRoomSchedulePatchRequest {
 	const body = requirePersistentRoomScheduleManagementBody(bodyRaw);
-	rejectUnknownPersistentRoomScheduleFields(body, PERSISTENT_ROOM_SCHEDULE_PATCH_FIELDS);
+	rejectUnknownPersistentRoomScheduleFields(body, new Set([...scheduleFields(), "switchOnIfMissed"]));
 	if (Object.keys(body).length === 0) throw persistentRoomScheduleManagementHttpError("schedule patch body must include at least one supported field", 400);
 	const patch: PersistentRoomSchedulePatchRequest = {};
 	const name = parsePersistentRoomScheduleStringField(body, "name", { required: false });
@@ -122,9 +147,10 @@ function parsePersistentRoomSchedulePatchBody(bodyRaw: unknown): PersistentRoomS
 	if (schedule !== undefined) patch.schedule = schedule;
 	const prompt = parsePersistentRoomScheduleStringField(body, "prompt", { required: false, maxLength: PERSISTENT_ROOM_SCHEDULE_MANAGEMENT_PROMPT_MAX_LENGTH });
 	if (prompt !== undefined) patch.prompt = prompt;
-	const enabled = parsePersistentRoomScheduleEnabledField(body);
+	const enabled = parsePersistentRoomScheduleBooleanField(body, "enabled");
 	if (enabled !== undefined) patch.enabled = enabled;
-	return patch;
+	if (parsePersistentRoomScheduleBooleanField(body, "switchOnIfMissed")) patch.switchOnIfMissed = true;
+	return { ...patch, ...parseScheduleChoices(body) };
 }
 
 function parsePersistentRoomScheduleJobId(rawJobId: unknown): string {
@@ -148,16 +174,36 @@ function getPersistentRoomScheduleManagementRoomId(idRaw: string): string {
 	return id;
 }
 
-function buildPersistentRoomScheduleManagementResponse(roomId: string, result: { job?: PersistentRoomScheduleJob; removed?: PersistentRoomScheduleJob } = {}): PersistentRoomScheduleManagementResponse {
+/**
+ * The jobs as this request's person reads them: in a room shared with others,
+ * each with who set it up, as the conversation names that person to them
+ * (sendersFor: "you", a name, someone else or someone who has left); anywhere
+ * else, and for a setter that can't be read, none. The stored ids never leave,
+ * nor the id of the Create that made a job.
+ */
+function jobsShownTo(req: FastifyRequest, roomId: string): (jobs: readonly PersistentRoomScheduleJob[]) => ShownScheduleJob[] {
+	const shared = roomSharingOf(req, roomId).sharing?.withOthers === true;
+	let reader: ReturnType<NonNullable<ReturnType<typeof serverHooks>["roomPerson"]>>;
+	try {
+		reader = serverHooks().roomPerson?.(req);
+	} catch {
+		reader = undefined;
+	}
+	const senderOf = sendersFor(reader);
+	return (jobs) => jobs.map(({ setUpBy, requestId: _requestId, ...job }) => (shared && setUpBy !== undefined && setUpBy !== "unknown" ? { ...job, setUpBy: senderOf(setUpBy) } : job));
+}
+
+function buildPersistentRoomScheduleManagementResponse(req: FastifyRequest, roomId: string, result: { job?: PersistentRoomScheduleJob; removed?: PersistentRoomScheduleJob } = {}): PersistentRoomScheduleManagementResponse {
 	const jobs = listPersistentRoomScheduleJobs(roomId);
+	const shown = jobsShownTo(req, roomId);
 	return {
 		roomId,
 		executionEnabled: false,
 		managementOnly: true,
 		notice: PERSISTENT_ROOM_SCHEDULE_MANAGEMENT_NOTICE,
-		...(result.job ? { job: result.job } : {}),
-		...(result.removed ? { removed: result.removed } : {}),
-		jobs,
+		...(result.job ? { job: shown([result.job])[0] } : {}),
+		...(result.removed ? { removed: shown([result.removed])[0] } : {}),
+		jobs: shown(jobs),
 		summary: summarizePersistentRoomScheduleJobs(jobs),
 		timeZone: serverTimeZone(),
 	};
@@ -169,6 +215,8 @@ function persistentRoomScheduleManagementErrorReply(reply: any, error: unknown) 
 	if (explicitStatus && explicitBody) return reply.code(explicitStatus).send(explicitBody);
 	const message = error instanceof Error ? error.message : String(error);
 	if ((error as { code?: unknown } | null)?.code === SCHEDULE_PATTERN_CANNOT_RUN_CODE) return reply.code(400).send({ error: message });
+	if ((error as { code?: unknown } | null)?.code === SCHEDULE_CHANGED_SINCE_CODE) return reply.code(409).send({ error: message, code: SCHEDULE_CHANGED_SINCE_CODE });
+	if ((error as { code?: unknown } | null)?.code === SCHEDULE_CREATED_THEN_GONE_CODE) return reply.code(409).send({ error: message, code: SCHEDULE_CREATED_THEN_GONE_CODE });
 	if (/Scheduled prompt not found/i.test(message)) return reply.code(404).send({ error: message });
 	if (/failed to read persistent room schedule store|invalid persistent room schedule store|unsupported persistent room schedule store version|persistent room schedule store room id mismatch|invalid persistent room schedule job/i.test(message)) {
 		return reply.code(500).send({ error: browserSafeDiagnosticText(message) });
@@ -235,7 +283,7 @@ app.get("/api/persistent-agents/:id/status", async (req, reply) => {
 	const status = getPersistentAgentStatus(id);
 	if (!status.exists) return reply.code(404).send({ error: `persistent agent not found: ${id}` });
 	if (isPersistentAgentArchived(status)) return reply.code(410).send({ error: `persistent agent is archived: ${id}`, status: "archived", agentId: id, archivedAt: status.archivedAt });
-	return { ...status, models: roomModelsPayload(id) };
+	return { ...status, models: roomModelsPayload(id), waitsForYou: waitsForAnswerOf(id, req), ...roomSharingOf(req, id) };
 });
 
 app.get("/api/persistent-agents/:id/background-runs", async (req, reply) => {
@@ -273,7 +321,7 @@ app.get("/api/persistent-agents/:id/schedules", async (req, reply) => {
 		return {
 			roomId: id,
 			executionEnabled: false,
-			jobs,
+			jobs: jobsShownTo(req, id)(jobs),
 			summary: summarizePersistentRoomScheduleJobs(jobs),
 			timeZone: serverTimeZone(),
 		};
@@ -282,24 +330,83 @@ app.get("/api/persistent-agents/:id/schedules", async (req, reply) => {
 	}
 });
 
+/** A finished run's answer as one line of plain words; undefined without one to show. */
+function answerLine(run: BackgroundRunRecord | undefined): string | undefined {
+	// On a shared server the room's chat alone decides which of its words a person reads.
+	if (run?.status !== "succeeded" || isSharedServer()) return undefined;
+	const text = readScheduledPromptBackgroundRunAnswer(run)?.text ?? "";
+	return text.replace(/```[\s\S]*?```/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>|]|^\s*[-•]\s/gm, "").replace(/\s+/g, " ").trim().slice(0, ANSWER_LINE_LENGTH) || undefined;
+}
+
+// Every task of every room this person may see, each with its newest run: what the Scheduled page shows.
+app.get("/api/scheduled-tasks", async (req) => {
+	const rooms = (await listedRoomsFor(req)).filter((room) => room.exists);
+	const newest = new Map<string, BackgroundRunRecord[]>();
+	if (rooms.some((room) => room.scheduleSummary?.totalCount)) for (const run of listBackgroundRunsWithNewestPerSchedule({ limit: 1 }).newestPerSchedule) {
+		if (run.scope.kind === "persistent-room") newest.set(run.scope.roomId, [...(newest.get(run.scope.roomId) ?? []), run]);
+	}
+	return {
+		timeZone: serverTimeZone(),
+		rooms: rooms.map((room) => {
+			const shown = { id: room.id, displayName: room.displayName, lastUsedAt: room.lastUsedAt, waitsForYou: waitsForAnswerOf(room.id, req), ...roomSharingOf(req, room.id) };
+			let jobs: PersistentRoomScheduleJob[];
+			try {
+				jobs = listPersistentRoomScheduleJobs(room.id);
+			} catch (error) {
+				// Only the error's kind: a parse error quotes the file, which holds her instructions.
+				req.log.warn({ errName: error instanceof Error ? error.name : "Error", roomId: room.id }, "a room's scheduled tasks could not be read");
+				return { room: shown, unread: true, jobs: [], runs: [] };
+			}
+			const runs = (newest.get(room.id) ?? []).filter((run) => jobs.some((job) => job.id === run.source.schedulerJobId));
+			return { room: shown, jobs: jobsShownTo(req, room.id)(jobs), runs: runs.map((run) => ({ ...projectPersistentRoomBackgroundRun(room.id, run), answer: answerLine(run) })) };
+		}),
+	};
+});
+
+// On a shared server the person who adds or changes a job is its setter, whose
+// connectors its runs may use (the roomPerson slot); the desktop stamps none.
+function setterOf(req: FastifyRequest): { setUpBy?: { person: string; space: string } } {
+	const person = serverHooks().roomPerson?.(req);
+	return person === undefined ? {} : { setUpBy: { person: person.person, space: person.space } };
+}
+
+// Who sends a Create, for its record: the desktop's one person, or a shared server's person, "unknown" where it can't name one.
+function createSenderOf(req: FastifyRequest): ScheduleSender {
+	const roomPerson = serverHooks().roomPerson;
+	if (!roomPerson) return "local";
+	try {
+		const person = roomPerson(req);
+		return person === undefined ? "unknown" : { person: person.person, space: person.space };
+	} catch {
+		return "unknown";
+	}
+}
+
 app.post("/api/persistent-agents/:id/schedules", async (req, reply) => {
 	try {
 		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
 		const input = parsePersistentRoomScheduleCreateBody(req.body);
-		const job = addPersistentRoomScheduleJob(id, { ...input, refuseUnrunnable: true });
-		return reply.code(201).send(buildPersistentRoomScheduleManagementResponse(id, { job }));
+		const job = addPersistentRoomScheduleJob(id, { ...input, refuseUnrunnable: true, ...setterOf(req), ...(input.requestId === undefined ? {} : { sender: createSenderOf(req) }) });
+		return reply.code(201).send(buildPersistentRoomScheduleManagementResponse(req, id, { job }));
 	} catch (e) {
 		return persistentRoomScheduleManagementErrorReply(reply, e);
 	}
 });
+
+/** The version a write names in its query, `?unchangedSince=<updatedAt>`: the store refuses the write when the task changed since. */
+function unchangedSinceOf(req: FastifyRequest): string | undefined {
+	const unchangedSince = (req.query as { unchangedSince?: unknown } | undefined)?.unchangedSince;
+	if (unchangedSince !== undefined && (typeof unchangedSince !== "string" || unchangedSince.length > 64)) throw persistentRoomScheduleManagementHttpError("unchangedSince must be a time", 400);
+	return unchangedSince;
+}
 
 app.patch("/api/persistent-agents/:id/schedules/:jobId", async (req, reply) => {
 	try {
 		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
 		const jobId = parsePersistentRoomScheduleJobId((req.params as any).jobId);
 		const patch = parsePersistentRoomSchedulePatchBody(req.body);
-		const job = updatePersistentRoomScheduleJob(id, { jobId }, { ...patch, refuseUnrunnable: true });
-		return buildPersistentRoomScheduleManagementResponse(id, { job });
+		const job = updatePersistentRoomScheduleJob(id, { jobId }, { ...patch, unchangedSince: unchangedSinceOf(req), refuseUnrunnable: true, ...setterOf(req) });
+		return buildPersistentRoomScheduleManagementResponse(req, id, { job });
 	} catch (e) {
 		return persistentRoomScheduleManagementErrorReply(reply, e);
 	}
@@ -309,8 +416,72 @@ app.delete("/api/persistent-agents/:id/schedules/:jobId", async (req, reply) => 
 	try {
 		const id = getPersistentRoomScheduleManagementRoomId(String((req.params as any).id ?? "").trim());
 		const jobId = parsePersistentRoomScheduleJobId((req.params as any).jobId);
-		const removed = removePersistentRoomScheduleJob(id, { jobId });
-		return buildPersistentRoomScheduleManagementResponse(id, { removed });
+		// A move names the version it copied, so a task changed meanwhile is never deleted.
+		const removed = removePersistentRoomScheduleJob(id, { jobId }, { unchangedSince: unchangedSinceOf(req) });
+		return buildPersistentRoomScheduleManagementResponse(req, id, { removed });
+	} catch (e) {
+		return persistentRoomScheduleManagementErrorReply(reply, e);
+	}
+});
+
+/**
+ * Who reads or answers a scheduled run's card in this room: the device from the
+ * request (a phone's is marked by the phone mode's check, request-checks.ts),
+ * the person the server knows the request by, never anything the page sends,
+ * and their role.
+ */
+function answererOf(req: FastifyRequest, roomId: string): ScheduledAnswerer {
+	const person = pagePerson(req);
+	return { device: (req as { exxRemoteDevice?: unknown }).exxRemoteDevice ? "phone" : "computer", person: person && { person: person.person, space: person.space }, role: roomRoleOf(req, roomId) };
+}
+
+/** The scheduled-question routes' path values: the room, checked as every schedule route checks it, and the card's id (empty on the read route, which names none). */
+type ScheduledQuestionPath = { roomId: string; questionId: string };
+
+function scheduledQuestionPathOf(req: FastifyRequest): ScheduledQuestionPath {
+	const params = (req.params ?? {}) as { id?: unknown; questionId?: unknown };
+	return {
+		roomId: getPersistentRoomScheduleManagementRoomId(String(params.id ?? "").trim()),
+		questionId: String(params.questionId ?? ""),
+	};
+}
+
+/** An answer to a card: a value, or Not now, never both. */
+function parseScheduledAnswerBody(bodyRaw: unknown): { notNow: true } | { value: unknown } {
+	const body = requirePersistentRoomScheduleManagementBody(bodyRaw);
+	const fields = Object.keys(body);
+	if (fields.length === 1 && body.notNow === true) return { notNow: true };
+	if (fields.length === 1 && hasPersistentRoomScheduleField(body, "value")) return { value: body.value };
+	throw persistentRoomScheduleManagementHttpError("the body must be { value } or { notNow: true }", 400);
+}
+
+// What an answer's outcome says. A card already answered, a question id the room never had and a card this person
+// may not see answer the same, so a member learns nothing of a card that isn't theirs.
+const SCHEDULED_ANSWER_REPLIES: Record<ScheduledAnswerOutcome, { status: number; body: Record<string, unknown> }> = {
+	answered: { status: 200, body: { outcome: "answered" } },
+	open: { status: 200, body: { outcome: "open" } },
+	expired: { status: 200, body: { outcome: "expired" } },
+	gone: { status: 404, body: { code: "already_answered", error: "This was already answered." } },
+	refused: { status: 403, body: { code: NOT_YOURS_TO_ALLOW, error: "Only the person whose account this step uses can allow it." } },
+};
+
+app.get("/api/persistent-agents/:id/scheduled-questions", async (req, reply) => {
+	try {
+		const { roomId } = scheduledQuestionPathOf(req);
+		return { questions: scheduledQuestionsOf(roomId, answererOf(req, roomId)) };
+	} catch (e) {
+		return persistentRoomScheduleManagementErrorReply(reply, e);
+	}
+});
+
+app.post("/api/persistent-agents/:id/scheduled-questions/:questionId", async (req, reply) => {
+	try {
+		const { roomId, questionId } = scheduledQuestionPathOf(req);
+		const answer = parseScheduledAnswerBody(req.body);
+		const by = answererOf(req, roomId);
+		const outcome = "notNow" in answer ? notNowScheduledQuestion(roomId, questionId, by) : answerScheduledQuestion(roomId, questionId, answer.value, by);
+		const { status, body } = SCHEDULED_ANSWER_REPLIES[outcome];
+		return reply.code(status).send(body);
 	} catch (e) {
 		return persistentRoomScheduleManagementErrorReply(reply, e);
 	}

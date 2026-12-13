@@ -10,7 +10,9 @@ export function readTurnEndedBy(value: unknown): TurnEndedBy | null {
 	return value === "stop" || value === "next" || value === "server-stop" || value === "left" || value === "failed" ? value : null;
 }
 
-export const STOP_CUT_ANSWER_SENTENCE = "exxperts stopped before this answer finished. Send your message again if something is missing.";
+/** The server stop's line as told to anyone but the person whose message the answer was for, and once something follows it. */
+export const STOP_CUT_ANSWER_FIRST = "exxperts stopped before this answer finished.";
+export const STOP_CUT_ANSWER_SENTENCE = `${STOP_CUT_ANSWER_FIRST} Send your message again if something is missing.`;
 
 /** What the model is told about a question the person's Stop closed: it starts every such step's result. */
 export const STOPPED_BEFORE_ANSWER_SENTENCE = "The person pressed Stop before answering, so this was not done.";

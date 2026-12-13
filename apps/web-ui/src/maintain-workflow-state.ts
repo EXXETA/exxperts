@@ -6,9 +6,10 @@ import type { MaintainTarget } from "./room-thread-items";
 
 type CheckpointDensity = "compact" | "standard" | "rich";
 // "running", "run_card" and "run_failed" are the Memorize v2 steps: propose
-// starts a run the client polls instead of returning a finished draft.
-type AbsorbWorkflowStep = "closed" | "checking" | "assessing" | "assessment" | "discussing" | "signing_off" | "proposing" | "running" | "run_card" | "run_failed" | "approving" | "saved" | "unavailable" | "error";
-type ReviewWorkflowStep = "closed" | "checking" | "assessing" | "assessment" | "discussing" | "signing_off" | "running" | "run_card" | "run_failed" | "approving" | "saved" | "unavailable" | "error";
+// starts a run the client polls instead of returning a finished draft. "forgotten": a Forget dropped the run and its
+// first read, so the screen holds only why, and starts over.
+type AbsorbWorkflowStep = "closed" | "checking" | "assessing" | "assessment" | "discussing" | "signing_off" | "proposing" | "running" | "run_card" | "run_failed" | "approving" | "saved" | "unavailable" | "forgotten" | "error";
+type ReviewWorkflowStep = "closed" | "checking" | "assessing" | "assessment" | "discussing" | "signing_off" | "running" | "run_card" | "run_failed" | "approving" | "saved" | "unavailable" | "forgotten" | "error";
 type AbsorbWorkflowState = {
 	step: AbsorbWorkflowStep;
 	target: MaintainTarget | null;
