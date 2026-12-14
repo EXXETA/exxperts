@@ -9,11 +9,12 @@ neither ever touching the other.
 
 ## The standard profile
 
-The standard profile **is** `~/.exxperts`. It has no name, it is never
-renamed or moved by anything in this feature, and it cannot be deleted: the
+The standard profile **is** `~/.exxperts`. It has no name, switching
+profiles never renames or moves it, and it cannot be deleted: the
 delete route cannot even address it. Backup jobs, sync scripts, and anything
-else pointed at `~/.exxperts` keep working unchanged, including while another
-profile is loaded.
+else pointed at `~/.exxperts` keep working unchanged while another
+profile is loaded, until you move the data folder
+([below](#where-exxperts-keeps-its-data)).
 
 ## Additional profiles
 
@@ -22,7 +23,10 @@ created in the app, ones made by hand, and raw copies (`cp -r ~/.exxperts
 ~/.exxperts-snapshot`). A profile is self-contained: its state lives in a
 `.exxperts` tree nested inside it (`~/.exxperts-<name>/.exxperts/{app,agent}`),
 and whatever shape a directory arrives in is normalized into that layout the
-first time it is loaded. Deleting a profile removes the whole directory.
+first time it is loaded. Deleting a profile takes it off the list at once and
+deletes its folder in the background. If exxperts stops before that is done, or the folder can't be deleted, a
+hidden folder named `.exxperts.deleting-…` stays in the data folder, with that
+profile's rooms and sign-ins in it; you can delete it yourself.
 
 Which profile is loaded is a pointer, not a directory move:
 `~/.exxperts/app/run/active-profile.json` names the active profile (absent =
@@ -33,17 +37,18 @@ token it reads or writes lands inside the profile.
 ## Using it
 
 **Settings → Profiles** shows the loaded profile, a *New profile*
-row, and, once other profiles exist, the list of profiles on this computer.
+button, and, once other profiles exist, the list of profiles on this computer.
 
 - **Create** makes an empty profile. Loading it for the first time is a fresh
   start: no rooms, no usage, new memory, provider setup from scratch.
-- **Switch** asks twice (the first click arms it and says what happens), then
+- **Switch** asks once ("Switch to …?", and what happens), then
   restarts the server and signs the open page back in by itself. In the
   browser the tab reloads into the new profile within a few seconds, and the
   desktop app reloads its window without restarting. Running work stops;
   nothing in either profile is lost.
-- **Delete** also asks twice, and refuses the loaded profile. The standard
-  profile has no delete button at all.
+- **Delete**, in the **···** menu beside a profile, asks once. It is for a
+  profile you are not working in. The standard profile has no delete button
+  at all.
 
 Switching needs a supervisor that can restart the server: the `exxperts`
 launcher, the desktop app, or the repo's dev harness (`./scripts/exxperts-web`);
@@ -52,8 +57,9 @@ the switch with an explanation instead of exiting into nothing.
 
 ## Good to know
 
-- The sign-in token lives inside each profile, so a switch rotates it. The
-  app handles the re-sign-in itself; the old token simply stops working.
+- Each profile has its own sign-in token. While another profile is loaded it
+  doesn't work; switching back makes it work again. The app signs the open
+  page back in by itself.
 - A profile is a second set of rooms, not a second computer. What it
   relocates is the exxperts data and nothing else: your home folder stays
   your home folder, so the skills folder other tools share with exxperts
@@ -73,19 +79,19 @@ the switch with an explanation instead of exiting into nothing.
 All profiles live together in one folder, the exxperts data folder. By
 default that is your home folder: the standard tree at `~/.exxperts`,
 profiles at `~/.exxperts-<name>`. **Settings → Profiles** shows the current
-folder at the very top, and it can be moved.
+folder under the list of profiles, as **Data folder**, and it can be moved.
 
 **Moving it**: click *Move*, choose (or create) a folder in the picker; when
 no picker is available, type the path instead. Before anything happens,
-the row spells out exactly what a confirmation does: every profile
-(`.exxperts` and each `.exxperts-<name>`) moves into the chosen folder, then
-exxperts restarts and the open page signs itself back in. *Keep it* cancels
+a question names what moves and where: every profile
+(`.exxperts` and each `.exxperts-<name>`) moves into the chosen folder. Then
+exxperts restarts and the open page signs itself back in. *Cancel* cancels
 and nothing changes. The actual move happens between server runs, while
-nothing has the data open, and it is copy-first: everything is copied into
-the new folder, and the originals are removed only after every copy has
-landed. Interrupting it at any point (quitting the app included) leaves at
-least one complete copy of your data, and the next start simply finishes the
-job; a failure leaves the old folder untouched and shows the error.
+nothing has the data open: everything is copied into the new folder first,
+and the originals are removed after that. Back up the data folder before you
+move it: if a move stops partway, the next start can try it again, and what
+you changed in between can be lost. A move cut short can leave an unused copy
+behind, in the old folder or the new one.
 
 **A folder that already holds exxperts data** (say a cloud-synced folder
 your other computer already moved its data into) is used *as is*: the
@@ -106,9 +112,10 @@ One thing a move cannot do for you: anything **you** pointed at the old
 location (backup jobs, sync scripts, a git autosync of `~/.exxperts`)
 keeps pointing there and needs repointing to the new folder by hand. If the folder is unreachable
 at startup (a disconnected drive, a paused sync client), exxperts refuses to
-start and says so, rather than silently starting empty. Reconnect the
+start and says so. Reconnect the
 folder, or delete `~/.exxperts.home.json` to start over from your home
-folder.
+folder. If exxperts ever opens without your rooms, check **Data folder**:
+they may be in another folder.
 
 **Pinning it for operators: `EXXPERTS_DATA_DIR`.** Containers and managed
 setups can pin the data folder with an environment variable instead; while

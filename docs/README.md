@@ -31,7 +31,7 @@ Current storage roots:
 | --- | --- |
 | `~/.exxperts/app/` | Product/app state: persistent rooms, conversations, feature config, usage, artifacts, and related app data. |
 | `~/.exxperts/agent/` | Embedded runtime provider/auth/model/session state. |
-| `~/.exxperts-<name>/` | Additional [data profiles](data-profiles.md), each a self-contained `.exxperts` tree; the standard `~/.exxperts` never moves. |
+| `~/.exxperts-<name>/` | Additional [data profiles](data-profiles.md), each a self-contained `.exxperts` tree; they and the standard `~/.exxperts` move together when you move the data folder in Settings, Profiles. |
 
 If another active doc conflicts with this table, treat this table as the newer source until that doc is refreshed. Archived docs may intentionally contain stale commands, storage roots, provider assumptions, or links.
 
@@ -41,7 +41,5 @@ If another active doc conflicts with this table, treat this table as the newer s
 - [Operations](operations.md): support/troubleshooting notes with current repo/dev command and storage-root guidance.
 - [Local npm packaging](packaging-local.md): package and tarball validation.
 - [Release pipeline](release-pipeline.md): cutting tagged releases with prebuilt per-OS archives, the vendored Node pin, and the currency check.
-- [Architecture](architecture.md): small landing placeholder pointing at the current guides.
-- [L1a constitution upgrade](l1a-constitution-upgrade.md): how to upgrade existing rooms to a newer constitution template after pulling an update.
 
 A current public extension/developer-extension guide does not exist yet. Historical extension notes were archived and should not be treated as current launcher, storage, or provider guidance.

@@ -198,10 +198,11 @@ answer has finished.
 
 With **Learning off**:
 
-- Nothing is learned. The chat says so: "What is said while Learning is
-  off is never learned. The room still uses its notes." That holds after
+- Nothing is learned. The chat says so: "Nothing said while Learning is
+  off becomes a note. The room still reads the notes it has." That holds after
   you switch it on again, and those messages are not searched later
-  either.
+  either. They stay in the chat, and can go along when you ask another
+  room with @.
 - The room still reads the notes it already has.
 - Notes you add yourself on the Memory tab are kept.
 
@@ -276,9 +277,10 @@ summaries as they are, and costs nothing.
 
 ## Privacy
 
-- **Stored on your computer.** A room's memory is plain files under
-  `~/.exxperts` in your home folder. Nothing is synced, and nothing goes
-  to us.
+- **Stored on your computer.** A room's memory is plain files in
+  exxperts' data folder: `~/.exxperts` in your home folder, unless you use
+  another profile or moved that folder in **Settings, Profiles**. exxperts
+  itself syncs nothing, and nothing goes to us.
 - **Sent to the AI provider of the room's model:**
   - with every answer, along with the chat: the room's notes and open
     items, and what a search finds;
@@ -289,6 +291,12 @@ summaries as they are, and costs nothing.
 - **When another room asks this one with @,** that room's recent chat goes
   to this room's provider, and the answer, drawn from these notes, goes on
   to the provider of the room that asked.
+- **When you use Ask your rooms on Home,** your questions in that chat,
+  the earlier answers that provider gave there, and what the rooms you ask
+  remember, with the rooms' names, go to the provider of the model shown
+  under that box, which can be another provider than a room's own. With
+  one room picked, the box on Home says "Write to" that room instead: what
+  you write then goes into that room's chat, as a message there.
 - **With Learning off,** nothing is sent for learning.
 
 Choose a provider your company allows for the work you do in a room.

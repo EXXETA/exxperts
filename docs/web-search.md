@@ -21,9 +21,10 @@ switch above does not apply to it.
 
 **Turning it off.** **Settings, General**, under **Web search**, has one switch, *Use the AI's own
 search*. Unticking it stops the app asking either provider to
-search, and every room falls back to the built-in search below. That is the
-setting for deployments that need every search to happen on their own
-infrastructure. It takes effect from the next message, with no restart, in
+search, and every room falls back to the built-in search below. That doesn't
+keep searches inside your network: the built-in search asks public search
+engines, and a gateway model you marked for web search still searches through
+its gateway. It takes effect from the next message, with no restart, in
 rooms that are already open.
 
 `EXXETA_SEARCH_PROVIDER` deliberately has **no** say over provider search. That
@@ -64,18 +65,24 @@ Web search is **built in**: with no setup, the `web_search` tool queries
 DuckDuckGo directly (its plain HTML endpoint; no API key, no account).
 DuckDuckGo rate-limits automated queries, and on some networks it blocks
 them outright; when that happens the room shows an honest error naming the
-block. Which backend runs is a setting in the app, under **Settings → Web
-search**. For heavy use, or on a network where DuckDuckGo blocks searches, a
+block. Which backend runs is a setting in the app, in **Settings, General**,
+under **Web search**. For heavy use, or on a network where DuckDuckGo blocks searches, a
 **local SearXNG container** is the reliable path: it aggregates several
-engines and is not subject to DuckDuckGo's limits. When SearXNG is configured it is always preferred;
-if it stops answering, searches fall back to the built-in DuckDuckGo backend
-until it is back. Setting `EXXETA_SEARCH_PROVIDER=disabled` turns web search
-off entirely.
+engines and is not subject to DuckDuckGo's limits. When SearXNG is chosen it is asked first.
+When it doesn't answer within 3 seconds, or answers with an error, that search
+goes to DuckDuckGo instead, and searches can keep going there for up to 5
+minutes, also when SearXNG answers again;
+the chat doesn't say so. Setting `EXXETA_SEARCH_PROVIDER=disabled` turns the
+built-in search off. If the app can't read its saved search settings,
+provider search is off and the built-in search uses DuckDuckGo, whatever was
+chosen in Settings or in that variable, and Settings says so. The variable
+doesn't stop provider search, or a gateway model you marked for web search
+(above).
 
-**Privacy note:** either backend sends your search **queries** to a public
-search engine (DuckDuckGo directly, or the engines SearXNG aggregates), so
-search terms do leave the machine; results and the rest of your data do not.
-Avoid searching confidential client/internal content.
+**Privacy note:** the search engine gets your search terms: DuckDuckGo, or
+the engines your SearXNG asks, and DuckDuckGo when your SearXNG doesn't
+answer. What a search finds goes to the room's AI provider with the rest of
+the chat. Avoid searching confidential client/internal content.
 
 ### Choosing a backend in the app
 
@@ -97,8 +104,8 @@ for the built-in backend, and the screen says so instead of showing you a
 setting that isn't in force.
 
 The rest of this page covers the optional SearXNG setup. The standard way to
-turn it on, on any install type, is in the app, under **Settings → Web
-search**; the setup below walks through it, with the script-level detail for
+turn it on, on any install type, is in the app, in **Settings, General**,
+under **Web search**; the setup below walks through it, with the script-level detail for
 developers working from a clone.
 
 ## Setup (optional SearXNG)
@@ -125,7 +132,8 @@ screen is where you can switch back to DuckDuckGo or turn search off.
 SearXNG runs **inside a container**, and a container only runs while its
 engine (OrbStack, Docker Desktop, Colima or Podman) is running. So the rule is simple:
 
-- **Engine running → search works. Engine quit → search stops.**
+- **Engine running → your SearXNG answers. Engine quit → searches go to
+  DuckDuckGo until it is back, and for up to 5 minutes after.**
 
 You do **not** need a terminal open or to keep clicking anything; the engine
 is a quiet background/menu-bar app. You just need it alive. To make this
@@ -150,9 +158,9 @@ effortless:
   keeps its secret key; a settings file you wrote yourself (one that lists
   its own engines, or turns SearXNG's defaults off) is left as it is.
 
-The only time search stops is if the engine is **not running** (someone quit
-it, or it isn't set to start at login). You'll see an error like *"SearXNG is
-not reachable at http://127.0.0.1:8888."* The fix: start the engine again
+If the engine is **not running** (someone quit it, or it isn't set to start
+at login), searches go to DuckDuckGo instead, with no error in the chat. The
+fix: start the engine again
 (on macOS, `open -a OrbStack`, or open Docker Desktop on any platform), then
 check **Web search** in **Settings, General**, which shows whether the search engine is
 running and offers **Start one on this computer** when it is not. The
