@@ -7,14 +7,14 @@
   </picture>
 </p>
 
-<p align="center"><b>Check a draft, chart sales or write a report.</b><br>A room is your project’s AI assistant. See and undo what it learns as you chat.</p>
+<p align="center"><b>Make a room for a client, a trip or your finances.</b><br>It learns as you chat, and you see and edit the notes it keeps.</p>
 
 <p align="center">
   <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-mac-arm64.dmg"><picture><source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/button-mac-phone-dark.png"><source media="(max-width: 700px)" srcset=".github/readme/button-mac-phone-light.png"><source media="(prefers-color-scheme: dark)" srcset=".github/readme/button-mac-dark.png"><img src=".github/readme/button-mac-light.png" alt="Download for Mac" width="48%"></picture></a>
   <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-setup-win-x64.exe"><picture><source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/button-windows-phone-dark.png"><source media="(max-width: 700px)" srcset=".github/readme/button-windows-phone-light.png"><source media="(prefers-color-scheme: dark)" srcset=".github/readme/button-windows-dark.png"><img src=".github/readme/button-windows-light.png" alt="Download for Windows" width="48%"></picture></a>
 </p>
 
-<p align="center"><sub>Mac (Apple silicon) · Windows (64-bit) · <a href="#install">Linux and Intel Mac</a><br>Free and open source · No account with us · ChatGPT Plus/Pro, Claude Pro/Max, GitHub Copilot or an API key</sub></p>
+<p align="center"><sub>Mac (Apple silicon) · Windows (64-bit) · <a href="#install">Linux and Intel Mac</a></sub></p>
 
 <p align="center">Your notes live in a file on your computer.<br>For each answer, your AI provider receives the chat, the room’s memory and the files it reads.</p>
 
@@ -29,9 +29,9 @@
   </picture>
 </p>
 
-## One room per project
+## One room for each thing you do
 
-Keep your weekly reports in one room and your launch plans in another. Each has its own notes, instructions, folder and AI model. Rooms are personal. You don’t share them with a team.
+Keep your weekly reports in one room, a client in another and a trip in a third. Each has its own notes, instructions, folder and AI model. Rooms are personal. You don’t share them with a team.
 
 **Work with files.** Open Word, PDF, Excel and PowerPoint files beside the chat. Ask the room to search the web, draw a chart or save a table.
 
@@ -59,15 +59,7 @@ A few minutes after an answer, the room saves short notes and shows what changed
 - **Pause learning.** Turn off Learning under the message box. The room still uses the notes it has.
 - **Forget a note.** Ask in chat, even with Learning off. The room deletes the note and keeps the chat.
 
-<details>
-<summary><b>Open the memory file</b></summary>
-<br>
-
-A room's memory lives in one file, `~/.exxperts/app/personalized-agents/<room>/L1b/current.md`, and any editor can open it. The room reads its notes with each message, up to its memory limit. It searches archived notes and earlier chats only when it needs them.
-
-[How exxperts works](docs/how-exxperts-works.md) and [Memory](docs/memory.md).
-
-</details>
+The room reads its notes with each message, up to its memory limit. It searches archived notes and earlier chats only when it needs them. More in [How exxperts works](docs/how-exxperts-works.md) and [Memory](docs/memory.md).
 
 ## Put work on a schedule
 
@@ -86,7 +78,7 @@ For daily sign-ups, try **Only tell me when there’s something new**. Each task
 
 ## Bring your own AI
 
-**Switch models and keep your notes.** Choose a model in **Room settings, General**, even in the middle of a chat.
+**Switch models and keep your notes.** Choose a model under the message box, even in the middle of a chat.
 
 **Sign in** with ChatGPT Plus or Pro, Claude Pro or Max, or GitHub Copilot. A free ChatGPT account, a Gemini subscription and Microsoft 365 Copilot don’t work here. For Gemini, use an API key.
 
@@ -118,7 +110,7 @@ For daily sign-ups, try **Only tell me when there’s something new**. Each task
 
 The room removes secrets it recognises before it learns. It can miss some, so keep secrets out of the chat. With Learning off, nothing is sent for learning.
 
-**Exxeta receives none of your chat or notes.** exxperts has no account, no server of its own, no analytics and no crash reports.
+**Nothing you write reaches us.** exxperts has no account, no analytics and no crash reports.
 
 <details>
 <summary><b>Other connections and upgrades</b></summary>
@@ -139,7 +131,7 @@ The room removes secrets it recognises before it learns. It can miss some, so ke
 
 **Setup and diagnostics**
 
-- The desktop app gets Python from `releases.astral.sh` or, if that fails, GitHub. It gets libraries from Python’s package site. This happens with the first answer in a room with commands on for each profile, and again after an update that changes Python.
+- The desktop app gets Python from `releases.astral.sh` or, if that fails, GitHub. It gets libraries from Python’s package site. This happens with the first answer in a room with commands on for each profile, and again after an update that changes them.
 - **Health Check** tests whether cdn.sheetjs.com can be reached when a source install lacks spreadsheet support, and reaches your own search engine if one is set.
 - Docker Hub is reached only if the local search engine is set up. A terminal install gets ripgrep from GitHub when it has none, and one that builds from source downloads its npm packages and a headless Chromium. Pages you open in a browser load their own resources.
 
@@ -244,7 +236,7 @@ Ready-made builds for macOS on Apple silicon, Windows x64 and Linux x64. On othe
 <summary><b>How does it differ from my AI app?</b></summary>
 <br>
 
-Each project has its own room. It learns from the chat by itself. You can ask it to forget a note.
+Each thing you do has its own room. It learns from the chat by itself. You can ask it to forget a note.
 
 - Use your existing AI plan or an API key. The room keeps its memory when you change models.
 - Each change it makes to its memory shows as a line in the chat, and History has **Undo**.
@@ -261,10 +253,10 @@ exxperts is free, and it needs no account with us. You pay only your AI provider
 </details>
 
 <details>
-<summary><b>If I delete a chat, does the room forget?</b></summary>
+<summary><b>If I delete the conversation, does the room forget?</b></summary>
 <br>
 
-No. **Delete conversation** removes the chat for good. Notes the room learned from it stay in **Memory** until you delete them or ask the room to forget them.
+No. **Delete conversation** deletes every message in the room for good, earlier conversations too. Notes the room learned stay in **Memory** until you delete them or ask the room to forget them.
 
 </details>
 
@@ -283,14 +275,6 @@ Yes, with an AI provider your company allows for that data. Your provider’s te
 Yes. Its answers and what it learns come from the room's AI model, so they are that model's judgement. When the room learns something wrong, press the line under the answer and choose **Undo** in History.
 
 Passwords, keys, card and account numbers it recognises are removed before it learns, but a secret written another way may not be found, so keep secrets out of the chat.
-
-</details>
-
-<details>
-<summary><b>Does it work without the internet?</b></summary>
-<br>
-
-You need a connection to your AI provider for answers. We haven’t tested local model servers such as Ollama or LM Studio with exxperts yet.
 
 </details>
 

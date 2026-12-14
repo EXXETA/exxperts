@@ -96,8 +96,8 @@ All of these can go in `.env` (auto-loaded) or your shell.
 |---|---|---|
 | `ANTHROPIC_API_KEY` | (none) | Set if not using subscription auth. |
 | `OPENAI_API_KEY` | (none) | Same. |
-| `EXXETA_SEARCH_PROVIDER` | (unset = built-in DuckDuckGo) | Web search provider: unset for the built-in DuckDuckGo backend, `searxng` for a local SearXNG, `disabled` to turn web search off. |
-| `EXXETA_SEARCH_BASE_URL` | (none) | Required when `EXXETA_SEARCH_PROVIDER=searxng`, for example `http://127.0.0.1:8888`. Start a local instance with `./scripts/searxng start`. |
+| `EXXETA_SEARCH_PROVIDER` | (unset = the choice in Settings, General, Web search; DuckDuckGo if none) | Overrides the web search choice in Settings: `searxng` for your SearXNG (DuckDuckGo stands in when it doesn't answer), `disabled` to turn the built-in search off. While the saved search settings can't be read it is ignored, and DuckDuckGo is used. It doesn't stop a Claude or ChatGPT plan's own search, or a gateway model marked for web search; see [`web-search.md`](web-search.md). |
+| `EXXETA_SEARCH_BASE_URL` | (none) | The address of your SearXNG, for example `http://127.0.0.1:8888`; it overrides the address saved in Settings. Start a local instance with `./scripts/searxng start`. |
 | `PORT` | `8787` | Web server port. |
 
 ## Local SearXNG
@@ -136,8 +136,8 @@ The helper writes generated SearXNG settings to `~/.exxperts/app/searxng/setting
 
 Full user guide: [data-profiles.md](data-profiles.md). Operational summary:
 
-The standard profile is `~/.exxperts`: it never moves, has no name, and
-cannot be deleted. Additional profiles (demos, talks) are self-contained
+The standard profile is `~/.exxperts`: it has no name, cannot be deleted,
+and moves only when the whole data folder moves (below). Additional profiles (demos, talks) are self-contained
 directories at `~/.exxperts-<name>`, each with its own `.exxperts` state tree
 nested inside; every `~/.exxperts-<name>` directory counts as a profile,
 including hand-made ones and raw copies (`cp -r ~/.exxperts
@@ -184,7 +184,6 @@ Smokes: `node scripts/run-smokes.mjs state-home-move` and `node scripts/run-smok
 | Path | What | Persists across reinstalls? |
 |---|---|---|
 | `~/.exxperts/app/personalized-agents/<id>/` | Persistent rooms: L1b memory, archives, event records, threads, per-room settings (the room's model in `runtime/models.json`) | yes |
-| `~/.exxperts/app/conversations/` | Web conversation metadata + transcripts | yes |
 | `~/.exxperts/app/persistent-room-schedules/` | Room schedule definitions | yes |
 | `~/.exxperts/app/background-runs/` | Scheduled-run history | yes |
 | `~/.exxperts/app/persistent-agent-ai-profile.json` | The Default models (Conversation and Memory) | yes |
@@ -193,7 +192,7 @@ Smokes: `node scripts/run-smokes.mjs state-home-move` and `node scripts/run-smok
 | `~/.exxperts/app/usage.jsonl` | The usage log: one line per turn with tokens and cost; gateway turns are booked at the gateway's published price, a turn from before a price was on file is estimated at today's rate and marked "About", and a turn nobody can price shows "No price" | yes |
 | `~/.exxperts/app/usage-reconciled.json` | Which session files the usage log was last matched against, so a start reads only the ones that changed; safe to delete, the next start then reads them all | yes |
 | `~/.exxperts/app/usage-sums.json` | The Usage page's sums of the usage log, made again from it when missing; safe to delete | yes |
-| `~/.exxperts/app/agents/`, `~/.exxperts/app/skills/` | User-created agents/skills | yes |
+| `~/.exxperts/agent/skills/` | Skills you added | yes |
 | `~/.exxperts/app/artifacts/` | Approved artifacts (created on first use) | yes |
 | `~/.exxperts/app/kb-vaults.json` | Knowledge-vault config (created on first use) | yes |
 | `~/.exxperts/app/content-policy.json` | Content policy config | yes |
@@ -202,7 +201,7 @@ Smokes: `node scripts/run-smokes.mjs state-home-move` and `node scripts/run-smok
 | `~/.exxperts/agent/mcp.json` | MCP server config (also `~/.config/mcp/mcp.json`) | yes |
 | `~/.exxperts/agent/` | Embedded runtime provider/auth/model/session state | yes |
 | `~/.exxperts/app/run/active-profile.json` | Pointer to the loaded data profile (Settings → Profiles; absent = the standard `~/.exxperts`) | no (transient) |
-| `~/.exxperts-<name>/` | Additional data profiles, each a self-contained `.exxperts` tree; the standard `~/.exxperts` never moves | yes |
+| `~/.exxperts-<name>/` | Additional data profiles, each a self-contained `.exxperts` tree; they and the standard `~/.exxperts` move together when the data folder moves | yes |
 | `.exxperts-cache/*.log` | Dev process logs | no (gitignored) |
 
 ## Troubleshooting

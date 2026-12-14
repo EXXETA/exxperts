@@ -18,7 +18,7 @@ If you take the app door, skip to [step 2](#2-connect-your-ai) once it opens.
 
 - macOS, Windows, or Linux with a terminal, and about 1 GB of free disk space (updates briefly peak at about 1.4 GB while the new version is unpacked next to the old one). On macOS with Apple Silicon, Windows x64, and Linux x64, the one-line install below needs nothing else preinstalled; other platforms automatically build from source, which needs the git and Node.js from the next bullet.
 - Only for the build-from-source fallback: [git](https://git-scm.com) (on Windows, Git for Windows) and Node.js 20.6+ with npm (check with `node --version`; if missing, install the LTS from [nodejs.org](https://nodejs.org)). Building from source takes about 3 GB of disk.
-- An AI subscription: **Claude** (Pro/Max) or **ChatGPT Plus/Pro**, or an OpenAI-compatible gateway if you or your org run one.
+- An AI subscription: **Claude** (Pro/Max), **ChatGPT Plus/Pro** or **GitHub Copilot**; or an API key for Claude, OpenAI, Google Gemini, Mistral or OpenRouter; or an OpenAI-compatible gateway if you or your org run one.
 
 ## 1. Install and run
 
@@ -58,7 +58,7 @@ npm run install:global   # builds, packs, and installs the exxperts command
 exxperts
 ```
 
-The web app starts on `http://127.0.0.1:8787` and opens in your browser (if it doesn't, open the URL the command prints). Everything runs locally: the server only listens on your machine (unless you later opt in to remote mode, which serves your own paired devices over your private tunnel; see `SECURITY.md`).
+The web app starts on `http://127.0.0.1:8787` and opens in your browser (if it doesn't, open the URL the command prints). The app runs locally: the server only listens on your machine (unless you later opt in to remote mode, which serves your own paired devices over your private tunnel; see `SECURITY.md`). For each answer, your AI provider receives the chat, the room's memory and whatever the room reads or its tools bring back.
 
 If `install:global` fails with `ENOTEMPTY`, an older exxperts install is in the way: run `npm uninstall -g @exxeta/exxperts-app`, delete the leftover directory the error names if it survives, and retry. (The tarball it mentions is named after the npm package `@exxeta/exxperts-app`; Exxeta is the company behind exxperts.)
 
@@ -95,10 +95,10 @@ Developing from a clone without a global install? Use the shell-independent form
 
 Open **AI models** in the web app.
 
-- **Claude or ChatGPT Plus/Pro:** click **Sign in** on the provider's row. The provider's login opens in a new browser tab; complete it there and the page updates by itself. Credentials stay on your machine, in the local credential store.
+- **Claude or ChatGPT Plus/Pro:** click **Sign in** on the provider's row. The provider's login opens in a new browser tab; complete it there and the page updates by itself. Your sign-in is saved unencrypted in a file on this computer, in exxperts' data folder (`~/.exxperts/agent/auth.json`, unless you use another profile or moved that folder), and exxperts uses it to sign in to that provider.
 - **OpenAI-compatible gateway (or any other provider):** on the same page, choose **Add provider**. For a gateway, choose **Add gateway**, give it a name, enter its base URL and API key, load its models and approve the ones your rooms may use. Details: [Provider setup](provider-setup.md).
 
-Signing in is enough: the provider's models join the model pickers, and the **Default models** on the same page start on the first provider you sign in to. Each room can pick its own model later in **Room settings, General**. A room never switches models on its own: if its model's provider is signed out later, the room waits until you sign in again or choose another model.
+Signing in is enough: the provider's models join the model pickers, and the **Default models** on the same page start on the first provider you sign in to. Each room can pick its own model later in **Room settings, General**. If a room's model's provider is signed out later, the room waits until you sign in again or choose another model.
 
 ## 3. Create your first room
 
@@ -117,11 +117,11 @@ The app's Settings open with Cmd+, (Ctrl+, on Windows), and a room's settings wi
 
 ### Order your rooms
 
-With two or more rooms, Rooms shows a **Sort** control at the top right. Choose **Last used** (the room where a message was last sent comes first, through whichever door, scheduled runs included; until a room is used after this update, its most recent conversation stands in; rooms never used follow, by name), **Name A→Z**, **Name Z→A**, or **Custom**. Custom opens arrange mode the first time, on the order you see; once an arrangement is saved, the **Arrange** link beside the control reopens it. In arrange mode, drag each room into place or use the arrows on its card (on a touch screen, hold a room to drag it; with the keyboard, the arrow keys move the focused room, Home and End to the ends), then press **Done**. Escape leaves the order as it was; leaving Rooms keeps your new order. The order is saved with your rooms, not in the browser, so the desktop app, the web app and your phone all show the same one; a phone paired read-only sees it and cannot change it. "New room" is always last, and the archived section is not sorted.
+With two or more rooms, All rooms shows a sort button at the top right. Choose **Last used** (the room where a message was last sent comes first, through whichever door, scheduled runs included; until a room is used after this update, its most recent conversation stands in; rooms never used follow, by name), **Name A→Z**, **Name Z→A**, or **Custom**. Custom opens arrange mode the first time, on the order you see; once an arrangement is saved, you drag a room to change it, and on a touch screen **Arrange…** in the button's menu reopens arrange mode. In arrange mode, drag each room into place or use the arrows on its card (on a touch screen, hold a room to drag it; with the keyboard, the arrow keys move the focused room, Home and End to the ends), then press **Done**. Escape leaves the order as it was; leaving All rooms keeps your new order. The order is saved with your rooms, not in the browser, so the desktop app, the web app and your phone all show the same one; a phone paired read-only sees it and cannot change it. Archived rooms stay in their own order, the newest archived first.
 
 ## 4. Give the room a workspace (optional)
 
-In **Room settings, Folder**, choose the room's folder. Its file tools work in that folder and the folders you allow, and can read the skills that are on in the room; in a room without protection on Auto they reach any file you can reach, apart from exxperts' own data, and change nothing in a folder set to **Can read**. Turn off **Can change files** and, while protection is on, the room can only read. On a Mac and on Windows 11, the room's commands start on, running without asking, inside its protection: they can't change files outside the room's folders or reach a website you haven't allowed. The chip under the message box switches between Ask, Semi and Auto; on Auto they also reach public websites without asking. They can still delete whole folders inside it, so keep work you care about in git or a backup. Elsewhere commands start off. Details: [Folders, commands and protection](workspace-and-bash.md).
+In **Room settings, Files and folders**, choose the room's folder. Its file tools work in that folder and the folders you allow, and can read the skills that are on in the room; in a room without protection on Auto they reach any file you can reach, apart from exxperts' own data. Turn off **Can change files** and, while protection is on, the room can only read. On a Mac and on supported Windows 11 computers, the room's commands start on, running without asking, inside its protection: they can't change your files outside the room's folders or reach a website you haven't allowed, apart from Python's package site. The chip under the message box switches between Ask, Semi and Auto; on Auto they also reach public websites without asking. They can still delete whole folders inside it, so keep work you care about in git or a backup. Elsewhere commands start off. Details: [Folders, commands and protection](workspace-and-bash.md).
 
 macOS note: if the workspace is in a protected folder (Documents, Desktop, Downloads, iCloud Drive), macOS may block directory listing for the terminal that launched Exxperts. Check from that same terminal:
 
@@ -138,22 +138,24 @@ If that fails with `Operation not permitted`, grant your terminal access in Syst
 | `~/.exxperts/app/` | Product state: rooms (memory, events, threads), schedules, usage, artifacts, feature config. |
 | `~/.exxperts/agent/` | Runtime state: provider credentials, model config. |
 
-Each room is a self-contained folder under `~/.exxperts/app/personalized-agents/<room-id>/`: its constitution, durable memory and archive, full event history with content fingerprints, and saved threads, all in plain files you can read.
+These paths are for the standard profile in your home folder. With another profile or a moved data folder, the same folders sit inside that profile's folder; **Settings → Profiles** shows where, under **Data folder**.
+
+Each room is a folder under `~/.exxperts/app/personalized-agents/<room-id>/`: its constitution, durable memory and archive, full event history with content fingerprints, and saved threads, all in plain files you can read.
 
 ## Back up and move your rooms
 
-Because a room is just a folder, backing it up or moving it to another machine is a copy:
+Backing a room up or moving it to another machine is a copy of its folder; its scheduled tasks are kept outside that folder and don't come along:
 
 1. Quit the app, so the room is not learning or saving while you copy.
 2. Copy the room's folder, `~/.exxperts/app/personalized-agents/<room-id>/`, to the same path on the other machine (or archive it: `tar -czf my-room.tgz -C ~/.exxperts/app/personalized-agents <room-id>`).
 3. On the other machine, install Exxperts and sign in to the **same provider**: the room's models and its open conversation's model come from it. Without it, pick another model in **Room settings, General** and switch the open conversation too.
-4. If the room had a workspace, set it again in room settings; workspace grants reference absolute paths on the original machine and don't carry over. The workspace section warns when the saved folder isn't found on this machine.
+4. The room's folder settings come along with it: its folder, its extra folders, what it may do there, its commands setting and whether protection is on. Where the same folders exist on the other machine, the room can use them right away, so check **Room settings, Files and folders** there first. The section warns when the saved folder isn't found on this machine.
 
-The room appears in Rooms automatically; no import step. Copying all of `~/.exxperts/` backs up everything, credentials included, so treat that copy as sensitive.
+The room appears in Rooms automatically; no import step. Copying the whole data folder backs up everything, credentials included: by default `~/.exxperts/` and, beside it, `~/.exxperts-<name>/` for each other profile. Treat that copy as sensitive.
 
 ## Uninstall
 
-Desktop app: quit it from the tray, then delete the app (macOS: drag it out of Applications; Windows: uninstall from Settings, or just delete the portable folder). Terminal install: stop the server with `Ctrl-C`; if you installed the package globally, `npm uninstall -g @exxeta/exxperts-app`. Your rooms and credentials stay in `~/.exxperts/`; delete that folder only if you want to erase all local product state.
+Desktop app: quit it from the tray, then delete the app (macOS: drag it out of Applications; Windows: uninstall from Settings, or just delete the portable folder). Terminal install: stop the server with `Ctrl-C`; if you installed the package globally, `npm uninstall -g @exxeta/exxperts-app`. Your rooms and credentials stay in exxperts' data folder (by default `~/.exxperts/`, and `~/.exxperts-<name>/` for each other profile; **Settings → Profiles** shows where). Delete those only if you want to erase your rooms and sign-ins; after a move, check the folder it moved from too.
 
 ## Going further
 
@@ -161,4 +163,4 @@ Desktop app: quit it from the tray, then delete the app (macOS: drag it out of A
 - [Memory](memory.md): how a room learns, how to correct and forget, and where memory is stored and sent.
 - [Provider setup](provider-setup.md): all provider paths in detail, and which model a room uses.
 - [MCP client support](mcp.md): connect MCP tool servers.
-- [Web search](web-search.md): built in via DuckDuckGo, no setup; SearXNG is the reliable path for heavy use or networks where DuckDuckGo blocks automated queries.
+- [Web search](web-search.md): built in, no setup. Rooms signed in with a Claude or ChatGPT plan search through that provider unless you switch that off. Other rooms use the app's own search: DuckDuckGo, or your own SearXNG if you choose it (DuckDuckGo stands in when SearXNG doesn't answer), or none if you switch it off. A gateway model you marked for web search can also search through its gateway. SearXNG is the reliable path for heavy use or networks where DuckDuckGo blocks automated queries.

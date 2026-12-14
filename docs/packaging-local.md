@@ -23,7 +23,7 @@ npm pack
 This creates a tarball like:
 
 ```bash
-exxeta-exxperts-app-0.6.0-f6.0.tgz
+exxeta-exxperts-app-<version>.tgz
 ```
 
 ## Preferred local run: npm exec
@@ -31,11 +31,11 @@ exxeta-exxperts-app-0.6.0-f6.0.tgz
 Use `npm exec` when you want to test the tarball once without installing commands globally or changing your `PATH`:
 
 ```bash
-# The app
-npm exec --package ./exxeta-exxperts-app-0.6.0-f6.0.tgz -- exxperts
+# The app (use the file name `npm pack` printed)
+npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts
 
 # Help check
-npm exec --package ./exxeta-exxperts-app-0.6.0-f6.0.tgz -- exxperts --help
+npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts --help
 ```
 
 ## Optional global install
@@ -43,7 +43,7 @@ npm exec --package ./exxeta-exxperts-app-0.6.0-f6.0.tgz -- exxperts --help
 Use global install when you want to validate the real installed user command from any shell:
 
 ```bash
-npm install -g ./exxeta-exxperts-app-0.6.0-f6.0.tgz
+npm install -g ./exxeta-exxperts-app-<version>.tgz
 which exxperts
 exxperts       # starts the app and opens it in the browser
 ```
@@ -55,7 +55,7 @@ mkdir -p ~/.npm-global
 npm config set prefix ~/.npm-global
 echo 'export PATH="$HOME/.npm-global/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
-npm install -g ./exxeta-exxperts-app-0.6.0-f6.0.tgz
+npm install -g ./exxeta-exxperts-app-<version>.tgz
 ```
 
 For bash, write the PATH line to `~/.bashrc` or `~/.bash_profile` instead.
@@ -101,8 +101,8 @@ The product package owns the public `exxperts` bin. The embedded runtime package
 npm run build
 npm pack --dry-run --json
 npm pack
-npm exec --package ./exxeta-exxperts-app-*.tgz -- exxperts --help
-npm exec --package ./exxeta-exxperts-app-*.tgz -- exxperts --no-open --port 8790
+npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts --help
+npm exec --package ./exxeta-exxperts-app-<version>.tgz -- exxperts --no-open --port 8790
 ```
 
 `exxperts --help` lists the options. `--port` picks another port, for a port conflict; `--no-open` starts without opening a browser, for scripted web checks and asset validation. Every start prints a sign-in link to the terminal; open it once to sign a browser in. For normal launches, use `exxperts`.
@@ -144,7 +144,7 @@ exxperts/
 
 The shim runs `vendor/node/bin/node app/bin/exxperts.cjs`, and because the launcher chain spawns all children via its own `process.execPath`, everything downstream, the web server included, uses the vendored Node. The Node version is pinned in `scripts/release-node-version.json` together with the per-target sha256 of the nodejs.org archive (checked weekly by `scripts/check-node-currency.mjs`), and the download is verified against that pinned hash.
 
-Deliberately not bundled: Chromium (a per-user cache download, fetched later with `npx playwright install chromium`; artifact preview degrades gracefully without it) and git (a soft dependency: a public GitHub repository's skills arrive as GitHub's zip, so git is needed only to import from a private repository, another host or an SSH address). The `.env` file is read from `app/.env` inside the unpacked archive, so provider configuration travels with the install location, not the archive.
+Deliberately not bundled: Chromium (a per-user cache download, fetched later with `exxperts setup chromium`; artifact preview degrades gracefully without it) and git (a soft dependency: a public GitHub repository's skills arrive as GitHub's zip, so git is needed to import from a private repository, another host or an SSH address, and when GitHub's zip can't be used). The `.env` file is read from `app/.env` inside the unpacked archive, so the settings in that file travel with the install location, not the archive.
 
 Targets must be built on a matching host (native deps like esbuild install only the host platform's binary): `win-x64`, `darwin-arm64`, `linux-x64`.
 

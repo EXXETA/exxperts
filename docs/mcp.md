@@ -123,63 +123,77 @@ to a config file as:
 
 ## Behaviour
 
-- All configured servers are exposed through a single `mcp` proxy tool
-  (search / describe / call), so the model's tool surface stays small no
-  matter how many servers are configured.
+- The connectors that are on for a room are exposed through a single `mcp`
+  proxy tool (search / describe / call), so the model's tool surface stays
+  small no matter how many servers are configured.
 - Servers connect on first use, or as a room opens, and disconnect after
   an idle timeout; reconnects are automatic.
 - Room tool policy and the permissions extension allow the `mcp` proxy tool;
-  which servers it can reach is governed entirely by the config files
-  above.
-- The proxy tool's description lists every configured server (including
-  never-connected ones as "not connected yet"), so the model always
-  knows which connectors exist without any prompt changes.
+  which servers it can reach is governed by the config files above and by
+  which connectors are on for the room.
+- The proxy tool's description lists the connectors that are on for the
+  room (including never-connected ones as "not connected yet"), so the
+  model knows which connectors it can use without any prompt changes.
 - The adapter's direct-tools/pinning feature (`directTools` in config)
   is not active in exxperts rooms: room permissions admit only the
   `mcp` proxy. Rooms always use the
   proxy; pinned entries are ignored harmlessly.
-- Existing outbound content-policy scanning still runs before MCP tool
-  calls.
+- Before a connector call the assistant makes, the app checks what would be
+  sent for passwords, keys and key files by their usual shapes, and stops the
+  call if it finds one, in a room on Auto too. That check is on unless it,
+  or one of its rules, was switched off in its settings file
+  (`app/content-policy.json` in exxperts' data folder); no page in the app
+  does that.
 - Each tool of a connector has a choice of three, on the connector's own
   page in Settings, Connectors: **Always allow** runs it without asking,
-  **Ask first** asks every time, and **Blocked** never runs it. A choice
+  **Ask first** asks you first, except in a room on Auto with protection off
+  (below), and **Blocked** never runs it. A choice
   counts in every room where the connector is on, also when you're away.
   The page lists the tools that read the connector's resources too, and a
   tool switched off by hand in the connector's file (`excludeTools`) shows
   as Blocked. Over remote access the page shows the choices without
   changing them.
+- If your words or your instructions say what to send and where, a room
+  is instructed to send it without asking you again in the chat, unless
+  you asked it to check with you first. A scheduled task's instructions
+  count too, even while you're away. What was said never decides whether
+  a tool asks first.
 - A tool with nothing chosen goes by what the connector says about it: it
   runs without asking when the connector marks it read-only
-  (`readOnlyHint: true`, and not `destructiveHint: true`) or when it is a
+  (`readOnlyHint: true`, with `destructiveHint` false or not given) or when it is a
   plain resource read, and asks first otherwise. **Use default** in the
-  tool's menu clears a choice. Nothing changes for a tool until you pick
-  something.
+  tool's menu clears a choice.
 - Asking first happens in the panel above the message box, and shows what
   the room would send, with hidden characters written out. **Allow this
-  time** runs it once. At the computer, **Always allow** sets that tool's
-  choice, for every room where the connector is on; on a phone it counts
-  as this time.
-- Always allow is kept for where the connector is: its web address, or for
-  a program its command, arguments, working folder and settings. When that
-  changes, the tool asks again, and so does one that was read-only when
-  you allowed it and no longer is. Changing a connector's address takes
-  its Always allows back; Ask first and Blocked stay. Removing a connector
-  removes its choices, so one added later under the same name starts with
-  none.
-- A tool allowed for one room before these choices existed still runs
-  without asking in that room, until you pick a choice for it; picking one
-  takes that room's yes back. Room settings, Connectors lists those that
-  are left, each with Remove.
-- A room on **Auto** with protection off doesn't ask first: a tool set to
-  Ask first runs there too, and only Blocked stops it. A room on **Semi**,
-  or on Auto with protection on, gets the question as any other.
-- With nobody there to answer, as in a scheduled run, when the person
-  left, or when a view-only phone takes over, a tool that would ask is
-  refused, and a note stays in the conversation. A blocked tool is refused
-  with no note, and its step says it didn't run.
+  time** runs it once. At the computer the panel also offers **Always
+  allow**, which sets that tool's choice for every room where the
+  connector is on; a phone offers only Allow this time.
+- Always allow counts only while the connector is where it was when you
+  chose it (its web address, or for a program its command, arguments,
+  working folder and settings), and, for a tool that was marked read-only
+  then, only while it still is; otherwise the tool asks. After a
+  connector's address is changed in Settings, its Always allows no longer
+  count; Ask first and Blocked stay. Removing a
+  connector removes its choices, so one added later under the same name
+  starts with none.
+- A tool allowed for one room before these choices existed can still run
+  without asking in that room while nothing is chosen for it. Room
+  settings, Connectors lists those that are left, each with Remove.
+- In a chat in a room on **Auto** with protection off, connector tools
+  don't ask first, also while an answer goes on after you leave the room:
+  one set to Ask first runs too, and Blocked still stops it. A scheduled
+  task in that room doesn't get this: a tool that would
+  ask doesn't run. A room on **Semi**, or on Auto with protection on, gets
+  the question as any other.
+- In a scheduled run nobody can answer, so a tool that would ask doesn't
+  run, and a note stays in the conversation. In a chat the question waits
+  for you, also when you leave the room or a view-only phone is watching;
+  if the answer is stopped, or nobody is left who could answer, the tool
+  doesn't run. A blocked tool is refused with no note, and its step says
+  it didn't run.
 - If the file with your choices can't be read, every tool asks first, a
-  read-only one too, no connector can be removed, and the connector's page
-  says so. **Reset choices** there, after you confirm, keeps that file
+  read-only or blocked one too and in a room on Auto as well, no connector
+  can be removed, and the connector's page says so. **Reset choices** there, after you confirm, keeps that file
   beside it under another name and puts every tool of every connector back
   to its default, so a tool you blocked is no longer blocked. A file
   written by a newer version of exxperts is never reset: update exxperts.
@@ -189,10 +203,16 @@ to a config file as:
 - Connectors run outside a room's protection, with your rights
   ([Folders, commands and protection](workspace-and-bash.md#what-protection-doesnt-cover)).
   A room that can change a connector's folder can change what it runs.
-- **Stop** stops a running connector call at once: the connector is asked to
-  stop, and may already have done part of the work. A call is also stopped
-  when the connector sends nothing for 5 minutes, or once it has run for an
-  hour, and its step says so.
+- **Stop** ends a connector call the assistant is running at once and asks
+  the connector to stop. The connector may already have done part of the
+  work, or may finish it anyway. A call is also ended when the connector
+  sends nothing for 5 minutes, or once it has run for an hour, and its step
+  says so.
+- A connector's tool can bring a page of its own, which opens in your
+  browser on the computer when the assistant uses that tool. That page can
+  then use the connector's tools itself. Each of its calls goes by the same choices as the assistant's
+  (Always allow, Ask first, Blocked, and Auto), but shows no step in the
+  chat, isn't checked for passwords and keys, and isn't ended by Stop.
 - When a connector asks for details while one of its tools runs, the room
   shows one card with every field, **Send** and **Not now**, and the line
   "What you send goes to" the connector. If the connector stops waiting,

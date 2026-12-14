@@ -17,10 +17,13 @@ the chat, shows each change it makes in the chat, with Undo, forgets on request,
 and keeps its notes in a file the agent boots from next time. Chat
 orbits the memory engine, not the other way around.
 
-Everything runs on your machine: the web server binds to localhost
+The app runs on your machine, and for each answer your AI provider
+receives the chat, the room's memory and whatever the room reads or its
+tools bring back. The web
+server binds to localhost
 only (with an off-by-default remote mode for your own paired devices
-over your private tunnel, see `SECURITY.md`), state lives under
-`~/.exxperts/`, and every change to memory
+over your private tunnel, see `SECURITY.md`), state lives in exxperts' data
+folder (`~/.exxperts/`, unless you use another profile or moved it), and every change to memory
 shows in the room's History.
 
 ## Lineage
@@ -49,8 +52,8 @@ ordered deliberately: primacy for identity, recency for runtime state.
 | Layer | Content | Ownership | Updates |
 | --- | --- | --- | --- |
 | **L0**, platform kernel | Identity, privacy, style rules | Code | Auto-ships with every release |
-| **L1a**, constitution | Per-agent charter and mode preset, versioned | Scaffolded at creation | Explicit migration path (see [`l1a-constitution-upgrade.md`](l1a-constitution-upgrade.md)) |
-| **Instructions** | The user's standing guidance: the global instructions every room follows (`~/.exxperts/app/instructions.md`), then this room's own (`instructions.md`) | **User-owned, edited directly** | Settings → Instructions and Room settings → Instructions, any time; absent until written |
+| **L1a**, constitution | Per-agent charter and mode preset, versioned | Scaffolded at creation | Brought up to a new template when the room opens; the old one is kept in `L1a-archive/`, and one not written from the template is left as it is |
+| **Instructions** | The user's standing guidance: the global instructions (`~/.exxperts/app/instructions.md`, on in each room unless switched off there), then this room's own (`instructions.md`) | **User-owned, edited directly** | Settings → Instructions and Room settings → General; absent until written |
 | **L1b**, durable memory | The agent's long-term memory file | **Visible and editable by the user** | Learned from the chat, each change shown with Undo; edited by the user on the Memory tab |
 | **L2**, runtime envelope | Session metadata, workspace grants | Code | Auto-ships; read last |
 
@@ -74,7 +77,7 @@ The global instructions are the same kind of text, written once in
 Settings → Instructions and followed by every room before its own: the
 working style a person would otherwise repeat in every room. Each room
 has one switch for them, on by default, in its Room settings →
-Instructions, where the global text is also shown read-only; a room
+General, under Instructions, where the global text is also shown read-only; a room
 switched off follows only its own text. Where the global instructions
 and a room's own disagree, the room's own apply, and the prompt says so
 in one sentence. Both texts are one layer in the prompt, each with its
@@ -177,8 +180,11 @@ the Learning switch first.
 
 Each signed-in provider (Claude, ChatGPT Plus/Pro, an OpenAI-compatible
 gateway, or another provider added in AI models) brings its approved
-models. Every room has one model in **Room settings, General**: it answers,
-runs the room's scheduled tasks and makes its notes. A room without its
+models. Every room has a model in **Room settings, General**: new
+conversations start on it. A conversation that is already open keeps the
+model shown under its message box: that model answers there and makes the
+room's notes, and a scheduled task that runs in that conversation uses it
+too. A room without its
 own model follows the **Default models** in AI models. A conversation keeps the model it started
 on until you switch it in the model panel under the message box. A model
 too small even for a new chat of the room can't be picked. The model is checked at call time, so a room cannot
@@ -213,7 +219,11 @@ Rooms get tools through a per-room policy rather than a global grant:
   the room, unless it is a search result, on a site you named or already
   allowed in that answer, or on a site listed for the room, or the room is on
   Auto, where it opens any public address.
-- **Web search**: built in via DuckDuckGo; local SearXNG is the reliable path for heavy use or networks where DuckDuckGo blocks automated queries ([`web-search.md`](web-search.md)).
+- **Web search**: built in. Rooms signed in with a Claude or ChatGPT plan
+  search through that provider unless you switch that off. Other rooms use the app's own search:
+  DuckDuckGo, or your own SearXNG if you choose it (DuckDuckGo stands in when SearXNG doesn't answer),
+  or none if you switch it off. A gateway model you marked for web search
+  can also search through its gateway. Local SearXNG is the reliable path for heavy use or networks where DuckDuckGo blocks automated queries ([`web-search.md`](web-search.md)).
 - **Files**: documents you add in the chat and outputs a room produced, shown
   as cards beside the chat and opened in a sandboxed file viewer; files that earlier visual specialists
   made stay there as ordinary files, marked as made by the room. PDFs
@@ -248,7 +258,8 @@ Rooms get tools through a per-room policy rather than a global grant:
   characters or a skill you changed on this computer.
 - **Consult**: a room can ask another room a question via @-mention in
   chat; the consulted room answers read-only from its own memory and
-  context.
+  the newest part of the chat it was asked in, which goes to the
+  consulted room's model, even at another provider.
 - **MCP**: external MCP connectors ([`mcp.md`](mcp.md)).
 - **Schedules**: recurring background prompts with preflight checks
   and run history.
@@ -261,8 +272,8 @@ sites you allowed and Python's package site; what that covers and what it doesn'
 [`workspace-and-bash.md`](workspace-and-bash.md).
 
 Where your file goes: when you attach a file to a room, it is stored
-on your machine under that room's own folder; it is not uploaded
-anywhere. The room can read it, and files you attach show up in the
+on your machine under that room's own folder. The room can read it,
+and what it reads goes to the room's AI provider with the chat. Files you attach show up in the
 room's Files panel, where you can download, rename or delete them.
 
 ## Security posture
@@ -288,7 +299,6 @@ room's Files panel, where you can download, rename or delete them.
 | Path | Purpose |
 | --- | --- |
 | `~/.exxperts/app/personalized-agents/<id>/` | Each room: L1b memory, archives, event records, threads |
-| `~/.exxperts/app/conversations/` | Web conversation history |
 | `~/.exxperts/app/persistent-room-schedules/`, `background-runs/` | Schedules and their run history |
 | `~/.exxperts/app/usage.jsonl` | Token/cost usage log |
 | `~/.exxperts/app/web-search.json`, `searxng/` | Web-search configuration |

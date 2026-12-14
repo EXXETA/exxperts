@@ -16,14 +16,14 @@ protection.
 
 ## The room's folder
 
-You choose the folder in **Room settings, Folder**, under **Location**.
+You choose the folder in **Room settings, Files and folders**, on the **Folder** row.
 Without a folder, a room can't work with your files or run commands; the line
 above its message box says "Choose a folder so this room can work with your
 files and run commands."
 
-The Folder pane has these rows, and each change is saved when you make it:
+The **Files and folders** page has these rows, and each change is saved when you make it:
 
-- **Location**: the room's folder.
+- **Folder**: the room's folder.
 - **Can change files**: whether the room may change the files in its folder.
 - **Commands**: whether the room runs commands.
 - **Protection**: whether the room's commands run inside its protection,
@@ -34,7 +34,7 @@ The Folder pane has these rows, and each change is saved when you make it:
 - **Also allowed**: other folders and sites this room can use. A folder you
   add can only be read until you choose **Allow changes**.
 
-**Location** and **Also allowed** show each folder by its name. At the
+**Folder** and **Also allowed** show each folder by its name. At the
 computer, rest the pointer on a name to see where the folder is.
 
 These settings are changed at the computer. On a paired phone the pane shows
@@ -71,9 +71,11 @@ the note in the [Quickstart](quickstart.md#4-give-the-room-a-workspace-optional)
 
 A new room with a folder, on a computer where protection works, starts with
 commands on, and runs them without asking, inside its protection. At the
-computer, its **Commands** row says: "Commands can open only files in this
-room's folders and the folders of the skills that are on here." In a protected
-room on Auto it says: "Commands can open only files in this room's folders and
+computer, its **Commands** row says: "Lets the room run programs, for example
+to convert a file". What its commands can and can't reach is under
+[What a protected command can't do](#what-a-protected-command-cant-do). In a
+protected room on Auto
+the row says: "Commands can open only files in this room's folders and
 the folders of the skills that are on here, and reach public websites without
 asking."
 While **Can change files** is on, they can change or delete the files the room
@@ -121,7 +123,11 @@ says "Sending a message counts as Not now."
 - Change files outside the room's folder and the folders it may change.
 - Change files in the room's folder, or in the folders it may change, when
   **Can change files** is off.
-- Read your other files, your keys or exxperts' data.
+- Read your files outside the room's folders and the folders you allowed,
+  your keys there included, or exxperts' data, apart from the skills that are
+  on in the room and, on a Mac, your git settings files (below). It can read
+  a key that lies inside those folders
+  ([What protection doesn't cover](#what-protection-doesnt-cover)).
 - Reach a website you haven't allowed, other than Python's package site,
   unless the room is on Auto, where public websites need no yes. This
   computer's own addresses (such as localhost), link-local addresses and raw
@@ -234,7 +240,7 @@ now** doesn't run it.
 
 ## Turning protection off
 
-In **Room settings, Folder**, turning the **Protection** switch off asks
+In **Room settings, Files and folders**, turning the **Protection** switch off asks
 first:
 
 > **Turn off protection for this room?**
@@ -262,10 +268,11 @@ a phone. While it is off:
   files, use its connectors and send anything it can read to a website,
   without asking you." On Auto the room then asks you nothing, also after you
   leave: it runs commands, opens public websites and uses its connectors'
-  tools, a tool set to Ask first included; only a tool set to Blocked doesn't
+  tools, a tool set to Ask first included; a tool set to Blocked still doesn't
   run. Its file tools read any file you can reach, key files such as `.env`
-  and `.ssh` included, and change it while **Can change files** is on, but
-  not in a folder set to **Can read**; exxperts' own data and the connector
+  and `.ssh` included, and change it while **Can change files** is on.
+  Without protection, don't rely on **Can read** for a folder: the room's
+  commands can change files there. Exxperts' own data and the connector
   settings file `~/.config/mcp/mcp.json` stay closed to them, and a
   `.mcp.json` file can be read but not changed. An answer that goes on without
   you stops after ten minutes without progress, or after an hour.
@@ -285,7 +292,7 @@ off, and at the computer its row says why:
 
 - "Not available on this computer."
 - "Not available for this folder." To use protection, choose a folder on this
-  computer in the **Location** row.
+  computer in the **Folder** row.
 - "Not available for this room.", on Windows while the app is still checking
   whether protection works.
 
@@ -371,7 +378,7 @@ protection didn't start. Restart your computer to bring them back."
 
 ## What protection doesn't cover
 
-- **Your folder's own secrets.** Inside the room's folder a command can read
+- **Your folder's own secrets.** Inside the room's folder and the folders you allowed, a command can read
   every file, `.env` files and keys included, and the connector settings file
   (`.mcp.json`) stays readable. A command can send what it reads to a site you
   allowed for the room, to Python's package site, for example in the name of
@@ -407,6 +414,6 @@ protection didn't start. Restart your computer to bring them back."
   [Turning protection off](#turning-protection-off). A room set to ask first
   still asks.
 - A room that was set to **Bounded workspace** has its commands off until you
-  turn them on in **Room settings, Folder**.
+  turn them on in **Room settings, Files and folders**.
 - The two access modes, **Full access** and **Bounded workspace**, are now
   one: the room works in its folder and the folders you allow.

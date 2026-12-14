@@ -11,7 +11,7 @@ There are two setup paths, depending on how the provider authenticates:
 
 In both cases:
 
-- Credentials stay on your machine in the local runtime auth store (`~/.exxperts/agent/auth.json`), shared between the web app and the desktop app.
+- Credentials are saved unencrypted in a file on this computer, in exxperts' data folder (`~/.exxperts/agent/auth.json`, unless you use another profile or moved that folder), shared between the web app and the desktop app, and used to sign in to their provider.
 - The web app's **AI models** page shows every provider's status and room models, and the **Default models** (see [Which model a room uses](#which-model-a-room-uses)).
 - Persistent-agent room state references provider/model identity only; provider credentials and transport details stay outside room memory/state.
 
@@ -32,13 +32,13 @@ A provider you set up earlier that is no longer offered keeps working, and stays
 
 ## Which model a room uses
 
-Every room has one model, in **Room settings, General**. It answers in the chat, makes the room's notes from the chat, and answers when another room asks this one with @. A new chat starts on it, and so do the room's scheduled tasks. **Ask your rooms**, in the Memory page, answers on a model of its own.
+**Room settings, General** sets the model a room's new chats start on. A chat keeps the model shown under its message box (on a phone, under the room's name) until you pick another there; that model answers in the chat and makes the room's notes from it. **Ask your rooms**, on **Home**, answers on a model of its own.
 
 The picker lists the approved models, grouped by provider.
 
 A row without a model of its own reads **Default ·** and the model's name, and follows the **Default models** in **Settings, AI models**. Pick a model on the row to give the room its own. Rooms that existed before 0.14 keep the model they used; the defaults apply to new rooms.
 
-A room never switches models on its own. If a row's model can no longer run (its provider signed out, or the model was removed), the row shows it struck through and the room waits: nothing runs on another model in its place. An answer or a scheduled run is refused with a sentence that names the model, its provider and the way out: sign in again in **Settings, AI models**, or pick another model on the row. Learning waits too: the **Learning** switch under the message box reads **Learning paused**, with **Sign in** or **Choose another model** where the fix isn't already on screen. The same holds for a row that follows a default that can no longer run. So a work room on a company gateway never quietly continues on a personal subscription. Only on a first run, before any default is set, does the first signed-in provider's model serve, and it then becomes the default.
+A room with a model of its own never switches models on its own. If a row's model can no longer run (its provider signed out, or the model was removed), the row shows it struck through and the room waits: nothing runs on another model in its place. An answer or a scheduled run is refused with a sentence that names the model, its provider and the way out: sign in again in **Settings, AI models**, or pick another model: on the row, or for a conversation that is already open, under its message box. Learning waits too: the **Learning** switch under the message box reads **Learning paused**, with **Sign in** or **Choose another model** where the fix isn't already on screen. The same holds for a row that follows a default that can no longer run. A row on **Default** follows whatever the default is: on a first run, before any default is set, the first signed-in provider's model serves and becomes the default, and the same happens if the app can't read its saved defaults. A row with a model of its own doesn't follow the default, so for a work room pick the gateway's model on the room's own row, and for a conversation that is already open, under its message box.
 
 ### Switching the open conversation
 
@@ -75,7 +75,7 @@ Current identities:
 
 Requirements:
 
-- An installed Exxperts package, or a repo clone.
+- The desktop app, an installed Exxperts package, or a repo clone.
 - A real ChatGPT Plus/Pro account with Codex/subscription entitlement.
 
 ### 1. Sign in from the web app (primary path)
@@ -107,7 +107,7 @@ Current identities:
 
 Requirements:
 
-- An installed Exxperts package, or a repo clone.
+- The desktop app, an installed Exxperts package, or a repo clone.
 - A real Claude Pro/Max account with Anthropic subscription/OAuth access.
 
 ### 1. Sign in from the web app (primary path)
@@ -118,7 +118,7 @@ The sign-in flow uses a local callback on port `53692`; one sign-in can run at a
 
 Do not paste redirect URLs, auth codes, tokens, screenshots, or raw auth files into docs, issues, or chat. Anthropic/Claude OAuth labels, browser screens, and account entitlement behavior can change outside this repository.
 
-> Note: Anthropic API-key setup exists in the embedded runtime, but this product profile is documented as a subscription/OAuth profile. API-key product setup is deferred.
+> Note: This section covers the Claude sign-in. For a Claude API key, choose **Add provider** in **AI models**, then **Claude API key**.
 
 ### 2. Choose where its models run
 
@@ -187,10 +187,10 @@ Detection is not a one-time trip. The server re-reads every saved gateway's decl
 Every gateway's row on the **AI models** page carries its own menu:
 
 - **Approve models** changes the model set and the per-model fields. The address and key are untouched.
-- **Edit gateway** owns the name, base URL and API key. Leaving the key field blank keeps the stored key as long as the address still names the same server; an address on a different host or port asks for the key again, so a stored key is never sent to a server it was not given to (correcting the path, say `/v1` to `/`, does not count). Gateway checks stop at the address you typed and do not follow redirects. A conversation already open sends its next message to the new address, with the new key.
-- **Remove gateway…** deletes that gateway's model catalog entry, its stored key, and its profile. Other gateways keep their models and stay signed in.
+- **Edit gateway** owns the name, base URL and API key. Leaving the key field blank keeps the stored key as long as the address still names the same server; an address on a different host or port asks for the key again (correcting the path, say `/v1` to `/`, does not count). If saving the change shows an error, open **Edit gateway** again and enter the address and the key once more: the new address may have been saved without the new key, and the old key then goes to the new address. To move to another server, adding it as a new gateway avoids this. Gateway checks stop at the address you typed and do not follow redirects. Once the change is saved, a conversation already open sends its next message to the new address, with the new key.
+- **Remove gateway…** deletes that gateway's model catalog entry and its profile, and removes its stored key. If the sign-in file can't be changed at that moment, the gateway is still removed and its key stays in that file. Other gateways keep their models and stay signed in.
 
-Removing a gateway is not reversible from inside the app, and it does not migrate rooms. A room row that named one of its models waits, and says so, until you pick another model on it, and a conversation running on one of them cannot continue there until you switch it to another model under the message box (or delete the conversation), so prefer editing a gateway over removing and re-adding one. A gateway added again later gets a new provider id even if you give it the same name, precisely so that rooms still pointing at the removed one do not silently re-attach to a different endpoint.
+Removing a gateway is not reversible from inside the app, and it does not migrate rooms. A room row that named one of its models waits, and says so, until you pick another model on it, and a conversation running on one of them cannot continue there until you switch it to another model under the message box (if no model can take the conversation over, **Delete conversation** starts a new one, and deletes every message in the room for good), so prefer editing a gateway over removing and re-adding one. A gateway added again later gets a new provider id even if you give it the same name, precisely so that rooms still pointing at the removed one do not silently re-attach to a different endpoint.
 
 ### Check the gateway in AI models
 

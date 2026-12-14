@@ -9,9 +9,11 @@ pi-package/          Extensions, themes, product-state path helpers
 runtime/             Owned exxperts runtime packages (the Pi fork)
 apps/web-server/     Fastify server: persistent rooms, memory lifecycle, tool policy
 apps/web-ui/         React/Vite web UI
+apps/desktop/        Desktop app: the window and tray around the local web server
+apps/document-tools/ Document packages the app carries beside its Node
 scripts/             Repo/dev launchers: exxperts-web; legacy exxeta aliases
 bin/                 Packaged bin shim: exxperts (plus a direct-node dev entry point)
-docs/                Product, architecture, ops, demo, collaboration docs
+docs/                Product, architecture and ops docs
 ```
 
 For the product architecture (rooms, prompt layers, and the memory
@@ -122,7 +124,6 @@ room.
 Current product/app state lives under `~/.exxperts/app/`, including:
 
 - `personalized-agents/<id>/`: persistent rooms (L1b memory, archives, event records, threads)
-- `conversations/`
 - `persistent-room-schedules/` and `background-runs/`
 - `persistent-agent-ai-profile.json` (the Default models) and `openai-compatible-ai-profile.json` (gateway policy, when configured); each room's Conversation and Memory models live in `personalized-agents/<id>/runtime/models.json`
 - `usage.jsonl`
@@ -149,7 +150,6 @@ See [`packaging-local.md`](packaging-local.md) for packaging validation commands
 
 - [`how-exxperts-works.md`](how-exxperts-works.md): product architecture: rooms, prompt layers, memory lifecycle.
 - [`memory.md`](memory.md): user-facing memory walkthrough.
-- [`l1a-constitution-upgrade.md`](l1a-constitution-upgrade.md): constitution versioning/migration.
 - [`provider-setup.md`](provider-setup.md): provider setup, and which model a room uses.
 - [`mcp.md`](mcp.md)
 - Historical extension and collaboration notes live in the development repository's archive and are not part of public releases.
