@@ -178,8 +178,11 @@ async function row(name: string, run: () => Promise<void>): Promise<void> {
 		await run();
 		console.log(`ok ${name}`);
 	} catch (error) {
-		failed.push(`row ${name}: ${(error as Error).message}`);
-		console.log(`FAIL ${name}: ${(error as Error).message}`);
+		// A failed request says only "fetch failed": its cause names the reason.
+		const cause = (error as { cause?: { code?: string; message?: string } }).cause;
+		const why = `${(error as Error).message}${cause ? ` (${[cause.code, cause.message].filter(Boolean).join(": ")})` : ""}`;
+		failed.push(`row ${name}: ${why}`);
+		console.log(`FAIL ${name}: ${why}`);
 	}
 }
 
@@ -434,6 +437,9 @@ try {
 		for (let i = 0; i < SKILL_LIMITS.files; i += 1) fs.writeFileSync(path.join(fails.work, "skills", "big", "many", `f${i}.md`), `${i}\n`);
 		fails.commit("second");
 		fails.push();
+		// Writing and pushing that many files blocks this process, on a slow machine for longer than the server keeps an
+		// idle connection open. One turn lets this process see the closed connections before it sends the next request.
+		await new Promise((resolve) => setTimeout(resolve, 200));
 		const seen = Date.now();
 		await personCheck(["offline", "locked", "gone", "moved", "big"]);
 		// Each of the four first ones now reaches its repository another way that fails.

@@ -146,7 +146,11 @@ if (sharedChild) {
 	const rules = { learning: kernelRulesNowInForceSection(frozenWith("learning", OLD_LEARNING_LINE)), kernel: withMemoryRules(persistentAgentPlatformKernel(), "today", "") };
 	const forget = await send("POST", `/api/persistent-agents/${room.agentId}/memento`, { conversationId: room.threadId, clears: preview.body?.clears?.key ?? null });
 	const others = earlier.map((id) => JSON.parse(fs.readFileSync(path.join(room.dir, "runtime", "threads", `${id}.json`), "utf-8")));
-	console.log(`ANSWERS ${JSON.stringify({ preview, rules, forget: forget.status, others: others.map((record) => ({ state: record.state, closedReason: record.closedReason, items: record.items.length })), words: filesHolding(room.dir, "EARLIER-WORDS-1-shared").length })}`);
+	const answers = `ANSWERS ${JSON.stringify({ preview, rules, forget: forget.status, others: others.map((record) => ({ state: record.state, closedReason: record.closedReason, items: record.items.length })), words: filesHolding(room.dir, "EARLIER-WORDS-1-shared").length })}\n`;
+	// The line carries the room's whole rules, more than a pipe may take at once, and process.exit drops what is still
+	// waiting to go: on a Mac the parent then read half a line. So it ends only once the whole line is through, and
+	// still with process.exit, since the rows below must not run here.
+	await new Promise((resolve) => process.stdout.write(answers, resolve));
 	model.close();
 	process.exit(0);
 }

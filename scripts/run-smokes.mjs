@@ -96,9 +96,17 @@ function saveTimings(timings, results) {
 
 // Hard ceiling per smoke: a wedged smoke (or a server process it failed to
 // tear down) must fail loudly instead of eating the CI job's entire timeout.
-// A slow CI machine runs the longest smokes for over 200 s; split into groups,
-// the smokes leave each job room for ten minutes per smoke.
-const SMOKE_TIMEOUT_MS = 600_000;
+// Ten minutes, unless SMOKE_TIMEOUT_SECONDS gives a longer one, a whole number
+// from 600 to 3600: GitHub's machines run the longest smokes several times
+// slower than a developer's, so its workflow (.github/workflows/ci.yml) sets
+// it. Any other value stops the run before a smoke starts, so a mistyped
+// value never makes the ceiling silently shorter.
+const SMOKE_TIMEOUT_MS = ((seconds = process.env.SMOKE_TIMEOUT_SECONDS) => {
+	if (seconds === undefined) return 600_000;
+	if (/^\d+$/.test(seconds) && Number(seconds) >= 600 && Number(seconds) <= 3600) return Number(seconds) * 1000;
+	console.error(`SMOKE_TIMEOUT_SECONDS needs a whole number from 600 to 3600, got: ${JSON.stringify(seconds)}`);
+	process.exit(1);
+})();
 
 function killSmokeTree(child) {
 	if (child.pid == null) return;
