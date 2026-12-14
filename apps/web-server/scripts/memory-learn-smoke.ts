@@ -29,6 +29,7 @@
 // The rooms run in this process, on the local stand-in model of
 // smoke-learn-model.ts. Offline: no provider, no network beyond 127.0.0.1.
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1079,6 +1080,8 @@ try {
 		const moveLines = LEARN_RULES.split("\n");
 		assert(chatLines.length === moveLines.length + 1 && chatLines.at(-1) === CHAT_LEARN_LASTING_LINE && chatLines.slice(0, -1).flatMap((line, at) => (line === moveLines[at] ? [] : [at])).join(",") === "0,2,4,5,6,11", "the chat learn's rules differ from the upgrade's in its own lines and its lasting mark only");
 		assert(!LEARN_RULES.includes('"lasting"'), "the upgrade's calls are never asked for the mark");
+		// The upgrade's lines are byte for byte the ones its measures were taken on: a change to the chat learn's lines never reaches them.
+		assert(createHash("sha256").update(LEARN_RULES).digest("hex") === "e7c0996a549b011320c4e18e29db8e90d4077eff1626e09f64d37ccb33752196", "the upgrade's learn lines are unchanged, byte for byte");
 		// The chat learn's call with a full list of topics fits what callSizes sets aside for it, whatever the topics' length.
 		const fullTopics = (chars: number) => Array.from({ length: 400 }, (_, at) => `T${String(at).padStart(chars - 1, "0")}`);
 		const instructions = Math.max(...Array.from({ length: 30 }, (_, at) => estimateTokens(learnPrompt(CHAT_LEARN_RULES, [], [], fullTopics(at + 4)))));
@@ -1195,8 +1198,8 @@ try {
 		await learnNow(found);
 		model.replyFor = (call) => factsReply(call.prompt);
 		assert(texts(found.agentId).some((text) => text.includes("deposit is 2,000 euros")), `what the assistant read for her at her ask is saved, got ${JSON.stringify(texts(found.agentId))}`);
-		// The rules keep what she may come back to, the results worked out for her work included but not general advice, one subject a note, numbers as given.
-		assert(CHAT_LEARN_RULES.includes("and results the assistant worked out for their work that they may come back to. General advice, a how-to or a checklist the assistant gave is not a note: the chat keeps it.") && !CHAT_LEARN_RULES.includes("advice or results the assistant gave") && LEARN_RULES.includes("and advice or results the assistant gave that they may come back to.") && CHAT_LEARN_RULES.includes('Write few, good notes. One fact to a note, in plain words that stand alone months later, with its date where the text gives one: "The budget is 48,000 euros and the venue is the shipyard hall" is two notes.') && CHAT_LEARN_RULES.includes("Copy numbers as the text gives them; work nothing out."), "the chat learn's rules keep results worked out for her work and leave general advice to the chat, one fact a note, numbers as given; the upgrade's keep their line");
+		// The rules keep what she may come back to, the results worked out for her work included but not general advice or what the assistant did, one subject a note, numbers as given.
+		assert(CHAT_LEARN_RULES.includes("and results the assistant worked out for their work that they may come back to. General advice, a how-to, and what the assistant did or made (a file and what is in it, a command and its output) are not notes unless the person asks to keep them.") && !LEARN_RULES.includes("what the assistant did") && !CHAT_LEARN_RULES.includes("advice or results the assistant gave") && LEARN_RULES.includes("and advice or results the assistant gave that they may come back to.") && CHAT_LEARN_RULES.includes('Write few, good notes. One fact to a note, in plain words that stand alone months later, with its date where the text gives one: "The budget is 48,000 euros and the venue is the shipyard hall" is two notes.') && CHAT_LEARN_RULES.includes("Copy numbers as the text gives them; work nothing out."), "the chat learn's rules keep results worked out for her work and leave general advice and what the assistant did to the chat, one fact a note, numbers as given; the upgrade's keep their line");
 		pass("what the assistant worked out for her work is kept and general advice is not, one subject a note, numbers as given; what it read for her at her ask is saved");
 	}
 

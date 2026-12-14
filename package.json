@@ -4,19 +4,8 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
-  "description": "Persistent AI rooms with governed, approval-gated memory: local-first, on your machine.",
-  "contributors": [
-    {
-      "name": "Borja Odriozola Schick",
-      "email": "borja.odriozola.schick@exxeta.ch",
-      "url": "https://github.com/borcho23"
-    },
-    {
-      "name": "Fernando Pastor Alonso",
-      "email": "fernando.pastor@exxeta.ch",
-      "url": "https://github.com/ferpastoralonso"
-    }
-  ],
+  "description": "Rooms that know your work: AI assistants that learn the work as you go, with memory you can see and undo. On your computer, on your own AI plan.",
+  "author": "Exxeta AG",
   "workspaces": [
     "runtime/packages/*",
     "pi-package",

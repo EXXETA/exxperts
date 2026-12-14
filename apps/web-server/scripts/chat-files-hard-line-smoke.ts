@@ -55,7 +55,8 @@ if (process.argv.includes(SHARED_HALF_ARGUMENT)) {
 }
 
 const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
-const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-chat-files-line-")));
+// The native form: on Windows the temp folder can come in its short form (RUNNER~1), which the plain form keeps and the app does not.
+const tempRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-chat-files-line-")));
 const home = path.join(tempRoot, "home");
 const agentDir = path.join(home, ".exxperts", "agent");
 const agentsRoot = path.join(home, ".exxperts", "app", "personalized-agents");
@@ -528,14 +529,17 @@ async function main(): Promise<void> {
 		const read = createPersistentRoomWorkspaceTools(policy).find((tool) => tool.name === "read")!;
 		const readAskingNothing = createPersistentRoomWorkspaceTools(policy, { asksNothing: () => true }).find((tool) => tool.name === "read")!;
 		const places: Array<[string, string, typeof read]> = [["the room's folder", roomFolder, read], ["an Also allowed folder", alsoAllowed, read], ["beyond the folders, asking nothing", beyond, readAskingNothing]];
-		const answers: Record<string, string> = {};
-		const stillAnswering = loopWaits();
+		// The workbooks are made and written before the wait is measured: only the reads are timed.
+		const written: Array<[string, string, typeof read]> = [];
 		for (const [where, folder, tool] of places) {
 			for (const [name, bytes] of await workbooksAt(where)) {
 				fs.writeFileSync(path.join(folder, name), bytes);
-				answers[`${where}: ${name}`] = await readAnswer(tool, path.join(folder, name));
+				written.push([`${where}: ${name}`, path.join(folder, name), tool]);
 			}
 		}
+		const answers: Record<string, string> = {};
+		const stillAnswering = loopWaits();
+		for (const [label, file, tool] of written) answers[label] = await readAnswer(tool, file);
 		const longestWaitMs = stillAnswering();
 		const shared = await sharedHalfInAChild();
 		const wrong = [...wrongAnswers(answers), ...wrongAnswers(shared.answers)];

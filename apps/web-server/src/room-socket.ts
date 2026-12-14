@@ -5795,14 +5795,15 @@ ${lines.join("\n")}`;
 						try { roomNotes = await serverHooks().notesBeforeMessage?.(persistentAgentIdForSession, persistentConversationId); } catch (error) { app.log.warn({ err: error }, "the room's notes could not be read before the message, which goes without them"); }
 					}
 					notesGiven = roomNotes?.given;
-					// Notes an Undo under a forget's answer brought back, notes she added or reworded by hand, and where the Memory
-					// switch stands after a flip: the chat above may say otherwise, so the line in front of her message says what
+					// Notes an Undo under a forget's answer brought back, notes she added or reworded by hand, memory she changed with
+					// an Undo in History, and where the Memory switch stands after a flip: the chat above may say otherwise, so the line in front of her message says what
 					// changed. Told once, with a message that stays.
 					// A note deleted again since is not told; memory that can't be read now leaves them for a later message.
 					let memoryChanges = continuing ? [] : memoryToTell(persistentAgentIdForSession, persistentConversationId);
 					let memoryBack: string[] = [];
 					let memoryByHand: string[] = [];
 					const memorySwitched = memoryChanges.filter((change) => change.switched !== undefined).at(-1)?.switched;
+					const memoryChangedByHand = memoryChanges.some((change) => change.changedByHand);
 					if (memoryChanges.some((change) => change.back.length > 0 || change.byHand?.length)) {
 						try {
 							const notes = new Map(loadMemoryDocument(persistentAgentIdForSession, { migrate: false }).doc.topics.flatMap((topic) => topic.entries.map((entry) => [entry.id, entry.text] as const)));
@@ -5828,7 +5829,7 @@ ${lines.join("\n")}`;
 					if (fromSchedule && !continuing) markScheduledPrompt(session!.sessionManager);
 					// What an edit's step back left done, for the edited message and for the same text sent again after a failed attempt.
 					// A scheduled prompt is the app's text, not the person's: a "/name" at its start is never read for a pick.
-					await stopLimit.race(withStopKeptBeforeStart(answerKey, session!.prompt(withPersistentRoomRestoredLiveThreadContext(withMemoryChanged({ back: memoryBack, byHand: memoryByHand, ...(memorySwitched === undefined ? {} : { switched: memorySwitched }) }, withRoomNotes(roomNotes?.notes ?? [], withAnswerNote(sentNote, withEditNote(continuing ? [] : keptBeforeNextMessage(session as any), fromSchedule ? userText : withPickedSkill(userText, asker?.kind === "person" ? asker.who : undefined)))))), serverHooks().promptOptions?.())));
+					await stopLimit.race(withStopKeptBeforeStart(answerKey, session!.prompt(withPersistentRoomRestoredLiveThreadContext(withMemoryChanged({ back: memoryBack, byHand: memoryByHand, changedByHand: memoryChangedByHand, ...(memorySwitched === undefined ? {} : { switched: memorySwitched }) }, withRoomNotes(roomNotes?.notes ?? [], withAnswerNote(sentNote, withEditNote(continuing ? [] : keptBeforeNextMessage(session as any), fromSchedule ? userText : withPickedSkill(userText, asker?.kind === "person" ? asker.who : undefined)))))), serverHooks().promptOptions?.())));
 				}
 				if (!activePersistentWebTurn?.terminalReason) setActivePersistentWebTurnTerminalReason("completed");
 				await flushSessionEvents();

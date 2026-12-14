@@ -59,7 +59,7 @@ export const LEARN_CLOSEST_NOTES_TOKENS = 6_000;
 const LEARN_TOPICS_TOKENS = 400;
 /**
  * What the call says around the notes and the chat, the topics included, at most, in estimated tokens: a chat learn's
- * with a full list of topics comes to about 1,330, the upgrade's with its summary lines about 1,310.
+ * with a full list of topics comes to about 1,346, the upgrade's with its summary lines about 1,310.
  */
 export const LEARN_INSTRUCTIONS_TOKENS = 1_350;
 /** The ceiling on a learn call's reply. */
@@ -142,12 +142,12 @@ export const LEARN_RULES = LEARN_RULE_LINES.join("\n");
 /**
  * The chat learn's own lines, in place of the learn's at these places: tested on long chats, where they closed done
  * items and kept notes short. Its open item line is the learn's tested one (an item only on her ask) with the chat
- * line's limits and done rule. What it keeps leaves general advice to the chat, which a room searches; a result worked
- * out for her work stays a note. The upgrade's calls keep LEARN_RULE_LINES: these were not tested there, and its
- * measures rest on those.
+ * line's limits and done rule. What it keeps leaves general advice and what the assistant did or made (a file, a
+ * command's output) to the chat, which a room searches, unless she asks to keep them; a result worked out for her work
+ * stays a note. The upgrade's calls keep LEARN_RULE_LINES: these were not tested there, and its measures rest on those.
  */
 const CHAT_LEARN_LINES: Readonly<Record<number, string>> = {
-	0: "- Keep what the person will need again: facts about them and their work, decisions and why, plans, preferences, names, dates, numbers and amounts, and results the assistant worked out for their work that they may come back to. General advice, a how-to or a checklist the assistant gave is not a note: the chat keeps it.",
+	0: "- Keep what the person will need again: facts about them and their work, decisions and why, plans, preferences, names, dates, numbers and amounts, and results the assistant worked out for their work that they may come back to. General advice, a how-to, and what the assistant did or made (a file and what is in it, a command and its output) are not notes unless the person asks to keep them.",
 	2: "- Write few, good notes. One fact to a note, in plain words that stand alone months later, with its date where the text gives one: \"The budget is 48,000 euros and the venue is the shipyard hall\" is two notes. If you doubt something will matter again, leave it out.",
 	4: "- When the new text changes a value a note gives (a number, a date, a name, a choice), change every note that still gives the old value: write the new value in its place, with no \"was\" or \"up from\" beside it, and never add the new value as a note beside the old one. Never repeat what a note already says.",
 	5: "- A note goes under the topic of its subject, in one to three words: a project or a part of the work, never a single fact. A subject with no topic yet gets one; \"General\" is only for what fits no subject.",

@@ -679,10 +679,13 @@ try {
 		assert((await requestJson(`${busy}/memory/entries/${gone.body.entry.id}`, { method: "DELETE" })).status === 200, "and goes to the archive");
 		assert((await requestJson(`${busy}/memory-switch`, jsonBody("PUT", { on: false }))).status === 200, "Memory goes off");
 		assert((await requestJson(`${busy}/memory/entries`, jsonBody("POST", { topic: "Commercial terms", kind: "fact", text: "- Added with Memory off." }))).status === 200, "a note added with Memory off saves");
+		// Her message's own request, by its last words: a call of the room's upkeep that was already on its way when Memory
+		// went off can reach the model first.
+		const hers = (from: number, text: string) => gatewayBodies.slice(from).map(lastUserText).find((words) => words.endsWith(text));
 		const asked = gatewayBodies.length;
 		busySocket.send(JSON.stringify({ type: "prompt", text: "What do you know now?" }));
-		await waitUntil(() => gatewayBodies.length > asked, "her next message reaches the model");
-		const told = lastUserText(gatewayBodies[asked]);
+		await waitUntil(() => hers(asked, "What do you know now?") !== undefined, "her next message reaches the model");
+		const told = hers(asked, "What do you know now?") ?? "";
 		assert(told.startsWith(MEMORY_CHANGED_OPEN) && told.endsWith("What do you know now?"), `the line is in front of her message, got ${JSON.stringify(told.slice(0, 300))}`);
 		assert(["- Written mid-turn.", "- Reworded mid-turn.", "- Added with Memory off."].every((words) => told.includes(JSON.stringify(words))) && told.includes("by hand"), `each note she added or reworded is quoted, got ${JSON.stringify(told)}`);
 		assert(!told.includes("Gone before the message") && !told.includes(busyCards[0].text), `a note gone again, and a pinned one, are not, got ${JSON.stringify(told)}`);
@@ -690,11 +693,95 @@ try {
 		await waitUntil(async () => !(await roomIsBusy()), "that answer ends");
 		const again = gatewayBodies.length;
 		busySocket.send(JSON.stringify({ type: "prompt", text: "And now?" }));
-		await waitUntil(() => gatewayBodies.length > again, "the message after reaches the model");
-		assert(!lastUserText(gatewayBodies[again]).includes(MEMORY_CHANGED_OPEN), `told once: the message after carries no line, got ${JSON.stringify(lastUserText(gatewayBodies[again]).slice(0, 300))}`);
+		await waitUntil(() => hers(again, "And now?") !== undefined, "the message after reaches the model");
+		assert(!(hers(again, "And now?") ?? "").includes(MEMORY_CHANGED_OPEN), `told once: the message after carries no line, got ${JSON.stringify((hers(again, "And now?") ?? "").slice(0, 300))}`);
 		endHangingTurns();
 		await waitUntil(async () => !(await roomIsBusy()), "that answer ends too");
 		assert((await requestJson(`${busy}/memory-switch`, jsonBody("PUT", { on: true }))).status === 200, "Memory goes on again");
+	});
+
+	// Her message in the busy room, answered: the request the model got for it.
+	const hers = (from: number, text: string) => gatewayBodies.slice(from).find((body) => lastUserText(body).endsWith(text));
+	const startText = (body: string): string => ((JSON.parse(body).messages ?? []) as any[]).filter((message) => message.role === "system" || message.role === "developer").map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content))).join("\n");
+	const say = async (text: string): Promise<string> => {
+		const from = gatewayBodies.length;
+		busySocket.send(JSON.stringify({ type: "prompt", text }));
+		await waitUntil(() => hers(from, text) !== undefined, `"${text}" reaches the model`);
+		endHangingTurns();
+		await waitUntil(async () => !(await roomIsBusy()), `the answer to "${text}" ends`);
+		return hers(from, text) ?? "";
+	};
+	// An Undo in the Memory tab's history, and the Undo of that Undo, with the conversation started: her next message runs
+	// on memory as it now is, and the model is told once that she changed it by hand. The answer no longer says the
+	// change waits for a next conversation.
+	await row("after History's Undo, and after its own Undo, her next message runs on memory as it now is and is told once", async () => {
+		const target = (await busyNotes()).find((entry) => entry.kind === "fact");
+		assert(target, "a note to reword");
+		const before = target.text;
+		assert((await requestJson(`${busy}/memory/entries/${target.id}`, jsonBody("PUT", { text: "- Reworded, then undone." }))).status === 200, "the note is reworded by hand");
+		await say("Noted the rewording?");
+		const undoNewest = async (label: string): Promise<void> => {
+			const newest = ((await requestJson(`${busy}/memory/history`)).body?.history ?? [])[0];
+			const undone = await requestJson(`${busy}/memory/undo`, jsonBody("POST", { saveId: newest?.id, note: target.id }));
+			assert(undone.status === 200, `${label} lands, got ${undone.status}: ${JSON.stringify(undone.body).slice(0, 300)}`);
+			assert(!("openConversationKeepsMemory" in (undone.body ?? {})), `${label}'s answer no longer says the change waits for a next conversation, got ${JSON.stringify(undone.body).slice(0, 300)}`);
+		};
+		for (const [label, holds, gone] of [["History's Undo", before, "- Reworded, then undone."], ["the Undo of that Undo", "- Reworded, then undone.", before]] as const) {
+			await undoNewest(label);
+			const body = await say(`After ${label}?`);
+			const told = lastUserText(body);
+			assert(startText(body).includes(holds.replace(/^- /, "")) && !startText(body).includes(gone.replace(/^- /, "")), `after ${label} the start text holds memory as it now is, got ${JSON.stringify(startText(body).slice(-1500))}`);
+			assert(told.startsWith(MEMORY_CHANGED_OPEN) && told.split(MEMORY_CHANGED_OPEN).length === 2 && told.includes("by hand"), `after ${label} the model is told once that memory changed by hand, got ${JSON.stringify(told.slice(0, 400))}`);
+		}
+		const after = lastUserText(await say("And after that?"));
+		assert(!after.includes(MEMORY_CHANGED_OPEN), `told once: the message after carries no line, got ${JSON.stringify(after.slice(0, 300))}`);
+	});
+	// A delete and a move name no note's words to tell: each reaches the started conversation as History's Undo does, its
+	// answer with no mark, and her next message runs on memory as it now is, told once. A pin and a delete for good change
+	// nothing the conversation reads: nothing is owed.
+	const owedChangedByHand = (): number => {
+		const dir = path.join(agentsRoot, busyId, "runtime", "memory-to-tell", conversationId);
+		return fs.existsSync(dir) ? fs.readdirSync(dir).filter((file) => fs.readFileSync(path.join(dir, file), "utf-8").includes("changedByHand")).length : 0;
+	};
+	for (const [label, change, gone] of [
+		["a delete to Archived notes", async (note: any) => requestJson(`${busy}/memory/entries/${note.id}`, { method: "DELETE" }), true],
+		["a move to another topic", async (note: any) => requestJson(`${busy}/memory/entries/${note.id}`, jsonBody("PUT", { topic: "Working style" })), false],
+	] as const) {
+		await row(`${label} by hand reaches the started conversation with her next message, told once`, async () => {
+			const note = (await busyNotes()).find((entry) => entry.kind === "fact");
+			assert(note, "a note to change");
+			const changed = await change(note);
+			assert(changed.status === 200 && !("openConversationKeepsMemory" in (changed.body ?? {})), `${label} lands and its answer has no mark, got ${changed.status}: ${JSON.stringify(changed.body).slice(0, 300)}`);
+			assert(owedChangedByHand() === 1, `${label} is owed to the conversation once, got ${owedChangedByHand()}`);
+			const body = await say(`After ${label}?`);
+			assert(lastUserText(body).startsWith(MEMORY_CHANGED_OPEN) && lastUserText(body).includes("changed memory by hand"), `the model is told, got ${JSON.stringify(lastUserText(body).slice(0, 300))}`);
+			assert(startText(body).includes(note.text.replace(/^- /, "")) !== gone, `the start text holds memory as it now is, got ${JSON.stringify(startText(body).slice(-1200))}`);
+			assert(owedChangedByHand() === 0, "told once: nothing is owed after the message");
+		});
+	}
+	await row("a pin and a delete for good by hand change nothing the started conversation reads, and owe it nothing", async () => {
+		const note = (await busyNotes()).find((entry) => entry.kind === "fact");
+		assert(note, "a note to pin");
+		const pinned = await requestJson(`${busy}/memory/entries/${note.id}`, jsonBody("PUT", { pinned: !note.pinned }));
+		const archived = ((await requestJson(`${busy}/memory/archive`)).body?.entries ?? [])[0];
+		assert(archived, "an archived note to delete for good");
+		const gone = await requestJson(`${busy}/memory/archive/${archived.id}`, { method: "DELETE" });
+		for (const [label, answer] of [["the pin", pinned], ["the delete for good", gone]] as const) assert(answer.status === 200 && !("openConversationKeepsMemory" in (answer.body ?? {})), `${label} lands and its answer has no mark, got ${answer.status}: ${JSON.stringify(answer.body).slice(0, 300)}`);
+		assert(owedChangedByHand() === 0, `nothing is owed, got ${owedChangedByHand()}`);
+		const told = lastUserText(await say("After the pin and the delete for good?"));
+		assert(!told.includes(MEMORY_CHANGED_OPEN), `her next message carries no line, got ${JSON.stringify(told.slice(0, 300))}`);
+	});
+
+	// Its neighbour: a room with no started conversation owes nothing, and its Undo's answer says nothing of one.
+	await row("History's Undo in a room with no started conversation owes nothing", async () => {
+		const target = allEntries((await requestJson(`${room}/memory/entries`)).body).find((entry: any) => entry.kind === "fact");
+		assert((await requestJson(`${room}/memory/entries/${target.id}`, jsonBody("PUT", { text: "- Reworded where nobody talks." }))).status === 200, "a note is reworded by hand");
+		const newest = ((await requestJson(`${room}/memory/history`)).body?.history ?? [])[0];
+		const undone = await requestJson(`${room}/memory/undo`, jsonBody("POST", { saveId: newest?.id, note: target.id }));
+		assert(undone.status === 200 && !("openConversationKeepsMemory" in (undone.body ?? {})), `the Undo lands and says nothing of a conversation, got ${undone.status}: ${JSON.stringify(undone.body).slice(0, 300)}`);
+		const owedDir = path.join(agentsRoot, roomId, "runtime", "memory-to-tell");
+		const owed = fs.existsSync(owedDir) ? fs.readdirSync(owedDir, { recursive: true }).map(String).filter((file) => file.endsWith(".json") && fs.readFileSync(path.join(owedDir, file), "utf-8").includes("changedByHand")) : [];
+		assert(owed.length === 0, `nothing is owed to any conversation, got ${JSON.stringify(owed)}`);
 	});
 
 	// Last, in this process, since the shared-server switch stays on once it is set. A shared server refuses a note
@@ -1002,6 +1089,24 @@ try {
 		assert(reworded.status === 200, `its rewording saves, got ${reworded.status}: ${JSON.stringify(reworded.body).slice(0, 300)}`);
 		const owed = memoryToTell(heldId, heldConversation).filter((each) => each.byHand?.includes(added.body.entry.id));
 		assert(owed.length === 0, `nothing of the note waits to be told to the conversation, got ${JSON.stringify(owed)}`);
+	});
+	// The desktop's History Undo rows above are its allowed neighbours.
+	await row("on a shared server History's Undo with a started conversation still says it keeps its memory, and nothing is told", async () => {
+		const { memoryToTell } = await import("../src/persistent-agent-conversation-model.js");
+		const made = await local("POST", "/api/persistent-agents", { displayName: "Memory Entries Shared Undo", userName: "Synthetic User", preferredUserAddress: "Synthetic User" });
+		assert(made.status === 201, `the room is created, got ${made.status}`);
+		const undoRoom = String(made.body?.agent?.id ?? "");
+		const conversation = "smokeconv_shared_undo";
+		const chat = writePersistentAgentThread(undoRoom, conversation, { state: "active", origin: "home", model: { provider: "openai-compatible", model: "room-model" }, items: [{ kind: "user", id: "u_undo", text: "Hello." }] } as any, { createRuntime: ({ model }: { model: any }) => createPersistentAgentPiSessionJsonlThreadRuntime({ agentId: undoRoom, threadId: conversation, model, cwd: webServerDir }) } as any);
+		openPersistentAgentPiSessionManager(undoRoom, chat.thread.runtime as any, webServerDir).appendMessage({ role: "user", content: "Hello.", timestamp: Date.now() } as any);
+		writePersistentAgentRuntimeState(undoRoom, { state: "active", activeThreadId: conversation });
+		const added = await local("POST", `/api/persistent-agents/${undoRoom}/memory/entries`, { topic: "Commercial terms", kind: "fact", text: "- Rates are fixed for the year." });
+		assert(added.status === 200, `a note is added, got ${added.status}: ${JSON.stringify(added.body).slice(0, 300)}`);
+		const newest = ((await local("GET", `/api/persistent-agents/${undoRoom}/memory/history`)).body?.history ?? [])[0];
+		const undone = await local("POST", `/api/persistent-agents/${undoRoom}/memory/undo`, { saveId: newest?.id, note: added.body.entry.id });
+		assert(undone.status === 200 && undone.body?.openConversationKeepsMemory === true, `the Undo still says the open conversation keeps its memory, got ${undone.status}: ${JSON.stringify(undone.body).slice(0, 300)}`);
+		const owed = memoryToTell(undoRoom, conversation).filter((each) => each.changedByHand);
+		assert(owed.length === 0, `nothing waits to be told to the conversation, got ${JSON.stringify(owed)}`);
 	});
 	// A conversation's delete, and the discard of an empty one a Remember prepared, sent by an editor while another save
 	// holds the room's save lock: the editor's role is gone by the time the lock is free, so nothing is deleted; an

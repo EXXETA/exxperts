@@ -325,7 +325,8 @@ try {
 
 	// Last: the shared-server switch stays on in this process.
 	await row("8 on a shared server a room stored off on Auto asks: the reader says no, file tools refuse outside, the keys and the files that run code later even to a reader that says yes, the connector asks, and the switch neither reads nor moves", async () => {
-		setRoomBoxForTests(null);
+		// The Mac's box, as rows 1 and 9 set it: on a Windows computer whose start check never ran, protection reads as not known and can't be written.
+		setRoomBoxForTests({ platform: "darwin", windows: null });
 		const shared = newRoom("Shared room");
 		if (persistentRoomProtection(shared).state === "on") writePersistentRoomProtection(shared, "off");
 		chip(shared, "auto");

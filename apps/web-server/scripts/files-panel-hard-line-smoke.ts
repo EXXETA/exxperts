@@ -37,7 +37,7 @@ if (path.dirname(home) !== sharedTemp || !path.basename(home).startsWith("exxper
 Object.assign(process.env, SMOKE_SERVER_AUTH_ENV);
 
 // Every program the routes start, caught before it runs: the stand-in answers as the program would.
-type Start = { program: string; args: string[]; verbatim: boolean };
+type Start = { program: string; args: string[]; verbatim: boolean; hidden: boolean };
 const starts: Start[] = [];
 const realExecFile = childProcess.execFile;
 const CAUGHT = new Set(["open", "explorer.exe"]);
@@ -54,7 +54,8 @@ let afterReaderStarts: (() => void) | null = null;
 		return child;
 	}
 	if (!CAUGHT.has(program)) return (realExecFile as any)(command, args, options, callback);
-	starts.push({ program: command, args: [...args], verbatim: (options as { windowsVerbatimArguments?: boolean } | undefined)?.windowsVerbatimArguments === true });
+	const given = options as { windowsVerbatimArguments?: boolean; windowsHide?: boolean } | undefined;
+	starts.push({ program: command, args: [...args], verbatim: given?.windowsVerbatimArguments === true, hidden: given?.windowsHide === true });
 	setImmediate(() => callback(null, "", ""));
 	return { kill() {}, on() {} } as any;
 };
@@ -65,7 +66,7 @@ const policyStore = await import("../src/persistent-room-workspace-policy.js");
 const { saveAlsoAllowedFolders } = await import("../src/room-box/also-allowed.js");
 const { realPathOf } = await import("../src/room-box/box-closed.js");
 const { classifyRemoteRoute } = await import("../src/remote-route-policy.js");
-const { afterJudgedReadForTests, aroundWorkerForTests, fileOpens, folderFileCommand, listRoomFolderLevel, pauseAfterCheckForTests } = await import("../src/room-folder-files.js");
+const { afterJudgedReadForTests, aroundWorkerForTests, fileOpens, folderFileCommand, listRoomFolderLevel, pauseAfterCheckForTests, takeFolderFileAction } = await import("../src/room-folder-files.js");
 const { FOLDER_LEVEL_LIMIT } = await import("../src/room-folder-shapes.js");
 const { SHELF_READ_MAX_FILE_BYTES } = await import("../src/persistent-room-shelf-reading.js");
 const { registerServerHooks } = await import("../src/server-hooks.js");
@@ -466,16 +467,21 @@ try {
 			});
 			return () => done;
 		};
-		// The system's download clears the file's online-only mark: the same bytes, its change time moved.
+		// The system's download clears the file's online-only mark: the same bytes, its change time moved. On Windows a
+		// chmod to the same mode moves no time, so a later modified time stands in there, which the open's stamp also holds.
 		let moved = false;
 		const downloaded = duringFirstRead(() => {
-			const before = fs.statSync(budget, { bigint: true }).ctimeNs;
-			fs.chmodSync(budget, fs.statSync(budget).mode);
-			moved = fs.statSync(budget, { bigint: true }).ctimeNs !== before;
+			const before = fs.statSync(budget, { bigint: true });
+			if (windows) {
+				const s = fs.statSync(budget);
+				fs.utimesSync(budget, s.atime, new Date(s.mtimeMs + 1000));
+			} else fs.chmodSync(budget, fs.statSync(budget).mode);
+			const after = fs.statSync(budget, { bigint: true });
+			moved = windows ? after.ctimeNs !== before.ctimeNs || after.mtimeNs !== before.mtimeNs : after.ctimeNs !== before.ctimeNs;
 		});
 		try {
 			await oneStart("budget.xlsx downloaded by its first read", () => act(room, budget, "open"));
-			assert(downloaded() && moved, "budget.xlsx: its change time never moved during the read, so the row tests nothing");
+			assert(downloaded() && moved, `budget.xlsx: ${windows ? "its stamp" : "its change time"} never moved during the read, so the row tests nothing`);
 		} finally {
 			afterJudgedReadForTests(null);
 		}
@@ -604,6 +610,23 @@ try {
 		const opens = async (folder: string, name: string) => (await listRoomFolderLevel(policy, folder, "win32")).entries.find((each) => each.name === name)?.opens;
 		assert((await opens(commaFolder, "notes.docx")) === null, "Windows: Open offered in Acme, Inc");
 		assert((await opens(survey, "contract.docx")) === "open", "Windows: no Open beside it");
+	});
+
+	await row("on Windows Show starts Explorer with its window shown, as it is Explorer's own window; Open, and both on a Mac, start as before", async () => {
+		const policy = policyStore.readPersistentRoomDefaultCapabilityPolicy(room)!;
+		const contract = path.join(survey, "contract.docx");
+		const started = async (action: "open" | "show", platform: NodeJS.Platform) => oneStart(`${action} on ${platform}`, async () => {
+			const outcome = await takeFolderFileAction(policy, contract, action, platform);
+			return { status: outcome.ok ? 200 : outcome.status, body: outcome };
+		});
+		const show = await started("show", "win32");
+		assert(/\\explorer\.exe$/i.test(show.program) && same(show.args, [`/select,"${contract}"`]) && show.verbatim && !show.hidden, `Windows show: ${JSON.stringify(show)}`);
+		const open = await started("open", "win32");
+		assert(/\\explorer\.exe$/i.test(open.program) && same(open.args, [`"${contract}"`]) && open.verbatim && open.hidden, `Windows open: ${JSON.stringify(open)}`);
+		for (const action of ["open", "show"] as const) {
+			const onMac = await started(action, "darwin");
+			assert(onMac.program === "/usr/bin/open" && onMac.hidden, `Mac ${action}: ${JSON.stringify(onMac)}`);
+		}
 	});
 
 	await row("each system's program: open -b, open -R, explorer.exe and /select, and nothing for a kind that runs or an app not there", () => {

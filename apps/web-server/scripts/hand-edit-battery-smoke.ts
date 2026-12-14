@@ -746,7 +746,7 @@ try {
 		assert(first.status === 200 && second.status === 200 && count === 1, `one note, got ${first.status}/${second.status}, ${count} notes`);
 	});
 
-	await check("Open conversation", "a hand edit and an Undo say the open conversation keeps its memory; none without one, or with only an empty prepared one", async () => {
+	await check("Open conversation", "a hand edit says the open conversation keeps its memory, and an Undo is owed to it instead; none without one, or with only an empty prepared one", async () => {
 		const failures: string[] = [];
 		const edit = (agentId: string) => api(`/api/persistent-agents/${agentId}/memory/entries/m-0011`, "PUT", { text: "- Invoices go out on the second." });
 		const open = rooms.openConversation.agentId;
@@ -756,7 +756,10 @@ try {
 		const saved = await api(`/api/persistent-agents/${open}/absorb/approve`, "POST", { runId });
 		assert(saved.status === 200, `the Memorize save writes, got ${saved.status}`);
 		const undone = await api(`/api/persistent-agents/${open}/memory/undo`, "POST", { saveId: saved.body.saveId });
-		if (undone.status !== 200 || undone.body?.openConversationKeepsMemory !== true) failures.push(`an Undo with a started conversation open says so, got ${undone.status} ${JSON.stringify(undone.body?.openConversationKeepsMemory)}`);
+		// On the desktop the Undo reaches the started conversation with her next message (memory-entries-api.ts, toldChangedByHand).
+		if (undone.status !== 200 || "openConversationKeepsMemory" in (undone.body ?? {})) failures.push(`an Undo with a started conversation open no longer says it keeps its memory, got ${undone.status} ${JSON.stringify(undone.body?.openConversationKeepsMemory)}`);
+		const { memoryToTell } = await import("../src/persistent-agent-conversation-model.js");
+		if (memoryToTell(open, "pi_exam_0001").filter((owed) => owed.changedByHand).length !== 1) failures.push(`the Undo is owed to the started conversation once, got ${JSON.stringify(memoryToTell(open, "pi_exam_0001"))}`);
 		for (const [label, room] of [["no conversation", rooms.noConversation], ["only an empty prepared one", rooms.preparedOnly]] as const) {
 			const quiet = await edit(room.agentId);
 			if (quiet.status !== 200 || "openConversationKeepsMemory" in (quiet.body ?? {})) failures.push(`an edit with ${label} says nothing of it, got ${quiet.status} ${JSON.stringify(quiet.body?.openConversationKeepsMemory)}`);

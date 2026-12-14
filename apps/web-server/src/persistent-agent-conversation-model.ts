@@ -108,9 +108,10 @@ const memoryToTellName = (key: string): string => `${crypto.createHash("sha256")
 
 /**
  * A change in memory owed to a conversation: the ids of the notes an Undo there brought back, of the notes she added or
- * reworded by hand, or where the Memory switch now stands. `file` is its name, for memoryTold.
+ * reworded by hand, that she changed it by hand in a way no note names (an Undo in History), or where the Memory switch
+ * now stands. `file` is its name, for memoryTold.
  */
-export interface MemoryToTell { readonly file: string; readonly at: string; readonly back: readonly string[]; readonly byHand?: readonly string[]; readonly switched?: boolean }
+export interface MemoryToTell { readonly file: string; readonly at: string; readonly back: readonly string[]; readonly byHand?: readonly string[]; readonly changedByHand?: true; readonly switched?: boolean }
 
 // One file for the switch: only where it stands last is told.
 const SWITCH_KEY = "memory-switch";
@@ -159,6 +160,19 @@ export function noteMemoryByHand(agentIdRaw: string, threadIdRaw: string, noteId
 	writeFileAtomic(path.join(dir, memoryToTellName(`by-hand/${noteId}/${at.toISOString()}/${crypto.randomBytes(4).toString("hex")}`)), JSON.stringify({ schemaVersion: 1, at: at.toISOString(), back: [], byHand: [noteId] }) + "\n");
 }
 
+/**
+ * She changed memory by hand in a way no note names (an Undo in the Memory tab's history, or the Undo of that Undo): the
+ * conversation's start text is rebuilt before its next message, which tells the model in one line that memory changed.
+ */
+export function noteMemoryChangedByHand(agentIdRaw: string, threadIdRaw: string, at = new Date()): void {
+	const threadId = safeRuntimeThreadId(threadIdRaw);
+	if (!threadId) return;
+	noteForgetMoved(agentIdRaw, threadId, at);
+	const dir = memoryToTellDir(agentIdRaw, threadId);
+	ensureDir(dir);
+	writeFileAtomic(path.join(dir, memoryToTellName(`changed-by-hand/${at.toISOString()}/${crypto.randomBytes(4).toString("hex")}`)), JSON.stringify({ schemaVersion: 1, at: at.toISOString(), back: [], changedByHand: true }) + "\n");
+}
+
 /** The changes owed to the conversation, oldest first; one that can't be read is left out. */
 export function memoryToTell(agentIdRaw: string, threadIdRaw: string): MemoryToTell[] {
 	const threadId = safeRuntimeThreadId(threadIdRaw);
@@ -177,7 +191,8 @@ export function memoryToTell(agentIdRaw: string, threadIdRaw: string): MemoryToT
 			const back = ids(parsed?.back);
 			const byHand = ids(parsed?.byHand);
 			const switched = typeof parsed?.switched === "boolean" && parsed.switched !== parsed.knew ? { switched: parsed.switched as boolean } : {};
-			return parsed?.schemaVersion === 1 && typeof parsed.at === "string" && (back.length || byHand.length || "switched" in switched) ? [{ file, at: parsed.at, back, ...(byHand.length ? { byHand } : {}), ...switched }] : [];
+			const changedByHand = parsed?.changedByHand === true ? { changedByHand: true as const } : {};
+			return parsed?.schemaVersion === 1 && typeof parsed.at === "string" && (back.length || byHand.length || "switched" in switched || "changedByHand" in changedByHand) ? [{ file, at: parsed.at, back, ...(byHand.length ? { byHand } : {}), ...changedByHand, ...switched }] : [];
 		} catch {
 			return [];
 		}
@@ -194,9 +209,9 @@ const toldWithDir = (agentIdRaw: string, item: string): string => path.join(crea
 export function memoryTold(agentIdRaw: string, threadIdRaw: string, told: readonly MemoryToTell[], item?: string): void {
 	const threadId = safeRuntimeThreadId(threadIdRaw);
 	if (!threadId) return;
-	for (const { file, byHand } of told) {
+	for (const { file, byHand, changedByHand } of told) {
 		const from = path.join(memoryToTellDir(agentIdRaw, threadId), file);
-		if (item && byHand?.length && fs.existsSync(from)) {
+		if (item && (byHand?.length || changedByHand) && fs.existsSync(from)) {
 			ensureDir(toldWithDir(agentIdRaw, item));
 			fs.renameSync(from, path.join(toldWithDir(agentIdRaw, item), file));
 		} else fs.rmSync(from, { force: true });

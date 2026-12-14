@@ -3,9 +3,6 @@ message: "If you reference exxperts in your work, please cite it as below."
 title: "exxperts"
 type: software
 authors:
-  - family-names: "Odriozola Schick"
-    given-names: "Borja"
-  - family-names: "Pastor Alonso"
-    given-names: "Fernando"
-abstract: "AI colleagues that learn and remember: local-first AI agents with governed, approval-gated memory. Memory lives as plain files on the user's machine, every write to it goes through an approval workflow the user controls, and it belongs to the room rather than any model vendor. Works with any model provider; MCP tools and web search built in."
+  - name: "Exxeta AG"
+abstract: "Rooms that know your work: AI assistants that learn the work as you go, with memory you can see and undo. On your computer, on your own AI plan."
 repository-code: "https://github.com/EXXETA/exxperts"

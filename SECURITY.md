@@ -80,6 +80,6 @@ If you prefer not to run prebuilt archives, the source install path (documented 
 
 ## Reporting a vulnerability
 
-Please report suspected vulnerabilities privately to the maintainers rather than in a public issue: **borja.odriozola.schick@exxeta.ch** and **fernando.pastor@exxeta.ch**. Include what you observed and how to reproduce it. We will acknowledge, assess, and credit you in the fix unless you prefer otherwise.
+Please report suspected vulnerabilities privately rather than in a public issue: on the repository's **Security** tab, choose [**Report a vulnerability**](https://github.com/EXXETA/exxperts/security/advisories/new). Include what you observed and how to reproduce it. We will acknowledge, assess, and credit you in the fix unless you prefer otherwise.
 
 Findings about the boundaries described above are still welcome, especially where the app fails to refuse an unsupported deployment loudly enough. Findings are especially welcome where a room's command reaches a file or a site it wasn't allowed, or where a room can turn its own protection off.

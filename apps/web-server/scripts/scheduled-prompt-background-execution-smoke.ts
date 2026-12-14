@@ -68,6 +68,8 @@ const roomLock = require(path.join(repoRoot, "bin", "lib", "room-lock.cjs")) as 
 };
 
 try {
+	// What the app's check at start records on a Windows computer without the box, as on GitHub's Windows machines; without it each run waits for that check.
+	if (process.platform === "win32") (await import("../src/room-box/box-available.js")).noteWindowsBoxState("off");
 	const backgroundRuns = await import("../src/background-runs.js");
 	const {
 		listBackgroundRuns,

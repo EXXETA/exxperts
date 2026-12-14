@@ -5,7 +5,7 @@ import { tellMemoryChanged } from "./memory-changed-frame.js";
 import { applyUserEdit, findEntryLocation, findStructuralLine, type MemoryDocument } from "./memory-entries.js";
 import { loadMemoryDocument, writeMemoryDocument, type MemoryArchiveAppend } from "./memory-entries-store.js";
 import { keepAnswersSoFarOutOfLearningLocked } from "./memory-learn.js";
-import { CHAT_DELETE_MOST, deleteNotesAskedInChat, wordsTakenOut, type ChatDelete, type DeletedNote } from "./forget-note.js";
+import { CHAT_DELETE_MOST, CHAT_DELETE_MOST_BYTES, chatDeleteBytes, deleteNotesAskedInChat, wordsTakenOut, type ChatDelete, type DeletedNote } from "./forget-note.js";
 import type { FastifyRequest } from "fastify";
 import { FORGET_LOOK_FIRST_LINE, FORGET_SAID_AGAIN_LINE, memoryRulesFor } from "./persistent-agent-constitution.js";
 import { isSharedServer, roomRoleOf } from "./server-hooks.js";
@@ -426,6 +426,12 @@ export function createPersistentRoomForgetTool(input: PersistentRoomForgetToolIn
 	// answer (`leftAsIsIn`): the person asked to keep the rest, so nothing of it is deleted, whole or in part.
 	const refusedOnce = new WeakMap<readonly string[], Set<string>>();
 	const leftAsIsIn = new WeakMap<readonly string[], Set<string>>();
+	// The notes named whole in a step with a part no single note was named by, by answer as above: which of them that part
+	// meant can't be told, so none goes whole later in that answer; a part of one still can. A held note kept shortened is
+	// held by its words that stay (`kept`), since its shortened rest is saved under a new id; with every run of spaces and
+	// line breaks as one space, since the save writes its line breaks its own way.
+	const heldWholeIn = new WeakMap<readonly string[], { ids: Set<string>; kept: Set<string> }>();
+	const heldWords = (text: string) => text.replace(/\s+/g, " ").trim();
 	const tool: ToolDefinition<typeof forgetSchema, ForgetResult["details"]> = {
 		name: PERSISTENT_ROOM_FORGET_TOOL_NAME,
 		label: "forget",
@@ -465,6 +471,9 @@ export function createPersistentRoomForgetTool(input: PersistentRoomForgetToolIn
 			// model was told nothing yet; once kept shortened, a later entry for it changes nothing.
 			const shorten: Record<string, string> = {};
 			const refusedLines: string[] = [];
+			// The parts of this step no single note was named by, and the notes it named whole before a part took one.
+			const unfound: string[] = [];
+			const namedWhole = [...named.ids];
 			const leftAsIs = isSharedServer() ? new Set<string>() : leftAsIsIn.get(input.typed()) ?? new Set<string>();
 			if (!isSharedServer()) leftAsIsIn.set(input.typed(), leftAsIs);
 			const leftHere = new Set(named.ids.filter((id) => leftAsIs.has(id)));
@@ -480,7 +489,7 @@ export function createPersistentRoomForgetTool(input: PersistentRoomForgetToolIn
 					const one = notesToForget(doc, [quote], String(params?.request ?? ""));
 					const entry = one.ids.length === 1 && one.unclear.length === 0 ? entries.find((note) => note.id === one.ids[0]) : undefined;
 					if (!entry) {
-						if (quote.trim()) named.unnamed.push(quote.trim());
+						if (quote.trim() || kept) unfound.push(quote.trim());
 						continue;
 					}
 					if (leftAsIs.has(entry.id)) leftHere.add(entry.id);
@@ -513,14 +522,37 @@ export function createPersistentRoomForgetTool(input: PersistentRoomForgetToolIn
 			}
 			named.ids = named.ids.filter((id) => !leftAsIs.has(id));
 			for (const entry of entries) if (leftHere.has(entry.id)) refusedLines.push(` "${entry.text}" was left as it is: that part of it could not be taken out. Tell the person so, and that they can ask to delete the whole note, or change it themselves in the Memory tab.`);
+			// What the step asks for before a hold narrows it: past a step's limits nothing goes, as without the hold.
+			const asked = [...named.ids, ...Object.keys(shorten)];
+			// A note held earlier in this answer goes whole in no later step of it, whatever else that step shortens; a part of it still can.
+			const held = heldWholeIn.get(input.typed());
+			const isHeld = new Set(entries.filter((entry) => held?.ids.has(entry.id) || held?.kept.has(heldWords(entry.text))).map((entry) => entry.id));
+			for (const entry of entries) if (isHeld.has(entry.id) && named.ids.includes(entry.id)) refusedLines.push(` "${entry.text}" was left as it is: a part asked for earlier in this answer could not be found. Tell the person so, and that they can ask again, or change it themselves in the Memory tab.`);
+			named.ids = named.ids.filter((id) => !isHeld.has(id));
+			// A part no single note was named by: which note keeps the rest can't be told, so the step deletes no note whole and
+			// holds those it named whole; the parts it found are kept shortened, as without that part.
+			if (unfound.length > 0) {
+				const which = unfound.some(Boolean) ? `No single note says ${quoted(unfound.filter(Boolean))}` : "A part was given without its note";
+				const notWhole = entries.filter((entry) => named.ids.includes(entry.id)).map((entry) => entry.text);
+				const left = `that part was not deleted${notWhole.length > 0 ? `, and ${quoted(notWhole)} ${notWhole.length === 1 ? "was" : "were"} not deleted` : ""}`;
+				refusedLines.push(held ? ` ${which}, so ${left}. Tell the person that part could not be found, and that they can ask again, or change the note themselves in the Memory tab.` : ` ${which}, so which note keeps the rest can't be told: ${left}. Give that note in its own words as your memory shows it, and try once more.`);
+				for (const id of [...namedWhole, ...named.ids]) isHeld.add(id);
+				named.ids = [];
+			}
+			if (held || unfound.length > 0) heldWholeIn.set(input.typed(), { ids: isHeld, kept: new Set([...(held?.kept ?? []), ...Object.keys(shorten).filter((id) => isHeld.has(id)).map((id) => heldWords(shorten[id]!))]) });
 			const taking = [...named.ids, ...Object.keys(shorten)];
 			const unnamedLine = (named.unnamed.length > 0 ? ` No ${isSharedServer() ? "single " : ""}note says ${quoted(named.unnamed)}, so nothing was ${out} for that.` : "") + unclearLine + refusedLines.join("");
+			// The desktop's delete has a most per call, counted on what the step asks for; a shared server's move asks first, as before, and has none.
+			const tooLong = "Nothing was deleted from memory: these notes are too long to delete in one call. Delete them in parts, fewer notes in each call.";
+			if (!isSharedServer() && asked.length > CHAT_DELETE_MOST) {
+				return result("failed", `Nothing was deleted from memory: one call deletes at most ${CHAT_DELETE_MOST} notes. Delete them in parts, at most ${CHAT_DELETE_MOST} notes in each call.`);
+			}
+			// The notes as the delete writes them for their Undo (forget-note.ts): a held note counts, as without the hold.
+			if (!isSharedServer() && taking.length < asked.length && chatDeleteBytes(doc.topics.flatMap((topic) => topic.entries.filter((entry) => asked.includes(entry.id)).map((entry) => ({ text: entry.text, topic: topic.title, kind: entry.kind, ...(entry.pinned ? { pinned: true } : {}), ...(shorten[entry.id] !== undefined ? { kept: shorten[entry.id], removed: wordsTakenOut(entry.text, shorten[entry.id]!) } : {}) })))) > CHAT_DELETE_MOST_BYTES) {
+				return result("failed", tooLong);
+			}
 			if (taking.length === 0 && refusedLines.length > 0) {
 				return result("not-shortened", `Nothing was deleted from memory.${unnamedLine} Save no note about it.`);
-			}
-			// The desktop's delete has a most per call; a shared server's move asks first, as before, and has none.
-			if (!isSharedServer() && taking.length > CHAT_DELETE_MOST) {
-				return result("failed", `Nothing was deleted from memory: one call deletes at most ${CHAT_DELETE_MOST} notes. Delete them in parts, at most ${CHAT_DELETE_MOST} notes in each call.`);
 			}
 			if (taking.length === 0 && candidates.length > 0) {
 				return result("unclear", `${nothing}.${unnamedLine} Save no note about it.`, undefined, candidates);
@@ -554,7 +586,7 @@ export function createPersistentRoomForgetTool(input: PersistentRoomForgetToolIn
 				if (deleted === "stopped") return result("stopped", "Nothing was deleted from memory: the person stopped it.");
 				if (deleted === "busy") return cantNow();
 				if (deleted === "not-allowed") return result("not-yours", `${nothing}. Tell the person: "${FORGET_NOT_YOURS_SENTENCE}"`);
-				if (deleted === "too-long") return result("failed", "Nothing was deleted from memory: these notes are too long to delete in one call. Delete them in parts, fewer notes in each call.");
+				if (deleted === "too-long") return result("failed", tooLong);
 				// The step's key names an earlier delete while a note this call names is still here: a new call under an id used
 				// before (one a shortening or an edit took out of what the model is sent), not this step run again.
 				if (deleted.notes.length === 0) {

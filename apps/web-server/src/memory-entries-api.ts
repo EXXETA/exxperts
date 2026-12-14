@@ -22,7 +22,7 @@ import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "@exxeta/exxperts-runtime";
-import { noteMemoryBack, noteMemoryByHand } from "./persistent-agent-conversation-model.js";
+import { noteMemoryBack, noteMemoryByHand, noteMemoryChangedByHand } from "./persistent-agent-conversation-model.js";
 import { openConversation } from "./room-change-line.js";
 import type { MemoryChangesQuery } from "./memory-api.js";
 import {
@@ -463,6 +463,25 @@ function toldByHand(agentId: string, noteId: string): void {
 	} catch {}
 }
 
+/**
+ * A change by hand that names no note's words to tell (an Undo in the Memory tab's history, the Undo of that Undo, a
+ * delete, a move, a tick) that left the room's started open conversation on the memory it began with: on the desktop that conversation's start text is rebuilt before her next message there, which
+ * tells the model she changed memory by hand, so the answer no longer says the change waits for a next conversation. Where
+ * that can't be noted, and on a shared server, the answer stays as it was.
+ */
+export function toldChangedByHand<T extends { openConversationKeepsMemory?: true }>(agentId: string, answer: T): T {
+	if (isSharedServer() || !answer.openConversationKeepsMemory) return answer;
+	try {
+		const open = openConversation(agentId)?.threadId;
+		if (!open) return answer;
+		noteMemoryChangedByHand(agentId, open);
+	} catch {
+		return answer;
+	}
+	const { openConversationKeepsMemory: _told, ...rest } = answer;
+	return rest as T;
+}
+
 export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntryRouteDeps): void {
 	const roomId = (req: any): string => deps.usableRoom(String((req.params as any).id ?? "").trim()).id;
 	/** How this request's reader is shown the rooms copied notes came from: a paired phone never sees a room hidden from it. */
@@ -470,7 +489,9 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 	// Each write takes the room's save lock (memory-commit.ts), keyed by the id
 	// the request names, so it never interleaves with another save of the room.
 	// Another window or device, and anything showing these notes, reads them again once the lock is let go; a refused write changed nothing.
-	const saveLocked = async <T>(req: any, reply: any, save: () => Promise<T>): Promise<T> => {
+	// `changedByHand`: a change that names no note's words to tell (a delete, a move, a tick) reaches the open
+	// conversation as an Undo in History does (toldChangedByHand). A pin and a delete for good change nothing it reads.
+	const saveLocked = async <T>(req: any, reply: any, save: () => Promise<T>, changedByHand = false): Promise<T> => {
 		const idRaw = String((req.params as any).id ?? "");
 		const answer = await withRoomSaveLock(idRaw, async () => {
 			// Every change here is the room's owner's and editors' to make: a role on a shared server, or a paired device's
@@ -481,7 +502,8 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 				reply.code(refused.status);
 				return refused.body as T;
 			}
-			return withOpenConversationLine(idRaw, save);
+			const saved = await withOpenConversationLine(idRaw, save);
+			return changedByHand ? toldChangedByHand(idRaw.trim(), saved as T & { openConversationKeepsMemory?: true }) : saved;
 		});
 		if (reply.statusCode < 400) tellMemoryChanged(idRaw.trim());
 		return answer;
@@ -595,7 +617,7 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 		} catch (e) {
 			return deps.errorReply(reply, e);
 		}
-	}));
+	}, (req.body as { text?: unknown } | null)?.text === undefined));
 
 	// A delete is a demotion to the archive with why=user: nothing a person
 	// removes from the core is destroyed, and the archive list can restore it.
@@ -639,7 +661,7 @@ export function registerMemoryEntryRoutes(app: FastifyInstance, deps: MemoryEntr
 		} catch (e) {
 			return deps.errorReply(reply, e);
 		}
-	}));
+	}, true));
 
 	// A restore may take the room over budget. That is allowed and disclosed:
 	// the person asked for this entry back, and the budget line says where the

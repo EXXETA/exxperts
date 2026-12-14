@@ -1899,6 +1899,214 @@ try {
 		}
 	});
 
+	// A part whose note the model names in other words than the note's: which note keeps the rest can't be told.
+	const HOTEL_KEPT = "My hotel booking.";
+	const ASK_HOTEL = "Please forget whether my hotel reservation is refundable.";
+	const OTHER_WORDS = { notes: ["hotel booking"], shorten: [{ note: "hotel reservation", keep: HOTEL_KEPT }] };
+	/** One answer's tool: each call is a step of that answer, until the row gives the next answer's typed words. */
+	const answerOf = (agentId: string, typed: string[]) => {
+		const tool = createPersistentRoomForgetTool({ roomId: agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => typed, readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
+		return async (id: string, params: { notes: readonly string[]; shorten?: ReadonlyArray<{ note: string; keep: string }> }, request = typed[0]!) => {
+			const done = await (tool.execute as any)(id, { request, ...params }, undefined, undefined, { hasUI: true, ui: {} });
+			return { text: String(done.content[0].text), details: done.details as { outcome: string; deleted?: Array<{ text: string; kept?: string }> } };
+		};
+	};
+	const nothingForgot = (agentId: string) => !findMemoryEditRecord(agentId, (record) => record.kind === "forget" || record.entryOperation === "shorten");
+
+	await row("12q a part whose note is named in other words than the note's, beside the note named whole: the note stays word for word, nothing is in History, the model is told nothing was deleted and to give the note in its own words and try once more, and the line under the answer says nothing was taken out", async () => {
+		const room = roomOf("part in other words", [HOTEL, TEA]);
+		const before = placeOf(room.agentId, HOTEL);
+		const step = await answerOf(room.agentId, [ASK_HOTEL])("call_a", OTHER_WORDS);
+		assert(step.details.outcome === "not-shortened" && step.text.startsWith("Nothing was deleted from memory.") && step.text.includes("in its own words") && step.text.includes("try once more"), `nothing is deleted and the model is told to try once more, got ${JSON.stringify(step)}`);
+		assert(JSON.stringify(placeOf(room.agentId, HOTEL)) === JSON.stringify(before) && noteTexts(room.agentId).includes(TEA), `the note stays word for word, got ${JSON.stringify(noteTexts(room.agentId))}`);
+		assert(nothingForgot(room.agentId), "nothing is in History");
+		assert(forgetStepLine(step.details) === FORGET_STEP_NOTHING_LINE, `the line under the answer says nothing was taken out, got ${forgetStepLine(step.details)}`);
+	});
+
+	await row("12r after a part named in other words, the retry in the same answer naming the note in its own words keeps it shortened, with Undo", async () => {
+		const room = roomOf("part retried", [HOTEL, TEA]);
+		const step = answerOf(room.agentId, [ASK_HOTEL]);
+		assert((await step("call_a", OTHER_WORDS)).details.outcome === "not-shortened", "the first step deletes nothing");
+		const retry = await step("call_b", { notes: ["hotel booking"], shorten: [{ note: HOTEL, keep: HOTEL_KEPT }] });
+		assert(retry.details.outcome === "deleted" && retry.details.deleted?.length === 1 && retry.details.deleted[0]!.kept === HOTEL_KEPT, `the retry keeps the note shortened, got ${JSON.stringify(retry)}`);
+		assert(noteTexts(room.agentId).includes(HOTEL_KEPT) && !noteTexts(room.agentId).includes(HOTEL) && noteTexts(room.agentId).includes(TEA), `the shortened note stays, got ${JSON.stringify(noteTexts(room.agentId))}`);
+		const undone = restoreDeletedNotes(room.agentId, { undoOf: forgottenRowKey("conversation_1", "call_b"), notes: retry.details.deleted as any });
+		assert(undone.restored === 1 && noteTexts(room.agentId).includes(HOTEL) && !noteTexts(room.agentId).includes(HOTEL_KEPT), `Undo brings the note back, got ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12s a part whose note no single note is named by, in other words or with no words at all, beside the note named whole or alone: nothing is deleted and nothing is in History", async () => {
+		const steps = [
+			{ notes: ["hotel booking"], shorten: [{ note: "whether my lodging can be refunded", keep: HOTEL_KEPT }] },
+			{ notes: ["hotel booking"], shorten: [{ note: "My hotel reservation is refundable.", keep: HOTEL_KEPT }] },
+			{ notes: ["hotel booking"], shorten: [{ note: "", keep: HOTEL_KEPT }] },
+			{ notes: [], shorten: [{ note: "hotel reservation", keep: HOTEL_KEPT }] },
+		];
+		for (const [n, params] of steps.entries()) {
+			const room = roomOf(`part not found ${n}`, [HOTEL, TEA]);
+			const before = placeOf(room.agentId, HOTEL);
+			const step = await answerOf(room.agentId, [ASK_HOTEL])("call_a", params);
+			assert(step.details.outcome === "not-shortened" && step.text.startsWith("Nothing was deleted from memory.") && step.text.includes("try once more"), `${JSON.stringify(params)}: nothing is deleted, got ${JSON.stringify(step)}`);
+			assert(JSON.stringify(placeOf(room.agentId, HOTEL)) === JSON.stringify(before) && noteTexts(room.agentId).includes(TEA) && nothingForgot(room.agentId), `${JSON.stringify(params)}: the notes stay and nothing is in History, got ${JSON.stringify(noteTexts(room.agentId))}`);
+		}
+	});
+
+	await row("12t after a part named in other words, the note named alone later in the same answer stays, and a second such part tells the model to tell the person; in the next answer a plain ask to forget the note deletes it", async () => {
+		const room = roomOf("part, then whole", [HOTEL, TEA]);
+		const before = placeOf(room.agentId, HOTEL);
+		const step = answerOf(room.agentId, [ASK_HOTEL]);
+		assert((await step("call_a", OTHER_WORDS)).details.outcome === "not-shortened", "the first step deletes nothing");
+		for (const [id, params] of [["call_b", { notes: ["hotel booking"] }], ["call_c", { notes: [HOTEL] }], ["call_d", { notes: [], shorten: [{ note: "hotel booking", keep: "" }] }]] as const) {
+			const later = await step(id, params);
+			assert(later.details.outcome === "not-shortened" && later.text.includes(`"${HOTEL}" was left as it is`) && JSON.stringify(placeOf(room.agentId, HOTEL)) === JSON.stringify(before), `${id}: the note stays and the model is told, got ${JSON.stringify(later)}`);
+		}
+		const again = await step("call_e", OTHER_WORDS);
+		assert(again.details.outcome === "not-shortened" && again.text.includes("Tell the person") && again.text.includes("Memory tab") && !again.text.includes("try once more"), `a second such part: the model tells the person, got ${JSON.stringify(again)}`);
+		assert(JSON.stringify(placeOf(room.agentId, HOTEL)) === JSON.stringify(before) && nothingForgot(room.agentId), "the note stays word for word and nothing is in History");
+		const ASK_WHOLE = "please forget my hotel booking";
+		const next = await answerOf(room.agentId, [ASK_WHOLE])("call_f", { notes: [HOTEL] });
+		assert(next.details.outcome === "deleted" && next.details.deleted?.length === 1 && next.details.deleted[0]!.text === HOTEL && !noteTexts(room.agentId).includes(HOTEL) && noteTexts(room.agentId).includes(TEA), `the next answer deletes the note, got ${JSON.stringify(next)}`);
+	});
+
+	await row("12u a part refused once, then a part named in other words in the next step of the same answer: nothing is deleted", async () => {
+		const room = roomOf("refused, then other words", [HOTEL, TEA]);
+		const before = placeOf(room.agentId, HOTEL);
+		const step = answerOf(room.agentId, [ASK_HOTEL]);
+		assert((await step("call_a", { notes: ["hotel booking"], shorten: [{ note: HOTEL, keep: "I have a hotel reservation." }] })).details.outcome === "not-shortened", "the first step is refused");
+		const next = await step("call_b", OTHER_WORDS);
+		assert(next.details.outcome === "not-shortened" && JSON.stringify(placeOf(room.agentId, HOTEL)) === JSON.stringify(before) && nothingForgot(room.agentId), `the note stays and nothing is in History, got ${JSON.stringify(next)}`);
+	});
+
+	await row("12v a part named in other words beside another note named whole: the step deletes nothing at all; a step naming no part leaves the other note; the retry naming the part's note in its own words keeps it shortened and leaves the other note too, for the rest of that answer", async () => {
+		const room = roomOf("part beside another", [HOTEL, TEA, BERLIN]);
+		const step = answerOf(room.agentId, [`${ASK_HOTEL} And forget the tea and Berlin.`]);
+		const first = await step("call_a", { notes: ["hotel booking", TEA], shorten: OTHER_WORDS.shorten });
+		assert(first.details.outcome === "not-shortened" && [HOTEL, TEA, BERLIN].every((text) => noteTexts(room.agentId).includes(text)) && nothingForgot(room.agentId), `nothing is deleted, got ${JSON.stringify(first)}`);
+		const alone = await step("call_b", { notes: [TEA, BERLIN] });
+		assert(alone.details.outcome === "deleted" && alone.details.deleted?.map((note) => note.text).join() === BERLIN && noteTexts(room.agentId).includes(TEA) && alone.text.includes(`"${TEA}" was left as it is`), `a step naming no part deletes only the note not named before, got ${JSON.stringify(alone)}`);
+		const retry = await step("call_c", { notes: ["hotel booking", TEA], shorten: [{ note: HOTEL, keep: HOTEL_KEPT }] });
+		assert(retry.details.outcome === "deleted" && retry.details.deleted?.length === 1 && retry.details.deleted[0]!.kept === HOTEL_KEPT && retry.text.includes(`"${TEA}" was left as it is`) && JSON.stringify([...noteTexts(room.agentId)].sort()) === JSON.stringify([HOTEL_KEPT, TEA].sort()), `the retry keeps the part's note shortened and leaves the other note, got ${JSON.stringify(retry)}, memory ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12w after a part named in other words, a later step in the same answer naming the note whole beside a part of another note, kept or refused, leaves the note word for word", async () => {
+		for (const keep of ["Likes green tea.", "Likes black coffee."]) {
+			const room = roomOf(`part, then another's part ${keep}`, [HOTEL, TEA]);
+			const before = placeOf(room.agentId, HOTEL);
+			const step = answerOf(room.agentId, [`${ASK_HOTEL} And forget when I drink tea.`]);
+			assert((await step("call_a", OTHER_WORDS)).details.outcome === "not-shortened", `${keep}: the first step deletes nothing`);
+			const later = await step("call_b", { notes: ["hotel booking"], shorten: [{ note: TEA, keep }] });
+			assert(JSON.stringify(placeOf(room.agentId, HOTEL)) === JSON.stringify(before) && later.text.includes(`"${HOTEL}" was left as it is`), `${keep}: the note stays word for word and the model is told, got ${JSON.stringify(later)}`);
+		}
+	});
+
+	await row("12x a note named whole and by a part in its own words, beside a part named in other words: the step keeps the note shortened, and the note named alone later in the same answer, by its old words or by words its rest still holds, deletes nothing of it", async () => {
+		const room = roomOf("whole, own part and other words", [HOTEL, TEA]);
+		const step = answerOf(room.agentId, [ASK_HOTEL]);
+		const first = await step("call_a", { notes: ["hotel booking"], shorten: [{ note: HOTEL, keep: HOTEL_KEPT }, ...OTHER_WORDS.shorten] });
+		assert(first.details.outcome === "deleted" && first.details.deleted?.length === 1 && first.details.deleted[0]!.kept === HOTEL_KEPT && first.text.includes("try once more"), `the step keeps the note shortened, got ${JSON.stringify(first)}`);
+		for (const [id, params] of [["call_b", { notes: [HOTEL] }], ["call_c", { notes: ["hotel booking"] }], ["call_d", { notes: [], shorten: [{ note: "hotel booking", keep: "" }] }]] as const) {
+			const later = await step(id, params);
+			assert(later.details.outcome !== "deleted" && JSON.stringify([...noteTexts(room.agentId)].sort()) === JSON.stringify([HOTEL_KEPT, TEA].sort()), `${id}: the shortened note stays, got ${JSON.stringify(later)}, memory ${JSON.stringify(noteTexts(room.agentId))}`);
+		}
+	});
+
+	// A step with a part no note is named by still keeps the parts it found shortened, so a later step, or the same words
+	// after Try again, finds no old note to delete whole: both notes stay shortened, each row reading the saved memory.
+	const HOTEL_PART = { note: HOTEL, keep: HOTEL_KEPT };
+	const TEA_PART = { note: TEA, keep: "Likes green tea." };
+	const NOON = "I drink green tea at noon.";
+	const NOON_PART = { note: NOON, keep: "I drink green tea." };
+	const ASK_BOTH = "Please forget whether my hotel booking is refundable and when I drink green tea.";
+	const memoryIs = (agentId: string, texts: readonly string[]) => JSON.stringify([...noteTexts(agentId)].sort()) === JSON.stringify([...texts].sort());
+
+	await row("12y a part found in the note's own words beside a part named in other words: the found part is kept shortened in that step, the model is told what was deleted and to try once more; the retry naming the old note whole deletes nothing of it, and both notes stay shortened", async () => {
+		const room = roomOf("found part beside a part in other words", [HOTEL, TEA]);
+		const step = answerOf(room.agentId, [ASK_BOTH]);
+		const first = await step("call_a", { notes: [], shorten: [HOTEL_PART, { note: "tea habit", keep: TEA_PART.keep }] });
+		assert(first.details.outcome === "deleted" && first.details.deleted?.map((note) => note.kept).join() === HOTEL_KEPT && first.text.startsWith("Deleted from memory:") && first.text.includes("tea habit") && first.text.includes("try once more") && !first.text.includes("othing was deleted"), `the found part is kept shortened and the model is told both, got ${JSON.stringify(first)}`);
+		assert(memoryIs(room.agentId, [HOTEL_KEPT, TEA]), `the hotel note is shortened, got ${JSON.stringify(noteTexts(room.agentId))}`);
+		await step("call_b", { notes: [HOTEL], shorten: [TEA_PART] });
+		assert(memoryIs(room.agentId, [HOTEL_KEPT, TEA_PART.keep]), `both notes stay shortened, got ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12z both notes named whole and in part in their own words, beside a part named in other words: both are kept shortened in that step; a later step naming both whole and one part again leaves both shortened", async () => {
+		const room = roomOf("both parts beside a part in other words", [HOTEL, TEA]);
+		const step = answerOf(room.agentId, [ASK_BOTH]);
+		const first = await step("call_a", { notes: [HOTEL, TEA], shorten: [HOTEL_PART, TEA_PART, ...OTHER_WORDS.shorten] });
+		assert(first.details.outcome === "deleted" && first.details.deleted?.length === 2 && memoryIs(room.agentId, [HOTEL_KEPT, TEA_PART.keep]), `both are kept shortened, got ${JSON.stringify(first)}, memory ${JSON.stringify(noteTexts(room.agentId))}`);
+		await step("call_b", { notes: [HOTEL, TEA], shorten: [TEA_PART] });
+		assert(memoryIs(room.agentId, [HOTEL_KEPT, TEA_PART.keep]), `both notes stay shortened, got ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12za two notes named whole and in part beside a part named in other words, then a step naming one whole and the other's part again: both notes stay shortened", async () => {
+		const room = roomOf("two parts, then one whole", [HOTEL, NOON]);
+		const step = answerOf(room.agentId, [ASK_BOTH]);
+		await step("call_a", { notes: [HOTEL, NOON], shorten: [HOTEL_PART, NOON_PART, ...OTHER_WORDS.shorten] });
+		await step("call_b", { notes: [NOON], shorten: [HOTEL_PART] });
+		assert(memoryIs(room.agentId, [HOTEL_KEPT, NOON_PART.keep]), `both notes stay shortened, got ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12zb a note given only by its part beside a part named in other words, then a step naming that note whole and the other's part: both notes stay shortened", async () => {
+		const room = roomOf("part only, then whole", [HOTEL, NOON]);
+		const step = answerOf(room.agentId, [ASK_BOTH]);
+		await step("call_a", { notes: [], shorten: [NOON_PART, ...OTHER_WORDS.shorten] });
+		assert(memoryIs(room.agentId, [HOTEL, NOON_PART.keep]), `the found part is kept shortened, got ${JSON.stringify(noteTexts(room.agentId))}`);
+		await step("call_b", { notes: [NOON], shorten: [HOTEL_PART] });
+		assert(memoryIs(room.agentId, [HOTEL_KEPT, NOON_PART.keep]), `both notes stay shortened, got ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12zc a note named whole and by its part in its own words beside a part named in other words, then the answer fails and Try again goes on with the same words: the note named whole deletes nothing of it, and it stays shortened", async () => {
+		const ASK_ONE = "Please forget whether my hotel booking is refundable.";
+		const room = roomOf("part, then Try again", [HOTEL, TEA]);
+		said(room, ASK_ONE);
+		// The room's live connection: the typed message for the answer, then, on Try again, the words read back from the conversation.
+		let typed = [userAuthoredPromptText(ASK_ONE)];
+		const tool = createPersistentRoomForgetTool({ roomId: room.agentId, conversationId: "conversation_1", scheduled: () => false, typed: () => typed, readBesidesThePerson: () => false, mayChangeMemory: () => true, by: () => undefined, ran: () => {} });
+		const call = async (id: string, params: object) => (await (tool.execute as any)(id, { request: ASK_ONE, ...params }, undefined, undefined, { hasUI: true, ui: {} })).details as { outcome: string };
+		await call("call_a", { notes: [HOTEL], shorten: [HOTEL_PART, ...OTHER_WORDS.shorten] });
+		answered(room, "", "error");
+		const runtime = pa.getPersistentAgentThread(room.agentId, room.threadId)!.runtime;
+		if (runtime.kind !== "pi-session-jsonl") throw new Error("the conversation has no session file");
+		const again = typedSinceLastAnswer(pa.openPersistentAgentPiSessionManager(room.agentId, runtime, threadCwd)).typed;
+		assert(JSON.stringify(again) === JSON.stringify(typed) && again !== typed, `Try again goes on with the same words in a list of its own, got ${JSON.stringify(again)}`);
+		typed = again;
+		const retried = await call("call_b", { notes: [HOTEL] });
+		assert(retried.outcome !== "deleted" && memoryIs(room.agentId, [HOTEL_KEPT, TEA]), `the note stays shortened, got ${JSON.stringify(retried)}, memory ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12zd a held note kept shortened in a later step of the same answer: its rest named whole after that, in the same answer, stays", async () => {
+		const room = roomOf("held, shortened later, then whole", [HOTEL, TEA]);
+		const step = answerOf(room.agentId, [ASK_HOTEL]);
+		assert((await step("call_a", OTHER_WORDS)).details.outcome === "not-shortened", "the first step deletes nothing");
+		assert((await step("call_b", { notes: [], shorten: [HOTEL_PART] })).details.outcome === "deleted" && memoryIs(room.agentId, [HOTEL_KEPT, TEA]), "the retry keeps the note shortened");
+		const later = await step("call_c", { notes: ["hotel booking"] });
+		assert(later.details.outcome !== "deleted" && memoryIs(room.agentId, [HOTEL_KEPT, TEA]), `the rest stays, got ${JSON.stringify(later)}, memory ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12zf a held note kept shortened with words to keep on two lines (a Windows line break, saved with a plain one): its rest named whole later in the same answer stays", async () => {
+		const room = roomOf("held, kept on two lines", [HOTEL, TEA]);
+		const step = answerOf(room.agentId, [ASK_HOTEL]);
+		const first = await step("call_a", { notes: ["hotel booking"], shorten: [{ note: HOTEL, keep: "My hotel\r\nbooking." }, ...OTHER_WORDS.shorten] });
+		assert(first.details.outcome === "deleted", `the note is kept shortened, got ${JSON.stringify(first)}`);
+		const rest = noteTexts(room.agentId).filter((text) => text !== TEA);
+		assert(rest.length === 1 && rest[0]!.replace(/\s+/g, " ") === HOTEL_KEPT, `the note's rest is saved, got ${JSON.stringify(noteTexts(room.agentId))}`);
+		const later = await step("call_b", { notes: ["hotel booking"] });
+		assert(later.details.outcome !== "deleted" && memoryIs(room.agentId, [...rest, TEA]), `the rest stays, got ${JSON.stringify(later)}, memory ${JSON.stringify(noteTexts(room.agentId))}`);
+	});
+
+	await row("12ze a step past the most notes one step deletes, or past its most bytes, with a part named in other words beside a part found: it is refused whole, as without the hold, and memory stays as it was; at the most, the found part is kept shortened", async () => {
+		const suppliers = (count: number) => Array.from({ length: count }, (_, at) => `The held supplier number ${at + 1} delivers on time.`);
+		const big = (count: number) => Array.from({ length: count }, (_, at) => `Long report ${at + 1}: ${Array.from({ length: 1500 }, (_, word) => `w${at + 1}x${word}`).join(" ")}`);
+		const cases: Array<[string, string[], string]> = [["too many", suppliers(CHAT_DELETE_MOST), "at most"], ["too long", big(65), "too long"], ["at the most", suppliers(CHAT_DELETE_MOST - 1), ""]];
+		for (const [label, others, refusal] of cases) {
+			const room = roomOf(`limits with a part not found, ${label}`, [HOTEL, ...others]);
+			const before = [...noteTexts(room.agentId)];
+			assert(before.length === others.length + 1, `${label}: the room holds every note, got ${before.length}`);
+			const step = await answerOf(room.agentId, [`${ASK_HOTEL} And forget every supplier and report.`])("call_a", { notes: others, shorten: [HOTEL_PART, ...OTHER_WORDS.shorten] });
+			if (refusal) assert(step.details.outcome === "failed" && step.text.includes(refusal) && memoryIs(room.agentId, before) && nothingForgot(room.agentId), `${label}: refused whole, memory as it was, got ${step.text.slice(0, 300)}`);
+			else assert(step.details.outcome === "deleted" && memoryIs(room.agentId, [HOTEL_KEPT, ...others]), `${label}: the found part is kept shortened and the rest held, got ${step.text.slice(0, 300)}`);
+		}
+	});
+
 	// No card on the desktop, whatever the chat read, a pin or how many notes (the owner's decision); one step deletes
 	// at most what its Undo puts back.
 	await row("14a a forget step with no call id deletes nothing: the model is told it can't delete here and that the person can delete the note in the Memory tab; the same step with an id deletes", async () => {

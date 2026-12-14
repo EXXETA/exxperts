@@ -1421,13 +1421,13 @@ try {
 				assert(reworded.status === 200, `the note brought back is reworded, got ${reworded.status} ${JSON.stringify(reworded.body).slice(0, 200)}`);
 			}
 			const archiveDir = path.join(roomDir, "L1b", "archive");
-			const copiesHolding = (code: string) => filesHolding([code], archiveDir).filter((file) => !file.includes(`${path.sep}changes${path.sep}`) && path.basename(file) !== "entries.md");
+			const copiesHolding = (code: string) => filesHolding([code], archiveDir).filter((file) => !file.includes("/changes/") && path.basename(file) !== "entries.md");
 			assert(copiesHolding(TWICE_MID).length > 0, "a copy holds the words between before the Delete");
 			const said = (await rowsOf())[0]?.idInUse;
-			// The archive's own rows, as filesHolding names files: from the home.
-			const isArchiveRows = (file: string) => file.endsWith(path.join("L1b", "archive", "entries.md"));
+			// The archive's own rows, as filesHolding names files: from the home, with "/" on every system.
+			const isArchiveRows = (file: string) => file.endsWith("/L1b/archive/entries.md");
 			const oldHeld = filesHolding([TWICE_OLD], roomDir).filter((file) => !isArchiveRows(file));
-			assert(oldHeld.some((file) => file.includes(`${path.sep}changes${path.sep}`)) && oldHeld.some((file) => !file.includes(`${path.sep}changes${path.sep}`)), `the archived row's words are in a change row and a copy before the Delete, got ${oldHeld.join(", ")}`);
+			assert(oldHeld.some((file) => file.includes("/changes/")) && oldHeld.some((file) => !file.includes("/changes/")), `the archived row's words are in a change row and a copy before the Delete, got ${oldHeld.join(", ")}`);
 			// The Delete sends back that its question said the row goes alone, as the page does.
 			const deleteAsAsked = () => (way === "one" ? api(`${room(twiceRoom)}/memory/archive/${twiceNote}?inUse=1`, "DELETE") : api(`${room(twiceRoom)}/memory/archive/delete`, "POST", { ids: [twiceNote], inUse: [twiceNote] }));
 			if (meanwhile) {

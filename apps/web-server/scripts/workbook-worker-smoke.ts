@@ -126,6 +126,9 @@ const readTool = createPersistentRoomWorkspaceTools(policy).find((tool) => tool.
 const freeReadTool = createPersistentRoomWorkspaceTools(policy, { asksNothing: () => true }).find((tool) => tool.name === "read")!;
 const shelf = persistentRoomShelfDirPath(ROOM_ID);
 fs.mkdirSync(shelf, { recursive: true, mode: 0o700 });
+// On Windows the first check of a room's folder waits on the main thread for PowerShell's answer, kept after it:
+// asked once here, before row 3 measures how long this process stops answering.
+if (process.platform === "win32") (await import("../src/room-box/folder-offer.js")).roomFolderGrantable(roomFolder);
 
 type Read = { text: string; details?: Record<string, unknown> } | { code: string; message: string };
 async function read(params: Record<string, unknown>, tool = readTool, signal?: AbortSignal): Promise<Read> {

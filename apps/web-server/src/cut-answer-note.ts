@@ -256,6 +256,7 @@ export function memoryChangedText(change: MemoryChange): string {
 	const byHand = quote(change.byHand ?? []);
 	if (byHand.quoted.length > 0) said.push(`The person added or changed ${these(byHand.quoted.length)} in memory by hand, so memory holds ${them(byHand.quoted.length)} now, whatever this chat said before: ${listed(byHand.quoted)}.`);
 	if (byHand.rest > 0) said.push(`${counted(byHand.quoted.length, byHand.rest)} ${byHand.rest === 1 ? "was" : "were"} added or changed by hand too, too long to quote here: memory holds ${them(byHand.rest)} now, so look in memory for ${them(byHand.rest)} before saying what memory holds.`);
+	if (change.changedByHand) said.push("The person changed memory by hand, so memory may now say otherwise than this chat did: go by memory as it is now.");
 	return said.length === 0 ? "" : `${MEMORY_CHANGED_OPEN} ${said.join(" ")} ${MEMORY_CHANGED_CLOSE}`;
 }
 
@@ -266,8 +267,8 @@ export function memoryChangedText(change: MemoryChange): string {
  */
 export const LEARN_TOOL_LEFT_WITH_SWITCH = `\`${PERSISTENT_ROOM_LEARN_NOW_TOOL_NAME}\` left your tools only because Learning is off now: where this chat shows you calling it, the call was real, and what that learn saved stays in memory with the rest, so never correct what you said about it.`;
 
-/** What changed in memory that the chat above may say otherwise: notes back with Undo, notes changed by hand, the switch. */
-export interface MemoryChange { readonly back: readonly string[]; readonly byHand?: readonly string[]; readonly switched?: boolean }
+/** What changed in memory that the chat above may say otherwise: notes back with Undo, notes changed by hand, memory changed by hand in a way no note names, the switch. */
+export interface MemoryChange { readonly back: readonly string[]; readonly byHand?: readonly string[]; readonly changedByHand?: boolean; readonly switched?: boolean }
 
 /** The person's message with the line in front of it, as the model gets it. */
 export function withMemoryChanged(change: MemoryChange, message: string): string {

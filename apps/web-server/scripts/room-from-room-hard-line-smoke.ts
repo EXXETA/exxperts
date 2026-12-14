@@ -18,8 +18,8 @@
 // M   nothing moves: a Create that names a move is refused, from the computer
 //     and from a phone, and writes nothing; a task due or running while a room
 //     is made from its room runs once, there. A failed write or a kill at each
-//     step of a Create and of its Undo (M3, M18) is
-//     room-from-room-kill-hard-line-smoke.ts
+//     step of a Create and of its Undo is room-from-room-kill-hard-line-smoke.ts
+//     (M3) and room-from-room-kill-ticked-hard-line-smoke.ts (M18)
 // T   open items and scheduled tasks ticked: copies of each stand in the new room
 //     too, a task from its next time on and never for a time already past, one
 //     that is off staying off, each keeping whether it learns nothing and tells
@@ -74,7 +74,8 @@ function assert(condition: unknown, message: string): asserts condition {
 const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
 // A child run of this file: "shared" reads a room's lines as a shared server does.
 const CHILD = process.env.ROOM_FROM_ROOM_CHILD as "shared" | undefined;
-const tempRoot = CHILD ? "" : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-room-from-room-")));
+// The native form: on Windows the temp folder can come in its short form (RUNNER~1), which the plain form keeps and the app does not.
+const tempRoot = CHILD ? "" : fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-room-from-room-")));
 const home = CHILD ? process.env.ROOM_FROM_ROOM_HOME! : path.join(tempRoot, "home");
 const agentDir = path.join(home, ".exxperts", "agent");
 const appDir = path.join(home, ".exxperts", "app");

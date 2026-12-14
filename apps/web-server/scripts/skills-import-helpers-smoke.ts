@@ -260,7 +260,7 @@ assert(notFoundAsWritten.length === 0, `each true path is found as written, got:
 // An odd count leaves the last fence open, so the path after it is inside a fence.
 const fenceLines = `${"```\n".repeat(100_001)}../x/y.md`;
 const lineBreakSpans = ["\r", "\u2028", "\u2029"].flatMap((lineBreak) =>
-	[`\`a/../${"?".repeat(390)}${lineBreak}b\` `, `\`"'<a/../${"#".repeat(380)}${lineBreak}b>'"\` `].map((span) => span.repeat(Math.ceil(SKILL_LIMITS.bytes / span.length))),
+	[`\`a/../${"?".repeat(390)}${lineBreak}b\` `, `\`"'<a/../${"#".repeat(380)}${lineBreak}b>'"\` `].map((span) => () => span.repeat(Math.ceil(SKILL_LIMITS.bytes / span.length))),
 );
 // Each is timed beside a plain file of the same length read the same way just before it, so the machine's load slows both alike:
 // a read that grows faster than the file falls many times behind the plain one at this size. A small file: under a second.
@@ -271,14 +271,16 @@ const timedRead = (text: string): { took: number; found: string | null } => {
 	const found = outsidePath([md("SKILL.md", text)]);
 	return { took: Math.round(performance.now() - started), found };
 };
+// Each crafted file is built only when its turn comes and dropped after it, so at most one is held at a time.
 // Measured: each crafted file reads in at most 0.8 times its plain one; four times leaves room for a busy machine, and a quadratic read is far past it.
 const PLAIN_TIMES = 4;
-const craftedRuns = [`${":".repeat(200_000)}a ../${"!".repeat(200_000)}x ${"a/".repeat(100_000)}../../b`, fenceLines, ...lineBreakSpans].map((crafted) => {
+const craftedRuns = [() => `${":".repeat(200_000)}a ../${"!".repeat(200_000)}x ${"a/".repeat(100_000)}../../b`, () => fenceLines, ...lineBreakSpans].map((make) => {
+	const crafted = make();
 	const plain = timedRead(plainOfLength(crafted.length)).took;
-	return { crafted, plain, ...timedRead(crafted) };
+	return { start: crafted.slice(0, 12), length: crafted.length, plain, ...timedRead(crafted) };
 });
 const slowOrFound = craftedRuns.filter(({ took, plain, found }) => took >= Math.max(1000, PLAIN_TIMES * plain) || found !== null);
-assert(slowOrFound.length === 0, `each crafted file is read in under a second or within ${PLAIN_TIMES} times a plain file of its length, and its words are no path, got: ${slowOrFound.map(({ crafted, took, plain, found }) => `${JSON.stringify(crafted.slice(0, 12))} (${crafted.length} characters) took ${took} ms against ${plain} ms plain, found ${found?.slice(0, 40) ?? "nothing"}`).join("; ")}`);
+assert(slowOrFound.length === 0, `each crafted file is read in under a second or within ${PLAIN_TIMES} times a plain file of its length, and its words are no path, got: ${slowOrFound.map(({ start, length, took, plain, found }) => `${JSON.stringify(start)} (${length} characters) took ${took} ms against ${plain} ms plain, found ${found?.slice(0, 40) ?? "nothing"}`).join("; ")}`);
 assert(outsidePath([md("SKILL.md", "Use `refs/../Brand Guidelines/brand.pdf` and \"templates/Board Pack.pptx\". Don't go up; it's all here.")]) === null, "paths with a space that stay inside, and apostrophes, say nothing");
 
 console.log("skills-import-helpers-smoke: OK");

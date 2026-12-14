@@ -44,8 +44,12 @@ jobs:
         if: matrix.group == 1
         run: npx tsc --noEmit -p apps/web-ui/tsconfig.json
 
+      # One program of every smoke script needs about 3 GB of heap; the
+      # smaller runners' default limit is near 2 GB.
       - name: Typecheck web-server smoke scripts
         if: matrix.group == 1
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsc --noEmit -p apps/web-server/tsconfig.scripts.json
 
       # The desktop app is deliberately NOT an npm workspace (its Electron
@@ -65,12 +69,37 @@ jobs:
         if: matrix.group == 1
         run: npm run test:scripts
 
+      # The app's Python smokes read a hash-checked copy of uv, Python and the
+      # starter set, fetched here as GitLab's job does. Every Mac group, since
+      # the groups' contents move; elsewhere those smokes don't run.
+      - name: Fetch the app's Python pieces for the smokes
+        if: runner.os == 'macOS'
+        run: node scripts/fetch-python-fixtures.mjs
+
       # The whole suite one after another no longer fits the job's time limit,
       # so each group job runs every fourth smoke in name order, and the four
       # groups together run each smoke once. Inside a group the smokes still
       # run one at a time: no sync has yet proved parallel runs on these runners.
       - name: Smoke suite (group ${{ matrix.group }} of 4)
         run: npm run smokes -- --jobs 1 --group ${{ matrix.group }}/4
+
+      # A failed smoke's whole output, which the log cuts to its last lines:
+      # scripts/run-smokes.mjs writes it to exxperts-smoke-failures in Node's
+      # os.tmpdir(), which is a different folder on each system.
+      - name: Find the failed smokes' output
+        id: smoke-failures
+        if: failure()
+        shell: bash
+        run: node -e 'console.log("folder=" + require("node:path").join(require("node:os").tmpdir(), "exxperts-smoke-failures"))' >> "$GITHUB_OUTPUT"
+
+      - name: Keep the failed smokes' output
+        if: failure() && steps.smoke-failures.outputs.folder != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smoke-failures-${{ matrix.os }}-group-${{ matrix.group }}
+          path: ${{ steps.smoke-failures.outputs.folder }}
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The repository's rule on main requires three checks by name,
   # "build-and-smoke (<system>)", which the group jobs above no longer carry.

@@ -1,147 +1,100 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/web-ui/public/brand/exxperts-logo-negative.png">
-    <img src="apps/web-ui/public/brand/exxperts-logo.png" alt="exxperts" width="180">
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/banner-phone-dark.webp">
+    <source media="(max-width: 700px)" srcset=".github/readme/banner-phone-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/banner-dark.webp">
+    <img src=".github/readme/banner-light.webp" alt="exxperts. Rooms that know your work. On your computer. With the AI you choose. Open lilac doors frame the wordmark." width="830">
   </picture>
 </p>
 
-<p align="center">A free, open-source desktop app for getting work done with AI</p>
+<p align="center"><b>Check a draft, chart sales or write a report.</b><br>A room is your project’s AI assistant. See and undo what it learns as you chat.</p>
 
 <p align="center">
-  <a href="https://github.com/EXXETA/exxperts/releases/latest"><img src="https://img.shields.io/github/v/release/EXXETA/exxperts?color=EBFF59" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-8CA5FF" alt="License: Apache 2.0"></a>
+  <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-mac-arm64.dmg"><picture><source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/button-mac-phone-dark.png"><source media="(max-width: 700px)" srcset=".github/readme/button-mac-phone-light.png"><source media="(prefers-color-scheme: dark)" srcset=".github/readme/button-mac-dark.png"><img src=".github/readme/button-mac-light.png" alt="Download for Mac" width="48%"></picture></a>
+  <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-setup-win-x64.exe"><picture><source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/button-windows-phone-dark.png"><source media="(max-width: 700px)" srcset=".github/readme/button-windows-phone-light.png"><source media="(prefers-color-scheme: dark)" srcset=".github/readme/button-windows-dark.png"><img src=".github/readme/button-windows-light.png" alt="Download for Windows" width="48%"></picture></a>
 </p>
 
-<h1 align="center">An AI that learns as you&nbsp;work.<br>You see everything it&nbsp;learns.</h1>
+<p align="center"><sub>Mac (Apple silicon) · Windows (64-bit) · <a href="#install">Linux and Intel Mac</a><br>Free and open source · No account with us · ChatGPT Plus/Pro, Claude Pro/Max, GitHub Copilot or an API key</sub></p>
 
-<p align="center">
-  A room learns from your chat by itself. Each time it does, a line in the chat says what it kept, and you can undo it. Correct it by saying so, make it forget by asking, and read every note, with where it came from, in the room's Memory tab.
-</p>
+<p align="center">Your notes live in a file on your computer.<br>For each answer, your AI provider receives the chat, the room’s memory and the files it reads.</p>
 
-<p align="center">
-  <b>The memory is a file on your computer, and it works with the AI you already have.</b>
-</p>
+<p align="center"><a href="#see-what-the-room-learned">Memory</a> · <a href="#bring-your-own-ai">AI&nbsp;plans</a> · <a href="#where-your-words-go">Data</a> · <a href="#install">Install</a> · <a href="#questions-people-ask">FAQ</a> · <a href="#help-build-exxperts">Build</a></p>
 
-<p align="center">
-  <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-mac-arm64.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/download-mac-dark.png"><img src=".github/readme/download-mac-light.png" alt="Download for Mac (Apple silicon)" width="260"></picture></a>
-  <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-setup-win-x64.exe"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/download-windows-dark.png"><img src=".github/readme/download-windows-light.png" alt="Download for Windows (64-bit installer)" width="260"></picture></a>
-</p>
-
-<p align="center"><sub>Also as a <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-win-x64.zip">portable Windows .zip</a> · <a href="#install">Linux, Intel Mac and the terminal</a> · <a href="https://github.com/EXXETA/exxperts/releases/latest">All downloads</a></sub></p>
-
-<!-- Picture owed: a room's chat with an answer and under it the line "Saved to memory: ...", beside the Memory tab's History showing that change with Undo. -->
 <p align="center">
   <picture>
-    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset=".github/readme/hero-phone-dark.webp">
-    <source media="(max-width: 600px)" srcset=".github/readme/hero-phone-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-dark.webp">
-    <img src=".github/readme/hero-light.webp" alt="The Weekly report room's memory draft, marked not saved: A week comparing the new reporting tool. Under What to keep: Adopting the new reporting tool for the weekly report, and The report goes out on Fridays at 10:00. Below are Save to memory, Edit and Discard." width="760">
-  </picture>
-</p>
-
-<p align="center">The memory is a plain file on your computer. Each answer sends the conversation and the room's memory to the AI you choose, as any AI app does.</p>
-
-<p align="center"><sub>One room per project or topic · Sign in with ChatGPT, Claude or GitHub Copilot, or use an API key or your company's gateway</sub></p>
-
-## AI can read your chats, not your mind
-
-An AI learns from what you type: what comes up often, what you asked last, what you spent an hour on. It can't see the meeting where you changed your mind. Say you spend a week asking about a new reporting tool because you are deciding whether to adopt it. Then, in a meeting, you decide against it.
-
-In exxperts you see what the room learned when it learns it. Under one of its answers, a line says "Saved to memory: Evaluating the new reporting tool for the weekly report." After the meeting you write "We decided against the new reporting tool." The next line says "Changed in memory: Decided against the new reporting tool for the weekly report." Had it got something wrong, press the line, and **Undo** takes it back.
-
-<!-- Clip owed: the reporting-tool story above: "Saved to memory: Evaluating the new reporting tool ...", then "We decided against the new reporting tool.", then "Changed in memory: Decided against ...", then a new day's "How do I send this week's report?" answered from the changed note. -->
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/remember-dark.webp">
-    <img src=".github/readme/remember-light.webp" alt="A 21-second clip in the Weekly report room. After a question about the new reporting tool, press Remember. The draft keeps the line Adopting the new reporting tool for the weekly report. Press Edit, change that line to Decided against the new reporting tool, and save. In a new conversation, How do I send this week's report? gets: As before, from the spreadsheet: you decided against the new reporting tool. It goes out on Friday at 10:00." width="860">
-  </picture>
-</p>
-
-## How it works
-
-1. **Work in a room.** Ask, write and research as you would in any AI chat.
-2. **It learns as you go.** A few minutes after an answer, the room keeps what you will need again as short notes by topic, and a line in the chat says what it saved. Press it to see the change, with **Undo**.
-3. **It answers from what it knows.** The room starts from its notes, and looks up earlier chats when it needs to.
-
-To correct a fact, say the new one. To make the room forget something, ask; the note is deleted at once, and the line under the answer has Undo. The **Learning** switch under the message box turns learning off: then nothing new is learned, and the room still uses its notes.
-
-## Quick answers
-
-- **Is it free?** Yes, and it needs no account with us. You pay only your AI provider, if it charges you.
-- **Which AI does it use?** The one you already have. Sign in with a ChatGPT Plus or Pro plan, a Claude Pro or Max plan, or GitHub Copilot (GitHub's plan, not Microsoft 365 Copilot). Or use an API key, a code you create on the provider's website and pay for by use: Claude, OpenAI, Gemini, Mistral and OpenRouter work. Or connect your company's gateway. [All the ways in](#bring-your-own-ai).
-- **Do I have to check what it learns?** No. Each change is one quiet line in the chat: look when you want, and press it for **Undo** when it got something wrong.
-- **Memory or chat history: what is kept?** Both, on your computer. The chat stays, to read and search. The memory is the short notes the room learned from it. Asking the room to forget something deletes the note, not your messages. **Delete conversation** in the room's menu deletes the chat for good; the notes stay until you forget or delete them.
-- **How is it different from memory in ChatGPT or Claude?** Like them, a room learns from the chat by itself, you can ask it to forget something, and each project keeps its own memory. What exxperts adds: every change has Undo right where it shows in the chat; every note says where it came from; the memory is a file on your computer; and it works with whichever AI you use.
-- **Does one project's memory reach another?** Only when you ask. Each room has its own memory. Mention another room with @ and the answer comes from that room's memory.
-- **Can I use it with confidential work?** Yes, with an AI provider your company allows for that data. Your messages and the room's memory go to that provider, under its terms for the way you connect, including whether it may train on them. What changes: you see each change the room makes to its memory and can undo it, it is stored on your computer, each project can have a room of its own, and nothing goes to us. [Where your data goes](#where-your-data-goes).
-- **Who makes it?** [Exxeta](https://exxeta.com/en/exxperts). The people behind it are named [at the end of this page](#license-and-credits).
-
-## One room per project or topic
-
-<!-- Picture owed: Rooms as this version shows them. -->
-<p align="center">
-  <picture>
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/rooms-phone-dark.webp">
+    <source media="(max-width: 700px)" srcset=".github/readme/rooms-phone-light.webp">
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/rooms-dark.webp">
-    <img src=".github/readme/rooms-light.webp" alt="Rooms, with six rooms: Contract review, Customer interviews, Japan trip, Product launch, Thesis on urban heat and Weekly report. Each shows when its memory was last saved, how many conversations are still to memorize, and its model and way in: a Claude API key, a ChatGPT plan, a Claude sign-in, a company gateway or GitHub Copilot." width="860">
+    <img src=".github/readme/rooms-light.webp" alt="All rooms shows Weekly report and Product launch with the time each was last used." width="830">
   </picture>
 </p>
 
-A room is an assistant for one thing you keep coming back to: a project, a product, a course you teach, a thesis, a trip. It has its own instructions, memory, folder and choice of AI model, and its memory holds only what it learned in that room, what you added, and what you chose to bring when you made it from another room. It is a personal app: rooms are not shared with a team.
+## One room per project
 
-## Memory you can check
+Keep your weekly reports in one room and your launch plans in another. Each has its own notes, instructions, folder and AI model. Rooms are personal. You don’t share them with a team.
 
-<!-- Picture owed: the Memory tab with notes by topic and their "From the chat, ..." lines, or History with Undo on each change. -->
+**Work with files.** Open Word, PDF, Excel and PowerPoint files beside the chat. Ask the room to search the web, draw a chart or save a table.
+
+**Ask another room.** Mention it with @ to get an answer from its memory. The newest part of this chat goes to its AI, even at another provider.
+
+## See what the room learned
+
+You mention when the report is due, and the room saves a note.
+
 <p align="center">
   <picture>
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/history-phone-dark.webp">
+    <source media="(max-width: 700px)" srcset=".github/readme/history-phone-light.webp">
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/history-dark.webp">
-    <img src=".github/readme/history-light.webp" alt="One sorting's change to the Launch plan topic, from a room's History: the beta date 10 November struck through above 17 November, the code freeze moved from 30 October to 6 November with the line 'the newer date decides', and two added notes." width="860">
+    <img src=".github/readme/history-light.webp" alt="In the Weekly report room you say the report goes to the board on Fridays at 10:00. An arrow leads from Saved to memory to the same note in History, with Undo." width="830">
   </picture>
 </p>
 
-- **A line in the chat.** Every time the room learns or forgets, a line under the answer says what changed. Press it for **Undo**.
-- **Where each note came from.** The Memory tab shows every note by topic, with a line such as "From the chat, 24 Nov" or "Per supplier-note.md, 3 Dec".
-- **History.** Every change to a room's memory, newest first. A note added, changed, moved, pinned or archived has its own **Undo**; a note you asked the room to forget has it on its line in the chat; a note deleted for good can't come back.
-- **Edit by hand.** Add, edit, pin or archive any note. A pinned note stays in view, and the room never changes it. An archived note can be brought back or deleted for good.
-- **Secrets left out.** Passwords, keys, card and account numbers the room recognises are removed before it learns. The **Learning** switch turns learning off.
+<p align="center"><b>Press the line under the answer to open History. Choose Undo there.</b></p>
+
+A few minutes after an answer, the room saves short notes and shows what changed. It uses those notes in later answers and looks up earlier chats as needed.
+
+- **Check a note.** See where it came from and edit it in the Memory tab.
+- **Correct a fact.** With Learning on, tell the room what changed.
+- **Pause learning.** Turn off Learning under the message box. The room still uses the notes it has.
+- **Forget a note.** Ask in chat, even with Learning off. The room deletes the note and keeps the chat.
 
 <details>
-<summary><b>For developers: the memory is a Markdown file</b></summary>
+<summary><b>Open the memory file</b></summary>
+<br>
 
-A room's memory lives in one file, `~/.exxperts/app/personalized-agents/<room>/L1b/current.md`, and any editor can open it. Its notes are read with every message, within the room's memory size; the archive and earlier chats are searched only when a question needs them. Two notes, with their hidden lines shortened:
+A room's memory lives in one file, `~/.exxperts/app/personalized-agents/<room>/L1b/current.md`, and any editor can open it. The room reads its notes with each message, up to its memory limit. It searches archived notes and earlier chats only when it needs them.
 
-```markdown
-### Launch plan
-
-<!-- e: id=m-0002 kind=fact saved=2026-12-03 learned=2026-12-03 origin=chat -->
-- Alex owns the Harbor beta launch, end to end; Sam leads engineering for the beta.
-
-<!-- e: id=m-0004 kind=fact saved=2026-12-03 learned=2026-12-03 origin=chat -->
-- Everyone on the waitlist gets in on the same day, so nobody hears about it second-hand.
-```
-
-Compared with a `CLAUDE.md` or rules file you keep by hand, a room writes it by itself from the chat and shows each change in the chat, with Undo. It does not feed Claude Code or Cursor; they can only read the file like any other. How the pieces fit: [How exxperts works](docs/how-exxperts-works.md) and [Memory](docs/memory.md).
+[How exxperts works](docs/how-exxperts-works.md) and [Memory](docs/memory.md).
 
 </details>
 
-## What a room can do
+## Put work on a schedule
 
-- **Search the web** through your AI plan's own search, DuckDuckGo, or a search engine you run yourself, and read the pages it finds.
-- **Work in a folder you choose.** Its file tools stay in that folder and the folders you allow, except in a room without protection on Auto. On a Mac and on Windows 11 its commands do too, held there by the computer itself, and they reach a website only after you say yes, except Python's package site, unless you put the room on Auto, where public websites need no yes. There a new room's commands start on, running without asking. [Folders, commands and protection](docs/workspace-and-bash.md).
-- **Draw charts, diagrams and formulas** right in its answer, and write files such as notes, tables and web pages into a folder you choose.
-- **Use your tools.** Connect GitHub, Notion, Linear, Atlassian and more, or any MCP server, and switch each one on per room.
-- **Learn skills.** Import skills from GitHub, including Anthropic's, update them when new versions come, and switch each one on per room.
-- **Run on a schedule.** Daily, weekly or one-time prompts, while the app is running.
+**Draft the report every Friday at nine.** Tasks can run once, daily or weekly while the app is running.
 
-<details>
-<summary>And three more</summary>
+<p align="center">
+  <picture>
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/scheduled-phone-dark.webp">
+    <source media="(max-width: 700px)" srcset=".github/readme/scheduled-phone-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/scheduled-dark.webp">
+    <img src=".github/readme/scheduled-light.webp" alt="The calendar shows beta sign-ups at 08:30, a reading list on Thursday and the weekly report on Friday at 09:00." width="830">
+  </picture>
+</p>
 
-- **Ask your rooms** answers one question from the memory of all your rooms, or the ones you pick, and names the room each fact came from.
-- **Phone access** opens your rooms on your own phone, over a private network you set up yourself. It is off until you turn it on. On a company computer, leave it off unless your IT team allows it.
-- **Usage** shows how much you used your rooms, when, and what it cost, measured on your computer.
-
-</details>
+For daily sign-ups, try **Only tell me when there’s something new**. Each task has its own Learning switch.
 
 ## Bring your own AI
+
+**Switch models and keep your notes.** Choose a model in **Room settings, General**, even in the middle of a chat.
+
+**Sign in** with ChatGPT Plus or Pro, Claude Pro or Max, or GitHub Copilot. A free ChatGPT account, a Gemini subscription and Microsoft 365 Copilot don’t work here. For Gemini, use an API key.
+
+**Learning uses the room’s model** and counts toward your plan’s limits. With an API key, you pay by use.<br> [Provider setup](docs/provider-setup.md) · [Memory](docs/memory.md)
+
+<details>
+<summary><b>Supported plans and API keys</b></summary>
+<br>
 
 | Way in | What you need |
 |---|---|
@@ -149,58 +102,125 @@ Compared with a `CLAUDE.md` or rules file you keep by hand, a room writes it by 
 | **Claude** | A Claude Pro or Max plan. Sign in from the app. |
 | **GitHub Copilot** | A Copilot plan. Sign in from the app. Its models include Claude where your plan has them. |
 | **API key** | A key for Claude, OpenAI, Google Gemini, Mistral or OpenRouter. One OpenRouter key reaches the models of many other providers. |
-| **Your gateway** | Any OpenAI-compatible address, such as a company LiteLLM or vLLM gateway. The app loads its models for you. |
-
-Each room picks its own model in **Room settings, General**, under **Model**: it answers, and it makes the room's notes. You can change the model between answers, even in the middle of a conversation, and the room keeps its memory. When an answer fails, the room says why in plain words, and **Try again** picks up where it stopped. [Provider setup](docs/provider-setup.md).
-
-Local model servers such as Ollama or LM Studio offer the same kind of address as a gateway, but we have not tested them with exxperts yet.
-
-## Where your data goes
-
-**Stored on your computer:** your rooms, their memory and conversations, the files they make, and your sign-ins, in `~/.exxperts` in your home folder. You can move that folder, for example into a synced folder, in **Settings, Profiles**. exxperts has no account, no server of its own, no analytics and no crash reports. Nothing goes to us.
-
-**Sent out, only to do the work:**
-
-- **To the AI provider you chose:** the conversation, the room's instructions and memory, and the files it reads. This happens with every answer, and when the room learns from the chat: then it sends the part of the chat it has not learned yet, with the secrets it recognises removed, and the notes closest to it. Once, when an older room is updated, its saved summaries, its notes and what the room still read of the chat that was open go too. With Learning off, nothing is sent for learning.
-- **To a search engine and the sites it finds:** search terms go to your AI plan's own search, DuckDuckGo or a search engine you run, and the room opens the pages it needs. Search is on at first. To turn it off, go to **Settings, General**, and under **Web search** choose **Off** and switch off **Use the AI's own search**; a gateway model still searches while web search is ticked for it in **Settings, AI models**. Rooms can still open links you give them, search results, pages on sites you named or already allowed in that answer, and the sites listed for the room, and ask before opening any other address, unless the room is on Auto, where they open any public address.
-- **To sites you allow for a room, to Python's package site (`pypi.org` and `files.pythonhosted.org`) from its commands, and from a room on Auto to any public website:** whatever its commands and its web reader send there, which can be anything they can read, such as the files in the room's folders. Where protection is off or not available, and for a command run outside the room, commands can reach any site.
-- **To a connector's server:** when you add a connector, sign in to it or open **Settings, Connectors**, and when a room that has it switched on opens or uses it.
-- **To GitHub:** the desktop app checks for a new version at launch and every six hours. An update downloads only when you choose **Install and restart**.
-
-<details>
-<summary><b>For IT and security teams</b></summary>
-
-- **Local only.** The app's server listens only on this computer (127.0.0.1) and every request needs a sign-in token. Phone access, off by default, adds the person's own paired devices over a private tunnel they set up themselves. It is meant for a personal computer; on a company computer, company policy decides. [SECURITY.md](SECURITY.md) has the threat model.
-- **Sign-ins and keys.** AI sign-ins and API keys are kept in `~/.exxperts/agent/auth.json`, connector sign-ins in `~/.exxperts/agent/mcp-oauth/`, and connector tokens in `~/.exxperts/agent/mcp.json`; none are in the system keychain. On Mac and Linux only the person's account can read `auth.json` (file mode 600); on Windows it has the user folder's permissions.
-- **Memory.** A room learns from its chat by itself, on the room's own model, and shows each change in the chat. The **Learning** switch under the message box turns learning off per room.
-- **Off by default:** remote access. Connectors and skills are switched on per room.
-- **Files.** The room's file tools work only in the room's folder and the folders the person allows, and refuse a built-in list of secret files and folders, such as `.env` files, keys, `.ssh`, cloud logins and shell startup files, and the app's own data, except in a room without protection on Auto: there they read any file the person can reach, key files included, and change it while **Can change files** is on, but not in a folder set to **Can read**; the app's own data and the connector settings file `~/.config/mcp/mcp.json` stay closed to them, and a `.mcp.json` file can be read but not changed. The file tools can also read the skills that are on in the room.
-- **Commands.** On a Mac, and on Windows 11 where Windows makes its sandbox available (x64, build 26100 or later; on build 26200, 26200.9278 or later), a room's commands run inside the operating system's sandbox: they change files only in the room's folders, can't read the person's other files or keys, and reach a website only after the person's yes, except Python's package site (`pypi.org` and `files.pythonhosted.org`), unless the person puts the room on Auto, where public websites need no yes and sites on the person's own network stay closed. The app calls this the room's protection. A new room with a folder starts with commands on, running without asking, inside it. Only the person can turn protection off for a room, at the computer, after a confirm; then each command asks first. Where protection isn't available, such as on Linux or Windows 10, commands start off; once turned on, each one asks first. In a room without protection, the person can choose Auto, after a confirm; the room then asks nothing: it runs commands, opens public websites and uses its connectors' tools, a tool set to Ask first included; only a tool set to Blocked doesn't run. [What it doesn't cover](docs/workspace-and-bash.md#what-protection-doesnt-cover).
-- **Every other connection**, besides the list above:
-  - Each saved gateway is asked for its model list and prices at start, once a day, and when a model is not found.
-  - Sign-ins are refreshed with Anthropic, OpenAI or GitHub as needed. GitHub also serves Copilot's model list, the skills someone browses or imports, and ripgrep when a terminal install has none (the desktop app ships its own).
-  - The repositories of skills someone added are asked for new versions when **Settings, Skills** opens (at most once an hour), and, with the person's git sign-in where needed, a few minutes after each start and once a day.
-  - **Health Check** tests whether cdn.sheetjs.com can be reached when a source install lacks spreadsheet support, and reach the person's own search engine if one is set.
-  - The desktop app's own Python, on a Mac with Apple silicon and on 64-bit Windows, comes from `releases.astral.sh` (GitHub if that fails), and its libraries from Python's package site. It is set up with the first answer in a room with commands on, once for each data profile, and again after an update that changes it. [Behind a company firewall](docs/workspace-and-bash.md#the-apps-own-python-behind-a-company-firewall).
-  - Docker Hub, only if the local search engine is set up. A terminal install that builds from source downloads its npm packages and a headless Chromium.
-  - Pages the person opens in a browser load their own resources.
-  - Requests to OpenRouter name exxperts as the app.
-- **Signed releases.** The Mac app is signed by Exxeta AG and notarized by Apple. The Windows installer is signed by Exxeta AG. Every release lists SHA-256 checksums and three software bills of materials. The terminal installers check the checksum before unpacking; if it does not match, they do not use that file and build from the GitHub source instead. A vulnerability scan runs every week.
-- **Updates** never install by themselves. The desktop app checks GitHub for a new version and shows a notice; the download starts only when the person chooses **Install and restart**, and is checked against the SHA-512 in the release's update file. The portable Windows .zip has no **Install and restart**: its notice opens the download page.
-- **Not there yet:** central policy management, a list of allowed providers, a managed install package, and a switch for the update check. Settings are per person.
-- **Security reports** go privately to the addresses in [SECURITY.md](SECURITY.md).
 
 </details>
 
-## Install
+## Where your words go
 
-**The app.** Download it for [Mac with Apple silicon](https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-mac-arm64.dmg) or [Windows 64-bit](https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-setup-win-x64.exe) (also as a [portable .zip](https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-win-x64.zip)). The Mac app is signed by Exxeta AG and notarized by Apple, and the Windows installer is signed by Exxeta AG; if Windows shows a SmartScreen notice for a new release, **More info** names that publisher. Then:
+<p align="center">
+  <picture>
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/data-phone-dark.webp">
+    <source media="(max-width: 700px)" srcset=".github/readme/data-phone-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/data-dark.webp">
+    <img src=".github/readme/data-light.webp" alt="Your computer stores rooms, chats, notes, files the rooms make and sign-ins in ~/.exxperts. For each answer the provider gets the chat, room instructions and memory, and files the room reads. For learning it gets the part of the chat the room hasn’t learned yet and the most relevant notes." width="830">
+  </picture>
+</p>
 
-1. Open **Settings, AI models** and sign in. With a ChatGPT Plus or Pro plan or a Claude Pro or Max plan, that is all you need: no API key, no terminal. For Copilot, an API key or a gateway, choose **Add provider**.
-2. In Rooms, create a room and give it a name.
-3. Talk to it. It learns as you go, and a line in the chat shows each note it saves.
+The room removes secrets it recognises before it learns. It can miss some, so keep secrets out of the chat. With Learning off, nothing is sent for learning.
 
-**The terminal**, for Linux and Intel Macs, or to run the app in your browser on Mac or Windows:
+**Exxeta receives none of your chat or notes.** exxperts has no account, no server of its own, no analytics and no crash reports.
+
+<details>
+<summary><b>Other connections and upgrades</b></summary>
+<br>
+
+- **Other rooms.** When you mention a room with @, its provider gets the newest part of your chat. Its answer joins this chat and goes to this room’s provider.
+- **Upgrades.** Each older room updates its memory once, at your first message with Learning on. Its AI receives the saved summaries, the notes and the part of the open chat the room could still read.
+- **Web search.** Your search terms go to your AI plan’s search service, DuckDuckGo or a search engine you run. The room opens the pages it needs. Search is on at first. [Web search](docs/web-search.md) says how to turn it off.
+- **Commands and the web reader** can send anything they can read, including files in the room’s folders. They can reach sites you allow, Python’s package site (`pypi.org` and `files.pythonhosted.org`) and, on Auto, any public site. Commands can reach any site without protection or when run outside the room.
+- **Connectors.** The app contacts a connector’s server when you add it, sign in or open **Settings, Connectors**. A room with that connector on also contacts it when the room opens or uses it.
+- **App updates.** The desktop app checks GitHub at launch and every six hours. An update downloads only when you choose **Install and restart**. The portable Windows app offers the download page instead.
+
+**Sign-ins, models and skills**
+
+- Sign-ins are refreshed with Anthropic, OpenAI or GitHub as needed. GitHub also provides Copilot’s model list and the skills you browse or import.
+- If you add a custom model server, the app checks its models and prices at startup, once a day and when it can’t find a model. Requests to OpenRouter name exxperts as the app.
+- The app checks for updates to your skills a few minutes after each start and once a day. Opening **Settings, Skills** also triggers a check, at most once an hour.
+
+**Setup and diagnostics**
+
+- The desktop app gets Python from `releases.astral.sh` or, if that fails, GitHub. It gets libraries from Python’s package site. This happens with the first answer in a room with commands on for each profile, and again after an update that changes Python.
+- **Health Check** tests whether cdn.sheetjs.com can be reached when a source install lacks spreadsheet support, and reaches your own search engine if one is set.
+- Docker Hub is reached only if the local search engine is set up. A terminal install gets ripgrep from GitHub when it has none, and one that builds from source downloads its npm packages and a headless Chromium. Pages you open in a browser load their own resources.
+
+[SECURITY.md](SECURITY.md)
+
+</details>
+
+## You set the limits
+
+Connect GitHub, Notion, Linear, Atlassian or another service. Choose which rooms can use each connector.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/tools-phone-dark.webp">
+    <source media="(max-width: 700px)" srcset=".github/readme/tools-phone-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/tools-dark.webp">
+    <img src=".github/readme/tools-light.webp" alt="Update deal and Send email are set to Ask first. Delete contact is set to Blocked." width="730">
+  </picture>
+</p>
+
+<p align="center"><b>Choose Always allow, Ask first or Blocked.</b></p>
+
+Your choice applies in every room that uses the connector. A tool set to **Ask first** still asks unless you use **Auto** with protection off. Then only **Blocked** stops it.
+
+If your instructions say what to send and where, a room can send it without asking again. Scheduled tasks can do this too, even while you’re away. The same tool settings apply.
+
+**Skills** give a room instructions, templates or scripts to use. Import them from GitHub and enable them per room.
+
+### Commands and websites
+
+A room with a folder can run commands on your computer. **Keep a backup.** Commands can delete whole folders.
+
+- **Mac and supported Windows 11 computers.** Commands start on and run without asking. Protection limits file changes to the room’s folders. New websites need your approval, except for Python’s package site. On Auto, public websites need no approval.
+- **Linux, Windows 10 and other computers without protection.** Commands start off. If you turn them on, each asks first. A command you approve can reach any site.
+
+**Phone access** is off until you turn it on, and updates never install by themselves.
+
+<details>
+<summary><b>How Ask, Semi and Auto work</b></summary>
+<br>
+
+With protection on, use the menu under the message box to choose how often the room asks. Python’s package site never needs approval.
+
+- **Ask** asks before each command and each new website.
+- **Semi** runs commands without asking and asks before a new website.
+- **Auto** runs commands and reaches public websites without asking.
+
+You can turn off protection for a room only at the computer, after confirming. Each command then asks first and can reach any site if approved. Without protection you can also choose **Auto** after confirming. The room then runs commands and uses tools without asking, even tools set to **Ask first**. Only **Blocked** stops a tool. File tools can then reach any file you can, keys included. Only the app’s own data stays closed to them.
+
+You can also connect any MCP server, a service that gives a room tools to use.
+
+[Folders, commands and protection](docs/workspace-and-bash.md) · [Connectors](docs/mcp.md)
+
+</details>
+
+<a name="install"></a>
+
+## Get exxperts
+
+<p align="center">
+  <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-mac-arm64.dmg"><picture><source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/button-mac-phone-dark.png"><source media="(max-width: 700px)" srcset=".github/readme/button-mac-phone-light.png"><source media="(prefers-color-scheme: dark)" srcset=".github/readme/button-mac-dark.png"><img src=".github/readme/button-mac-light.png" alt="Download for Mac" width="48%"></picture></a>
+  <a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-setup-win-x64.exe"><picture><source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset=".github/readme/button-windows-phone-dark.png"><source media="(max-width: 700px)" srcset=".github/readme/button-windows-phone-light.png"><source media="(prefers-color-scheme: dark)" srcset=".github/readme/button-windows-dark.png"><img src=".github/readme/button-windows-light.png" alt="Download for Windows" width="48%"></picture></a>
+</p>
+
+<p align="center"><sub>Mac (Apple silicon) · Windows (64-bit)<br><a href="https://github.com/EXXETA/exxperts/releases/latest/download/exxperts-desktop-win-x64.zip">Portable Windows .zip</a> · <a href="https://github.com/EXXETA/exxperts/releases/latest">All downloads</a></sub></p>
+
+The Mac app is signed by Exxeta AG and notarized by Apple. The Windows installer is signed by Exxeta AG.
+
+**1. Connect your AI.** Open **Settings, AI models**. Sign in with ChatGPT Plus or Pro, or Claude Pro or Max. For GitHub Copilot or an API key, choose **Add&nbsp;provider** and approve the models you want to use.
+
+**2. Make a room.** In **All rooms**, choose **New room** and give it a name.
+
+**3. Try it.** With **Learning** on, tell the room *“I prefer concise summaries.”* Give it a few minutes. If it saves that preference, press the line under the answer to see the note in **History**.
+
+Stuck? Run **Health Check** in the desktop app, or `exxperts doctor` on a terminal install.
+
+<details>
+<summary><b>Linux, Intel Mac or the terminal</b></summary>
+<br>
+
+Use the terminal on Linux and Intel Macs, or to run the app in your browser on Mac or Windows.
 
 ```bash
 # macOS and Linux
@@ -212,37 +232,100 @@ curl -fsSL https://raw.githubusercontent.com/EXXETA/exxperts/main/install.sh | b
 irm https://raw.githubusercontent.com/EXXETA/exxperts/main/install.ps1 | iex
 ```
 
-Then run `exxperts` and the app opens in your browser. Run the same line again to update.
+Then run `exxperts` and the app opens in your browser. Run the same line again to update. If it misbehaves, `exxperts doctor` checks the terminal install and prints the fix.
 
-If it misbehaves, `exxperts doctor` checks the terminal install and prints the fix.
-
-<details>
-<summary>Requirements and other systems</summary>
-
-- Ready-made builds for macOS on Apple silicon, Windows x64 and Linux x64. On other systems the same line builds from source, which needs Git and Node.js 20.6 or newer.
-- The app and the terminal install share the same rooms and memory in `~/.exxperts`, and one of them runs at a time.
-- On Windows 11, protected commands in rooms need nothing else. Commands without protection, and commands run outside the room, use Git Bash where Git for Windows is installed and Windows PowerShell otherwise. The [Quickstart](docs/quickstart.md) has the Windows notes and the steps by hand.
+Ready-made builds for macOS on Apple silicon, Windows x64 and Linux x64. On other systems the same line builds from source, which needs Git and Node.js 20.6 or newer. The app and the terminal install share the same rooms and memory in `~/.exxperts`, and one of them runs at a time. The [Quickstart](docs/quickstart.md) has the Windows notes and the steps by hand, and [CONTRIBUTING.md](CONTRIBUTING.md) the setup for working on the code.
 
 </details>
 
-## Measured
+## Questions people ask
 
-- **Tests.** GitHub runs the smoke tests on Linux, macOS and Windows for every pull request and every change to main; those that need a browser are skipped there.
+<details>
+<summary><b>How does it differ from my AI app?</b></summary>
+<br>
 
-## Docs and help
+Each project has its own room. It learns from the chat by itself. You can ask it to forget a note.
 
-- **Start:** [Quickstart](docs/quickstart.md) · [Connect your AI](docs/provider-setup.md) · [How exxperts works](docs/how-exxperts-works.md)
-- **Use:** [Memory](docs/memory.md) · [Folders, commands and protection](docs/workspace-and-bash.md) · [Connectors](docs/mcp.md) · [Web search](docs/web-search.md) · [Usage](docs/usage.md)
-- **Trust:** [Security](SECURITY.md) · [What's new](CHANGELOG.md) · [All docs](docs/README.md)
+- Use your existing AI plan or an API key. The room keeps its memory when you change models.
+- Each change it makes to its memory shows as a line in the chat, and History has **Undo**.
+- The memory is a file on your computer that any text editor can open.
 
-Stuck? Run **Health Check** in the desktop app, or `exxperts doctor` on a terminal install, and open an [issue](https://github.com/EXXETA/exxperts/issues) with what it says.
+</details>
 
-## Contributing
+<details>
+<summary><b>What does it cost?</b></summary>
+<br>
 
-Bug reports and ideas are welcome in [Issues](https://github.com/EXXETA/exxperts/issues). Before a larger change, open an issue so we can agree on it first. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks. Please report security issues privately, as [SECURITY.md](SECURITY.md) describes.
+exxperts is free, and it needs no account with us. You pay only your AI provider, if it charges you. Learning counts toward your ChatGPT, Claude or GitHub Copilot plan’s limits. With an API key, you pay by use. Each older room updates once, at your first message with Learning on. The more it had saved, the more that costs. The **Usage** page shows what your rooms used, when, and what it cost, measured on your computer.
 
-If exxperts is useful to you, a star helps others find it. To hear about new versions, choose **Watch**, then **Custom**, then **Releases**.
+</details>
 
-## License and credits
+<details>
+<summary><b>If I delete a chat, does the room forget?</b></summary>
+<br>
 
-[Apache 2.0](LICENSE), free for personal and commercial use. exxperts is designed and built by **Borja Odriozola Schick** ([@borcho23](https://github.com/borcho23)) and **Fernando Pastor Alonso** ([@ferpastoralonso](https://github.com/ferpastoralonso)) at [Exxeta](https://exxeta.com). Its engine, the part that talks to the AI models and runs each answer's steps, is our modified copy of [Pi](https://github.com/earendil-works/pi) by Mario Zechner (MIT). It is bundled under `runtime/`, with Pi's license in [`runtime/LICENSE`](runtime/LICENSE) and the version our copy started from in [`runtime/NOTICE.md`](runtime/NOTICE.md). Connector logos come from [Simple Icons](https://simpleicons.org) (CC0) and belong to their owners.
+No. **Delete conversation** removes the chat for good. Notes the room learned from it stay in **Memory** until you delete them or ask the room to forget them.
+
+</details>
+
+<details>
+<summary><b>Can I use it with confidential work?</b></summary>
+<br>
+
+Yes, with an AI provider your company allows for that data. Your provider’s terms for the way you connect determine how it can use your chat and the room’s memory, including whether it can train on them. If you mention another room with @, the newest part of your chat also goes to that room’s provider.
+
+</details>
+
+<details>
+<summary><b>Can it get things wrong?</b></summary>
+<br>
+
+Yes. Its answers and what it learns come from the room's AI model, so they are that model's judgement. When the room learns something wrong, press the line under the answer and choose **Undo** in History.
+
+Passwords, keys, card and account numbers it recognises are removed before it learns, but a secret written another way may not be found, so keep secrets out of the chat.
+
+</details>
+
+<details>
+<summary><b>Does it work without the internet?</b></summary>
+<br>
+
+You need a connection to your AI provider for answers. We haven’t tested local model servers such as Ollama or LM Studio with exxperts yet.
+
+</details>
+
+<details>
+<summary><b>Can I use it on my phone?</b></summary>
+<br>
+
+**Phone access** opens your rooms on your own phone, over a private network you set up yourself. It is off until you turn it on. On a company computer, leave it off unless your IT team allows it.
+
+</details>
+
+## Help build exxperts
+
+- **A bug or an idea?** Open an [issue](https://github.com/EXXETA/exxperts/issues). Before a larger change, open one first so we can agree on it.
+- **Working on the code?** [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks.
+- **A security issue?** Please report it privately, as [SECURITY.md](SECURITY.md) describes.
+
+<details>
+<summary><b>Run from source</b></summary>
+<br>
+
+Install Node.js 20.6 or newer and npm. On Windows, apply the Git settings in the [Quickstart’s Windows notes](docs/quickstart.md#windows-notes) first.
+
+```bash
+git clone https://github.com/EXXETA/exxperts.git
+cd exxperts
+npm install
+npm run build
+./scripts/exxperts-web     # dev web app (server + UI)
+```
+
+Run `npm run smokes` before you open a pull request. GitHub runs the tests on Linux, macOS and Windows for every pull request and every change to `main`. It skips tests that need a browser. [Contributing](CONTRIBUTING.md) covers the full review process.
+
+</details>
+
+[All docs](docs/README.md) · [What's new](CHANGELOG.md) · [Security](SECURITY.md)
+
+<sub>[Apache 2.0](LICENSE), free for personal and commercial use · Made at [Exxeta](https://exxeta.com/en/exxperts) · Its engine is our modified copy of [Pi](https://github.com/earendil-works/pi) (MIT), bundled under `runtime/` with [Pi's license](runtime/LICENSE) · Connector logos come from [Simple Icons](https://simpleicons.org) (CC0) and belong to their owners</sub>

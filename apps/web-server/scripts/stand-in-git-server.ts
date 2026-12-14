@@ -11,9 +11,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 
-/** Runs git in `cwd` with a fixed author; its output, or a thrown error naming the command. */
+/**
+ * Runs git in `cwd` with a fixed author; its output, or a thrown error naming the command. Line endings stay as written:
+ * a git that converts them (Windows' own does) warns once per file, past what spawnSync keeps for a commit of thousands.
+ */
 export function git(cwd: string, args: string[]): string {
-	const res = spawnSync("git", ["-c", "user.email=smoke@test", "-c", "user.name=Smoke", ...args], { cwd, encoding: "utf-8" });
+	const res = spawnSync("git", ["-c", "user.email=smoke@test", "-c", "user.name=Smoke", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf-8" });
 	if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr || res.stdout}`);
 	return res.stdout.trim();
 }

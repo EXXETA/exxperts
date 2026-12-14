@@ -127,7 +127,7 @@ describe("the built document packages", () => {
 	test("the release's file limits hold unchanged, with the tools counted in the archive and outside the desktop's app folder", () => {
 		const release = fs.readFileSync(path.join(repoRoot, "scripts", "bundle-release.mjs"), "utf8");
 		assert.match(release, /^const MAX_ARCHIVE_FILES = 15_000;$/m);
-		assert.equal(DESKTOP_MAX_FILES, 2_500);
+		assert.equal(DESKTOP_MAX_FILES, 2_600);
 		const build = release.indexOf('"bundle-document-tools.mjs"');
 		assert.ok(build !== -1 && build < release.indexOf("const archiveFiles = countFiles(staging);"), "the tools are built before the archive's files are counted");
 		assert.match(release.slice(build, release.indexOf("\n", build)), /path\.join\(stagingTop, "vendor", "document-tools"\)/);

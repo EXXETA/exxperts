@@ -346,10 +346,12 @@ function opensAsNamed(real: string, checked: fs.BigIntStats): fs.BigIntStats | n
 export type FolderFileOutcome = { ok: true } | { ok: false; status: number; code: "not_opened_here" | "open_failed" };
 
 /** The system's program started for one file, by absolute path; whether it started. */
-async function startProgram(run: { command: string; args: string[]; verbatim?: true }, platform: NodeJS.Platform): Promise<FolderFileOutcome> {
+async function startProgram(run: { command: string; args: string[]; verbatim?: true }, action: FolderFileAction, platform: NodeJS.Platform): Promise<FolderFileOutcome> {
+	// Windows starts a program asked to hide with its first window hidden: on Show that window is Explorer's own, the one the person asked for.
+	const windowsHide = !(action === "show" && platform === "win32");
 	// explorer.exe ends with 1 when it did open the file, so on Windows only a program that didn't start fails.
 	const failed = await new Promise<boolean>((resolve) => {
-		execFile(run.command, run.args, { timeout: 15_000, windowsHide: true, maxBuffer: 64 * 1024, windowsVerbatimArguments: run.verbatim === true }, (error) => {
+		execFile(run.command, run.args, { timeout: 15_000, windowsHide, maxBuffer: 64 * 1024, windowsVerbatimArguments: run.verbatim === true }, (error) => {
 			resolve(error !== null && (platform !== "win32" || typeof (error as NodeJS.ErrnoException).code === "string"));
 		});
 	});
@@ -374,7 +376,7 @@ export async function takeFolderFileAction(policy: PersistentRoomCapabilityPolic
 	// A file opened in its program holds its judged contents; a folder shown holds only its place, as its entries move.
 	if (action === "open") unchangedSince(guarded.real, judged);
 	else stillThere(guarded.real, checked);
-	return startProgram(run, platform);
+	return startProgram(run, action, platform);
 }
 
 /** A chat file's copy as it was written: the file, and a digest of the bytes put in it. */
@@ -401,7 +403,7 @@ export async function openChatFileCopy(copy: string, written: WrittenCopy, carri
 	if (!(await carriesMark())) return { ok: false, status: 500, code: "open_failed" };
 	await pauseForTests?.(copy);
 	unchangedSince(copy, judged);
-	return startProgram(run, platform);
+	return startProgram(run, "open", platform);
 }
 
 /** Whether a stored chat file passes its kind's check on its first bytes, judged before any copy of it is made. */

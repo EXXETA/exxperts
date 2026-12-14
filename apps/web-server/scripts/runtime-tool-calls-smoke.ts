@@ -135,6 +135,9 @@ async function ended(stream: AsyncIterable<AssistantMessageEvent>, onEvent?: (ev
 	throw new Error("the stream ended without its last event");
 }
 
+/** How an answer ended, for a failure's words: a call missing after a lost connection says so. */
+const howItEnded = (message: AssistantMessage): string => `it ended ${message.stopReason}${message.errorMessage ? `: ${message.errorMessage}` : ""}`;
+
 /** The tools as Claude's request carries them, as text. */
 async function sentSchemas(tools: Tool[]): Promise<string[]> {
 	answer = (res) => void res.end(frames([...ANTHROPIC.open, ...ANTHROPIC.close("")]));
@@ -262,20 +265,26 @@ try {
 		for (const { label, text, kept } of broken) {
 			const pieces = text.match(/[^]{1,7}/g)!;
 			answer = (res) => void res.end(frames([...wire.open, ...pieces.map(wire.piece), ...wire.close(text)]));
-			same(argumentsOf(await ended(ask())), kept, `${name}: a call that ends ${label}`);
+			const whole = await ended(ask());
+			same(argumentsOf(whole), kept, `${name}: a call that ends ${label} (${howItEnded(whole)})`);
 			// The answer ends with the call still open: a clean end is no error everywhere, and the call may then run.
 			for (const rest of [[], wire.close(text).slice(1), wire.close(text).slice(-1)]) {
 				answer = (res) => void res.end(frames([...wire.open, ...pieces.map(wire.piece), ...rest]));
-				same(argumentsOf(await ended(ask())), kept, `${name}: a call left open ${label}, with ${rest.length} closing frames`);
+				const open = await ended(ask());
+				same(argumentsOf(open), kept, `${name}: a call left open ${label}, with ${rest.length} closing frames (${howItEnded(open)})`);
 			}
-			// The connection goes once every piece has been read.
-			answer = (res) => void res.write(frames([...wire.open, ...pieces.map(wire.piece)]));
+			// This answer's own connection goes once every piece has been read; a kept one the next request may reuse stays.
+			let cut: http.ServerResponse | undefined;
+			answer = (res) => {
+				cut = res;
+				res.write(frames([...wire.open, ...pieces.map(wire.piece)]));
+			};
 			let read = 0;
 			const message = await ended(ask(), (event) => {
-				if (event.type === "toolcall_delta" && event.delta && ++read === pieces.length) server.closeAllConnections();
+				if (event.type === "toolcall_delta" && event.delta && ++read === pieces.length) cut?.socket?.destroy();
 			});
 			assert(message.stopReason === "error", `${name}: a cut call ended ${message.stopReason}`);
-			same(argumentsOf(message), kept, `${name}: a call cut off ${label}`);
+			same(argumentsOf(message), kept, `${name}: a call cut off ${label} (${howItEnded(message)})`);
 		}
 		pass(`${name}: a call that ends broken or is cut off keeps what was written`);
 	}

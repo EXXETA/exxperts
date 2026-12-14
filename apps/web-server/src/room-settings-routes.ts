@@ -17,7 +17,7 @@ import { allowedToolsOf, readPersistentRoomMcpSettings, computeGrantedConnectorS
 import { connectorToolWords } from "../../../pi-package/extensions/mcp/room-scope.js";
 import { readConnectorToolChoices, toolChoiceIn } from "./connector-tool-choices.js";
 import { buildRoomMemoryHistoryPage } from "./memory-api.js";
-import { registerMemoryEntryRoutes } from "./memory-entries-api.js";
+import { registerMemoryEntryRoutes, toldChangedByHand } from "./memory-entries-api.js";
 import { undoMemorySave } from "./memory-undo.js";
 import { answerHeldChange } from "./memory-apply.js";
 import { tellMemoryChanged } from "./memory-changed-frame.js";
@@ -286,7 +286,7 @@ app.post("/api/persistent-agents/:id/memory/undo", async (req, reply) => {
 			throw error;
 		}
 		const body = (req.body ?? {}) as { saveId?: unknown; note?: unknown; requestId?: unknown };
-		const undone = await withRoomSaveLock(status.id, () => saveWithOpenConversationCheck(status.id, () => undoMemorySave(status.id, body.saveId, new Date(), { note: body.note, requestId: body.requestId })));
+		const undone = await withRoomSaveLock(status.id, async () => toldChangedByHand(status.id, await saveWithOpenConversationCheck(status.id, () => undoMemorySave(status.id, body.saveId, new Date(), { note: body.note, requestId: body.requestId }))));
 		// Another window or device shows the notes Undo just changed.
 		tellMemoryChanged(status.id);
 		return undone;

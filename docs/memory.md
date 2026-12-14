@@ -122,9 +122,8 @@ What forgetting does:
   earlier messages it has not learned yet are still read, and the room is
   told to keep nothing your ask to forget names. If you say it again
   later, it is learned like anything else.
-- Only your own typed message can make the room forget. A scheduled task
-  never forgets anything, and with Learning off the room can't forget in
-  the chat: use the Memory tab instead.
+- Only your own typed message can make the room forget, with Learning
+  on or off. A scheduled task never forgets anything.
 
 ## Deleting from the chat
 

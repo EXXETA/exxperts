@@ -89,13 +89,14 @@ export const DESKTOP_DROP_FILES = [
 // The most files the trimmed app/ folder may hold, the one Windows users
 // install. Each file costs install and update time there, as the virus
 // scanner checks every new file, so growth has to be a reviewed decision.
-// Measured: 2,397 files on darwin-arm64, and 2,344 on win-x64, which leaves
+// Measured: 2,509 files on darwin-arm64, and 2,454 on win-x64, which leaves
 // out the room box's library and keeps Microsoft's sandbox kit with semver
-// (DESKTOP_TARGET_DROP), measured on the same tree with koffi's win32-x64
-// package in place of the Mac's; a real Windows tree differs only by its
-// native binaries, 3 files more in an earlier release's zip index. The
-// ceiling sits about 4 percent above darwin-arm64 and 7 percent above win-x64.
-export const DESKTOP_MAX_FILES = 2_500;
+// (DESKTOP_TARGET_DROP); both are the counts this trim printed in the release
+// workflow's builds. Of them 272 are the web interface, a third of those the
+// Office preview's fonts, engine and worker files, which the page loads on
+// demand. The ceiling sits about 4 percent above darwin-arm64 and 6 percent
+// above win-x64.
+export const DESKTOP_MAX_FILES = 2_600;
 
 export function countFiles(dir) {
 	let count = 0;
