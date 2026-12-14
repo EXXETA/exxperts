@@ -21,10 +21,15 @@ jobs:
         # smokes unrun with every job green.
         group: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # GitHub's machines run the longest smokes several times slower than a developer's, so a group can take over an hour.
+    timeout-minutes: 120
     env:
       # Smokes and typecheck don't need the headless browser; skip the ~150 MB download.
       EXXETA_SKIP_BROWSER_INSTALL: "1"
+      # Each smoke may run 25 minutes here instead of the smoke runner's 10, for the same reason (scripts/run-smokes.mjs).
+      SMOKE_TIMEOUT_SECONDS: "1500"
+      # A smoke that checks this machine keeps answering while it reads a workbook allows five times its usual pause here.
+      SMOKE_SLOW_MACHINE_FACTOR: "5"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 

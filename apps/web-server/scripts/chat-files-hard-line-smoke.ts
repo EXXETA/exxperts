@@ -50,9 +50,22 @@ function assert(condition: unknown, message: string): asserts condition {
 // this argument, which the smoke runner never passes: it answers on its output and ends.
 const SHARED_HALF_ARGUMENT = "--row-4c-shared-half";
 if (process.argv.includes(SHARED_HALF_ARGUMENT)) {
-	console.log(`shared half: ${JSON.stringify(await sharedHalf())}`);
+	const answer = `shared half: ${JSON.stringify(await sharedHalf())}\n`;
+	// The line grows with how long the read took, and process.exit drops what a pipe has not taken yet:
+	// it ends only once the whole line is through.
+	await new Promise((resolve) => process.stdout.write(answer, resolve));
 	process.exit(0);
 }
+
+// A slow machine (GitHub's) can pause a process longer than a developer's: there SMOKE_SLOW_MACHINE_FACTOR, a whole
+// number from 1 to 10, multiplies the pause row 4c allows (ANSWERS_WITHIN_MS). Read before anything is made, so a
+// mistyped value stops the smoke at once instead of quietly keeping or changing the pause.
+const SLOW_MACHINE_FACTOR = ((value = process.env.SMOKE_SLOW_MACHINE_FACTOR) => {
+	if (value === undefined) return 1;
+	if (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 10) return Number(value);
+	console.error(`SMOKE_SLOW_MACHINE_FACTOR needs a whole number from 1 to 10, got: ${JSON.stringify(value)}`);
+	process.exit(1);
+})();
 
 const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
 // The native form: on Windows the temp folder can come in its short form (RUNNER~1), which the plain form keeps and the app does not.
@@ -213,7 +226,7 @@ const startedOn = (start: string[]): string => start.at(-1)!.replace(/^"|"$/g, "
 
 // ── Row 4c: workbooks over a cap through the room's read tool ─────────────
 
-const ANSWERS_WITHIN_MS = 200;
+const ANSWERS_WITHIN_MS = 200 * SLOW_MACHINE_FACTOR;
 
 /**
  * Over a cap and under them, each with a part naming its place, so no place

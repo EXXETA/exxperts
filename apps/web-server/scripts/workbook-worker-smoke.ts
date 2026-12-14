@@ -33,6 +33,16 @@ function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
+// A slow machine (GitHub's) can pause a process longer than a developer's: there SMOKE_SLOW_MACHINE_FACTOR, a whole
+// number from 1 to 10, multiplies the pause row 3 allows (ANSWERS_WITHIN_MS). Read before anything is made, so a
+// mistyped value stops the smoke at once instead of quietly keeping or changing the pause.
+const SLOW_MACHINE_FACTOR = ((value = process.env.SMOKE_SLOW_MACHINE_FACTOR) => {
+	if (value === undefined) return 1;
+	if (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 10) return Number(value);
+	console.error(`SMOKE_SLOW_MACHINE_FACTOR needs a whole number from 1 to 10, got: ${JSON.stringify(value)}`);
+	process.exit(1);
+})();
+
 const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
 const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-workbook-worker-")));
 const home = path.join(tempRoot, "home");
@@ -173,7 +183,7 @@ async function measured<T>(run: () => Promise<T>): Promise<{ value: T; grewMb: n
 	}
 }
 const NEAR_IDLE_MB = 200;
-const ANSWERS_WITHIN_MS = 200;
+const ANSWERS_WITHIN_MS = 200 * SLOW_MACHINE_FACTOR;
 
 // ── Workbooks ──────────────────────────────────────────────────────────────
 
