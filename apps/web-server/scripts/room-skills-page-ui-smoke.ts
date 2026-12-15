@@ -20,7 +20,9 @@
 // shown after the Folder page. A skill from the folder shared with other
 // tools counts in that line when its files open; one whose files rooms can't
 // open says why under its description; one whose name another skill has says
-// so and has no switch. Offline.
+// so and has no switch. Enable all and Disable all turn every switchable
+// skill on or off at once — the whole list, whatever the search shows — and a
+// save the server refuses stops the rest, said on its row. Offline.
 // Throwaway HOME.
 import fs from "node:fs";
 import path from "node:path";
@@ -30,7 +32,7 @@ import * as cardText from "../src/room-box/card-text.js";
 import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
 import { sha256, writeSkillProvenance } from "../src/skills-store.js";
 import * as skillCopy from "../../web-ui/src/skill-source-copy.js";
-import { OPEN_SKILL, ROOM_SKILLS_EMPTY_LIBRARY, ROOM_SKILLS_MANAGE, roomListOnCount, ROOM_SKILL_UNREADABLE_LINE, SKILL_BY_HAND_TAG, roomSkillsNoMatch, roomSkillSwitchFailedLine, roomSkillSwitchName, skillNameTakenByOtherLine, skillPickHowLine } from "../../web-ui/src/skill-source-copy.js";
+import { OPEN_SKILL, ROOM_SKILLS_EMPTY_LIBRARY, ROOM_SKILLS_MANAGE, ROOM_SKILLS_ENABLE_ALL, ROOM_SKILLS_DISABLE_ALL, roomListOnCount, ROOM_SKILL_UNREADABLE_LINE, SKILL_BY_HAND_TAG, roomSkillsNoMatch, roomSkillSwitchFailedLine, roomSkillSwitchName, skillNameTakenByOtherLine, skillPickHowLine } from "../../web-ui/src/skill-source-copy.js";
 import { closeBrowser } from "./smoke-close-context.js";
 
 {
@@ -665,6 +667,59 @@ try {
 			fs.rmSync(homeManifest, { force: true });
 		}
 		console.log("  ok  shared-folder skills: one whose files open counts in the files line, one linked outside ~/.agents says where its files are, one kept to its instructions says why, one whose name another has says so with no switch");
+	}
+
+	// 18. Enable all and Disable all: the two buttons turn every switchable skill on or off at
+	// once, the whole list whatever the search shows; a skill that can't be read is never
+	// switched on; a save the server refuses stops the rest and says so on its row; the room keeps it.
+	if (wants(18)) {
+		// A known start: nothing on in the room.
+		for (const name of await onInRoom(busy)) await switchInRoom(busy, "disable", name);
+		let pane = await openSkillsPane(page, "Busy Desk");
+		const enableAll = pane.getByRole("button", { name: ROOM_SKILLS_ENABLE_ALL, exact: true });
+		const disableAll = pane.getByRole("button", { name: ROOM_SKILLS_DISABLE_ALL, exact: true });
+		assert((await enableAll.count()) === 1 && (await disableAll.count()) === 1, "the two buttons, one each");
+		assert(await enableAll.isEnabled() && !(await disableAll.isEnabled()), "with nothing on, only Enable all can act");
+		// The eligible ones: every skill but the two whose files can't be read.
+		const eligible = ALL.filter((name) => name !== "broken-off" && name !== "broken-on");
+		await enableAll.click();
+		await waitUntil(async () => JSON.stringify((await onInRoom(busy)).sort()) === JSON.stringify([...eligible].sort()), "Enable all switched every switchable skill on");
+		await waitUntil(async () => await enableAll.isDisabled() && await disableAll.isEnabled(), "the buttons follow what is on");
+		assert(JSON.stringify(await counts(pane)) === JSON.stringify([roomListOnCount(eligible.length, ALL.length)]), `the count beside the title says how many are on, got ${JSON.stringify(await counts(pane))}`);
+		for (const name of ["broken-off", "broken-on"]) {
+			assert(!(await switchOf(pane, name).isChecked()) && await switchOf(pane, name).isDisabled(), `${name} stayed off and its switch can't be used`);
+		}
+		// A search showing part of the list does not narrow what the buttons act on.
+		await disableAll.click();
+		await waitUntil(async () => (await onInRoom(busy)).length === 0, "Disable all switched every skill off");
+		const search = pane.getByRole("searchbox");
+		await search.fill("plain");
+		await waitUntil(async () => (await namesIn(pane)).join() === "plain-four,plain-one,plain-three,plain-two", "the search shows the four plain skills");
+		await enableAll.click();
+		await waitUntil(async () => JSON.stringify((await onInRoom(busy)).sort()) === JSON.stringify([...eligible].sort()), "Enable all acts on the whole list, not the search's rows alone");
+		await search.fill("");
+		// The room keeps it through a reload.
+		await page.reload();
+		pane = await openSkillsPane(page, "Busy Desk");
+		assert(JSON.stringify((await onInRoom(busy)).sort()) === JSON.stringify([...eligible].sort()), "after a reload the room still has them on");
+		// A save the server refuses stops the rest and says so on its row, as a single switch's does.
+		await page.route("**/api/persistent-agents/*/skill-settings", (route) => route.request().method() === "PUT" ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "refused by the smoke" }) }) : route.continue());
+		await pane.getByRole("button", { name: ROOM_SKILLS_DISABLE_ALL, exact: true }).click();
+		const refused = pane.getByRole("alert");
+		await refused.waitFor({ timeout: 10_000 });
+		assert((await refused.innerText()).trim() === roomSkillSwitchFailedLine("alpha-notes", false), `the refused skill's row says so, got ${JSON.stringify(await refused.innerText())}`);
+		assert(await switchOf(pane, "alpha-notes").isChecked(), "the refused switch went back to on");
+		assert(JSON.stringify((await onInRoom(busy)).sort()) === JSON.stringify([...eligible].sort()), "the rest of the list was not touched");
+		await page.unroute("**/api/persistent-agents/*/skill-settings");
+		// On a remote device the server refuses the save: the line is its own sentence, which says why.
+		const remoteLine = "This action is only available on the computer running Exxperts.";
+		await page.route("**/api/persistent-agents/*/skill-settings", (route) => route.request().method() === "PUT" ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: remoteLine, code: "remote_local_only" }) }) : route.continue());
+		await pane.getByRole("button", { name: ROOM_SKILLS_DISABLE_ALL, exact: true }).click();
+		await waitUntil(async () => (await pane.getByRole("alert").innerText().catch(() => "")).trim() === remoteLine, "a remote device's refusal shows the server's sentence");
+		assert(await switchOf(pane, "alpha-notes").isChecked(), "the remote device's refusal left the skill on");
+		await page.unroute("**/api/persistent-agents/*/skill-settings");
+		await closeSettings(page);
+		console.log("  ok  Enable all and Disable all: every switchable skill at once, the whole list whatever the search, a refusal stops the rest and says so");
 	}
 
 	console.log("room-skills-page-ui-smoke: OK");

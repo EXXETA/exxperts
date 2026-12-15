@@ -12,6 +12,9 @@ export const ROOM_SKILLS_LEAD = "Switch a skill on to use it in this room.";
 export const ROOM_SKILL_GROUPS = { on: "On in this room", off: "Off in this room" } as const;
 /** The new settings look: the way from a room's Skills page to Settings, Skills, at the end of its lead. */
 export const ROOM_SKILLS_MANAGE = "Manage skills in Settings";
+/** The room's Skills page: the two buttons that turn every switchable skill on or off at once. */
+export const ROOM_SKILLS_ENABLE_ALL = "Enable all";
+export const ROOM_SKILLS_DISABLE_ALL = "Disable all";
 /** The new settings look: the one heading over a room's skills or connectors, how many of them are on here. */
 export function roomListOnCount(on: number, total: number): string {
 	return `${on} of ${total} on`;
