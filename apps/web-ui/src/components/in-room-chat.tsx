@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent, CSSProperties, HTMLAttributes, KeyboardEvent, MutableRefObject, ReactNode, Ref } from "react";
 import { answersHere, keyboardAnswers } from "./Approval";
-import { pasteMarkdownOf } from "./composer-paste-markdown";
+import { richPasteMarkdownOf } from "./composer-paste-markdown";
 import { BubbleEditor, ConsultThreadItem, Message, QueuedBubbles, TaskThreadItem, WaitingLine, type FailureLineActions, type MessageAttachmentAccess, type QueuedBubbleActions, type WaitingLineActions } from "./Message";
 import { deletableMessages } from "../../../web-server/src/deletable-message";
 import { DeleteHolder } from "./delete-messages";
@@ -1527,13 +1527,7 @@ export function ComposerInput({
 		// Words with formatting ride their HTML: the box takes the markdown they carry, so a heading, a list or a link pastes as it shows. Nothing formatted goes on as the plain text paste, exactly as before.
 		const html = clip?.getData("text/html");
 		if (!html) return;
-		let parsed: Document | null = null;
-		try {
-			parsed = new DOMParser().parseFromString(html, "text/html");
-		} catch {
-			return;
-		}
-		const markdown = parsed ? pasteMarkdownOf(parsed.body) : null;
+		const markdown = richPasteMarkdownOf(html);
 		if (!markdown) return;
 		e.preventDefault();
 		const box = e.currentTarget;

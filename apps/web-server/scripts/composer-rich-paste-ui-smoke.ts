@@ -96,6 +96,23 @@ try {
 	await waitUntil(async () => (await page.locator(".bubble-row.user").filter({ hasText: "Plan" }).count()) > 0, "the pasted message is sent");
 	console.log("  ok  U5 the pasted markdown sends as the message it became");
 
+	// U6 A clipboard full of nested elements cannot crash the box: the paste falls back to plain text.
+	await box.fill("");
+	const pageErrors: string[] = [];
+	const onPageError = (error: Error) => {
+		pageErrors.push(String(error));
+	};
+	page.on("pageerror", onPageError);
+	try {
+		const deep = "<div>".repeat(60_000) + "deep" + "</div>".repeat(60_000);
+		await pasteInto(page, "deep", deep);
+	} finally {
+		page.off("pageerror", onPageError);
+	}
+	assert(pageErrors.length === 0, `U6 no uncaught error from a pathological paste, got ${pageErrors[0]}`);
+	assert((await box.inputValue()) === "", `U6 the box holds nothing the crashed conversion left behind, got ${JSON.stringify(await box.inputValue())}`);
+	console.log("  ok  U6 sixty thousand nested elements fall back to the plain text paste without an uncaught error");
+
 	console.log("composer-rich-paste-ui-smoke: OK");
 } catch (error) {
 	failure = error;

@@ -7,7 +7,7 @@
 //
 // Run: npx tsx apps/web-server/scripts/composer-paste-markdown-smoke.ts
 
-import { pasteMarkdownOf } from "../../web-ui/src/components/composer-paste-markdown.js";
+import { pasteMarkdownOf, richPasteMarkdownOf } from "../../web-ui/src/components/composer-paste-markdown.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -57,5 +57,14 @@ check(
 	"**\u200Fright-to-left\u200F** and *ZWJ \u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}*",
 );
 check("C13 entities come out as their characters", "<p>5&nbsp;\u20AC &amp; <b>AT&amp;T</b></p>", "5 \u20AC & **AT&T**");
+
+// C14 goes through the guarded step the composer's paste handler takes: the browser's DOMParser stands in by the window's own.
+(globalThis as { DOMParser?: unknown }).DOMParser = new JSDOM().window.DOMParser;
+{
+	const deep = "<div>".repeat(60_000) + "deep" + "</div>".repeat(60_000);
+	const gaveUp = richPasteMarkdownOf(deep);
+	assert(gaveUp === null, `C14 sixty thousand nested elements give up, they never throw, got ${JSON.stringify(gaveUp)}`);
+	console.log("ok C14 sixty thousand nested elements give up, they never throw");
+}
 
 console.log("composer-paste-markdown smoke: ok");

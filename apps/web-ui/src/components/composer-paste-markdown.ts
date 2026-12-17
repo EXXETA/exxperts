@@ -141,6 +141,22 @@ function blocksOf(parent: ParentNode, note: Note): string[] {
 	return blocks;
 }
 
+/** The markdown a clipboard's HTML string carries, in the one guarded step the composer's paste handler takes: null when it carries no formatting the composer draws, or when its HTML cannot be parsed or walked — the caller then lets the plain text paste go on. */
+export function richPasteMarkdownOf(html: string): string | null {
+	let parsed: Document | null = null;
+	try {
+		parsed = new DOMParser().parseFromString(html, "text/html");
+	} catch {
+		return null;
+	}
+	try {
+		return parsed ? pasteMarkdownOf(parsed.body) : null;
+	} catch {
+		// A clipboard can hold HTML no walk finishes in: the plain text paste goes on instead.
+		return null;
+	}
+}
+
 /** The markdown `root`'s HTML carries, or null when it carries none of the formatting the composer draws — the caller then lets the plain text paste go on. */
 export function pasteMarkdownOf(root: ParentNode): string | null {
 	const seen = { formatted: false };
