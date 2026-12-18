@@ -1,6 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent, CSSProperties, HTMLAttributes, KeyboardEvent, MutableRefObject, ReactNode, Ref } from "react";
 import { answersHere, keyboardAnswers } from "./Approval";
+import { richPasteMarkdownOf } from "./composer-paste-markdown";
 import { BubbleEditor, ConsultThreadItem, Message, QueuedBubbles, TaskThreadItem, WaitingLine, type FailureLineActions, type MessageAttachmentAccess, type QueuedBubbleActions, type WaitingLineActions } from "./Message";
 import { deletableMessages } from "../../../web-server/src/deletable-message";
 import { DeleteHolder } from "./delete-messages";
@@ -1511,14 +1512,32 @@ export function ComposerInput({
 	// message, so it is not pasted either.
 	function handleComposerPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
 		// A note is words only: a pasted file is not taken, and its words, if any, paste as words.
-		if (!onPasteFiles || noting) return;
-		const files = Array.from(e.clipboardData?.files ?? []);
-		if (files.length === 0) return;
-		onPasteFiles(files);
-		const text = e.clipboardData.getData("text/plain").trim();
-		const names = new Set(files.map((file) => file.name));
-		const onlyFileNames = text.split(/\r?\n/).every((line) => names.has(line.trim()));
-		if (!text || onlyFileNames) e.preventDefault();
+		if (noting) return;
+		const clip = e.clipboardData;
+		const files = Array.from(clip?.files ?? []);
+		if (files.length > 0) {
+			if (!onPasteFiles || !clip) return;
+			onPasteFiles(files);
+			const text = clip.getData("text/plain").trim();
+			const names = new Set(files.map((file) => file.name));
+			const onlyFileNames = text.split(/\r?\n/).every((line) => names.has(line.trim()));
+			if (!text || onlyFileNames) e.preventDefault();
+			return;
+		}
+		// Words with formatting ride their HTML: the box takes the markdown they carry, so a heading, a list or a link pastes as it shows. Nothing formatted goes on as the plain text paste, exactly as before.
+		const html = clip?.getData("text/html");
+		if (!html) return;
+		const markdown = richPasteMarkdownOf(html);
+		if (!markdown) return;
+		e.preventDefault();
+		const box = e.currentTarget;
+		const start = box.selectionStart ?? box.value.length;
+		const end = box.selectionEnd ?? start;
+		const next = box.value.slice(0, start) + markdown + box.value.slice(end);
+		// Through the box's own input path, as typed words go: the box's state and its caret keep what every other change keeps.
+		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, next);
+		box.setSelectionRange(start + markdown.length, start + markdown.length);
+		box.dispatchEvent(new Event("input", { bubbles: true }));
 	}
 
 	return (

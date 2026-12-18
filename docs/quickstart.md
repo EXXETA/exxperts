@@ -109,7 +109,8 @@ Try this:
 1. Chat normally: ask it to help with something real.
 2. Tell it something worth keeping: *"I prefer concise summaries."*
 3. Paste a screenshot straight into the message box with Cmd+V (Ctrl+V on Windows): it stages as an attachment, exactly as if you had added it through Files.
-4. Pause for a few minutes. The room learns from the chat by itself, and a line under its answer says what it saved, such as "Saved to memory: Prefers concise summaries." Press the line to see the note on the Memory tab, with **Undo** to take it back.
+4. Paste formatted text from another app with Cmd+V (Ctrl+V on Windows): its headings, lists, bold words and links land in the message box as markdown you can edit; plain text pastes exactly as before.
+5. Pause for a few minutes. The room learns from the chat by itself, and a line under its answer says what it saved, such as "Saved to memory: Prefers concise summaries." Press the line to see the note on the Memory tab, with **Undo** to take it back.
 
 Each change the room makes shows as a line in the chat, with **Undo**. To correct a fact, say the new one; to make the room forget something, ask it in the chat. **Files and Memory**, at the top of the room, then **Memory**, shows every note, where it came from, and its History. The **Learning** switch under the message box turns learning off. The full story: [Memory](memory.md).
 
