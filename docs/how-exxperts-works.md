@@ -245,7 +245,9 @@ Rooms get tools through a per-room policy rather than a global grant:
   file.
   A skill that is on in a room can run its scripts there where the room's
   commands are on, and typing `/` in the message box lists the skills on in
-  the room. A skill added from a repository's branch or tag can be updated:
+  the room. The room's Skills page turns every switchable skill on or off at
+  once with **Enable all** and **Disable all**, acting on the whole list. A
+  skill added from a repository's branch or tag can be updated:
   exxperts looks for a new version by itself as you open Settings → Skills
   (at most once an hour) and once a day, and **Check now** looks at once;
   **Update** or **Update all** installs it, scripts included. One added

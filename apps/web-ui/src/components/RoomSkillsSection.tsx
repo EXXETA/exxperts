@@ -4,7 +4,7 @@ import { apiErrorCode } from "../api";
 import { fetchPersistentRoomSkillSettings, updatePersistentRoomSkillSetting, type PersistentRoomEnabledSkillStatus, type PersistentRoomSkillSettingsResponse } from "../persistent-room-management-api";
 import { fetchSkills, type SkillListItem } from "../skills-api";
 import { sharedServerNonAdmin, useRemoteClientContext } from "../remote-client-context";
-import { OPEN_SKILL, ROOM_SKILL_GROUPS, ROOM_SKILL_UNREADABLE_LINE, ROOM_SKILLS_EMPTY_LIBRARY, ROOM_SKILLS_LEAD, ROOM_SKILLS_MANAGE, ROOM_SKILLS_SEARCH, roomListOnCount, roomSkillsNoMatch, roomSkillSwitchFailedLine, roomSkillSwitchName, SKILL_INSTRUCTIONS_ONLY_LINES, SKILL_SCRIPTS_READ_ONLY_LINE, skillNameTakenByOtherLine, skillPickHowLine } from "../skill-source-copy";
+import { OPEN_SKILL, ROOM_SKILL_GROUPS, ROOM_SKILL_UNREADABLE_LINE, ROOM_SKILLS_EMPTY_LIBRARY, ROOM_SKILLS_DISABLE_ALL, ROOM_SKILLS_ENABLE_ALL, ROOM_SKILLS_LEAD, ROOM_SKILLS_MANAGE, ROOM_SKILLS_SEARCH, roomListOnCount, roomSkillsNoMatch, roomSkillSwitchFailedLine, roomSkillSwitchName, SKILL_INSTRUCTIONS_ONLY_LINES, SKILL_SCRIPTS_READ_ONLY_LINE, skillNameTakenByOtherLine, skillPickHowLine } from "../skill-source-copy";
 import { GroupHeader, PaneHeader } from "./pane-header";
 import { SettingsEmpty } from "./settings-empty";
 import { SETTINGS_ICONS } from "./settings-icons";
@@ -65,6 +65,11 @@ function roomSkillRows(library: SkillListItem[], enabled: PersistentRoomEnabledS
 /** Where each row sits, by name: on or off as the room had it when the page opened or the search last changed. */
 type Placement = ReadonlyMap<string, boolean>;
 
+/** The rows a bulk switch can act on: a skill whose name another has carries no switch, and one whose files can't be opened can only be switched off. */
+function bulkTargets(rows: RoomSkillRow[], on: boolean): RoomSkillRow[] {
+	return on ? rows.filter((row) => !row.on && !row.unreadable && !row.nameTaken) : rows.filter((row) => row.on && !row.nameTaken);
+}
+
 /**
  * Room settings, Skills: every library skill with its switch, the ones on in
  * this room first, and a search field over names and descriptions. A switch
@@ -77,7 +82,9 @@ type Placement = ReadonlyMap<string, boolean>;
  * and has one way to Settings, Skills at the end of the lead. Under the
  * lead, one line says when the room's skills can't read their files or can't
  * run their scripts, read again each time the page is shown, since the Folder
- * page beside it changes that.
+ * page beside it changes that. The two buttons over the list turn every
+ * switchable skill on or off at once, one save after another, stopping where
+ * a save is refused.
  */
 export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { status: PersistentAgentStatus; /** The page is the one shown in Room settings. */ visible: boolean; /** Opens Settings, Skills, at a skill's page when given its name. */ onOpenSkillsLibrary?: (skillName?: string) => void }) {
 	const readOnly = useRoomReadOnly();
@@ -90,6 +97,8 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 	const [saving, setSaving] = useState<{ name: string; on: boolean } | null>(null);
 	// A switch that did not take; `line` is the server's own sentence when a remote device may not save here.
 	const [failed, setFailed] = useState<{ name: string; on: boolean; line?: string } | null>(null);
+	// A bulk switch saving: every switchable skill turned on or off one save after another.
+	const [bulk, setBulk] = useState<{ on: boolean } | null>(null);
 	const [query, setQuery] = useState("");
 	// A long list starts with its first rows.
 	const idBase = useId();
@@ -195,6 +204,54 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 		}
 	}
 
+	// Turn every switchable skill on or off at once, one save after another: the room's answer to
+	// each shows as it comes, and a save the server refuses stops the rest where it happened, said
+	// on its row as a single switch's does. The whole list is acted on, whatever the search shows:
+	// the buttons belong to the room, and so does its count.
+	async function bulkSet(on: boolean) {
+		if (readOnly || bulk !== null || saving !== null || !rows) return;
+		const targets = bulkTargets(rows, on);
+		if (targets.length === 0) return;
+		const save = ++saveCount.current;
+		setBulk({ on });
+		setFailed(null);
+		let current = targets[0].name;
+		try {
+			for (const row of targets) {
+				current = row.name;
+				const response = await updatePersistentRoomSkillSetting(status.id, on ? "enable" : "disable", row.name);
+				if (save !== saveCount.current) return;
+				setEnabled(response.skills);
+			}
+			// The saves' answers carry no author's mark; one read at the end adds it, as a single switch's does.
+			try {
+				const read = (await fetchPersistentRoomSkillSettings(status.id)).skills;
+				if (save === saveCount.current) setEnabled(read);
+			} catch {
+				// The switches already show what the room saved.
+			}
+		} catch (e) {
+			if (save !== saveCount.current) return;
+			// A save whose answer was lost may still have reached the room: what the room says now wins,
+			// and the failure line stays only where the switch did not take.
+			if (apiErrorCode(e) === "remote_local_only") {
+				setFailed({ name: current, on, line: (e as Error).message });
+				return;
+			}
+			try {
+				const read = (await fetchPersistentRoomSkillSettings(status.id)).skills;
+				if (save === saveCount.current) {
+					setEnabled(read);
+					if (read.some((state) => state.name === current) !== on) setFailed({ name: current, on });
+				}
+			} catch {
+				if (save === saveCount.current) setFailed({ name: current, on });
+			}
+		} finally {
+			if (save === saveCount.current) setBulk(null);
+		}
+	}
+
 	useEffect(() => {
 		if (!refocus) return;
 		// A switch that can't be used now (a skill switched off whose files can't be opened) hands the keyboard to its row's name.
@@ -267,7 +324,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 						type="checkbox"
 						role="switch"
 						checked={checked}
-						disabled={readOnly || saving !== null || (!row.on && row.unreadable)}
+						disabled={readOnly || saving !== null || bulk !== null || (!row.on && row.unreadable)}
 						data-skill={row.name}
 						onChange={() => void flip(row.name, !row.on)}
 						aria-label={roomSkillSwitchName(row.label)}
@@ -289,6 +346,15 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 	const manage = lookNext && canAddSkills && onOpenSkillsLibrary
 		? <button type="button" className="rs-btn rs-btn-sm" aria-label={none ? "Add a skill" : ROOM_SKILLS_MANAGE} onClick={() => onOpenSkillsLibrary()}>{none ? "Add a skill" : "Manage"}</button>
 		: null;
+	// The two bulk buttons act on the room's whole list, whatever the search shows; each has
+	// nothing to do when no switchable skill is in the state it would bring, and waits while any
+	// switch is saving.
+	const bulkActions = rows && rows.length > 0 && !readOnly
+		? <>
+			<button type="button" className="rs-btn rs-btn-sm" disabled={bulk !== null || saving !== null || bulkTargets(rows, true).length === 0} onClick={() => void bulkSet(true)}>{ROOM_SKILLS_ENABLE_ALL}</button>
+			<button type="button" className="rs-btn rs-btn-sm" disabled={bulk !== null || saving !== null || bulkTargets(rows, false).length === 0} onClick={() => void bulkSet(false)}>{ROOM_SKILLS_DISABLE_ALL}</button>
+		</>
+		: null;
 
 	return (
 		<div className="room-skills-section" ref={sectionRef}>
@@ -296,7 +362,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 			<PaneHeader
 				title="Skills"
 				beside={onCount}
-				actions={lookNext && none ? undefined : manage}
+				actions={lookNext && none ? undefined : (bulkActions || manage ? <>{bulkActions}{manage}</> : undefined)}
 				line={lookNext && (none || !filesLine) ? undefined : <>{lookNext ? "" : ROOM_SKILLS_LEAD}{filesLine && <>{lookNext ? " " : <br />}<span className="room-skills-files">{remoteClient.remote ? filesLine.what : `${filesLine.what} ${filesLine.how}`}</span></>}</>}
 			/>
 			{lookNext && none && <SettingsEmpty icon={SETTINGS_ICONS.skills} line={<>{remoteClient.sharedServer ? ROOM_SKILLS_EMPTY_LIBRARY.company : `A skill shows a room how you do something, like your monthly report${filesLine ? "." : ""}`}{filesLine && <> <span className="room-skills-files">{remoteClient.remote ? filesLine.what : `${filesLine.what} ${filesLine.how}`}</span></>}</>}>{manage}</SettingsEmpty>}
