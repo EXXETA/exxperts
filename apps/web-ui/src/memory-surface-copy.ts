@@ -808,6 +808,8 @@ export const ASK_PICK_A_ROOM = "Pick a room to ask.";
 export const DELETE_FOREVER_WHAT_GOES = "The room and everything in it are removed from this machine. Answers in Ask your rooms that used its notes can stay until you choose Clear chat.";
 /** Under the box, once a question nears the most it can hold. */
 export const askCharsLeftLine = (left: number): string => `${left} character${left === 1 ? "" : "s"} left`;
+/** Under the box after a paste the box couldn't hold whole, until her next edit. */
+export const askPasteCutLine = (most: number): string => `A question holds up to ${most.toLocaleString("en-US")} characters, so the end of your paste didn't fit.`;
 
 // --- Taking a note out for good ------------------------------------------------
 

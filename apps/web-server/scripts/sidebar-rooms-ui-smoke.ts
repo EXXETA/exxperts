@@ -63,6 +63,7 @@ import { startSmokeServer } from "./smoke-server-start.js";
 import { openAppHome } from "./smoke-open-app.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { ROOM_ORDER_MODES, type RoomOrderMode } from "../src/room-order.js";
 import { ROOM_ORDER_SAVE_FAILED_SENTENCE } from "../src/room-order-store.js";
 import { NOT_NOW } from "../src/room-box/card-text.js";
@@ -295,6 +296,7 @@ try {
 	const browser: Browser = await chromium.launch();
 	try {
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		const saves: { mode: string; customOrder?: string[] }[] = [];
 		page.on("request", (request) => {

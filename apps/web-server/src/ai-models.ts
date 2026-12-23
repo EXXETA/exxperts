@@ -41,6 +41,8 @@ const WEB_CHAT_PROVIDER_LABELS: Record<string, string> = {
 
 const WEB_CHAT_MODEL_LABELS: Record<string, Record<string, string>> = {
 	anthropic: {
+		"claude-opus-5-6": "Opus 5.6",
+		"claude-sonnet-5-6": "Sonnet 5.6",
 		"claude-opus-5-5": "Opus 5.5",
 		"claude-fable-5-2": "Fable 5.2",
 		"claude-fable-5-1": "Fable 5.1",

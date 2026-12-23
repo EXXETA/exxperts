@@ -337,6 +337,24 @@ async function waitForRow(page: Page, name: string, want: RowWant, what: string,
 		throw new Error(`${(error as Error).message} (the row reads ${JSON.stringify(last)})`);
 	}
 }
+/** The list's notice above its rows: none, or what was just done. */
+const listNotice = (page: Page) => page.locator(".connector-list-section > .connector-notice").allInnerTexts();
+/** Waits for the list's notice to read as wanted. A connector just added gets its notice once its check connected and
+ *  the list is read again, a moment after its row says Connected. Adding clears the notice, so until then the list
+ *  shows none, and any other notice is wrong at once, even one the wanted notice would replace. */
+async function waitForNotice(page: Page, want: string[], what: string): Promise<void> {
+	let last: string[] = [];
+	try {
+		await waitUntil(async () => {
+			last = await listNotice(page);
+			if (JSON.stringify(last) === JSON.stringify(want)) return true;
+			if (last.some((text) => text.trim() !== "")) throw new Error(`another notice showed before the one wanted: ${what}`);
+			return false;
+		}, what);
+	} catch (error) {
+		throw new Error(`${(error as Error).message} (the notice reads ${JSON.stringify(last)})`);
+	}
+}
 async function backToList(page: Page): Promise<void> {
 	await page.locator(".connector-page-back").click();
 	await page.locator(".connector-list").waitFor({ timeout: 10000 });
@@ -657,10 +675,10 @@ try {
 			await waitForRow(page, webAdded.name, { status: WORDS.status.signInFailed, note: WORDS.wentWrong.busy.fact }, `the sign-in it offered fails`);
 		}
 		assert(rowSays({ status: WORDS.status.checking, note: null, button: null }, whileChecked), `a web connector just added reads Checking… with nothing to press, got ${JSON.stringify(whileChecked)}`);
-		same(await page.locator(".connector-list-section > .connector-notice").allInnerTexts(), [], `no notice while it is checked`);
+		same(await listNotice(page), [], `no notice while it is checked`);
 		releaseWeb();
 		await waitForRow(page, webAdded.name, { status: WORDS.status.connected, note: null, button: null }, `then reads Connected`);
-		same(await page.locator(".connector-list-section > .connector-notice").allInnerTexts(), [WORDS.addedCustom(webAdded.name)], `and the notice says it was added`);
+		await waitForNotice(page, [WORDS.addedCustom(webAdded.name)], `and the notice says it was added`);
 		same(asked.filter((one) => one === `test ${webAdded.id}`).length, 1, `it was checked once`);
 		slowChecks.delete(webAdded.id);
 		signIns.delete(webAdded.id);
@@ -690,7 +708,7 @@ try {
 			await form.getByRole("button", { name: WORDS.form.add, exact: true }).click();
 			await form.waitFor({ state: "detached", timeout: 10000 });
 		};
-		const notice = () => page.locator(".connector-list-section > .connector-notice").allInnerTexts();
+		const notice = () => listNotice(page);
 
 		// A program that works: checked right after Add, its row reads Checking…, then Connected, and the notice follows.
 		const works = { name: "Notes program", id: "notes-program", tools: 2 };
@@ -698,7 +716,7 @@ try {
 		await waitForRow(page, works.name, { status: WORDS.status.checking, note: null, button: null }, `a program just added is checked with no further press`);
 		same(await notice(), [], `no notice while it is checked`);
 		await waitForRow(page, works.name, { status: WORDS.status.connected, note: null, button: null }, `then reads Connected`);
-		same(await notice(), [WORDS.addedCustom(works.name)], `and the notice says it was added`);
+		await waitForNotice(page, [WORDS.addedCustom(works.name)], `and the notice says it was added`);
 		same(asked.filter((one) => one === `test ${works.id}`).length, 1, `it was checked once`);
 
 		// A program started by uvx downloads at its first start: past a few seconds it is getting ready, with Cancel.

@@ -31,6 +31,7 @@ import { agentsRoot, assert, baseUrl, answersHeld, HOLD_ANSWER_MARKER, openRoom,
 import { openAppHome } from "./smoke-open-app.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { sendFromBox } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { classifyRemoteRoute, remoteRoutePolicyKeys } from "../src/remote-route-policy.js";
 import { DARK, desktop, installColourTools, LIGHT, phone } from "./settings-look-smoke-parts.js";
 import { ADD_LINE, changeWords as wordsOfRows, memoryPanel, noteRow, OPEN_EVERY_TOPIC, openNote, searchBox, toMemory, toView } from "./memory-panel-smoke-parts.js";
@@ -332,6 +333,7 @@ function roomFilesHolding(roomId: string, words: string): string[] {
 
 async function newPage(browser: Browser, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, before?: (page: Page) => Promise<void>, { folds = false }: { /** Leaves each topic as the page shows it, for the rows about folding. */ folds?: boolean } = {}): Promise<Page> {
 	const context = await browser.newContext({ reducedMotion: "reduce", ...options });
+	await keepARoute(context);
 	// tsx wraps named functions in a helper the page does not have.
 	await context.addInitScript("globalThis.__name = (target) => target");
 	if (!folds) await context.addInitScript(OPEN_EVERY_TOPIC);

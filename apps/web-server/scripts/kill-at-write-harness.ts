@@ -697,6 +697,10 @@ async function createdRoomProblems(run: Run, mustBeThere: boolean): Promise<stri
 
 export interface Child { process: ChildProcessWithoutNullStreams; output: string[] }
 
+/**
+ * An armed server never scans for due tasks: the doomed room's hourly task is overdue, kept for the delete to erase, and
+ * a scan would write its run whenever it came, inside a save or not.
+ */
 export function startServer(save: Pick<Save, "sharedServer" | "imports" | "env">, home: string, port: number, kill?: { step: number; how: string; arm: string; trace?: string }): Child {
 	const args = ["--import", tsxLoader, ...(save.sharedServer ? ["--import", sharedServerEntry] : []), ...(save.imports ?? []).flatMap((entry) => ["--import", entry]), ...(kill ? ["--import", preload] : []), "src/index.ts"];
 	const child = spawn(process.execPath, args, {
@@ -709,7 +713,7 @@ export function startServer(save: Pick<Save, "sharedServer" | "imports" | "env">
 			EXXPERTS_CODING_AGENT_DIR: agentDirOf(home),
 			EXXETA_PERSISTENT_AGENTS_ROOT: agentsRootOf(home),
 			...save.env,
-			...(kill ? { KILL_ROOT: home, KILL_ARM: kill.arm, KILL_STEP: String(kill.step), KILL_HOW: kill.how, ...(kill.trace ? { KILL_TRACE: kill.trace } : {}) } : {}),
+			...(kill ? { EXXPERTS_SCHEDULER_PREFLIGHT_LOOP_ENABLED: "0", KILL_ROOT: home, KILL_ARM: kill.arm, KILL_STEP: String(kill.step), KILL_HOW: kill.how, ...(kill.trace ? { KILL_TRACE: kill.trace } : {}) } : {}),
 		}) as NodeJS.ProcessEnv,
 	}) as ChildProcessWithoutNullStreams;
 	const output: string[] = [];

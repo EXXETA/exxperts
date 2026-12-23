@@ -32,6 +32,7 @@ import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "
 import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 const waitUntil = waitEvery(100);
 
@@ -393,6 +394,7 @@ try {
 	try {
 		// The theme follows the device ("System"), which starts dark here.
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
+		await keepARoute(ctx);
 		await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl });
 		await ctx.addInitScript(() => {
 			try { localStorage.setItem("exxperts.appearance", "system"); } catch {}

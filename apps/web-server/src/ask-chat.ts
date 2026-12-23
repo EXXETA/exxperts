@@ -21,6 +21,8 @@ export type AskExchange =
 	| (ExchangeBase & { state: "asking" })
 	| (ExchangeBase & { state: "answered"; answer: string; sources: string[]; provider: string; note?: string })
 	| (ExchangeBase & { state: "failed"; message: string })
+	/** Stopped by the person: the answer as far as it had come, maybe nothing. */
+	| (ExchangeBase & { state: "stopped"; answer: string; sources: string[]; provider: string })
 	/** Still asking long after any answer could have come: the server that ran it stopped. */
 	| (ExchangeBase & { state: "cut" });
 

@@ -116,6 +116,7 @@ const POLICY: Record<string, RemoteRouteClass> = {
 	"GET /api/memory/digest": "read",
 	"GET /api/memory/search": "read",
 	"POST /api/memory/ask": "write",
+	"POST /api/memory/ask/stop": "write",
 	// The person's kept Ask your rooms chat is the computer's own: a remote device
 	// neither reads nor clears it, and its asks keep nothing.
 	"GET /api/memory/ask/model": "read",

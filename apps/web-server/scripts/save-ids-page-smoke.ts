@@ -50,6 +50,7 @@ import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAW
 import { PendingRemovals } from "../../web-ui/src/room-thread-items.js";
 import { persistentRoomSettingsNotAppliedFrame } from "../src/persistent-room-workspace-policy.js";
 import { sendFromBox } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -394,6 +395,7 @@ try {
 		}
 		const enter = async (room: (typeof ROOMS)[number]): Promise<RoomPage> => {
 			const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+			await keepARoute(context);
 			const page = await context.newPage();
 			let readies = 0;
 			const readyRooms: string[] = [];

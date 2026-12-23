@@ -75,7 +75,7 @@ const REMOVED = { provider: "anthropic", model: "claude-opus-4-8" };
 const FABLE_5 = { provider: "anthropic", model: "claude-fable-5" };
 const OPUS_4_8_SENTENCE = roomModelUnavailableLine("Claude Opus 4.8", "not-offered", "conversation");
 const FABLE_5_SENTENCE = "This room's model, Claude Fable 5, is no longer offered. Choose another model in Room settings, Model.";
-const CURRENT = { provider: "anthropic", model: "claude-opus-5-5" };
+const CURRENT = { provider: "anthropic", model: "claude-opus-5-6" };
 const requests: string[] = [];
 
 function sse(res: http.ServerResponse, event: string, payload: unknown): void {
@@ -305,8 +305,8 @@ try {
 		async function pickCurrentModel(): Promise<void> {
 			await page.locator(".room-model-section").waitFor({ timeout: 10000 });
 			await page.locator(".room-model-section").getByRole("button", { name: /^Conversation model: / }).click();
-			await page.getByRole("option", { name: /Opus 5\.5/ }).first().click();
-			// The first match is the default, Opus 5.5: picking it is a way out too.
+			await page.getByRole("option", { name: /Opus 5\.6/ }).first().click();
+			// The first match is the default, Opus 5.6: picking it is a way out too.
 		}
 		await openAllRooms(page, baseUrl);
 		let requestsBefore = requests.length;
@@ -320,7 +320,7 @@ try {
 		await banner.getByRole("button", { name: "Choose another model" }).click();
 		const modelPanel = page.getByRole("dialog", { name: "Model and effort" });
 		await modelPanel.waitFor({ timeout: 10000 });
-		await modelPanel.getByRole("option", { name: /Opus 5\.5/ }).first().click();
+		await modelPanel.getByRole("option", { name: /Opus 5\.6/ }).first().click();
 		const openConversation = async () => (await api(`/api/persistent-agents/${rememberRoom}/status`)).body?.runtime?.activeThreadId as string;
 		await waitUntil(async () => (await api(`/api/persistent-agents/${rememberRoom}/threads/${await openConversation()}`)).body?.thread?.model?.model === CURRENT.model, "the open conversation runs on the new pick");
 		if (await modelPanel.count()) await page.keyboard.press("Escape");
@@ -332,7 +332,7 @@ try {
 		await page.waitForTimeout(800);
 		assert(await connectedAgain() === 0, `a model picked from the notice brings no "Connected again.", it showed ${await connectedAgain()} time(s)`);
 		await sendFromBox(page);
-		await page.getByText("Answer from claude-opus-5-5.").waitFor({ timeout: 20000 });
+		await page.getByText("Answer from claude-opus-5-6.").waitFor({ timeout: 20000 });
 		assert(requests[requests.length - 1] === CURRENT.model, `the conversation runs on the new pick, got ${JSON.stringify(requests)}`);
 		assert((await api(`/api/persistent-agents/${rememberRoom}/threads/c_remember_on_removed`)).body?.thread?.model?.model === REMOVED.model, "the remembered conversation keeps its lock");
 		pass("after Remember, the empty conversation waits with the notice and Choose another model, then goes on by itself on the new pick, with the draft kept");
@@ -363,7 +363,7 @@ try {
 		await page.waitForTimeout(800);
 		await composer.fill("Hello.");
 		await sendFromBox(page);
-		await page.getByText("Answer from claude-opus-5-5.").waitFor({ timeout: 20000 });
+		await page.getByText("Answer from claude-opus-5-6.").waitFor({ timeout: 20000 });
 		assert(requests[requests.length - 1] === CURRENT.model, `the new conversation runs on the new pick, got ${JSON.stringify(requests)}`);
 		const started = await api(`/api/persistent-agents/${startedRoom}/threads/c_started_on_removed`);
 		assert(started.body?.thread?.model?.model === REMOVED.model && started.body.thread.state !== "closed", "the conversation started on Opus 4.8 is untouched");

@@ -1,6 +1,6 @@
 {
   "name": "@exxeta/exxperts-desktop",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "private": true,
   "description": "Desktop app shell for exxperts: spawns the local web server and wraps the web UI in a window with a tray.",
   "main": "dist/main.js",
@@ -25,6 +25,11 @@
     "typescript": "^5.5.0"
   },
   "overrides": {
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.2",
+    "semver@7": "^7.8.6",
+    "tar": "^8.0.2",
+    "plist": "^5.0.1",
+    "minimatch@9": "^11.0.8",
+    "minimatch@10": "^11.0.8"
   }
 }

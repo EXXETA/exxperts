@@ -1,14 +1,18 @@
-import { Fragment, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { answeredElsewhere, askQuestion, keepListedPicks, newChat, pickAllRooms, pickAskModel, readAskChat, readAskModel, setDraft, togglePickedRoom, useAskYourRooms, type AskLine } from "../ask-your-rooms-store";
+import { Fragment, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { answeredElsewhere, askQuestion, canStop, keepListedPicks, newChat, pickAllRooms, pickAskModel, readAskChat, readAskModel, sayPasteCut, setDraft, stopQuestion, togglePickedRoom, useAskYourRooms, type AskLine } from "../ask-your-rooms-store";
 import { fetchJson } from "../api";
 import { HomeRooms, roomNameOf } from "../home-rooms";
-import { ASK_CHAT_FULL_LINE, ASK_CHAT_UNREADABLE_LINE, ASK_CLEAR_FAILED_LINE, ASK_PICK_A_ROOM, askCharsLeftLine } from "../memory-surface-copy";
+import { ASK_CHAT_FULL_LINE, ASK_CHAT_UNREADABLE_LINE, ASK_CLEAR_FAILED_LINE, ASK_PICK_A_ROOM, askCharsLeftLine, askPasteCutLine } from "../memory-surface-copy";
+import { STOPPED_LINE } from "../turn-failure-line";
 import { ASK_QUESTION_CHARS } from "../../../web-server/src/ask-chat";
 import { modelDisplayName } from "../model-names";
+import { jumpWords } from "../outgoing-messages";
 import { useRemoteClientContext } from "../remote-client-context";
 import type { RoomModelProviderView, WebChatModelStatus } from "../types";
 import { fetchPersistentAgentStatuses } from "../room-list-api";
 import { pollWhileShown } from "../visible-poll";
+import { ChatMessages, useChatScroll, type ScrollItem } from "./chat-scroll";
+import { ComposerInput } from "./in-room-chat";
 import { Message } from "./Message";
 import { useEscapeKey } from "./use-escape-key";
 
@@ -110,14 +114,14 @@ function AskRoomsMenu({ rooms, some, all }: { rooms: readonly Room[]; some: read
 /** Ask your rooms: one question to all of them, answered in a chat of its own; with one room picked, the words go into that room. */
 export function MemoryAsk({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
 	const asked = useAskYourRooms();
-	const { exchanges, draft, question, kept, picked, clearFailed } = asked;
+	const { exchanges, draft, boxFills, question, kept, picked, clearFailed, pasteCut } = asked;
 	const { statuses, write, open: openRoom } = useContext(HomeRooms);
 	const { sharedServer } = useRemoteClientContext();
 	const rooms = statuses.filter((status) => status.exists).map((status) => ({ id: status.id, name: roomNameOf(status) }));
 	const some = picked === "all" ? [] : rooms.filter((room) => picked.includes(room.id));
 	// Picked rooms that have all gone ask no room, never every room.
 	const none = picked !== "all" && some.length === 0;
-	const box = useRef<HTMLTextAreaElement>(null), end = useRef<HTMLDivElement>(null);
+	const box = useRef<HTMLTextAreaElement>(null);
 	const asking = question.is === "asking";
 	// Home always starts with all rooms.
 	useEffect(() => { pickAllRooms(); void readAskChat(); }, []);
@@ -125,6 +129,8 @@ export function MemoryAsk({ open, onOpen }: { open: boolean; onOpen: (open: bool
 	const elsewhere = answeredElsewhere(asked);
 	useEffect(() => pollWhileShown(() => { void readAskChat(); }, elsewhere ? 2000 : 8000), [elsewhere]);
 	const ids = rooms.map((room) => room.id).join(" ");
+	// The rooms an answer names show as buttons by name once the list of rooms is read, which can be after the chat.
+	const roomsShown = rooms.map((room) => `${room.id} ${room.name}`).join("\n");
 	useEffect(() => { if (ids) keepListedPicks(ids.split(" ")); }, [ids]);
 	// A room can go where this page doesn't see it (another window or device): while rooms are picked, the list is read
 	// again, and a picked room it lacks leaves the picks. Only rooms this page knew when the read went out can go: one
@@ -143,76 +149,188 @@ export function MemoryAsk({ open, onOpen }: { open: boolean; onOpen: (open: bool
 		}, PICKS_READ_MS);
 	}, [picking]);
 	const one = !open && some.length === 1 ? some[0]! : null;
-	useEffect(() => { if (open) end.current?.scrollIntoView({ block: "end" }); }, [open, exchanges.length, asking, clearFailed]);
-	useEffect(() => { const area = box.current; if (area) { area.style.height = "auto"; area.style.height = `${Math.min(area.scrollHeight, 200)}px`; } }, [draft]);
+	// The chat as its scroll reads it: its start, then each question and what came of it. A turn keeps its name while it
+	// changes shape: the question on its way, once answered or cut, and a cut one kept here, once the server's copy is
+	// read, hand their name to the new turn with the same words that takes their place, so the room kept under the
+	// question stays with it. The start never changes in a chat, so the scroll never takes a turn read in above the
+	// first, or the first one gone, for another chat: another chat starts the list afresh instead (AskChatList's key).
+	const scrollNames = useRef<ScrollNames>(freshNames(""));
+	const chatKey = kept.is === "server" ? kept.chatId : kept.is;
+	const answering = asking && question.soFar !== "";
+	const scroll = useMemo(() => {
+		if (scrollNames.current.chat !== chatKey) scrollNames.current = freshNames(chatKey);
+		const known = scrollNames.current;
+		const item = (id: string, kind: "user" | "assistant") => {
+			const had = known.items.get(id);
+			if (had?.kind === kind) return had;
+			const made = { id, kind };
+			known.items.set(id, made);
+			return made;
+		};
+		const shown = [...exchanges.map((turn) => ({ key: `e ${turn.id}`, words: turn.question })), ...(question.is === "asking" ? [{ key: `s ${question.askId}`, words: question.question }] : [])];
+		const gone = known.shown.filter((was) => !shown.some((now) => now.key === was.key));
+		// The newest first: this page's question is asked after one another window sent with the same words.
+		for (const now of [...shown].reverse()) {
+			if (known.names.has(now.key)) continue;
+			let heir = gone.length - 1;
+			while (heir >= 0 && gone[heir]!.words !== now.words) heir--;
+			const from = heir < 0 ? undefined : gone.splice(heir, 1)[0]!.key;
+			known.names.set(now.key, from === undefined ? now.key : known.names.get(from)!);
+		}
+		for (const was of known.shown) if (!shown.some((now) => now.key === was.key)) known.names.delete(was.key);
+		known.shown = shown;
+		const turns = exchanges.map((turn) => known.names.get(`e ${turn.id}`)!);
+		const here = question.is === "asking" ? known.names.get(`s ${question.askId}`)! : null;
+		const items = [known.start, ...exchanges.flatMap((turn, i) => (turn.state === "asking" ? [item(`q ${turns[i]}`, "user")] : [item(`q ${turns[i]}`, "user"), item(`a ${turns[i]}`, "assistant")]))];
+		if (here !== null) items.push(item(`q ${here}`, "user"), ...(answering ? [item(`a ${here}`, "assistant")] : []));
+		if (items.length === 1) known.items.clear();
+		const newest = items.at(-1);
+		// A question shown as the newest that wasn't sent from here (another window's, or one the server still answers)
+		// leaves the view where it is.
+		return { items, turns, here, othersNewest: newest?.kind === "user" && (here === null || newest.id !== `q ${here}`) };
+	}, [exchanges, question, answering, chatKey]);
+	// A paste longer than the room left in the box is cut by the box: the line under it says so until her next edit.
+	const cutComing = useRef(false);
+	useEffect(() => {
+		const area = box.current;
+		if (!area) return;
+		const onPaste = (event: ClipboardEvent) => {
+			const words = (event.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
+			const room = ASK_QUESTION_CHARS - (area.value.length - (area.selectionEnd - area.selectionStart));
+			if (words.length <= room) return;
+			// A full box takes nothing, so no edit follows to show the line; nor does a paste that leaves the words as they were.
+			if (room <= 0) { sayPasteCut(); return; }
+			cutComing.current = true;
+			setTimeout(() => { if (cutComing.current) { cutComing.current = false; sayPasteCut(); } }, 0);
+		};
+		area.addEventListener("paste", onPaste);
+		return () => area.removeEventListener("paste", onPaste);
+	}, [open]);
+	const edited = (words: string) => {
+		setDraft(words, cutComing.current);
+		cutComing.current = false;
+	};
 	const blocked = asking || none || kept.is === "reading" || kept.is === "unreadable";
 	// A kept chat that can't be read is said in the chat, with its way out: from Home, Ask opens it and sends nothing.
 	const opensUnreadable = !open && kept.is === "unreadable";
 	const left = Math.max(0, ASK_QUESTION_CHARS - draft.length);
-	const ask = (words: string) => {
-		if (!words.trim()) return;
-		// The box empties only when it held these words: a suggestion pressed leaves another draft where it is.
-		if (one) { if (draft.trim() === words.trim()) setDraft(""); write(one.id, words.trim(), true); return; }
-		if (opensUnreadable) { onOpen(true); return; }
-		if (blocked) return;
+	// Whether the words were taken: the box empties itself then. A suggestion pressed leaves the box as it is.
+	const ask = (words: string, fromBox = false): boolean => {
+		if (!words.trim()) return false;
+		if (one) { if (fromBox) setDraft(""); write(one.id, words.trim(), true); return true; }
+		if (opensUnreadable) { onOpen(true); return false; }
+		if (blocked) return false;
 		onOpen(true);
-		askQuestion(words, picked === "all" ? undefined : some.map((room) => room.id));
+		return askQuestion(words, picked === "all" ? undefined : some.map((room) => room.id), fromBox);
 	};
 	// An older answer names its rooms, all it searched: the ones it speaks of count.
 	const sourcesOf = (sources: readonly string[], answer: string) => rooms.filter((room) => sources.includes(room.id) || (sources.includes(room.name) && answer.includes(room.name)));
+	// The room's own message box: it empties as a question goes, and Stop takes Send's place while the answer comes.
+	const sendLabel = one ? "Send" : "Ask";
 	const boxRow = (
 		<div className="composer memory-ask-box">
-			<div className="composer-box">
-				<textarea ref={box} rows={1} value={draft} placeholder={none && rooms.length ? ASK_PICK_A_ROOM : open && exchanges.length ? "Ask a follow-up…" : one ? `Write to ${one.name}…` : "Ask your rooms…"} aria-label={one ? `Write to ${one.name}` : "Ask your rooms"} maxLength={ASK_QUESTION_CHARS} onChange={(event) => setDraft(event.target.value)}
-					onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); ask(draft); } }} />
-				<button type="button" className="send-btn" aria-label={one ? "Send" : "Ask"} disabled={!draft.trim() || (!one && blocked && !opensUnreadable)} onClick={() => ask(draft)}>↑</button>
-			</div>
+			<ComposerInput
+				textareaRef={box}
+				placeholder={none && rooms.length ? ASK_PICK_A_ROOM : open && exchanges.length ? "Ask a follow-up…" : one ? `Write to ${one.name}…` : "Ask your rooms…"}
+				boxLabel={one ? `Write to ${one.name}` : "Ask your rooms"}
+				sendLabel={sendLabel}
+				sendUnavailable={!one && blocked && !opensUnreadable}
+				sendTitle={!one && none ? ASK_PICK_A_ROOM : sendLabel}
+				maxLength={ASK_QUESTION_CHARS}
+				initialDraftValue={draft}
+				draftResetKey={boxFills}
+				onEdit={edited}
+				onSend={(words) => ask(words, true)}
+				stopVisible={canStop(question)}
+				stopWhileTyping={!one}
+				stopDisabled={question.is === "asking" && question.stop === "asked"}
+				onStop={() => { stopQuestion(); }}
+				onEscapeStop={stopQuestion}
+			/>
 			<div className="ask-under-row"><AskRoomsMenu rooms={rooms} some={some} all={picked === "all"} />{left <= COUNT_FROM && <small className="ask-count">{askCharsLeftLine(left)}</small>}{!one && !sharedServer && <AskModelMenu />}</div>
+			{/* Always there, so a screen reader hears the line when it fills; its own row, so it wraps on a phone. */}
+			<p className="ask-cut-line" role="status">{pasteCut ? askPasteCutLine(ASK_QUESTION_CHARS) : ""}</p>
 		</div>
 	);
 	const last = exchanges.at(-1);
+	const ideas = <div className="memory-ask-ideas">{IDEAS.map((idea) => <button key={idea} type="button" onClick={() => ask(idea)}>{idea}</button>)}</div>;
 	// Earlier questions wait in the chat that the next question opens; Home shows ideas only before the first.
 	if (!open) return (
 		<div className="memory-ask-home">
 			{boxRow}
-			{!last && kept.is !== "unreadable" && <div className="memory-ask-ideas">{IDEAS.map((idea) => <button key={idea} type="button" onClick={() => ask(idea)}>{idea}</button>)}</div>}
+			{!last && kept.is !== "unreadable" && ideas}
 		</div>
 	);
 	const line = clearFailed ? ASK_CLEAR_FAILED_LINE : question.is === "failed" && last?.state !== "cut" ? askLineWords(question.line) : kept.is === "unreadable" ? ASK_CHAT_UNREADABLE_LINE : null;
+	const empty = exchanges.length === 0 && !asking;
+	/** A question and what came of it, as a turn of the chat, by its name to the scroll. */
+	const turnOf = (name: string, reserved: string | null, rows: ReactNode) => <div key={name} className={`transcript-turn memory-chat-turn${reserved === `q ${name}` ? " reserved" : ""}`}>{rows}</div>;
 	return (
 		<div className="memory-chat">
 			<div className="memory-chat-head">
 				<button type="button" onClick={() => onOpen(false)}>← Home</button>
 				{(exchanges.length > 0 || kept.is === "unreadable") && <button type="button" onClick={() => { void newChat(); box.current?.focus(); }}>Clear chat</button>}
 			</div>
-			<div className="memory-chat-thread">
-				{exchanges.map((turn) => (
-					<div key={turn.id} className="memory-chat-turn">
-						<Message item={{ kind: "user", id: `${turn.id} q`, text: turn.question }} />
-						{turn.state === "answered" && (
-							<>
-								<Message item={{ kind: "assistant", id: `${turn.id} a`, text: turn.answer }} copyText={turn.answer} />
-								<AskSources rooms={sourcesOf(turn.sources, turn.answer)} onOpen={openRoom} />
-								{turn.note && <p className="memory-chat-line">{turn.note}</p>}
-							</>
-						)}
-						{turn.state === "failed" && <p className="memory-chat-line">{turn.message}</p>}
-						{turn.state === "cut" && <p className="memory-chat-line">No answer came. <button type="button" disabled={blocked} onClick={() => ask(turn.question)}>Ask again</button></p>}
-						{turn.state === "asking" && <p className="memory-chat-line is-asking" role="status">Reading your rooms</p>}
-					</div>
-				))}
-				{asking && (
-					<div className="memory-chat-turn">
-						<Message item={{ kind: "user", id: "asking", text: question.question }} />
-						{question.soFar ? <Message item={{ kind: "assistant", id: "answering", text: question.soFar, streaming: true }} /> : <p className="memory-chat-line is-asking" role="status">Reading your rooms</p>}
-					</div>
+			{/* A new chat starts its scroll afresh: a question sent while Clear chat was on its way stands at its top. */}
+			<AskChatList key={chatKey} items={scroll.items} othersNewest={scroll.othersNewest} busy={asking || answeredElsewhere(asked)} empty={empty} watch={[exchanges, question, line, roomsShown]} toEnd={clearFailed}>
+				{(reserved) => (
+					<>
+						{/* An empty chat offers the ideas Home starts with, once it is known to be empty. */}
+						{empty && (kept.is === "server" || kept.is === "page") && <div className="memory-chat-ideas">{ideas}</div>}
+						{[
+							...exchanges.map((turn, at) => turnOf(scroll.turns[at]!, reserved, (
+								<>
+									<Message item={{ kind: "user", id: `${turn.id} q`, text: turn.question }} />
+									{turn.state === "answered" && (
+										<>
+											<Message item={{ kind: "assistant", id: `${turn.id} a`, text: turn.answer }} copyText={turn.answer} />
+											<AskSources rooms={sourcesOf(turn.sources, turn.answer)} onOpen={openRoom} />
+											{turn.note && <p className="memory-chat-line">{turn.note}</p>}
+										</>
+									)}
+									{turn.state === "stopped" && (
+										<>
+											{turn.answer && <Message item={{ kind: "assistant", id: `${turn.id} a`, text: turn.answer }} copyText={turn.answer} />}
+											<AskSources rooms={sourcesOf(turn.sources, turn.answer)} onOpen={openRoom} />
+											<p className="memory-chat-line">{STOPPED_LINE}</p>
+										</>
+									)}
+									{turn.state === "failed" && <p className="memory-chat-line">{turn.message}</p>}
+									{turn.state === "cut" && <p className="memory-chat-line">No answer came. <button type="button" disabled={blocked} onClick={() => ask(turn.question)}>Ask again</button></p>}
+									{turn.state === "asking" && <p className="memory-chat-line is-asking" role="status">Reading your rooms</p>}
+								</>
+							))),
+							...(asking && scroll.here !== null ? [turnOf(scroll.here, reserved, (
+								<>
+									<Message item={{ kind: "user", id: "asking", text: question.question }} />
+									{question.soFar ? <Message item={{ kind: "assistant", id: "answering", text: question.soFar, streaming: true }} /> : <p className="memory-chat-line is-asking" role="status">Reading your rooms</p>}
+								</>
+							))] : []),
+						]}
+						{line && <p className="memory-chat-line" role="status">{line}</p>}
+					</>
 				)}
-				{line && <p className="memory-chat-line" role="status">{line}</p>}
-				<div ref={end} className="memory-chat-end" />
-			</div>
+			</AskChatList>
 			{boxRow}
 		</div>
 	);
+}
+
+/** What the open chat's scroll knows of one chat: its start, its items and the names its turns go by. */
+type ScrollNames = { chat: string; start: ScrollItem; items: Map<string, ScrollItem>; names: Map<string, string>; shown: readonly { key: string; words: string }[] };
+const freshNames = (chat: string): ScrollNames => ({ chat, start: { id: "start", kind: "start" }, items: new Map(), names: new Map(), shown: [] });
+
+/**
+ * The open chat's messages, scrolled as a room's are (chat-scroll.tsx): it follows the answer, stays where she went,
+ * keeps room under the question just asked, and offers the way back to the newest. It comes and goes with the open
+ * chat, so the scroll has its list from the start. A new `toEnd` other than 0 takes her to the newest line: Clear chat
+ * is pressed at the top, and the line saying it failed is at the end.
+ */
+function AskChatList({ items, othersNewest, busy, empty, watch, toEnd, children }: { items: readonly ScrollItem[]; othersNewest: boolean; busy: boolean; empty: boolean; watch: readonly unknown[]; toEnd: number; children: (reserved: string | null) => ReactNode }) {
+	const scroll = useChatScroll({ items, othersNewest, busy, empty, watch });
+	const { jumpToLatest } = scroll;
+	useEffect(() => { if (toEnd) jumpToLatest(); }, [toEnd, jumpToLatest]);
+	return <ChatMessages scroll={scroll} jumpWords={jumpWords(0, busy)} className="memory-chat-thread">{children(scroll.reservedTurnId)}</ChatMessages>;
 }
 
 /** The rooms an answer came from, each a way into it. */

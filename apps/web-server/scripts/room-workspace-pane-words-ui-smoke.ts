@@ -32,6 +32,7 @@ import { sha256, writeSkillProvenance } from "../src/skills-store.js";
 import { waitEvery } from "./smoke-wait.js";
 import { CAN_CHANGE_FILES, CHANGE_SAVE_FAILED, CHANGE_FOLDER, CHANGEABLE_AT_COMPUTER, CHOOSE_FOLDER, COMMANDS, FOLDER_LOAD_FAILED, FOLDER_NOT_FOUND, FOLDER_REMOVED, NO_FOLDER_LINE, NO_FOLDER_YET_LINE, NOT_FOUND, PROTECTION, ROOM_ANSWERING_CHANGE_LINE, STOP_USING, STOP_USING_FOLDER, STOP_USING_FOLDER_BODY, stopUsingFolderTitle, TRY_AGAIN } from "../src/room-box/card-text.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -257,6 +258,7 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		await openAppHome(page, baseUrl);
 

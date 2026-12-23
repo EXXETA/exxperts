@@ -154,7 +154,7 @@ try {
 		"16 defaults": "GPT-6.1 Sol isn't available on your ChatGPT account. Choose another default in Settings, AI models.",
 		"17 too small": "The default, Claude Opus 5.5, is too small for this room's memory. Keep this room's own Memory model, or choose a larger default in Settings, AI models.",
 		"12 memory chat failed": "Couldn't answer right now: check your model connection in AI models.",
-		"13 reopening": "Anthropic / Claude is signed out, so this conversation cannot continue on Claude Opus 5.5. Sign in again in Settings, AI models, or continue it on another model in Room settings, Model.",
+		"13 reopening": "Anthropic / Claude is signed out, so this conversation cannot continue on Claude Opus 5.6. Sign in again in Settings, AI models, or continue it on another model in Room settings, Model.",
 	};
 	// The word list's shared-server words, one for everyone where the server builds the sentence.
 	const SHARED: Record<string, string> = {

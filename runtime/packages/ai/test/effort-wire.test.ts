@@ -79,6 +79,9 @@ const OPENAI_ACCEPTED: Record<string, string[]> = {
 // Anthropic's answers: the thinking types and efforts a live call accepted,
 // and the ones it refused with a 400.
 const ANTHROPIC_ACCEPTED: Record<string, string[]> = {
+	// The 5.6 rows are the efforts and thinking types their model pages name, not a live call's.
+	"claude-opus-5-6": ["adaptive+low", "adaptive+medium", "adaptive+high", "adaptive+xhigh", "adaptive+max"],
+	"claude-sonnet-5-6": ["adaptive+low", "adaptive+medium", "adaptive+high", "adaptive+xhigh", "adaptive+max"],
 	"claude-sonnet-5-5": ["between_tools", "adaptive+low", "adaptive+medium", "adaptive+high", "adaptive+xhigh", "adaptive+max"],
 	"claude-opus-5-5": ["adaptive+low", "adaptive+medium", "adaptive+high", "adaptive+xhigh", "adaptive+max"],
 	"claude-fable-5-1": ["adaptive+low", "adaptive+medium", "adaptive+high", "adaptive+xhigh", "adaptive+max"],
@@ -205,7 +208,7 @@ describe("effort on the wire", () => {
 			expect(payload.output_config).toBeUndefined();
 		});
 
-		it.each(["claude-opus-5-5", "claude-fable-5-1", "claude-fable-5"])("stays hidden on %s, which rejects both disabled and between_tools", async (id) => {
+		it.each(["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-fable-5-1", "claude-fable-5"])("stays hidden on %s, which rejects both disabled and between_tools", async (id) => {
 			const model = modelOn("anthropic", id);
 			expect(getThinkingLevelLadder(model).some((rung) => rung.level === "off")).toBe(false);
 			expect(sentValue(await wireFor(model, "off"))).toBe("adaptive+low");

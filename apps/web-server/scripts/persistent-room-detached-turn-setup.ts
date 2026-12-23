@@ -597,6 +597,8 @@ export async function startDetachedServer(limits: AwayLimitOverrides = { silence
 		{ mode: 0o600 },
 	);
 	fs.writeFileSync(path.join(productAppRoot, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "openai-compatible" }, null, 2), { mode: 0o600 });
+	// The runtime asks a failed call again after 1, 2 and 4 s instead of 2, 4 and 8 s: a busy or dropped call's tries all still run.
+	fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1000 } }, null, 2), { mode: 0o600 });
 
 	await spawnDetachedServer(limits, options.env);
 }

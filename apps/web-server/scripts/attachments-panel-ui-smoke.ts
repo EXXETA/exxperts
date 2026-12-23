@@ -14,6 +14,7 @@ import { folderGoneLine } from "../../web-ui/src/workspace-nudge.js";
 import { agentsRoot, answersHeld, assert, baseUrl, HOLD_ANSWER_MARKER, openRoom, releaseHeldAnswers, requestJson, startRoomStateServer, stopRoomStateServer, tempHome, waitUntil } from "./room-state-setup.js";
 import { openAppHome } from "./smoke-open-app.js";
 import { closeBrowser } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { fileMenuItems } from "./file-viewer-smoke-parts.js";
 import { SHELF_UNREADABLE_LINE } from "../src/shelf-file-unreadable.js";
 import { CANT_SHOW } from "../../web-ui/src/components/file-previews/file-view-words.js";
@@ -645,6 +646,7 @@ try {
 	// The room's folders, at the computer's desktop width. Nothing is opened here: a click on Open
 	// or Choose folder starts a real program on this computer (files-panel-hard-line-smoke.ts holds those).
 	const desk = await (await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } })).newPage();
+	await keepARoute(desk.context());
 	desk.on("pageerror", (caught) => pageErrors.push(caught.message));
 	const folderReads: string[] = [];
 	desk.on("request", (request) => { if (/\/folder(\?|$|\/open)/.test(new URL(request.url()).pathname + new URL(request.url()).search)) folderReads.push(request.url()); });

@@ -23,6 +23,7 @@ import { agentsRoot, assert, baseUrl, openRoom, requestJson, startRoomStateServe
 import { closeBrowser } from "./smoke-close-context.js";
 import { openAppHome } from "./smoke-open-app.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 const waitUntil = waitEvery(50);
 const ROOM = "Harbour Plans";
@@ -159,6 +160,7 @@ try {
 				await waitUntil(async () => (await page.getByText("Noted.", { exact: true }).count()) === answers && (await page.locator("button.send-btn").count()) === 1, `"${text}" is answered`, 30_000);
 			};
 			const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+			await keepARoute(page.context());
 			await openAppHome(page, baseUrl);
 			await enter(page);
 			await send(page, 'CALL write {"path":"Opening plan.md","content":"Doors open at nine."}', 1);

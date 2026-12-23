@@ -30,11 +30,12 @@
 //   makes it once, there, and a refusal there makes it in no other room.
 import fs from "node:fs";
 import path from "node:path";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Page, type Request } from "playwright";
 import { ANSWER_READY_MARK } from "../../web-ui/src/turn-running-words.js";
 import { agentsRoot, assert, baseUrl, MODEL, openRoom, requestJson, startRoomStateServer, stopRoomStateServer, waitUntil } from "./room-state-setup.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { TASK_CHANGED_MEANWHILE_LINE, TASK_CREATED_THEN_GONE_LINE, TASK_IN_BOTH_ROOMS_LINE, TASK_IN_BOTH_ROOMS_ON_LINE, TASK_MAYBE_NOT_SAVED_LINE, TASK_MOVED_MAYBE_OFF_LINE, TASK_STILL_HERE_COPY_GONE_LINE, TASK_TOO_LATE_TO_RETRY_LINE } from "../../web-ui/src/components/scheduled-tasks.js";
 
 {
@@ -51,6 +52,9 @@ const LATER_ROOM = "Later Room";
 const IDLE_ROOM = "Idle Room";
 const NAME = "Morning brief";
 const PROMPT = "Summarise what changed since yesterday.";
+// How long no move may start after a key that must start none: twice a move held back half a second, which a single look
+// right after the key misses and this catches on a loaded computer too.
+const MOVE_QUIET_MS = 1000;
 
 const cardOf = (page: Page, room: string) => page.locator(".persistent-agent-card").filter({ has: page.getByRole("heading", { name: room, exact: true }) });
 const marksOf = (page: Page, room: string) => page.locator("a.rooms-sidebar-row").filter({ hasText: room }).locator(".rooms-sidebar-mark");
@@ -876,30 +880,33 @@ async function checkWindowWrites(page: Page, ids: Record<string, string>): Promi
 	await part("Ctrl+Enter while Delete is asked moves nothing, so confirming deletes the task and leaves no copy in the room chosen", async () => {
 		const name = "Asked then moved";
 		await addTask(ids[IDLE_ROOM]!, name, "cron", "0 0 7 * * *");
-		let lost = false;
-		await page.route((url) => url.pathname === `/api/persistent-agents/${ids[LATER_ROOM]}/schedules`, async (route) => {
-			if (route.request().method() !== "POST" || lost) return route.continue();
-			lost = true;
-			await route.fetch();
-			await route.abort("connectionreset");
-		});
 		const form = await open(name);
 		await form.getByRole("button", { name: /^Room:/ }).click();
 		await page.getByRole("menuitemradio", { name: LATER_ROOM, exact: true }).click();
 		await form.getByRole("button", { name: "Delete", exact: true }).click();
 		await form.getByRole("button", { name: "Keep" }).waitFor();
-		await page.keyboard.press("Control+Enter");
-		// A move started here would end in its lost answer's line, or close the window.
-		await Promise.race([form.waitFor({ state: "detached" }), form.getByRole("alert").filter({ hasText: TASK_MAYBE_NOT_SAVED_LINE }).waitFor()]).catch(() => {});
-		if (await form.count()) {
-			await form.getByRole("button", { name: "Delete", exact: true }).click({ timeout: 2000 }).catch(() => {});
-			await form.waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
+		// Each Create the page sends to the room chosen, from the key to the end of the row, by when after the key.
+		const creates: number[] = [];
+		let pressed = 0;
+		const watch = (request: Request) => {
+			if (request.method() === "POST" && new URL(request.url()).pathname === `/api/persistent-agents/${ids[LATER_ROOM]}/schedules`) creates.push(Date.now() - pressed);
+		};
+		page.on("request", watch);
+		try {
+			pressed = Date.now();
+			await page.keyboard.press("Control+Enter");
+			// A move need not start inside the key's own handler: one queued behind a request or a timer sends its Create a
+			// moment later, after the window has looked unchanged. None may go out for a while after the key.
+			await page.waitForTimeout(MOVE_QUIET_MS);
+			assert(creates.length === 0, `Ctrl+Enter sent the task's Create to the room chosen, ${creates[0]} ms after the key`);
+			await form.getByRole("button", { name: "Delete", exact: true }).click();
+			await form.waitFor({ state: "detached", timeout: 10_000 });
+			const copy = await jobOf(ids[LATER_ROOM]!, name), original = await jobOf(ids[IDLE_ROOM]!, name);
+			assert(creates.length === 0 && copy === undefined, `no copy of the task is left in the room chosen, got ${creates.length} Create sent and ${JSON.stringify(copy && { enabled: copy.enabled })}`);
+			assert(original === undefined, "the task is deleted from its room");
+		} finally {
+			page.off("request", watch);
 		}
-		await page.unrouteAll();
-		const copy = await jobOf(ids[LATER_ROOM]!, name), original = await jobOf(ids[IDLE_ROOM]!, name);
-		assert(copy === undefined, `no copy of the task is left in the room chosen, got ${JSON.stringify(copy && { enabled: copy.enabled })}`);
-		assert(original === undefined, "the task is deleted from its room");
-		if (await form.count()) await form.getByRole("button", { name: "Cancel" }).click();
 		await clear(name);
 	});
 	await part("a move whose copy's answer is lost, its copy then switched on elsewhere, says so when Save is pressed again, and leaves that switch as it is", async () => {
@@ -950,6 +957,7 @@ try {
 	}
 	browser = await chromium.launch();
 	const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+	await keepARoute(page.context());
 	await openAppHome(page, baseUrl);
 	await checkEscape(page, ids[TASK_ROOM]!);
 	// The task was saved in the room's settings, in the room: the person goes on to All rooms, where nothing is open.
@@ -963,6 +971,7 @@ try {
 	await page.locator(".composer textarea").waitFor();
 	await checkDot(page, LATER_ROOM, ids[LATER_ROOM]!, "from inside another room");
 	const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })).newPage();
+	await keepARoute(phone.context());
 	await openAppHome(phone, baseUrl);
 	await checkPhoneList(phone);
 	await checkPhoneKeyboard(phone);

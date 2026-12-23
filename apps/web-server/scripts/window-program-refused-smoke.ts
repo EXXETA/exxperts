@@ -125,4 +125,7 @@ row("the line names the way out by its tool's name, and nothing the model reads 
 
 console.log(`window program refused smoke: ${passed} passed, ${failures.length} failed`);
 for (const failure of failures) console.log(`  failed: ${failure}`);
-process.exit(failures.length ? 1 : 0);
+// Ends by itself, never through process.exit: on this Node, process.exit stops V8's worker threads before its heap, so one
+// of them waiting for the main thread to collect garbage waits for good, and the smoke never ends after its last line.
+// Ending by itself, Node tears the heap down first, which lets such a thread go.
+process.exitCode = failures.length ? 1 : 0;

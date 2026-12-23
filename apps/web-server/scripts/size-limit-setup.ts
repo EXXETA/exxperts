@@ -501,7 +501,8 @@ export class SizeLimitRooms {
 		const walk = (dir: string) => {
 			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
 				const full = path.join(dir, entry.name);
-				if (entry.isDirectory()) walk(full);
+				// The commands' box comes and goes while the room is open, and holds no saved conversation.
+				if (entry.isDirectory() && entry.name !== "box") walk(full);
 				else if (entry.name.endsWith(".jsonl") && full.includes(roomId)) count += fs.readFileSync(full, "utf8").split('"type":"image"').length - 1;
 			}
 		};

@@ -37,7 +37,7 @@ process.env.EXXPERTS_CODING_AGENT_DIR = agentDir;
 process.env.EXXETA_PERSISTENT_AGENTS_ROOT = roomsRoot;
 
 const delisted = { provider: "anthropic", model: "claude-opus-4-5", label: "Opus 4.5" };
-const curatedFirst = { provider: "anthropic", model: "claude-opus-5-5" };
+const curatedFirst = { provider: "anthropic", model: "claude-opus-5-6" };
 const serverOutput: string[] = [];
 let server: ChildProcessWithoutNullStreams | null = null;
 

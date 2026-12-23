@@ -390,6 +390,7 @@ try {
 
 		await check("ticks, numbers and formulas stay readable; charts, diagrams and their controls stay behind", async () => {
 			await extras.locator("figure.mermaid-diagram svg").first().waitFor();
+			await extras.getByText("Extras last.").waitFor();
 			await selectContents(extras);
 			const selected = await copied(page, () => pressCopy(page));
 			const pressed = await copied(page, () => page.locator(".message-copy-assistant").nth(1).click());
@@ -407,6 +408,8 @@ try {
 		const figures = await ask(FIGURES_PROMPT, "Figures first.");
 		const parts = [".figure-table", ".figure-maths", ".code-block", ".answer-chart-card", "figure.mermaid-diagram"].map((selector) => figures.locator(selector));
 		await check("a copy across every figure holds none of their tools' words, and keeps the answer's own", async () => {
+			// The answer's words are drawn little by little: a copy before the last ones has only some of them.
+			await figures.getByText(OWN_WORDS).waitFor();
 			await figures.locator("figure.mermaid-diagram .mermaid-diagram-svg svg").waitFor();
 			await figures.locator(".answer-chart-svg").waitFor();
 			await figures.locator(".figure-maths .katex").waitFor();

@@ -72,6 +72,9 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 const waitUntil = waitEvery(25, 60_000);
+// Seven times the longest stretch of a build on an idle Mac, for slower cores and a busy machine, and still a sixth of
+// the shortest stretch that walks or removes a build on the server's thread.
+const MAX_STRETCH_CPU_MS = 100;
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..", "..", "..");
 const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-room-python-")));
@@ -522,6 +525,13 @@ try {
 	});
 
 	await row(ROWS[7], async () => {
+		// The server's thread is judged in stretches, each between two turns of its event loop, where a request is served:
+		// the processor time it spends in one. A clock would also count the time a busy machine did not run this process at
+		// all. On an idle Mac the build's longest stretch used 13 ms, and a walk or a removal of the 14,000 entries on the
+		// thread one of 650 to 1,060 ms.
+		const threadCpuUsage = (process as { threadCpuUsage?: (previous?: NodeJS.CpuUsage) => NodeJS.CpuUsage }).threadCpuUsage?.bind(process);
+		// Node 20, as on GitHub's machines, counts all threads together, the build's too: there the time is shown, not judged.
+		const cpuUsage = threadCpuUsage ?? ((previous?: NodeJS.CpuUsage) => process.cpuUsage(previous));
 		// A build of this release's name that a cut server renamed into place, as large as a real one: the new build removes it first.
 		const site = await downloadSite();
 		const stale = path.join(builds, store.BUILD_ID);
@@ -530,7 +540,7 @@ try {
 			for (let file = 0; file < 140; file += 1) fs.writeFileSync(path.join(stale, "starter", `package${folder}`, `module${file}.py`), "", { mode: 0o444 }); // portability-ok: this smoke runs only on a Mac with Apple silicon
 			fs.chmodSync(path.join(stale, "starter", `package${folder}`), 0o555); // portability-ok: this smoke runs only on a Mac with Apple silicon
 		}
-		// One request is always waiting on the server while the build runs, so no stall falls between two.
+		// One request is always waiting on the server while the build runs, and each is answered; how long one waited is shown, not judged.
 		let longest = 0;
 		let building = true;
 		const asking = (async () => {
@@ -543,12 +553,30 @@ try {
 			}
 			return "";
 		})().catch((error: Error) => error.message);
+		let mostCpuMs = 0;
+		let cpuAt = cpuUsage();
+		const closeStretch = (): void => {
+			const used = cpuUsage(cpuAt);
+			mostCpuMs = Math.max(mostCpuMs, (used.user + used.system) / 1000);
+			cpuAt = cpuUsage();
+		};
+		// A callback queued with setImmediate runs once in every turn, after the turn's input and output: each tick closes a stretch.
+		const tick = (): void => {
+			if (!building) return;
+			closeStretch();
+			setImmediate(tick);
+		};
+		setImmediate(tick);
 		try {
 			store.prepareStore();
 			await waitUntil(() => { const view = store.storeView(); return view.state === "ready" && view.build.id === store.BUILD_ID; }, "the new build is current", 120_000);
 			building = false;
+			// The stretch after the last tick counts too.
+			closeStretch();
 			const failed = await asking;
-			assert(failed === "" && longest < 500, `the server took ${Math.round(longest)} ms to answer while the store's folders were walked ${failed}`);
+			console.log(`       at most ${mostCpuMs.toFixed(1)} ms of the server's processor time between two turns of its event loop; the longest answer took ${Math.round(longest)} ms`);
+			assert(failed === "", `the server's answers while the store's folders were walked: ${failed}`);
+			assert(!threadCpuUsage || mostCpuMs < MAX_STRETCH_CPU_MS, `one stretch of the server's thread used ${mostCpuMs.toFixed(1)} ms of processor time without letting a request in while the store's folders were walked (limit ${MAX_STRETCH_CPU_MS} ms)`);
 			const root = path.join(builds, store.BUILD_ID);
 			assert(!fs.existsSync(path.join(root, "starter", "package0")), "the old build's files are still there");
 			const writableLeft = (fs.readdirSync(root, { recursive: true }) as string[]).filter((entry) => { const stat = fs.lstatSync(path.join(root, entry)); return !stat.isSymbolicLink() && (stat.mode & 0o222) !== 0; }); // portability-ok: this smoke runs only on a Mac with Apple silicon

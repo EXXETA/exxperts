@@ -87,7 +87,7 @@ function pass(label: string): void {
 }
 
 const key = (lock: { provider: string; model: string } | null | undefined) => (lock ? `${lock.provider}/${lock.model}` : "none");
-const OPUS = { provider: "anthropic", model: "claude-opus-5-5" };
+const OPUS = { provider: "anthropic", model: "claude-opus-5-6" };
 const SONNET = { provider: "anthropic", model: "claude-sonnet-5" };
 const SOL = { provider: "openai-codex", model: "gpt-6-sol" };
 const ROOM_MODEL = { provider: "openai-compatible", model: "room-model" };

@@ -109,8 +109,8 @@ try {
 	assert(!fs.existsSync(preferencesPath), "nothing is carried into the preference file");
 	assert(migrationLog.length === 1 && /dropped the custom model list saved for the anthropic profile/.test(migrationLog[0]), `one info line per action, got ${JSON.stringify(migrationLog)}`);
 	const afterDrop = profiles.getPersistentAgentAiProfile("anthropic");
-	assert(afterDrop.processes.persistentRoom.length === curatedRoomModels && afterDrop.processes.persistentRoom[0].model === "claude-opus-5-5", "after the migration the room list is the curated one");
-	assert(afterDrop.processes.absorb.model === "claude-opus-5-5" && afterDrop.processes.structuralReview.model === "claude-opus-5-5", "Memorize and Review move to the curated defaults");
+	assert(afterDrop.processes.persistentRoom.length === curatedRoomModels && afterDrop.processes.persistentRoom[0].model === "claude-opus-5-6", "after the migration the room list is the curated one");
+	assert(afterDrop.processes.absorb.model === "claude-opus-5-6" && afterDrop.processes.structuralReview.model === "claude-opus-5-6", "Memorize and Review move to the curated defaults");
 	const second = migration.migrateBuiltInAiProfiles({ customProfilesPath: filePath, log: (message) => migrationLog.push(message) });
 	assert(second.overridesDropped.length === 0 && second.pointerCleared === null && migrationLog.length === 1, "a second run changes nothing");
 	assert(JSON.stringify(JSON.parse(fs.readFileSync(filePath, "utf-8"))) === JSON.stringify(afterMigration), "a second run leaves the file as it is");
@@ -136,10 +136,10 @@ try {
 	assert(profiles.getAbsorbModelLock("anthropic").model === "claude-sonnet-5", "absorb lock resolution follows the preference");
 	preferences.writeBuiltInAiProfilePreference("anthropic", { learnModel: "claude-nowhere", reviewMemoryModel: "claude-sonnet-5" });
 	const partlyStale = profiles.getPersistentAgentAiProfile("anthropic");
-	assert(partlyStale.processes.absorb.model === "claude-opus-5-5" && partlyStale.processes.structuralReview.model === "claude-sonnet-5", "a chosen model outside the curated list falls back to the curated default silently");
+	assert(partlyStale.processes.absorb.model === "claude-opus-5-6" && partlyStale.processes.structuralReview.model === "claude-sonnet-5", "a chosen model outside the curated list falls back to the curated default silently");
 	assert(preferences.readBuiltInAiProfilePreferences(preferencesPath).errors.length === 0, "a stale choice is not an error");
 	assert(preferences.clearBuiltInAiProfilePreference("anthropic") && !preferences.clearBuiltInAiProfilePreference("anthropic"), "clear reports what it removed");
-	assert(profiles.getPersistentAgentAiProfile("anthropic").processes.absorb.model === "claude-opus-5-5", "clearing the preference returns the curated default");
+	assert(profiles.getPersistentAgentAiProfile("anthropic").processes.absorb.model === "claude-opus-5-6", "clearing the preference returns the curated default");
 	assert(!fs.existsSync(preferencesPath), "clearing the last preference removes the file");
 	preferences.writeBuiltInAiProfilePreference("anthropic", { learnModel: "claude-sonnet-5" });
 	assert(fs.existsSync(preferencesPath), "a preference writes the file");
@@ -150,7 +150,7 @@ try {
 	assert(Object.keys(unreadable.profiles).length === 0 && unreadable.errors.length === 1, "an unreadable preference file reads as empty with one error");
 	fs.writeFileSync(preferencesPath, JSON.stringify({ version: 2, profiles: {} }));
 	assert(preferences.readBuiltInAiProfilePreferences(preferencesPath).errors.length === 1, "a wrongly versioned preference file reads as empty with one error");
-	assert(profiles.getPersistentAgentAiProfile("anthropic").processes.absorb.model === "claude-opus-5-5", "a broken preference file leaves the curated defaults in force");
+	assert(profiles.getPersistentAgentAiProfile("anthropic").processes.absorb.model === "claude-opus-5-6", "a broken preference file leaves the curated defaults in force");
 	fs.rmSync(preferencesPath, { force: true });
 
 	// A saved active-profile pointer that names a profile which no longer exists is cleared.

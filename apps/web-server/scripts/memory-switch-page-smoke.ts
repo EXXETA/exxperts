@@ -24,6 +24,7 @@ import { useScratchHome } from "./size-limit-setup.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { openAllRooms } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 const waitUntil = waitEvery(100, 15_000);
 
@@ -118,6 +119,7 @@ try {
 
 	// The room's connection, held so a row can drop it as a lost network would.
 	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+	await keepARoute(context);
 	const roomSockets: WebSocketRoute[] = [];
 	await context.routeWebSocket(/\/ws(\?|$)/, (ws) => {
 		if (ws.url().includes("persistentAgentId=")) roomSockets.push(ws);

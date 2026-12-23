@@ -82,8 +82,10 @@ function getCacheControl(
 // 2.1.75 was refused for Fable 5.1 with "does not support this model" and
 // 2.1.251 was the fix. On 2026-11-16 the subscription refused claude-fable-5-2
 // on 2.1.280 with "Claude Code 2.1.280 does not support this model; version
-// 2.1.290 or newer is required". Upstream Pi main still advertises 2.1.251.
-const claudeCodeVersion = "2.1.290";
+// 2.1.290 or newer is required". 2.1.354 is the lowest version Anthropic's
+// pages name for claude-opus-5-6 and claude-sonnet-5-6 on the subscription;
+// no request has confirmed it yet. Upstream Pi main still advertises 2.1.251.
+const claudeCodeVersion = "2.1.354";
 
 // Claude Code 2.x tool names (canonical casing)
 // Source: https://cchistory.mariozechner.at/data/prompts-2.1.11.md
@@ -1023,10 +1025,12 @@ function supportsAdaptiveThinking(model: Model<"anthropic-messages">): boolean {
  * "claude-mythos-5-1", the dotted spellings too, with or without a date
  * suffix; Fable 5.2 enforces the check on every account) and to Claude Opus 5.5
  * (id "claude-opus-5-5", released 2026-09-22), Claude Sonnet 5.5 (id
- * "claude-sonnet-5-5", released 2026-09-28) and Claude Haiku 5.5 (id
- * "claude-haiku-5-5", released 2026-10-07), which are bound the same way and
- * take the same beta and field. The Opus, Sonnet and Haiku patterns stop at
- * the minor version, so "claude-opus-5" and "claude-sonnet-5" are not matched.
+ * "claude-sonnet-5-5", released 2026-09-28), Claude Haiku 5.5 (id
+ * "claude-haiku-5-5", released 2026-10-07), Claude Opus 5.6 and Claude Sonnet
+ * 5.6 (ids "claude-opus-5-6" and "claude-sonnet-5-6", released 2026-12-21),
+ * which are bound the same way and take the same beta and field. The Opus,
+ * Sonnet and Haiku patterns stop at the minor version, so "claude-opus-5" and
+ * "claude-sonnet-5" are not matched.
  *
  * This app rebuilds the system prompt with live room state on every turn and
  * replays every signed thinking block, so on these models a prefix change
@@ -1050,7 +1054,7 @@ function supportsAdaptiveThinking(model: Model<"anthropic-messages">): boolean {
  */
 export function usesThinkingBlockBinding(model: Model<"anthropic-messages">): boolean {
 	if (!isDirectAnthropicProvider(model.provider)) return false;
-	return /claude-fable-5[-.][12](?:$|[^0-9])|claude-mythos-5[-.]1(?:$|[^0-9])|claude-(opus|sonnet|haiku)-5[-.]5(?:$|[^0-9])/.test(model.id);
+	return /claude-fable-5[-.][12](?:$|[^0-9])|claude-mythos-5[-.]1(?:$|[^0-9])|claude-(opus|sonnet|haiku)-5[-.]5(?:$|[^0-9])|claude-(opus|sonnet)-5[-.]6(?:$|[^0-9])/.test(model.id);
 }
 
 /**
@@ -1066,7 +1070,7 @@ export function usesThinkingBlockBinding(model: Model<"anthropic-messages">): bo
  */
 function sendsRoomStateAsSystem(model: Model<"anthropic-messages">): boolean {
 	if (!isDirectAnthropicProvider(model.provider)) return false;
-	return /^claude-(?:fable-5(?:[-.][12])?|mythos-5(?:[-.]1)?|mythos-preview|opus-(?:5|5[-.]5|4[-.]8)|(?:sonnet|haiku)-5[-.]5)(?:-\d{8})?$/.test(
+	return /^claude-(?:fable-5(?:[-.][12])?|mythos-5(?:[-.]1)?|mythos-preview|opus-(?:5|5[-.][56]|4[-.]8)|sonnet-5[-.][56]|haiku-5[-.]5)(?:-\d{8})?$/.test(
 		model.id,
 	);
 }
@@ -1118,8 +1122,8 @@ export const streamSimpleAnthropic: StreamFunction<"anthropic-messages", SimpleS
 	const base = buildBaseOptions(model, options, apiKey);
 	if (!options?.reasoning) {
 		// No level means off. A row that withholds off (thinkingLevelMap.off is
-		// null: the Fable and Mythos families, Opus 5.5, and Sonnet 5.5 outside
-		// Anthropic's own API) cannot stop thinking, and "disabled" is a 400
+		// null: the Fable and Mythos families, Opus 5.5 and 5.6, Sonnet 5.6, and
+		// Sonnet 5.5 outside Anthropic's own API) cannot stop thinking, and "disabled" is a 400
 		// there, so the request goes out at the cheapest rung the dial offers,
 		// the one a stored off settles on.
 		// The self-heal for a disabled refusal stays for rows the catalogue does

@@ -1,8 +1,8 @@
 // Ask your rooms in the browser: a question sent while Clear chat is still on
 // its way waits for it, then goes to the new chat; nothing typed is lost.
 //
-// N1  Clear chat cleared on the server, its answer held back: a question sent meanwhile shows as sent, and stays
-//     in the box until it is answered, a read of the new chat meanwhile leaves it waiting, then it lands in the new
+// N1  Clear chat cleared on the server, its answer held back: a question sent meanwhile shows as sent, the box
+//     empty while it waits, a read of the new chat meanwhile leaves it waiting, then it lands in the new
 //     chat, with the rooms it was sent with, and gets its answer
 // N2  Clear chat held before it reaches the server and pressed again once the question is sent: the same,
 //     and a draft typed meanwhile stays in the box
@@ -188,17 +188,17 @@ try {
 		const asks1 = memoryAsks;
 		await send("Right after Clear chat QWORD-n1b?");
 		await expect(() => shownAsSent("Right after Clear chat QWORD-n1b?"), "N1 the question shows as sent while Clear chat is on its way");
-		assert(await box.inputValue() === "Right after Clear chat QWORD-n1b?", `N1 the question stays in the box while it waits; seen: ${await seen()}`);
+		assert(await box.inputValue() === "", `N1 the box is empty while the question waits; seen: ${await seen()}`);
 		// The page reads the chat when the window is shown again: that read finds the new chat before Clear chat's answer does.
 		const read = page.waitForResponse((r) => r.url().includes("/api/memory/ask/chat?") && r.request().method() === "GET");
 		await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 		await (await read).finished();
 		// The page has read the body and dealt with it: two frames after the body is in.
 		await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-		assert(await shownAsSent("Right after Clear chat QWORD-n1b?") && await box.inputValue() === "Right after Clear chat QWORD-n1b?", `N1 a read of the new chat leaves the question waiting; seen: ${await seen()}`);
+		assert(await shownAsSent("Right after Clear chat QWORD-n1b?") && await box.inputValue() === "", `N1 a read of the new chat leaves the question waiting, the box empty; seen: ${await seen()}`);
 		await release1();
 		await expect(async () => (await answered("n1b").count()) === 1, "N1 the question gets its answer in the new chat");
-		await expect(async () => await box.inputValue() === "", "N1 once answered, the box is empty");
+		assert(await box.inputValue() === "", `N1 once answered, the box is still empty; seen: ${await seen()}`);
 		assert(JSON.stringify(await questions()) === JSON.stringify(["Right after Clear chat QWORD-n1b?"]), `N1 the new chat shows that question alone; seen: ${await seen()}`);
 		const after1 = keptChat();
 		assert(after1.chatId !== before1.chatId && after1.exchanges.length === 1 && after1.exchanges[0].question === "Right after Clear chat QWORD-n1b?" && after1.exchanges[0].state === "answered", `N1 the new chat keeps the question and its answer; seen: ${await seen()}`);

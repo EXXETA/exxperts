@@ -23,6 +23,7 @@ import {
 } from "../src/room-box/card-text.js";
 import { authedFetch, freePort, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, type AuthedFetchInit } from "./smoke-server-process.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -104,6 +105,7 @@ async function turnProtection(server: Server, id: string, state: "on" | "off"): 
 /** The page at the computer, or as a phone or a shared server's member sees it through a stand-in of its client context. */
 async function openPage(browser: Browser, server: Server, as: { width?: number; context?: Record<string, unknown> } = {}): Promise<{ page: Page; close: () => Promise<void> }> {
 	const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: as.width ?? 1280, height: 900 } });
+	await keepARoute(context);
 	const page = await context.newPage();
 	if (as.context) {
 		const answer = as.context;

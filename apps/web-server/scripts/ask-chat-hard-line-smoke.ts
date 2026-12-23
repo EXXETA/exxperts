@@ -3,7 +3,8 @@
 // chat file (ask-your-rooms/chat.json in the app's state folder), never in a
 // room's folder, the logs or the browser's storage; New chat leaves them in no
 // file at all; and where nothing may be kept (a remote device, a shared
-// server without the askChatFolder slot), nothing is written.
+// server without the askChatFolder slot), nothing is written. And Stop reaches
+// only the question its own asker is running.
 //
 // H1  the words are in the chat file only, and after New chat in no file
 // H2  a write cut halfway leaves the old file readable, and New chat then
@@ -13,6 +14,9 @@
 // H4  past 200 questions a question is refused before any model call
 // H5  a remote device reaches neither chat route and its question keeps
 //     nothing; a shared server without the slot writes nothing
+// H6  Stop naming a running question's id stops nothing from a paired phone
+//     when the computer asked it, nor from another person on a shared server;
+//     its own asker's Stop stops it, also once the asking page has gone
 //
 // Each absence has its control through the same judge: the scan that finds no
 // words after New chat finds them in the chat file before it, and a refused
@@ -57,8 +61,10 @@ Object.assign(process.env, SMOKE_SERVER_AUTH_ENV, { HOME: home, USERPROFILE: hom
 delete process.env.EXXPERTS_STATE_HOME;
 delete process.env.EXXPERTS_DATA_DIR;
 
-// The model: answers "AWORD-x" to a question holding "QWORD-x", and counts what it is asked.
+// The model: answers "AWORD-x" to a question holding "QWORD-x", and counts what it is asked. A question holding
+// "HOLD" is held, its answer unwritten, until Stop cuts its call or the smoke lets it go.
 let modelCalls = 0;
+const held: Array<() => void> = [];
 const provider = http.createServer((req, res) => {
 	let raw = "";
 	req.on("data", (chunk) => { raw += chunk; });
@@ -67,18 +73,27 @@ const provider = http.createServer((req, res) => {
 		const body = JSON.parse(raw || "{}");
 		const asked = [...JSON.stringify(body.messages ?? "").matchAll(/QWORD-(\w+)/g)].pop()?.[1] ?? "none";
 		const sse = (event: string, payload: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
-		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-		sse("message_start", { type: "message_start", message: { id: `msg_${modelCalls}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
-		sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-		sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `AWORD-${asked} from memory.` } });
-		sse("content_block_stop", { type: "content_block_stop", index: 0 });
-		sse("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } });
-		sse("message_stop", { type: "message_stop" });
-		res.end();
+		const answer = () => {
+			if (res.writableEnded || res.destroyed) return;
+			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+			sse("message_start", { type: "message_start", message: { id: `msg_${modelCalls}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
+			sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+			sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `AWORD-${asked} from memory.` } });
+			sse("content_block_stop", { type: "content_block_stop", index: 0 });
+			sse("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } });
+			sse("message_stop", { type: "message_stop" });
+			res.end();
+		};
+		if (JSON.stringify(body.messages ?? "").includes("HOLD")) held.push(answer);
+		else answer();
 	});
 });
 
-/** Every file under `root` whose bytes hold `word`, relative to `root`. */
+/**
+ * Every file under `root` whose bytes hold `word`, relative to `root`, from one walk that lists each folder and then
+ * reads its files. A file or folder gone between its listing and its read throws, with its path: after the server has
+ * answered, nothing in its folders may still be moving.
+ */
 function filesHolding(root: string, word: string): string[] {
 	const found: string[] = [];
 	const walk = (dir: string) => {
@@ -91,6 +106,19 @@ function filesHolding(root: string, word: string): string[] {
 	};
 	walk(root);
 	return found.sort();
+}
+/**
+ * Whether the chat file holds `word`, for the one poll that reads while the server may still be saving the answer:
+ * a file gone between the listing and its read (the save's temporary copy, renamed over the chat) is not yet, and
+ * the poll looks again.
+ */
+function keptInChat(word: string): boolean {
+	try {
+		return filesHolding(askFolder, word).includes("chat.json");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw error;
+	}
 }
 const CHAT_FILE = path.relative(home, chatFile);
 
@@ -176,7 +204,7 @@ try {
 			await box.press("Enter");
 			await page.locator(".memory-chat-turn .bubble:not(.user)").filter({ hasText: answer }).waitFor({ timeout: 20_000 });
 			// The answer shows while it is written; it is kept once it is whole.
-			await waitUntil(() => filesHolding(askFolder, answer).includes("chat.json"), `${answer} is kept`);
+			await waitUntil(() => keptInChat(answer), `${answer} is kept`);
 		};
 		const newChatButton = page.getByRole("button", { name: "Clear chat" });
 
@@ -283,6 +311,7 @@ try {
 		await stop();
 	});
 
+	let local: { app: Awaited<typeof import("../src/server-app.js")>["app"]; auth: Record<string, string> } | undefined;
 	await row("H5 a remote device reaches neither chat route, and its question keeps nothing; the computer's own question is kept", async () => {
 		const { classifyRemoteRoute } = await import("../src/remote-route-policy.js");
 		assert(classifyRemoteRoute("GET", "/api/memory/ask/chat") === "local" && classifyRemoteRoute("DELETE", "/api/memory/ask/chat") === "local", "H5 both routes are the computer's own");
@@ -305,7 +334,51 @@ try {
 		assert(!fs.existsSync(askFolder) && filesHolding(home, "QWORD-phone5").length === 0, "H5 the phone's question kept nothing");
 		const fromComputer = await send("POST", "/api/memory/ask", false, { question: "What is QWORD-own5?", chatId: "first" });
 		assert(JSON.parse(fromComputer.body).chat?.exchanges?.length === 1 && JSON.stringify(filesHolding(home, "QWORD-own5")) === JSON.stringify([CHAT_FILE]), `H5 the computer's own question is kept: ${fromComputer.body}`);
+		local = { app, auth: { [AUTH_HEADER_NAME]: AUTH_TOKEN } };
+	});
+
+	await row("H6 Stop reaches only its own asker's running question: not from a paired phone, nor from another person; the asker's Stop stops it, also once its page has gone", async () => {
+		assert(local, "[setup] H6 runs on H5's server in this process");
+		const { app, auth } = local;
+		const post = async (url: string, as: Record<string, string>, payload: object) => {
+			const res = await app.inject({ method: "POST", url, headers: { ...auth, ...as }, payload });
+			return JSON.parse(res.body) as { stopped?: boolean; reason?: string };
+		};
+		const idOf = (word: string) => `smoke-question-${word}`;
+		const stop = async (word: string, as: Record<string, string>) => (await post("/api/memory/ask/stop", as, { askId: idOf(word) })).stopped;
+		/** `asker` asks a held question; `other` names its id and stops nothing; `asker` stops it. */
+		const onlyItsAsker = async (word: string, asker: Record<string, string>, other: Record<string, string>, who: string) => {
+			const before = held.length;
+			const ended = post("/api/memory/ask", asker, { question: `Hold QWORD-${word} HOLD?`, askId: idOf(word) });
+			await waitUntil(() => held.length > before, `[setup] H6 ${who}: the model holds the question`);
+			assert(await stop(word, other) === false, `H6 ${who}: Stop from the other stops nothing`);
+			assert(await stop(word, asker) === true, `H6 ${who}: the asker's own Stop stops it`);
+			const answer = await ended;
+			assert(answer.reason === "stopped", `H6 ${who}: the question ends stopped: ${JSON.stringify(answer)}`);
+		};
+		const phone = { "x-smoke-phone": "1" };
+		await onlyItsAsker("phone6", {}, phone, "the computer's question, a phone's Stop");
+		await onlyItsAsker("computer6", phone, {}, "a phone's question, the computer's Stop");
+		// Its page gone: the answer's stream is cut by the page, and the asker's Stop still reaches the model.
+		await app.listen({ port: 0, host: "127.0.0.1" });
+		const port = (app.server.address() as AddressInfo).port;
+		const connections = () => new Promise<number>((resolve, reject) => app.server.getConnections((error, count) => (error ? reject(error) : resolve(count))));
+		const gone = await connections();
+		const before = held.length;
+		const page = http.request({ host: "127.0.0.1", port, method: "POST", path: "/api/memory/ask", headers: { ...auth, "content-type": "application/json" } });
+		page.on("error", () => {});
+		page.end(JSON.stringify({ question: "Hold QWORD-gone6 HOLD?", askId: idOf("gone6"), stream: true }));
+		await waitUntil(() => held.length > before, "[setup] H6 the page gone: the model holds the question");
+		await waitUntil(async () => (await connections()) > gone, "[setup] H6 the page gone: its connection is open");
+		page.destroy();
+		await waitUntil(async () => (await connections()) === gone, "[setup] H6 the page gone: the server has seen it go");
+		assert(await stop("gone6", {}) === true, "H6 the asker's Stop reaches a question whose page has gone");
+		// On a shared server: two people.
+		const { registerServerHooks } = await import("../src/server-hooks.js");
+		registerServerHooks({ whoIsAsking: (req) => { const person = req.headers["x-smoke-person"]; return typeof person === "string" ? { person, space: "smoke-space" } : undefined; } });
+		await onlyItsAsker("ana6", { "x-smoke-person": "ana" }, { "x-smoke-person": "ben" }, "Ana's question, Ben's Stop");
 		await app.close();
+		local = undefined;
 	});
 
 	if (failures.length) throw new Error(`${failures.length} row(s) failed: ${failures.join("; ")}`);

@@ -133,6 +133,7 @@ export const SWEPT_ROUTES: readonly string[] = [
 	"POST /api/auth/login/cancel",
 	"POST /api/auth/logout",
 	"POST /api/memory/ask",
+	"POST /api/memory/ask/stop",
 	"POST /api/persistent-agents/:id/absorb/approve",
 	"POST /api/persistent-agents/:id/absorb/assess",
 	"POST /api/persistent-agents/:id/absorb/discuss",

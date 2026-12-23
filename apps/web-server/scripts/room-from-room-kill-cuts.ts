@@ -23,6 +23,15 @@ export function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
+/** A child run's last line on stderr when it ended by itself; process.exit never prints it. */
+export const ENDED_BY_ITSELF = "room-from-room child: ended by itself";
+/**
+ * How long a child run may take before it is killed and its cut fails. On a Mac the 626 children of M3 took 0.8 to
+ * 4.8 s each and the 210 of M18 0.9 to 2.1 s; the smoke runner ends a smoke at 600 s, and M3 took up to 330 s on the
+ * gate, so a stuck child still fails its row with its own line inside that.
+ */
+export const CHILD_CAP_MS = 90_000;
+
 const repoRoot = path.resolve(import.meta.dirname, "..", "..", "..");
 // A child run of this file: "create" makes a room from the kill source and "undo" undoes it, each may be killed at a
 // write; "check" is the next start, which scans for due tasks, sends the same request again and says what each room holds.
@@ -156,6 +165,12 @@ setRoomBoxForTests({ platform: "darwin", windows: null });
 
 const asPage = (method: "POST", url: string, payload: object) => app.inject({ method, url, headers: { [AUTH_HEADER_NAME]: AUTH_TOKEN }, payload });
 
+// A child run ends by itself once nothing is left to run, never through process.exit: on the Node the gate runs
+// (24.14.1), process.exit stops V8's worker threads before its heap, and one of them waiting for the main thread to
+// collect garbage then waits forever (memory-changes-child.ts says how it was sampled). Ending by itself, Node tears
+// the heap down first. Its last line on stderr says it ended so, which process.exit never prints.
+if (CHILD) process.once("beforeExit", () => process.stderr.write(`${ENDED_BY_ITSELF}\n`));
+
 if (CHILD === "create") {
 	// What the old room holds before: every Create and every Undo leaves exactly this. Written outside the counted folder.
 	fs.writeFileSync(path.join(home, "before.json"), JSON.stringify(killFacts(KILL_SOURCE)));
@@ -164,18 +179,14 @@ if (CHILD === "create") {
 	console.log(`CREATED ${answer.statusCode} ${JSON.parse(answer.body || "{}").code ?? ""}`);
 	// Right after the answer, as she finds the rooms.
 	console.log(`STATE ${JSON.stringify(killState())}`);
-	process.exit(0);
-}
-if (CHILD === "undo") {
+} else if (CHILD === "undo") {
 	// Undo of the Create a template holds, the new room unused: the old room asks, as the page does.
 	fs.writeFileSync(process.env.KILL_ARM!, "armed\n");
 	const answer = await asPage("POST", `/api/persistent-agents/${KILL_SOURCE}/new-room/undo`, { room: "kill-target" });
 	console.log(`UNDONE ${answer.statusCode} ${JSON.parse(answer.body || "{}").code ?? ""}`);
 	// Right after the answer, as she finds the rooms.
 	console.log(`STATE ${JSON.stringify(killState())}`);
-	process.exit(0);
-}
-if (CHILD === "check") {
+} else if (CHILD === "check") {
 	// The next start: a due scan of each room first, as the scan loop may run before anything reads the rooms.
 	const target = fs.readdirSync(agentsRoot).find((name) => name.startsWith("kill-target") && !name.includes(".purging-")) ?? null;
 	const scans = [KILL_SOURCE, ...(target ? [target] : [])].map((roomId) => scanPersistentRoomScheduleDueRuns({ roomId, now: KILL_DUE }).summary.created);
@@ -194,7 +205,6 @@ if (CHILD === "check") {
 		sourceHidden: remoteRoomExposure.isHidden(KILL_SOURCE),
 		state: killState(),
 	})}`);
-	process.exit(0);
 }
 
 function answerOf(answer: { statusCode: number; body: string }): string {
@@ -271,18 +281,58 @@ const thisFile = path.join(import.meta.dirname, "room-from-room-kill-cuts.ts");
 // keeps what the system already holds, so the next start reads the same either way. Only the disk's time goes, which
 // many runs side by side wait on.
 const noFlushPreload = `data:text/javascript,${encodeURIComponent('import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.fsyncSync = () => {}; syncBuiltinESMExports();')}`;
-/** A child run's output, and whether a kill ended it (Windows names no signal and exits with 1, as kill-at-write-harness.ts reads it). */
-function child(mode: "create" | "undo" | "check", childHome: string, kill?: Record<string, string>, env: Record<string, string> = {}): Promise<{ output: string; killed: boolean }> {
+/** What a child run left: its output, whether a kill at a write ended it, whether it met its cap, whether it ended by itself. */
+export type ChildRun = { output: string; killed: boolean; capped: boolean; byItself: boolean; seconds: number; pid: number | undefined; command: string };
+
+/**
+ * Runs `node <args>` and waits until it closes or meets `capMs`. At its cap a child is sent SIGKILL and the wait ends
+ * there, without waiting for its exit or for its output to close: a child stuck in Node's exit does not run a SIGTERM
+ * listener, and one that ended with its output still held open would never close. A kill at a write is SIGKILL too
+ * (Windows names no signal and exits with 1, as kill-at-write-harness.ts reads it); only the cap sets `capped`.
+ */
+export function runCapped(args: string[], options: { env: NodeJS.ProcessEnv; cwd?: string; capMs: number; command: string }): Promise<ChildRun> {
 	return new Promise((resolve) => {
-		const proc = spawn(process.execPath, ["--import", tsxLoader, "--import", noFlushPreload, ...(kill ? ["--import", killPreload] : []), thisFile], {
-			cwd: path.join(repoRoot, "apps", "web-server"),
-			// One compile cache for every child run, so each after the first loads the server's modules already compiled.
-			env: { ...process.env, NODE_COMPILE_CACHE: path.join(tempRoot, "compile-cache"), ROOM_FROM_ROOM_CHILD: mode, ROOM_FROM_ROOM_HOME: childHome, HOME: childHome, USERPROFILE: childHome, EXXPERTS_CODING_AGENT_DIR: path.join(childHome, ".exxperts", "agent"), EXXETA_PERSISTENT_AGENTS_ROOT: path.join(childHome, ".exxperts", "app", "personalized-agents"), ...env, ...(kill ?? {}) },
-		});
+		const began = Date.now();
+		const proc = spawn(process.execPath, args, { cwd: options.cwd, env: options.env });
 		let output = "";
+		let done = false;
+		const end = (killed: boolean, capped: boolean) => {
+			if (done) return;
+			done = true;
+			clearTimeout(cap);
+			resolve({ output, killed, capped, byItself: output.includes(ENDED_BY_ITSELF), seconds: (Date.now() - began) / 1000, pid: proc.pid, command: options.command });
+		};
 		proc.stdout.on("data", (chunk) => { output += String(chunk); });
 		proc.stderr.on("data", (chunk) => { output += String(chunk); });
-		proc.on("close", (code, signal) => resolve({ output, killed: signal === "SIGKILL" || (process.platform === "win32" && code === 1) }));
+		proc.on("close", (code, signal) => end(signal === "SIGKILL" || (process.platform === "win32" && code === 1), false));
+		const cap = setTimeout(() => {
+			proc.kill("SIGKILL");
+			end(false, true);
+		}, options.capMs);
+	});
+}
+
+/** Why a child run is a problem of its row, or null: it met its cap, or it ended neither by a kill at a write nor by itself. */
+export function childProblem(run: ChildRun, capMs = CHILD_CAP_MS): string | null {
+	const tail = run.output.trim().split("\n").slice(-6).join(" | ").slice(-1500) || "(nothing)";
+	if (run.capped) return `${run.command} had not ended after ${capMs / 1000} s and was killed at its cap; its output ended: ${tail}`;
+	if (!run.killed && !run.byItself) return `${run.command} ended after ${run.seconds.toFixed(1)} s, but not by itself (process.exit or an error); its output ended: ${tail}`;
+	return null;
+}
+
+/** A child run of this file, under its cap. */
+function child(mode: "create" | "undo" | "check", childHome: string, kill?: Record<string, string>, env: Record<string, string> = {}): Promise<ChildRun> {
+	const set: Record<string, string> = { ROOM_FROM_ROOM_CHILD: mode, ...env, ...(kill ?? {}) };
+	// What tells one child run from another, for a problem line: its mode, its cut, and whether the Create is ticked.
+	const named = Object.entries(set).filter(([name]) => ["ROOM_FROM_ROOM_CHILD", "KILL_STEP", "KILL_HOW", "KILL_AGAIN"].includes(name));
+	if (process.env.ROOM_FROM_ROOM_TICKED) named.push(["ROOM_FROM_ROOM_TICKED", process.env.ROOM_FROM_ROOM_TICKED]);
+	const args = ["--import", tsxLoader, "--import", noFlushPreload, ...(kill ? ["--import", killPreload] : []), thisFile];
+	return runCapped(args, {
+		cwd: path.join(repoRoot, "apps", "web-server"),
+		// One compile cache for every child run, so each after the first loads the server's modules already compiled.
+		env: { ...process.env, NODE_COMPILE_CACHE: path.join(tempRoot, "compile-cache"), ROOM_FROM_ROOM_HOME: childHome, HOME: childHome, USERPROFILE: childHome, EXXPERTS_CODING_AGENT_DIR: path.join(childHome, ".exxperts", "agent"), EXXETA_PERSISTENT_AGENTS_ROOT: path.join(childHome, ".exxperts", "app", "personalized-agents"), ...set },
+		capMs: CHILD_CAP_MS,
+		command: `the ${mode} child in ${path.basename(childHome)} (node ${kill ? "with the kill preload " : ""}${path.basename(thisFile)}, ${named.map(([name, value]) => `${name}=${value}`).join(" ")})`,
 	});
 }
 
@@ -316,12 +366,15 @@ export type Cut = { step: TracedStep; how: string };
 type KillFacts = ReturnType<typeof killFacts>;
 
 /** Runs a child in a copy of `template` with the preload counting its writes from its arm on: traced, cut at a step, or failing one. */
-export async function childAt(mode: "create" | "undo", template: string, name: string, cut?: Cut | "trace"): Promise<{ output: string; killed: boolean; home: string; steps: TracedStep[] }> {
+export async function childAt(mode: "create" | "undo", template: string, name: string, cut?: Cut | "trace"): Promise<ChildRun & { home: string; steps: TracedStep[] }> {
 	const stepHome = path.join(tempRoot, name);
 	fs.cpSync(template, stepHome, { recursive: true });
 	const trace = `${stepHome}.trace`;
 	const env = { KILL_ROOT: path.join(stepHome, ".exxperts", "app"), KILL_ARM: `${stepHome}.arm`, ...(cut === "trace" ? { KILL_TRACE: trace, KILL_STEP: "0" } : cut ? { KILL_STEP: String(cut.step.step), KILL_HOW: cut.how } : {}) };
 	const run = await child(mode, stepHome, env);
+	// A traced run is never killed: one that met its cap or did not end by itself fails its row here.
+	const problem = cut === "trace" ? childProblem(run) : null;
+	if (problem) throw new Error(problem);
 	const steps = cut === "trace" ? fs.readFileSync(trace, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as TracedStep) : [];
 	return { ...run, home: stepHome, steps };
 }
@@ -373,14 +426,26 @@ export const cutRunner = (inPool: CutPool) => async function runCuts(mode: "crea
 	await inPool(cuts, async (cut) => {
 		const say = (what: string) => problems.push(`${mode} step ${cut.step.step} ${cut.how} (${cut.step.op} ${path.basename(cut.step.target)}): ${what}`);
 		const run = await childAt(mode, template, `${mode}-${cut.step.step}-${cut.how}`, cut);
+		// A run that met its cap is a problem of its own, and nothing after it is judged.
+		if (run.capped) {
+			say(childProblem(run)!);
+			return;
+		}
 		if (cut.how === "fail") {
 			if (run.killed) say(`the failed write killed the run: ${run.output.slice(-1500)}`);
+			else if (!run.byItself) say(childProblem(run)!);
 			for (const problem of answeredProblems(mode, run.output, before)) say(problem);
 		} else if (!run.killed) {
 			say(`the kill never came: ${run.output.slice(-1500)}`);
 			return;
 		}
-		const checked = (await child("check", run.home, undefined, { KILL_AGAIN: mode })).output;
+		const next = await child("check", run.home, undefined, { KILL_AGAIN: mode });
+		const nextProblem = childProblem(next);
+		if (nextProblem) {
+			say(`the next start: ${nextProblem}`);
+			return;
+		}
+		const checked = next.output;
 		const line = lineOf(checked, "CHECK");
 		if (!line) {
 			say(`the next start failed: ${checked.slice(-1500)}`);

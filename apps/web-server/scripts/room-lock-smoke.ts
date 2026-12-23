@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import os, { hostname } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { AGENT, answerIsHeld, AT_ONCE_MS, EDITIONS, endChild, exited, firstTurnProblems, lanes, pool, preload, readJsonAnswer, releaseAnswer, roomProblems, roomUrl, runRestartParts, runStep, sendTurn, startServer, tempRoot, templateCopy, THREAD, traceSave, waitReady, wanted, webServerDir, type Child, type Run, type Save, type TraceStep } from "./kill-at-write-harness.js";
+import { AGENT, agentsRootOf, answerIsHeld, AT_ONCE_MS, EDITIONS, endChild, exited, firstTurnProblems, lanes, pool, preload, readJsonAnswer, releaseAnswer, roomProblems, roomUrl, runRestartParts, runStep, sendTurn, startServer, tempRoot, templateCopy, THREAD, traceSave, waitReady, wanted, webServerDir, type Child, type Run, type Save, type TraceStep } from "./kill-at-write-harness.js";
 import { keptPort, SMOKE_AUTH_HEADERS } from "./smoke-server-process.js";
 import { waitEvery } from "./smoke-wait.js";
 
@@ -620,6 +620,16 @@ function liveWindowRow(edition: Edition): Promise<string[]> {
 	});
 }
 
+/** What the fake model says first in an answer it holds. */
+const HELD_ANSWER = "A held answer begins.";
+
+/** Whether the conversation's own file holds an answer of the assistant's with this text. */
+function landedInFile(home: string, text: string): boolean {
+	const file = path.join(agentsRootOf(home), AGENT, "runtime", "threads", `${THREAD}.json`);
+	const items: Array<{ kind?: string; text?: string }> = JSON.parse(fs.readFileSync(file, "utf-8")).items ?? [];
+	return items.some((item) => item.kind === "assistant" && String(item.text ?? "").includes(text));
+}
+
 /** A turn cooking with its window gone keeps the lock, here and on a live server beside it, until it lands. */
 function liveCookingRow(edition: Edition): Promise<string[]> {
 	return onDataFolder(edition, {}, async ({ run, start, startBeside }) => {
@@ -632,8 +642,11 @@ function liveCookingRow(edition: Edition): Promise<string[]> {
 		const problems: string[] = [];
 		if ((await roomCard(run)).activeLock?.surface !== "web") problems.push("a detached turn's server shows no lock");
 		if ((await roomCard(beside)).activeLock?.surface !== "web") problems.push("a live server beside a detached turn shows no lock");
+		if (landedInFile(run.home, HELD_ANSWER)) problems.push("the held answer was in the conversation's file before the model finished it, so its landing proves nothing here");
 		releaseAnswer(hold);
 		await waitUntil(async () => (await roomCard(run)).activeLock === null, "the landed turn gave the room back");
+		// A detached turn lands its answer, then lets the room go: by the time the room shows free, the answer is in the file.
+		if (!landedInFile(run.home, HELD_ANSWER)) problems.push("the room was given back before the held answer was in the conversation's file");
 		return problems;
 	});
 }

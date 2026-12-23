@@ -16,6 +16,7 @@ import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, free
 import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { CHANGE_FOLDER, LOCATION, TYPE_THE_PATH, USE_THIS_FOLDER } from "../src/room-box/card-text.js";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -91,6 +92,7 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+		await keepARoute(page.context());
 		await openAppHome(page, baseUrl);
 		const card = page.locator(".persistent-agent-card").filter({ hasText: "Client Desk" });
 		await card.waitFor({ timeout: 10_000 });

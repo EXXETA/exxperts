@@ -42,7 +42,7 @@ export const ASK_EXCHANGE_CUT_MS = 2 * 60_000;
 export type StoredAskChat = { state: "kept"; chat: AskChat; newlyCut: boolean; partial: boolean } | { state: "unreadable" };
 
 /** How a question ends, as the exchange keeps it. */
-export type AskOutcome = Omit<Extract<AskExchange, { state: "answered" }>, keyof ExchangeBase> | Omit<Extract<AskExchange, { state: "failed" }>, keyof ExchangeBase>;
+export type AskOutcome = Omit<Extract<AskExchange, { state: "answered" }>, keyof ExchangeBase> | Omit<Extract<AskExchange, { state: "failed" }>, keyof ExchangeBase> | Omit<Extract<AskExchange, { state: "stopped" }>, keyof ExchangeBase>;
 
 export type AskStart =
 	| { is: "started"; chat: AskChat; exchangeId: string }
@@ -74,6 +74,7 @@ function readExchange(raw: unknown, now: number): AskExchange | undefined {
 		return { ...base, state: "answered", answer: e.answer, sources: strings(e.sources), provider: typeof e.provider === "string" ? e.provider : "", ...(typeof e.note === "string" ? { note: e.note } : {}) };
 	}
 	if (e.state === "failed" && typeof e.message === "string") return { ...base, state: "failed", message: e.message };
+	if (e.state === "stopped" && typeof e.answer === "string") return { ...base, state: "stopped", answer: e.answer, sources: strings(e.sources), provider: typeof e.provider === "string" ? e.provider : "" };
 	return undefined;
 }
 

@@ -29,7 +29,7 @@ import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
 import { SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD } from "../../web-ui/src/settings-look.js";
 import { MODE_NAMES } from "../src/room-box/card-text.js";
-import { answered, assert, closeWindow, contrast, DARK, desktop, goToPage, installColourTools, installReach, isPhone, LIGHT, LOOK_FILE, lookPages, navItem, nearColour, notLookPageFilesAfterLook, pagesOf, phone, requestsFromNow, ROOM_ORDER, rulesOutsideRoots, same, SETTINGS_ORDER, SWITCH_CLASS, type Theme, type Window as LookWindow } from "./settings-look-smoke-parts.js";
+import { answered, assert, closeWindow, contrast, DARK, desktop, goToPage, installColourTools, installReach, isNearColour, isPhone, LIGHT, LOOK_FILE, lookPages, navItem, nearColour, notLookPageFilesAfterLook, pagesOf, phone, requestsFromNow, ROOM_ORDER, rulesOutsideRoots, same, SETTINGS_ORDER, SWITCH_CLASS, type Theme, type Window as LookWindow } from "./settings-look-smoke-parts.js";
 import { clickSidebarGear } from "./smoke-open-app.js";
 
 const waitUntil = waitEvery(100);
@@ -1172,14 +1172,14 @@ async function checkMenu(browser: Browser): Promise<void> {
 		if (!onPhone) {
 			const first = menu.locator(".ai-profile-menu-item").first();
 			await first.hover();
-			nearColour((await settled(readMenu, (read) => read.items[0].fill === tint(theme, 0.08), "the hover settles")).items[0].fill, tint(theme, 0.08), `${at}: an item under the pointer`);
+			nearColour((await settled(readMenu, (read) => isNearColour(read.items[0].fill, tint(theme, 0.08)), "the hover settles")).items[0].fill, tint(theme, 0.08), `${at}: an item under the pointer`);
 			await menu.locator(".ai-profile-menu-item.danger").hover();
-			const redHover = (await settled(readMenu, (read) => read.items.at(-1)!.fill === tint(theme, 0.08), "the hover settles")).items.at(-1)!;
+			const redHover = (await settled(readMenu, (read) => isNearColour(read.items.at(-1)!.fill, tint(theme, 0.08)), "the hover settles")).items.at(-1)!;
 			same(redHover.words, red.words, `${at}: the red item stays red under the pointer`);
 			await first.hover();
 			// Pressed, then let go away from it so nothing is chosen; the press left the focus on it, so Escape is the menu's.
 			await page.mouse.down();
-			nearColour((await settled(readMenu, (read) => read.items[0].fill === tint(theme, 0.12), "the press settles")).items[0].fill, tint(theme, 0.12), `${at}: an item pressed`);
+			nearColour((await settled(readMenu, (read) => isNearColour(read.items[0].fill, tint(theme, 0.12)), "the press settles")).items[0].fill, tint(theme, 0.12), `${at}: an item pressed`);
 			await page.mouse.move(5, 5);
 			await page.mouse.up();
 			await page.keyboard.press("Escape");
@@ -1194,7 +1194,7 @@ async function checkMenu(browser: Browser): Promise<void> {
 			const item = menu.locator(".ai-profile-menu-item").first();
 			await waitUntil(async () => item.evaluate((element) => element === document.activeElement), `${at}: the keyboard lands on the first item`);
 			same(await ringOf(item), [true, "solid", "2px"], `${at}: the keyboard's ring on an item`);
-			nearColour((await settled(readMenu, (read) => read.items[0].fill === tint(theme, 0.08), "the fill settles")).items[0].fill, tint(theme, 0.08), `${at}: an item with the keyboard`);
+			nearColour((await settled(readMenu, (read) => isNearColour(read.items[0].fill, tint(theme, 0.08)), "the fill settles")).items[0].fill, tint(theme, 0.08), `${at}: an item with the keyboard`);
 			await item.evaluate((element) => { (element as HTMLButtonElement).disabled = true; });
 			// A fade to grey ends first.
 			await page.evaluate(() => { for (const run of document.getAnimations()) run.finish(); });

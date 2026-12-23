@@ -10,6 +10,7 @@ import { pollWhileShown } from "../visible-poll";
 import type { HomeView } from "../../../web-server/src/home-view";
 import { roomControls } from "../../../web-server/src/shared-room-label";
 import { MemoryAsk } from "./memory-ask";
+import { showChat, useAskYourRooms } from "../ask-your-rooms-store";
 
 /** Open items a room shows; never "more" for a single one. */
 const SHOWN = 4;
@@ -226,8 +227,10 @@ function HomeCards({ waiting }: { waiting: Waiting[] }) {
 
 /** Home: one box to all rooms or into one of them, what waits for the person, every open item, and what comes up. */
 export function HomePage({ sidebar, notices, onConnectAi }: { /** The one sidebar (rooms-sidebar.tsx). */ sidebar: ReactNode; notices: ReactNode; /** No AI is connected: where the person connects one. */ onConnectAi?: () => void }) {
-	const [asking, setAsking] = useState(false);
 	const { remote, capability } = useRemoteClientContext();
+	// Where Ask can't be used, Home always shows its own start.
+	const canAsk = !(remote && capability === "read-only");
+	const asking = useAskYourRooms().chatOpen && canAsk;
 	const waiting = useWaiting();
 	// Back from the chat, Home shows from its top.
 	const page = useRef<HTMLDivElement>(null);
@@ -244,7 +247,7 @@ export function HomePage({ sidebar, notices, onConnectAi }: { /** The one sideba
 						<button type="button" className="rs-btn" onClick={onConnectAi}>Connect AI</button>
 					</div>
 				)}
-				{!(remote && capability === "read-only") && <MemoryAsk open={asking} onOpen={setAsking} />}
+				{canAsk && <MemoryAsk open={asking} onOpen={showChat} />}
 				{!asking && <HomeCards waiting={waiting} />}
 			</div>
 		</div>

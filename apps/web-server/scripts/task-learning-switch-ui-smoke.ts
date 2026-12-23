@@ -17,6 +17,7 @@ import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, free
 import { startSmokeServer } from "./smoke-server-start.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { assert, DARK, desktop, goToPage, LIGHT, phone, same, type Theme } from "./settings-look-smoke-parts.js";
 import { TASK_LEARNING_LABEL, TASK_LEARNING_ROOM_OFF_LABEL } from "../../web-ui/src/components/scheduled-tasks.js";
 
@@ -112,6 +113,7 @@ async function listWithoutLearning(page: Page): Promise<void> {
 async function openPage(browser: Browser, before?: (page: Page) => Promise<void>, screen = desktop()): Promise<Page> {
 	// Motion as a person has it by default: a switch that slides is seen to slide.
 	const context = await browser.newContext({ ...screen, reducedMotion: "no-preference" });
+	await keepARoute(context);
 	// tsx wraps named functions in a helper the page does not have.
 	await context.addInitScript("globalThis.__name = (target) => target");
 	await context.addInitScript(FRAME_RECORDER);

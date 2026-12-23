@@ -22,6 +22,7 @@ import * as skillCopy from "../../web-ui/src/skill-source-copy.js";
 import { ADD_SKILL_WAYS, ADD_TO_LIBRARY, REPLACE_SKILL, replaceSkillQuestion, replacesOtherSkillLine, SKILL_BY_HAND_TAG, skillChangedSinceReviewLine, SKILL_FILES_LINES, skillNameTakenByOtherLine, SKILL_PAGE_BACK_NAME, skillPickNameLine, skillScriptsCount, skillTooBigLine } from "../../web-ui/src/skill-source-copy.js";
 import { SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD } from "../../web-ui/src/settings-look.js";
 import { closeBrowser } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -339,6 +340,7 @@ try {
 	};
 	for (const look of ["old", "new"] as const) {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await keepARoute(context);
 		if (look === "old") await context.addInitScript(([key, old]) => localStorage.setItem(key, old), [SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD]);
 		const lookPage = await context.newPage();
 		await openAppHome(lookPage, baseUrl);

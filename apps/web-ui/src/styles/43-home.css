@@ -66,20 +66,20 @@
 }
 @media (prefers-reduced-motion: reduce) { .home-waits.is-works > i, .memory-chat-line.is-asking::before { animation: none; } }
 
-/* ASK YOUR ROOMS (memory-ask.tsx): the room's message box; a question opens a chat of its own. */
-.landing.home-view > :is(.memory-ask-home, .memory-chat) { max-width: var(--home-ask-width); }
+/* ASK YOUR ROOMS (memory-ask.tsx): the room's message box (ComposerInput, 16-composer.css); a question opens a chat of its own. */
+.landing.home-view > .memory-ask-home { max-width: var(--home-ask-width); }
 /* Its menus open over the cards below. */
 .landing.home-view > .memory-ask-home { position: relative; z-index: 1; margin-top: 8px; }
 .composer.memory-ask-box { width: 100%; margin: 0; padding: 0; border: 0; background: none; }
 /* Near the top of Home the box never rides up with a phone's keyboard (38-phone.css): that lift is for a box at the bottom. */
 .memory-ask-home .composer.memory-ask-box { transform: none; }
-.memory-ask-box .composer-box { display: flex; flex-direction: row; align-items: flex-end; gap: 10px; min-height: 0; padding: 12px 12px 12px 18px; }
-.memory-ask-box.composer textarea { flex: 1; width: 100%; min-height: 30px; max-height: 200px; padding: 4px 0; border: 0; background: none; box-shadow: none; color: var(--fg); font: inherit; font-size: 15px; line-height: 22px; resize: none; outline: none; }
-.memory-ask-box .send-btn { position: static; flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; }
 .ask-under-row { display: flex; justify-content: space-between; padding: 6px 4px 0 10px; }
 .ask-menu { position: relative; min-width: 0; }
 /* How many characters are left, beside the model, once a question nears the most it can hold. */
 .ask-count { margin-left: auto; padding: 4px 8px; color: var(--exx-text-muted); font-size: 13px; }
+/* A paste longer than the box takes: its own row under the menus, lined up with the room menu's words. */
+.landing .ask-cut-line { margin: 2px 0 0; padding: 0 12px 0 18px; color: var(--exx-text-muted); font-size: 13px; }
+.landing .ask-cut-line:empty { margin: 0; }
 .ask-menu-btn { padding: 4px 8px; border: 0; border-radius: 7px; background: none; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
 .ask-menu-btn:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--exx-text) 8%, transparent); }
 .ask-menu.is-rooms .ask-menu-btn { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--exx-text-muted); }
@@ -100,18 +100,22 @@
 .memory-ask-ideas { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
 .memory-ask-ideas button { padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--exx-text-soft); font: inherit; font-size: 13px; cursor: pointer; }
 .memory-ask-ideas button:hover { background: color-mix(in srgb, var(--exx-text) 6%, transparent); color: var(--fg); }
-.memory-chat { display: flex; flex: none; flex-direction: column; min-height: calc(100vh - 40px); --chat-rail-width: 780px; }
-.memory-chat-head { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; padding: 14px 0; background: var(--bg); }
-/* The page's air above the head is covered too, so no answer shows through it. */
-.memory-chat-head::before { content: ""; position: absolute; right: 0; bottom: 100%; left: 0; height: 80px; background: var(--bg); }
+/* The open chat fills the page below whatever stands above it: its head, then its messages, which scroll as a room's do
+   (chat-scroll.tsx, 03-room-shell.css) across the page's width, then the box on the window's bottom edge. */
+.landing.home-view:has(> .memory-chat) { overflow: hidden; padding-bottom: 0; }
+.landing.home-view > .memory-chat { display: flex; flex: 1 1 auto; flex-direction: column; width: 100%; max-width: none; min-height: 0; --chat-rail-width: 780px; }
+.memory-chat > :is(.memory-chat-head, .memory-ask-box) { box-sizing: border-box; width: min(var(--home-ask-width), 100%); margin-inline: auto; }
+.memory-chat-head { display: flex; justify-content: space-between; padding: 14px 0; }
 :is(.memory-chat-head, .memory-chat-line) button { padding: 0; border: 0; background: none; color: var(--exx-text-muted); font: inherit; font-size: 13.5px; cursor: pointer; }
 .memory-chat-head button:hover { color: var(--fg); }
-.memory-chat-thread { flex: 1; display: flex; flex-direction: column; gap: 28px; padding: 12px 0 28px; }
-.memory-chat-turn { display: flex; flex-direction: column; gap: 18px; }
+/* Its own rows keep to the messages' width, as a room's rows do. */
+.memory-chat-thread > :is(.memory-chat-line, .transcript-turn > :is(.memory-chat-line, .memory-chat-from)) { box-sizing: border-box; width: min(var(--chat-rail-width), 100%); }
+/* An empty chat offers its ideas in its middle, where a room shows its start. */
+.memory-chat-ideas { margin: auto; }
 .landing .memory-chat-line { margin: 0; color: var(--exx-text-muted); font-size: 14px; }
 .memory-chat-line button { text-decoration: underline; }
 .memory-chat-line.is-asking::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 10px; border-radius: 50%; background: var(--exx-plan); animation: home-works 1.2s ease-in-out infinite alternate-reverse; }
 .memory-chat-from { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -8px; }
 .memory-chat-from button { padding: 3px 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--exx-plan) 14%, transparent); color: var(--exx-plan); font: inherit; font-size: 12.5px; cursor: pointer; }
-.memory-chat .memory-ask-box { position: sticky; bottom: 0; padding-bottom: 20px; background: var(--bg); }
-.memory-chat-end { scroll-margin-bottom: 130px; }
+/* :root:root: the light theme clears every box's background (16-composer.css); this one keeps the page's. */
+:root:root .memory-chat .memory-ask-box { padding-bottom: 20px; background: var(--bg); }

@@ -324,7 +324,7 @@ try {
 		const tag = "againcontinue";
 		const room = await openRoom("Deaf Continue Room");
 		room.ws.send({ type: "prompt", id: `${tag}asked`, text: `Never stop. ${DROPPED_MARKER}:${tag} ${DEAF_MARKER}:${tag}`, shown: { text: `Never stop ${tag}`, files: [] } });
-		// The runtime asks again after each lost connection (about 14 s in all): the room settles only after the last try.
+		// The runtime asks again after each lost connection (about 7 s in all, the rig's retry waits): the room settles only after the last try.
 		await room.ws.waitFor((frame) => frame.event?.type === "agent_end", `${tag}: the dropped answer ends`);
 		await waitUntil(async () => !(await inFlight(room.roomId)), `${tag}: the dropped answer settled`, 60_000);
 		const dropped = await itemsOf(room);

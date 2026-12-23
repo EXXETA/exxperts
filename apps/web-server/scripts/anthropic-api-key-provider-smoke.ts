@@ -277,8 +277,8 @@ try {
 	// The models it suggests: the sign-in's default, tagged.
 	const keyCatalog = (await api(`/api/persistent-agent-ai-profiles/model-catalog?provider=${KEY_PROVIDER}`)).body;
 	const signInCatalog = (await api("/api/persistent-agent-ai-profiles/model-catalog?provider=anthropic")).body;
-	assert(keyCatalog?.suggested === signInCatalog?.suggested && keyCatalog?.suggested === "claude-opus-5-5" && keyCatalog.models.filter((model: any) => model.suggestedDefault).map((model: any) => model.id).join() === "claude-opus-5-5", `the key suggests the sign-in's default, got ${keyCatalog?.suggested} against ${signInCatalog?.suggested}`);
-	pass("the key suggests the sign-in's default model, Opus 5.5, with its tag");
+	assert(keyCatalog?.suggested === signInCatalog?.suggested && keyCatalog?.suggested === "claude-opus-5-6" && keyCatalog.models.filter((model: any) => model.suggestedDefault).map((model: any) => model.id).join() === "claude-opus-5-6", `the key suggests the sign-in's default, got ${keyCatalog?.suggested} against ${signInCatalog?.suggested}`);
+	pass("the key suggests the sign-in's default model, Opus 5.6, with its tag");
 
 	// Models Anthropic's API refuses are not offered, on the key or the sign-in; Haiku 4.5, which it still serves, is.
 	const REFUSED = ["claude-opus-4-5", "claude-opus-4-5-20251101", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929"];

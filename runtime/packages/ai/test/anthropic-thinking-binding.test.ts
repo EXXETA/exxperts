@@ -3,7 +3,7 @@ import { getModel } from "../src/models.js";
 import { streamAnthropic, streamSimpleAnthropic } from "../src/providers/anthropic.js";
 import type { Context, Model } from "../src/types.js";
 
-// Claude Fable 5.1 and 5.2, Mythos 5.1 and the 5.5 models bind every thinking block to the
+// Claude Fable 5.1 and 5.2, Mythos 5.1 and the 5.5 and 5.6 models bind every thinking block to the
 // exact prefix it was produced under, and this app rebuilds the system prompt with
 // live room state on every turn. The provider opts those models into the
 // documented remedy (drop the stale block, answer anyway) and records what the
@@ -124,9 +124,9 @@ describe("thinking-block binding on the models that enforce it", () => {
 		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
 		expect(beta).toContain(BINDING_BETA);
 		expect(beta).toContain("oauth-2025-04-20");
-		// The subscription refuses Fable 5.2 below this Claude Code version.
+		// The subscription refuses Fable 5.2 below Claude Code 2.1.290; this is past it.
 		const headers = (mockState.constructorOpts?.defaultHeaders ?? {}) as Record<string, string>;
-		expect(headers["user-agent"]).toBe("claude-cli/2.1.290");
+		expect(headers["user-agent"]).toBe("claude-cli/2.1.354");
 	});
 
 	it("claude-opus-5-5 asks the API to drop a block bound to a different prefix (API key path)", async () => {
@@ -169,6 +169,22 @@ describe("thinking-block binding on the models that enforce it", () => {
 		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
 		expect(beta).toContain(BINDING_BETA);
 		expect(beta).toContain("oauth-2025-04-20");
+	});
+
+	it.each(["claude-opus-5-6", "claude-sonnet-5-6"])("%s asks the API to drop a block bound to a different prefix (API key path)", async (modelId) => {
+		const { params, beta } = await requestWithReasoning(modelId, API_KEY);
+		expect(params.thinking.type).toBe("adaptive");
+		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
+		expect(beta).toContain(BINDING_BETA);
+	});
+
+	it.each(["claude-opus-5-6", "claude-sonnet-5-6"])("%s carries the same field and beta on the subscription (OAuth) path, which asks for this Claude Code version", async (modelId) => {
+		const { params, beta } = await requestWithReasoning(modelId, OAUTH_KEY);
+		expect(params.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
+		expect(beta).toContain(BINDING_BETA);
+		expect(beta).toContain("oauth-2025-04-20");
+		const headers = (mockState.constructorOpts?.defaultHeaders ?? {}) as Record<string, string>;
+		expect(headers["user-agent"]).toBe("claude-cli/2.1.354");
 	});
 
 	// The negative case: the earlier Claude 5 rows are not bound and must stay

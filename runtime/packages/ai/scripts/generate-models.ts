@@ -439,18 +439,20 @@ function applyThinkingLevelMetadata(model: Model<any>): void {
 	// and returns a 400 only at xhigh or max; this app sends off as disabled
 	// with no effort (the API default, medium), so it keeps "off"
 	// (platform.claude.com/docs/en/models/haiku-5-5/whats-new-haiku-5-5).
+	// Opus 5.6 and Sonnet 5.6 (released 2026-12-21) always think: both answer
+	// disabled and between_tools with a 400, so neither row has an "off".
 	// Opus 5, Sonnet 5 and the rest accept disabled and keep "off".
 	// models.dev publishes the same effort ladder for Opus 5 and Fable 5,
 	// so the ladder cannot be the rule; the family is, on every provider that
 	// carries it (Bedrock and Vertex prefixes and the gateways' dotted spellings
-	// included), the way the GPT-5 rows pin off to null above. The Opus 5.5
-	// and Sonnet 5.5 patterns require the minor version to end there, so
+	// included), the way the GPT-5 rows pin off to null above. The Opus and
+	// Sonnet pattern requires the minor version to end there, so
 	// claude-opus-5 and claude-sonnet-5 stay untouched.
 	// A room that already stores "off" for one of these models is settled by
 	// clampThinkingLevel (src/models.ts) to "minimal", the cheapest thinking
 	// rung it lists (the Anthropic rows leave minimal unmapped), and the
 	// provider sends that as effort "low", the same rung the dial shows as low.
-	if (/claude-(fable|mythos)-|claude-(opus|sonnet)-5[-.]5(?:$|[^0-9])/.test(model.id.toLowerCase())) {
+	if (/claude-(fable|mythos)-|claude-(opus|sonnet)-5[-.][56](?:$|[^0-9])/.test(model.id.toLowerCase())) {
 		mergeThinkingLevelMap(model, { off: null });
 	}
 	// The thinking type, not an effort: anthropic.ts sends it in place of "disabled".
@@ -1522,6 +1524,30 @@ async function generateModels() {
 			},
 			contextWindow: 1000000,
 			maxTokens: 64000,
+		});
+	}
+
+	// Add missing Claude Opus 5.6 and Sonnet 5.6 (both released 2026-12-21)
+	// until models.dev includes them. They take all five efforts, so xhigh and
+	// max are pinned as for Haiku 5.5 below; their "off" is dropped with the
+	// family's. The cache write price is the 5-minute one.
+	for (const { id, name, cost } of [
+		{ id: "claude-opus-5-6", name: "Claude Opus 5.6", cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } },
+		{ id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
+	]) {
+		if (allModels.some(m => m.provider === "anthropic" && m.id === id)) continue;
+		allModels.push({
+			id,
+			name,
+			api: "anthropic-messages",
+			baseUrl: "https://api.anthropic.com",
+			provider: "anthropic",
+			reasoning: true,
+			thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+			input: ["text", "image"],
+			cost,
+			contextWindow: 1000000,
+			maxTokens: 128000,
 		});
 	}
 

@@ -39,7 +39,7 @@ try {
 	const key = catalog.providers.find((provider) => provider.providerId === KEY_PROVIDER);
 	assert(key, "the key is in the catalog");
 	const tagged = roomModels.taggedRecommendation(key, catalog);
-	assert(tagged.memory?.provider === KEY_PROVIDER && tagged.memory.model === "claude-opus-5-5", `the pickers tag the sign-in's recommended memory model on the key, got ${JSON.stringify(tagged.memory)}`);
+	assert(tagged.memory?.provider === KEY_PROVIDER && tagged.memory.model === "claude-opus-5-6", `the pickers tag the sign-in's recommended memory model on the key, got ${JSON.stringify(tagged.memory)}`);
 	console.log("  ok  the key's Memory picker tags the sign-in's recommendation, and only tags it");
 	console.log("claude-key-only-defaults smoke: ok");
 } finally {

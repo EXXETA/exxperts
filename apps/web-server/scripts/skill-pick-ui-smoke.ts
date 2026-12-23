@@ -29,6 +29,7 @@ import { sha256, writeSkillProvenance } from "../src/skills-store.js";
 import { SKILL_PICKED_OPEN } from "../src/skill-pick.js";
 import { SKILL_BY_HAND_TAG, SKILL_PICK_HEADING } from "../../web-ui/src/skill-source-copy.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -185,6 +186,7 @@ try {
 
 	browser = await chromium.launch();
 	const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+	await keepARoute(context);
 	const page = await context.newPage();
 	await openAppHome(page, baseUrl);
 	await enterRoom(page, PICK);

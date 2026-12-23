@@ -7,8 +7,9 @@
 //
 // The turn is a real one: a real server, a gateway that begins an answer and
 // never ends it, and a preload only this smoke writes, which holds the Stop of
-// a running answer open, so the server's turn stays cancelling. Two states no
-// page reaches by itself are set up: a stopping conversation parked on disk
+// a running answer open, and the limit at which the server would end it by
+// force, so the server's turn stays cancelling however long the rows take.
+// Two states no page reaches by itself are set up: a stopping conversation parked on disk
 // (the server itself refuses to open it), and an empty prepared
 // conversation with a turn in it (the smoke answers that one request as the
 // server does).
@@ -27,6 +28,8 @@ import { homeTurnRunningLine, isTurnRunningRefusal, removalTurnRunningLine, ROOM
 import { SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, askForget, authedFetch, freePort, smokeHomeEnv, stopSmokeServer, waitForServer, withoutSignInTokens } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { openAllRooms } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
+import { STOP_LIMIT_MS } from "../src/turn-forced-end.js";
 
 const waitUntil = waitEvery(150);
 
@@ -70,6 +73,7 @@ const port = await freePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-turn-stopping-"));
+const limitHeld = path.join(tempRoot, "stop-limit-held");
 const tempHome = path.join(tempRoot, "home");
 const appDir = path.join(tempHome, ".exxperts", "app");
 const agentsRoot = path.join(appDir, "personalized-agents");
@@ -114,9 +118,21 @@ try {
 	fs.writeFileSync(path.join(appDir, "custom-ai-profiles.json"), JSON.stringify({ version: 1, profiles: [{ id: "custom-fake-gpt", providerId: "fake-gpt", label: "Fake GPT", roomModels: ["gpt-fake"], learnModel: "gpt-fake", reviewMemoryModel: "gpt-fake" }] }), { mode: 0o600 });
 	fs.writeFileSync(path.join(appDir, "persistent-agent-ai-profile.json"), JSON.stringify({ profileId: "custom-fake-gpt" }), { mode: 0o600 });
 	const preload = path.join(tempRoot, "held-stop-preload.mjs");
-	fs.writeFileSync(preload, `const { AgentSession } = await import(${JSON.stringify(import.meta.resolve("@exxeta/exxperts-runtime"))});
+	// The server ends a stopped answer by force at its limit (turn-forced-end.ts), and Harbor's rows after the Stop take
+	// about that long on a Mac and longer on a slower computer: the limit is held too, so Harbor stays stopping for as
+	// long as the rows take, and a file says the limit was met and held.
+	fs.writeFileSync(preload, `import fs from "node:fs";
+import { promisify } from "node:util";
+const { AgentSession } = await import(${JSON.stringify(import.meta.resolve("@exxeta/exxperts-runtime"))});
 const abort = AgentSession.prototype.abort;
 AgentSession.prototype.abort = function (...args) { return this.isStreaming ? new Promise(() => {}) : abort.apply(this, args); };
+const setTimeoutBefore = globalThis.setTimeout;
+globalThis.setTimeout = function (callback, delay, ...args) {
+	if (delay !== ${STOP_LIMIT_MS} || !String(callback).includes("TurnEndForced")) return setTimeoutBefore(callback, delay, ...args);
+	fs.writeFileSync(${JSON.stringify(limitHeld)}, "");
+	return setTimeoutBefore(() => {}, 2 ** 31 - 1).unref();
+};
+globalThis.setTimeout[promisify.custom] = setTimeoutBefore[promisify.custom];
 `);
 
 	const agents = await import("../src/persistent-agents.js");
@@ -151,6 +167,7 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 	const browser = await chromium.launch();
 	try {
 		const page: Page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+		await keepARoute(page.context());
 		// The ready frames the page's room connections received: a room's page catches up until its ready comes.
 		let readies = 0;
 		page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
@@ -224,12 +241,18 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 		await row("N1b", "the Delete question counts the room's notes as notes", async () => {
 			await openRoom("Quiet");
 			await openDanger(page.locator(".topbar-actions"));
-			await page.locator(".room-danger-zone").getByRole("button", { name: "Delete", exact: true }).click();
+			// The question keeps the words it was asked with: asked before the page has the room's counts, it says
+			// "Everything the room holds" until it closes. So it is asked again until it counts what goes.
 			const question = page.getByRole("alertdialog", { name: "Delete Quiet?" });
-			await waitUntil(async () => /are deleted\./.test(await question.innerText()), "the question counts what goes");
-			const words = await question.innerText();
+			let words = "";
+			await waitUntil(async () => {
+				await page.locator(".room-danger-zone").getByRole("button", { name: "Delete", exact: true }).click();
+				words = await question.innerText();
+				await question.getByRole("button", { name: "Cancel", exact: true }).click();
+				await question.waitFor({ state: "detached" });
+				return /are deleted\./.test(words);
+			}, "the question counts what goes").catch((error: Error) => { throw new Error(`${error.message}, got ${JSON.stringify(words)}`); });
 			assert(/\d+ notes?, \d+ conversations?, /.test(words) && !/memor/i.test(words), `the question counts notes, got ${JSON.stringify(words)}`);
-			await question.getByRole("button", { name: "Cancel", exact: true }).click();
 			await closeSettings();
 			await leave("Quiet");
 		});
@@ -239,6 +262,8 @@ AgentSession.prototype.abort = function (...args) { return this.isStreaming ? ne
 		await page.getByText(FIRST_WORDS).first().waitFor({ timeout: 20_000 });
 		await page.locator(".stop-btn").first().click();
 		await waitUntil(async () => (await statusOf(harbor)).activeThread?.cancelling === true, "Harbor's answer is stopping");
+		// Its limit starts with the Stop, before the turn is marked stopping: one not held would end it while the rows run.
+		assert(fs.existsSync(limitHeld), "Harbor's stop limit is held, so nothing but the smoke ends its stop");
 		const threadId = (await statusOf(harbor)).activeThread!.threadId;
 
 		await row("L", "leaving the room: Home's banner", async () => {

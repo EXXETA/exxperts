@@ -41,7 +41,7 @@ import { sendFromBox } from "./smoke-wait.js";
 import { MESSAGE_NOT_SENT_BELOW, NOT_SENT_AGAIN } from "../../web-ui/src/turn-failure-line.js";
 import { openAllRooms } from "./smoke-open-app.js";
 
-const { page, ctx, composer, agentId, agentDir, agentsRoot, tempRoot, tempHome, repoRoot, port, baseUrl, retryWaits, startServer, killServer, stopServer, sendToPage, gap, continueAnswer, holdAnswers, open, stepOut, errorTexts, causes, bubbles, status, settled, send, ask, notSent, notSentOnce: isReturned, tryAgainOn, removeNotSent, retryNotes, stillBusyReturned } = await openFailureRoom();
+const { page, ctx, composer, agentId, agentDir, agentsRoot, tempRoot, tempHome, repoRoot, port, baseUrl, retryWaits, startServer, killServer, stopServer, sendToPage, gap, continueAnswer, holdAnswers, open, stepOut, errorTexts, causes, bubbles, status, settled, send, ask, notSent, notSentOnce: isReturned, tryAgainOn, removeNotSent, retryNotes, stillBusyReturned } = await openFailureRoom({ keepRoute: true });
 try {
 	// A failure that ends while nobody is in the room: the message shows not sent on the way in, with its own cause.
 	retryWaits(1000);

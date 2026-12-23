@@ -2,6 +2,19 @@
 
 User-visible changes per release. Historical private/internal development notes are not part of this public-facing changelog.
 
+## 0.17.1 (2026-12-23)
+
+- Models: Claude Opus 5.6 and Claude Sonnet 5.6 can be chosen, with a Claude key and with a Claude
+  subscription. Opus 5.6 is what a first setup with Claude now starts with. A default you have saved
+  stays as it is, and you change it in Settings, AI models, under Default models. If AI models shows a
+  Claude API key row, first tick the new models there: press ⋯ beside it, then Models, and Save.
+- Home: Ask your rooms now has a room's message box, which empties when you send and shows Stop while
+  the answer comes. Its chat scrolls as a room's does and is open again when you come back from a room,
+  and Clear chat shows the suggestions again.
+- Skills: Enable all and Disable all, in a room's Skills, turn its skills on or off at once (from pull
+  request #103). Enable all skips a skill whose files can't be opened.
+- Security: Several libraries with known security reports are updated.
+
 ## 0.17.0 (2026-12-13)
 
 - Memory: Each room now learns by itself from the chat, with no button to press. A few minutes after

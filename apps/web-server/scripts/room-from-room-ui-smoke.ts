@@ -45,6 +45,7 @@ import { openAppHome } from "./smoke-open-app.js";
 import { pairDevice } from "./smoke-pairing.js";
 import { authedFetch, freePort, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, waitForServer } from "./smoke-server-process.js";
 import { ifItComes, waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import * as copy from "../../web-ui/src/new-room-from-room-copy.js";
 import { OPEN_EVERY_TOPIC, memoryPanel, openNote, toMemory } from "./memory-panel-smoke-parts.js";
 
@@ -248,8 +249,13 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await keepARoute(ctx);
 		await ctx.addInitScript(OPEN_EVERY_TOPIC);
 		const page = await ctx.newPage();
+		// A route the page keeps for its whole life. The rows below route its requests and then remove their routes, and
+		// removing a page's last route turns the browser's interception off: a request starting at that moment is never sent
+		// (the driver drops its pause), as the new room's opening was after R3d's and R3g's Create, which then never opened.
+		await page.route("**/api/**", (route) => route.fallback());
 		// Home with the rooms listed: a room opened by its address before the list is in stays on Home.
 		await openAppHome(page, base, page.locator(".persistent-agent-card").filter({ hasText: "Plain Room" }));
 
@@ -569,6 +575,9 @@ try {
 		let undoAnswersLost = 0;
 		await page.route("**/new-room/undo", async (undoRoute) => {
 			if (undoAnswersLost++ > 0) return undoRoute.continue();
+			// The server lets go of the new room a moment after the page has left it, and until then refuses Undo as
+			// room_lock, which the page asks again for: the answer lost here is that of an Undo the server acts on.
+			await waitUntil(async () => !(await roomList()).find((room) => room.id === made.id)?.activeLock, "the server has let go of the new room", 10_000);
 			await undoRoute.fetch();
 			await undoRoute.abort("connectionreset");
 		});

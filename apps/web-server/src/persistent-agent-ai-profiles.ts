@@ -95,21 +95,23 @@ export const PERSISTENT_AGENT_AI_PROFILES = {
 		providerLabel: "Anthropic / Claude",
 		description: "Claude subscription profile for persistent-agent room and maintenance workflows.",
 		processes: {
-			// The default first, then Anthropic's order (Fable, Opus, Sonnet, Haiku),
-			// current models before the previous ones. A model that leaves this list
+			// The default first, then Anthropic's other current models (Fable, Sonnet,
+			// Haiku), then the previous ones. A model that leaves this list
 			// keeps its catalogue row and its name: a conversation started on it
 			// keeps answering, and a new one is refused with a way out.
 			persistentRoom: [
-				{ provider: "anthropic", model: "claude-opus-5-5" },
+				{ provider: "anthropic", model: "claude-opus-5-6" },
 				{ provider: "anthropic", model: "claude-fable-5-2" },
-				{ provider: "anthropic", model: "claude-sonnet-5-5" },
+				{ provider: "anthropic", model: "claude-sonnet-5-6" },
 				{ provider: "anthropic", model: "claude-haiku-5-5" },
+				{ provider: "anthropic", model: "claude-opus-5-5" },
+				{ provider: "anthropic", model: "claude-sonnet-5-5" },
 				{ provider: "anthropic", model: "claude-fable-5-1" },
 				{ provider: "anthropic", model: "claude-opus-5" },
 				{ provider: "anthropic", model: "claude-sonnet-5" },
 			],
-			absorb: { provider: "anthropic", model: "claude-opus-5-5" },
-			structuralReview: { provider: "anthropic", model: "claude-opus-5-5" },
+			absorb: { provider: "anthropic", model: "claude-opus-5-6" },
+			structuralReview: { provider: "anthropic", model: "claude-opus-5-6" },
 		},
 	},
 } as const satisfies Record<BuiltInPersistentAgentAiProfileId, PersistentAgentAiProfile>;
