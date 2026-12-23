@@ -45,6 +45,7 @@ import { startSmokeServer } from "./smoke-server-start.js";
 import { openAppHome } from "./smoke-open-app.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { NOT_NOW } from "../src/room-box/card-text.js";
 import { INPUT_NEEDED_DOT } from "../../web-ui/src/turn-running-words.js";
 
@@ -303,6 +304,7 @@ try {
 	try {
 		const openDesktopPage = async (): Promise<Page> => {
 			const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+			await keepARoute(context);
 			await context.addInitScript(RECORDER);
 			const opened = await context.newPage();
 			// The page's own connection is open before the first click: a room opened before it says it waits for it.

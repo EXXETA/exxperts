@@ -110,6 +110,7 @@ import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { DELETE_FOREVER_WHAT_GOES } from "../../web-ui/src/memory-surface-copy.js";
 import { OPEN_EVERY_TOPIC } from "./memory-panel-smoke-parts.js";
 
@@ -273,6 +274,7 @@ try {
 	// --- A mouse -----------------------------------------------------------------
 	{
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		await openHome(page);
 		await page.getByRole("heading", { level: 1, name: "One room is waiting for you" }).waitFor({ timeout: 15_000 });
@@ -746,6 +748,7 @@ try {
 	}
 	{
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		await openHome(page);
 		const modelButton = page.getByRole("button", { name: /^Model: / });
@@ -843,6 +846,7 @@ try {
 	}
 	{
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		await openHome(page);
 		const modelButton = page.getByRole("button", { name: /^Model: / });
@@ -880,6 +884,7 @@ try {
 	}
 	{
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		await openHome(page);
 		const modelButton = page.getByRole("button", { name: /^Model: / });
@@ -948,6 +953,7 @@ try {
 		// P20-P21: a draft in Desk that asks Harbor.
 		{
 			const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+			await keepARoute(context);
 			const page = await context.newPage();
 			// The room's connection can be held at its ready, so Home's words wait to go.
 			let holdReady = false;

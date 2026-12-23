@@ -27,7 +27,7 @@ import JSZip from "jszip";
 import * as XLSX from "xlsx";
 import { renderSpreadsheetPreview, SpreadsheetPreviewError } from "@exxeta/exxperts-runtime";
 
-import { csvNamedXlsx, swellingWorkbook } from "./workbook-probes.js";
+import { csvNamedXlsx, swellingWorkbook, withZipComment } from "./workbook-probes.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -187,6 +187,11 @@ const ANSWERS_WITHIN_MS = 200 * SLOW_MACHINE_FACTOR;
 
 // ── Workbooks ──────────────────────────────────────────────────────────────
 
+// The swelling workbook packs 124 MB of sheets at DEFLATE's highest level, seconds of work: it is packed once, and
+// each row that needs bytes of its own gets the same packed sheets under a zip comment of its own.
+let swellingPacked: Promise<Buffer> | undefined;
+const swellingWith = async (comment = ""): Promise<Buffer> => withZipComment(await (swellingPacked ??= swellingWorkbook()), comment);
+
 const toBuffer = (book: XLSX.WorkBook) => XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
 
 /** The workbook the read tool's spreadsheet smoke reads: formulas with cached values, two sheets. */
@@ -315,11 +320,11 @@ async function main(): Promise<void> {
 
 	await row("3 the two measured workbooks, through the read tool and the chat files' reader, end as too large or as their text; this process stays near its idle memory and keeps answering, and a heap death is kept as too large", async () => {
 		// Each reader gets its own bytes of the swelling workbook, so each runs the worker on it.
-		const swelling = await swellingWorkbook();
+		const swelling = await swellingWith();
 		const csv = csvNamedXlsx();
 		fs.writeFileSync(path.join(roomFolder, "swelling.xlsx"), swelling);
 		fs.writeFileSync(path.join(roomFolder, "csv.xlsx"), csv);
-		fs.writeFileSync(path.join(shelf, "swelling.xlsx"), await swellingWorkbook("attached"));
+		fs.writeFileSync(path.join(shelf, "swelling.xlsx"), await swellingWith("attached"));
 		fs.writeFileSync(path.join(shelf, "csv.xlsx"), csv);
 		const wrong: string[] = [];
 		const reads: Array<[string, () => Promise<unknown>, (got: any) => boolean, number]> = [
@@ -389,8 +394,10 @@ async function main(): Promise<void> {
 	});
 
 	await row("7 a Stop reaches a workbook read waiting its turn, from the read tool's own call or the chat files, which never starts the worker, and a running one, whose worker ends at once; the next read goes on", async () => {
-		fs.writeFileSync(path.join(roomFolder, "slow.xlsx"), await swellingWorkbook("stopped while running"));
+		fs.writeFileSync(path.join(roomFolder, "slow.xlsx"), await swellingWith("stopped while running"));
 		fs.writeFileSync(path.join(shelf, "waiting-attached.xlsx"), oddWorkbook());
+		// The last row's worker may still be on its way out: the count below must see this row's own start.
+		assert(await until(() => runningNow() === 0), "an earlier row's worker is still running");
 		const started = workbookJobs.started;
 		const running = new AbortController();
 		const slow = read({ path: "slow.xlsx" }, readTool, running.signal);
@@ -418,7 +425,9 @@ async function main(): Promise<void> {
 	});
 
 	await row("8 past the reads a workbook may have waiting, a new one is refused at once and starts no worker; the last one within the limit waits its turn", async () => {
-		fs.writeFileSync(path.join(roomFolder, "slow-again.xlsx"), await swellingWorkbook("holding the turn"));
+		fs.writeFileSync(path.join(roomFolder, "slow-again.xlsx"), await swellingWith("holding the turn"));
+		// As in row 7: the count below must see this row's own start.
+		assert(await until(() => runningNow() === 0), "an earlier row's worker is still running");
 		const started = workbookJobs.started;
 		const running = new AbortController();
 		const slow = read({ path: "slow-again.xlsx" }, readTool, running.signal);
@@ -440,7 +449,7 @@ async function main(): Promise<void> {
 	});
 
 	await row("9 a workbook that dies on the worker's heap is too large, and kept, also when the worker's last words reach this process late", async () => {
-		fs.writeFileSync(path.join(roomFolder, "late.xlsx"), await swellingWorkbook("late words"));
+		fs.writeFileSync(path.join(roomFolder, "late.xlsx"), await swellingWith("late words"));
 		const started = workbookJobs.started;
 		busy.lateErrorOutput = true;
 		const first = await withWorkerTimeLimit(HEAP_DECIDES_MS, () => read({ path: "late.xlsx" }));

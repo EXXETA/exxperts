@@ -2,13 +2,15 @@
 // leaving Home, a reload and a restart, and an answer says which rooms it
 // couldn't read yet.
 //
-// A1  back from a room: questions, answers and draft are there, all rooms are asked again, the chat opens at its end,
-//     and a follow-up works
-// A2  a question left while it is answered (by leaving, or by a reload) finds its answer, after one model call
+// A1  back from a room: the chat left open is open again at its end, its questions, answers and draft there, all rooms
+//     are asked again, and a follow-up works
+// A2  a question left while it is answered (by leaving, or by a reload) finds its answer, after one model call, in the
+//     chat, which is open again
 // A3  after a restart the chat is back; a question the restart cut says so at the
 //     open page's next read, without waiting out the two-minute limit, and shows once
 // A4  Clear chat empties the chat, the draft and the picks, and an answer held past it lands nowhere
-// A4b a second window drops a cleared chat within one poll, and at once when shown again; its
+// A4b a question asked in a second window shows in the first without moving its reader further up; a second window
+//     drops a cleared chat within one poll, and at once when shown again; its
 //     question sent before it knew, or held past Clear chat, saves nothing, calls no model, and is back in the box
 //     within one poll; a read answered after Clear chat, here or in the other window, puts nothing back;
 //     a question whose request never arrives stays on screen, cut, and in an empty box, in the order it
@@ -18,22 +20,44 @@
 // A6  a picked room archived leaves the picks; the last one gone with two rooms left, Ask waits for a pick
 // A7  a chat that can't be read: Home says nothing of it, and Ask there opens the chat, which says so and greys Ask,
 //     sending nothing; Clear chat starts it over; so it does for a full chat,
-//     and when clearing fails it says so in view
+//     and when clearing fails it says so in view, each time, also after she scrolled away while it was on its way
 // A8  rooms picked while the kept chat is still being read stay picked: only they are asked
 // A9  the box takes 2,000 characters at most and says how many are left near the end, and such a question reaches the
-//     model and the kept chat whole; a question stays in the box while it is asked, and the box empties once it is
-//     answered; the same words typed again once its answer began stay there, also when its stream is cut, and so do
-//     the same words typed again over the question a cut put back
+//     model and the kept chat whole; a question sent from the box leaves it empty at once and shows in the chat, while
+//     it is asked too; the same words typed again while its answer comes stay there, also when its stream is cut, and so
+//     do the same words typed again over the question a cut put back
 //     [control: far from the end there is no count]
-// A10 Clear chat pressed while a question is out and still in the box, held on its way: the answer's first words empty
-//     the box and a cut puts the question back (typed with a space after it too), and once the chat is cleared the box
-//     is empty too; the same words she types again after the press stay
+// A10 Clear chat pressed while a question is out, held on its way: a cut puts the question back in the empty box (typed
+//     with a space after it too), and once the chat is cleared the box is empty again; the same words she types again
+//     after the press stay
+// A11 Stop takes Send's place while a question is answered, and keeps it while she types: pressed, or Esc in the box,
+//     the answer stops where it is, the chat keeps it with the line that says so, her words stay in the box, and a
+//     follow-up carries it; the stop route refuses a malformed id, and while an answer runs an id no question has
+//     stops nothing: that answer comes in full
+//     [control: with no question out there is no Stop]
+// A12 with the chat scrolled, the box sits on the window's bottom edge with a solid background and the chat ends above
+//     it, in both themes; a short chat's box sits on that edge too, in a short window and a tall one
+// A13 a paste longer than the box takes says the end didn't fit, also into a full box, until her next edit, also
+//     after leaving Home and coming back
+//     [control: a paste that fits says nothing]
+// A14 Stop pressed before the question reaches the server stops it once it does, and no answer comes, also when Clear
+//     chat is pressed meanwhile; stopped, and then the answer's stream broken before its end, the chat shows the
+//     stopped answer, with no cut line and an empty box, and a follow-up carries it: in a kept chat whose reads fail
+//     meanwhile and then bring it from before the stopped answer was saved, shown once throughout, and in a chat the
+//     page keeps alone
+// A15 Ask again on a question a cut put back empties the box, and the question stands at the top as after any
+//     question; a question sent while Clear chat is on its way has no Stop, and is asked once the chat is cleared,
+//     standing at its top
+// A16 Clear chat leaves the chat open with Home's ideas in it, and an idea asks there; ← Home shuts the chat, and it
+//     stays shut after a reload
+//     [control: a chat left open opens again after a reload]
 // B1  an answer's note names a room with a message not remembered, and no empty, closed, file-only or
 //     consult-only conversation, nor a room outside the picks
 // B2  after a real Remember the next answer no longer names the room
 // B3  one room has the line; twelve show three names and "and 9 more rooms"
 // B4  a room an answer came from opens on its open conversation, moved on in another window too; a room
-//     deleted meanwhile lands on Home with its line
+//     deleted meanwhile lands on All rooms with its line, and once the page has read its room list again the answer no
+//     longer offers it
 // B6  on the desktop an answer has no such line, where a room's conversation would have one on a shared server:
 //     there is no Remember to choose there
 //
@@ -51,7 +75,9 @@ import { rememberPartsOfPage } from "../src/memory-typed-text.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { authedFetch, freePort, killSmokeServer, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
-import { ASK_CHAT_FULL_LINE, ASK_CHAT_UNREADABLE_LINE, ASK_CLEAR_FAILED_LINE, ASK_PICK_A_ROOM, askCharsLeftLine } from "../../web-ui/src/memory-surface-copy.js";
+import { keepARoute } from "./smoke-keep-route.js";
+import { ASK_CHAT_FULL_LINE, ASK_CHAT_UNREADABLE_LINE, ASK_CLEAR_FAILED_LINE, ASK_PICK_A_ROOM, askCharsLeftLine, askPasteCutLine } from "../../web-ui/src/memory-surface-copy.js";
+import { STOPPED_LINE } from "../../web-ui/src/turn-failure-line.js";
 import { ASK_QUESTION_CHARS } from "../src/ask-chat.js";
 
 const waitUntil = waitEvery(150);
@@ -226,6 +252,7 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await keepARoute(ctx);
 		let page = await ctx.newPage();
 		const open = (target: Page) => target.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		const toHome = async (target: Page) => {
@@ -235,6 +262,8 @@ try {
 		const toAllRooms = (target: Page) => target.locator(".product-nav").getByRole("button", { name: "All rooms", exact: true }).click();
 		const box = (target: Page) => target.locator(".memory-ask-box textarea");
 		const askButton = (target: Page) => target.locator(".memory-ask-box .send-btn");
+		// Send alone: while an answer comes, Stop holds its place, a .send-btn too, and the box takes no question.
+		const sendOnly = (target: Page) => target.locator(".memory-ask-box .send-btn:not(.stop-btn)");
 		const newQuestion = (target: Page) => target.getByRole("button", { name: "Clear chat", exact: true });
 		const questions = (target: Page) => target.locator(".memory-chat-turn .bubble.user").allInnerTexts();
 		const answers = (target: Page) => target.locator(".memory-chat-turn .bubble:not(.user)");
@@ -267,7 +296,7 @@ try {
 		};
 		const ask = async (target: Page, question: string, answered = true) => {
 			await box(target).fill(question);
-			await waitUntil(() => askButton(target).isEnabled(), `"${question}" can be sent`, DRAWN_MS);
+			await waitUntil(async () => await sendOnly(target).count() === 1 && await sendOnly(target).isEnabled(), `"${question}" can be sent`, DRAWN_MS);
 			if (answered) await answerDrawn(target, question, () => box(target).press("Enter"));
 			else await box(target).press("Enter");
 		};
@@ -279,6 +308,13 @@ try {
 			release();
 			await answers(target).filter({ hasText: `AWORD-${/QWORD-(\w+)/.exec(question)![1]}` }).waitFor({ timeout: DRAWN_MS });
 		};
+		/** The request has ended at the page. The browser may count an answer it read to the end as finished or as failed. */
+		const ended = (target: Page, request: Request) => {
+			const is = { predicate: (r: Request) => r === request, timeout: ANSWERED_MS };
+			return Promise.any([target.waitForEvent("requestfinished", is), target.waitForEvent("requestfailed", is)]);
+		};
+		/** The answer's first words for this word are drawn: its stream has reached the page. */
+		const firstWordsDrawn = (target: Page, word: string) => answers(target).filter({ hasText: new RegExp(`AWORD-${word}\\b`) }).waitFor({ timeout: DRAWN_MS });
 		// An answer the server holds, drawn after the page's next read of the chat.
 		const drawnAfterRead = async (target: Page, word: string, read: Promise<void>) => {
 			await read;
@@ -361,11 +397,28 @@ try {
 		await toHome(page);
 		assert(await box(page).inputValue() === "draft QWORD-draft", "A1 the draft is back");
 		assert(await picked(page) === "All rooms", "A1 Home asks all rooms again");
-		// The next question opens the chat, the earlier ones above it.
+		/** The question stands at the top of the chat's view, with the room kept under it for what comes. */
+		const turnPlace = (target: Page, words: string) => target.locator(".memory-chat-turn").filter({ hasText: words }).last().evaluate((turn) => {
+			const list = turn.closest(".memory-chat-thread")!.getBoundingClientRect();
+			const asked = turn.querySelector(".bubble.user")!.getBoundingClientRect();
+			return { reserved: turn.classList.contains("reserved"), top: Math.round(asked.top - list.top), height: Math.round(turn.getBoundingClientRect().height), view: Math.round(list.height) };
+		}, undefined, { timeout: 1_000 }).catch(() => null);
+		const standsAtTop = async (target: Page, words: string) => {
+			const at = await turnPlace(target, words);
+			return !!at && at.reserved && at.top >= -1 && at.top < 80 && at.height >= at.view * 0.8;
+		};
+		// In the window, and inside the chat's own scroll for what is in it.
+		const inView = (target: Page, what: ReturnType<Page["locator"]>) => what.evaluate((el) => {
+			const r = el.getBoundingClientRect();
+			const frame = el.closest(".memory-chat-thread")?.getBoundingClientRect();
+			return r.top >= Math.max(0, frame?.top ?? 0) - 1 && r.bottom <= Math.min(window.innerHeight, frame?.bottom ?? window.innerHeight) + 1;
+		});
+		// The chat left open is open again, at its end.
+		await waitUntil(async () => JSON.stringify(await questions(page)) === JSON.stringify(["What is planned QWORD-a1?", "And QWORD-a1b SOURCE?"]) && await answers(page).count() === 2, "A1 back from a room, the chat is open again with both questions and answers");
+		await waitUntil(async () => await inView(page, box(page)) && await inView(page, answers(page).last()), "A1 the chat is open again at its end, the box in view under it");
 		await ask(page, "One more QWORD-a1c?");
 		assert(JSON.stringify(await questions(page)) === JSON.stringify(["What is planned QWORD-a1?", "And QWORD-a1b SOURCE?", "One more QWORD-a1c?"]) && await answers(page).count() === 3, `A1 both questions and answers are back, above the follow-up: ${await questions(page)}`);
-		const inView = (target: Page, what: ReturnType<Page["locator"]>) => what.evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; });
-		await waitUntil(async () => await inView(page, box(page)) && await inView(page, page.locator(".memory-chat-turn").last().locator(".memory-chat-line")), "A1 the chat opens at its end, the box in view under it");
+		await waitUntil(async () => await inView(page, box(page)) && await inView(page, page.locator(".memory-chat-turn").last().locator(".memory-chat-line")), "A1 after the follow-up the chat is at its end, the box in view under it");
 		await page.setViewportSize({ width: 1280, height: 900 });
 		ok("A1 back from a room: questions, answers and draft are there, and a follow-up works");
 
@@ -380,9 +433,9 @@ try {
 		await toHome(page);
 		await backRead;
 		assert(memoryAsks.length === calls + 1, `A2 one model call, got ${memoryAsks.length - calls}`);
-		// The next question opens the chat, the answer found above it.
-		await askAfterHold(page, "Back again QWORD-a2c?");
+		// The chat left open is open again, the answer found in it.
 		await answers(page).filter({ hasText: "AWORD-HOLDa2" }).waitFor({ timeout: DRAWN_MS });
+		await askAfterHold(page, "Back again QWORD-a2c?");
 		calls = memoryAsks.length;
 		await ask(page, "Hold on QWORD-HOLDb2?", false);
 		await waitUntil(() => held.length === 1, "A2 the model holds the second question");
@@ -390,10 +443,10 @@ try {
 		await page.reload();
 		await toHome(page);
 		await reloadRead;
-		// A question asked meanwhile opens the chat, where the one left is still being answered.
+		// The chat opens again after the reload, where the one left is still being answered.
+		await page.locator(".memory-chat-turn").filter({ hasText: "Hold on QWORD-HOLDb2?" }).locator(".memory-chat-line.is-asking").waitFor({ timeout: DRAWN_MS });
 		const heldMeanwhile = held.length;
 		await ask(page, "Meanwhile QWORD-a2d?", false);
-		await page.locator(".memory-chat-turn").filter({ hasText: "Hold on QWORD-HOLDb2?" }).locator(".memory-chat-line.is-asking").waitFor({ timeout: DRAWN_MS });
 		// The mark is in the chat it carries, so the model holds it too.
 		await waitUntil(() => held.length > heldMeanwhile, "[setup] A2 the question asked meanwhile is held");
 		release();
@@ -404,13 +457,15 @@ try {
 		ok("A2 a question left while it is answered, by leaving or by a reload, finds its answer after one model call");
 
 		// A4 Clear chat.
+		const heldAsk = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/memory/ask"), { timeout: DRAWN_MS });
 		await ask(page, "Hold on QWORD-HOLD4?", false);
 		await waitUntil(() => held.length === 1, "A4 the model holds the question");
 		await pick(page, "Client Brief");
 		await box(page).fill("draft4");
 		await newQuestion(page).click();
 		await waitUntil(async () => (await questions(page)).length === 0, "A4 the chat empties");
-		const late = page.waitForResponse((r) => r.url().endsWith("/api/memory/ask"), { timeout: ANSWERED_MS });
+		// Its answer has begun to come back already: the wait is for its end.
+		const late = ended(page, await heldAsk);
 		release();
 		await late;
 		// The check itself: the late answer is in the page, and nothing may draw it in this half second.
@@ -419,6 +474,35 @@ try {
 		assert(keptChat().exchanges.length === 0 && !fs.readFileSync(chatFile, "utf-8").includes("HOLD4"), "A4 nor on disk");
 		assert(await box(page).inputValue() === "" && await picked(page) === "All rooms", "A4 the draft and the picks are cleared");
 		ok("A4 Clear chat empties the chat, the draft and the picks, and a held answer lands nowhere");
+
+		// A16 an empty chat offers Home's ideas, and the chat open or shut across a reload.
+		const back = page.getByRole("button", { name: "← Home", exact: true });
+		const chatIdeas = page.locator(".memory-chat .memory-ask-ideas");
+		await chatIdeas.waitFor({ timeout: DRAWN_MS });
+		assert(await back.isVisible(), "A16 Clear chat leaves the chat open");
+		const idea = "What is still open this week?";
+		const ideaAsked = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/memory/ask", { timeout: DRAWN_MS });
+		await chatIdeas.getByRole("button", { name: idea, exact: true }).click();
+		assert((await ideaAsked).postDataJSON()?.question === idea, "A16 an idea in the empty chat asks it");
+		await answers(page).filter({ hasText: "AWORD-none" }).waitFor({ timeout: DRAWN_MS });
+		assert(JSON.stringify(await questions(page)) === JSON.stringify([idea]) && await chatIdeas.count() === 0, "A16 the idea's question shows in the chat, and the ideas go");
+		await newQuestion(page).click();
+		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A16 the chat is cleared again");
+		await chatIdeas.waitFor({ timeout: DRAWN_MS });
+		const openRead = nextChatRead(page, "A16 the open chat after a reload");
+		await page.reload();
+		await toHome(page);
+		await openRead;
+		await chatIdeas.waitFor({ timeout: DRAWN_MS });
+		assert(await back.isVisible() && await page.locator(".memory-ask-home").count() === 0, "[control] A16 a chat left open opens again after a reload");
+		await back.click();
+		await page.locator(".memory-ask-home").waitFor({ timeout: DRAWN_MS });
+		const shutRead = nextChatRead(page, "A16 Home after a reload");
+		await page.reload();
+		await toHome(page);
+		await shutRead;
+		assert(await page.locator(".memory-ask-home").isVisible() && await back.count() === 0, "A16 back on Home, the chat stays shut after a reload");
+		ok("A16 Clear chat leaves the chat open with Home's ideas, an idea asks there, and ← Home shuts it, also after a reload");
 
 		// A3 after a restart.
 		await ask(page, "Before the restart QWORD-a3?");
@@ -449,7 +533,23 @@ try {
 		await open(other);
 		await toHome(other);
 		await otherRead;
-		await askAfterHold(other, "From the other window QWORD-a4o?");
+		// This window's reader further up the chat stays where she is while the other window's question shows here.
+		await page.setViewportSize({ width: 1280, height: 420 });
+		const thread = page.locator(".memory-chat-thread");
+		await waitUntil(() => thread.evaluate((el) => el.scrollHeight > el.clientHeight + 100), "[setup] A4b this window's chat is taller than its space");
+		await thread.evaluate((el) => { el.scrollTop = 0; });
+		await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+		const heldOther = held.length;
+		const fromOther = "From the other window QWORD-a4o?";
+		await ask(other, fromOther, false);
+		await waitUntil(() => held.length > heldOther, "[setup] A4b the other window's question is held, the mark being in the chat it carries");
+		await waitUntil(async () => (await questions(page)).includes(fromOther), "[setup] A4b the other window's question shows in this one", DRAWN_MS);
+		await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+		const stayed = await thread.evaluate((el) => el.scrollTop);
+		release();
+		await answers(other).filter({ hasText: "AWORD-a4o" }).waitFor({ timeout: DRAWN_MS });
+		assert(stayed <= 1, `A4b the other window's question leaves this window's reader where she is, got scrolled to ${stayed}`);
+		await page.setViewportSize({ width: 1280, height: 900 });
 		await answers(other).filter({ hasText: /\bAWORD-a3 from memory\./ }).waitFor({ timeout: DRAWN_MS });
 		await newQuestion(page).click();
 		const dropped = Date.now();
@@ -518,7 +618,7 @@ try {
 		await waitUntil(async () => (await questions(page)).length === 0, "A4b Clear chat in the first window");
 		// The window with its question out follows Clear chat within one poll, the question back in the box.
 		await waitUntil(async () => (await box(other).inputValue()) === "Late QWORD-late?" && !(await askButton(other).isDisabled()), "A4b the late question is back in the box", 12_000);
-		const lateDone = other.waitForResponse((r) => r.url().endsWith("/api/memory/ask"));
+		const lateDone = ended(other, heldRoute!.request());
 		await heldRoute!.continue();
 		await lateDone;
 		assert(memoryAsks.length === calls + 1 && !fs.readFileSync(chatFile, "utf-8").includes("QWORD-late"), "A4b the late request saved nothing and called no model");
@@ -580,7 +680,8 @@ try {
 		await newQuestion(page).click();
 		await waitUntil(async () => (await questions(page)).length === 0, "the long chat is cleared");
 
-		// A7 a chat that can't be read, then a full one.
+		// A7 a chat that can't be read, then a full one. Back on Home first: a chat left open opens again after a reload.
+		await page.getByRole("button", { name: "← Home", exact: true }).click();
 		fs.writeFileSync(chatFile, "not a chat");
 		const brokenRead = nextChatRead(page, "A7 the chat that can't be read");
 		await page.reload();
@@ -613,12 +714,25 @@ try {
 		await lineWith(page, ASK_CHAT_FULL_LINE).waitFor({ timeout: DRAWN_MS });
 		// 200 questions to draw: twice the usual limit.
 		await waitUntil(async () => (await questions(page)).length === 200, "A7 the full chat shows", 2 * DRAWN_MS);
-		await page.locator(".home-view").evaluate((el) => el.scrollTo(0, 0));
+		await page.locator(".memory-chat-thread").evaluate((el) => el.scrollTo(0, 0));
 		// Clearing fails once: the line says so, in view from wherever Clear chat was pressed.
 		await page.route("**/api/memory/ask/chat", (route) => (route.request().method() === "DELETE" ? route.fulfill({ status: 500, contentType: "application/json", body: "{}" }) : route.fallback()));
 		await newQuestion(page).click();
 		await lineWith(page, ASK_CLEAR_FAILED_LINE).waitFor({ timeout: 10_000 });
 		await waitUntil(() => inView(page, lineWith(page, ASK_CLEAR_FAILED_LINE)), "A7 a clear that fails says so in view");
+		// And again when it fails a second time: the failure itself brings the line into view, wherever she went meanwhile.
+		await page.unroute("**/api/memory/ask/chat");
+		let failSecond: (() => void) | undefined;
+		await page.route("**/api/memory/ask/chat", (route) => {
+			if (route.request().method() !== "DELETE") return route.fallback();
+			failSecond = () => void route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
+		});
+		await newQuestion(page).click();
+		await waitUntil(() => failSecond !== undefined, "[setup] A7 the second Clear chat is held on its way");
+		await page.locator(".memory-chat-thread").evaluate((el) => el.scrollTo(0, 0));
+		await waitUntil(async () => !(await inView(page, lineWith(page, ASK_CLEAR_FAILED_LINE))), "[setup] A7 at the top, the line is out of view");
+		failSecond!();
+		await waitUntil(() => inView(page, lineWith(page, ASK_CLEAR_FAILED_LINE)), "A7 a clear that fails again says so in view again");
 		assert((await questions(page)).length === 200, "A7 the chat stays when clearing fails");
 		await page.unroute("**/api/memory/ask/chat");
 		await newQuestion(page).click();
@@ -628,6 +742,8 @@ try {
 		// A5 Home's open items failing.
 		await page.route("**/api/home", (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{}" }));
 		await ask(page, "Before the failure QWORD-a5?");
+		// On Home's own page, where the open items show.
+		await page.getByRole("button", { name: "← Home", exact: true }).click();
 		await page.reload();
 		await toHome(page);
 		await page.getByText("Your open items can't be shown right now.").waitFor({ timeout: DRAWN_MS });
@@ -636,7 +752,8 @@ try {
 		await page.unroute("**/api/home");
 		ok("A5 with Home's open items failing the chat shows and asking works");
 
-		// A8 the kept chat read late.
+		// A8 the kept chat read late, on Home's own page, where its ideas wait for the read.
+		await page.getByRole("button", { name: "← Home", exact: true }).click();
 		// Opening Home reads the chat more than once: every read is held, so none lands before the picks.
 		const heldChat: Route[] = [];
 		let holding = true;
@@ -657,7 +774,7 @@ try {
 		assert(JSON.stringify([...(await asked).postDataJSON().rooms].sort()) === JSON.stringify([brief, pricing].sort()), "A8 only they are asked");
 		ok("A8 rooms picked while the kept chat is being read stay picked");
 
-		// A9 the longest question, and a question kept in the box while it is asked.
+		// A9 the longest question, and a box that empties as its question goes.
 		const count = page.locator(".ask-count");
 		await box(page).fill("Short QWORD-a9s?");
 		assert(await count.count() === 0, "[control] A9 far from the end there is no count");
@@ -672,26 +789,28 @@ try {
 		await answerDrawn(page, longest, () => box(page).press("Enter"));
 		assert(memoryAsks.slice(sentLong).some((body) => body.includes(longest)), "A9 the model gets the longest question whole");
 		assert(keptChat().exchanges.some((e) => e.question === longest), "A9 the kept chat holds the longest question whole");
-		await waitUntil(async () => await box(page).inputValue() === "", "A9 once answered, the box is empty", DRAWN_MS);
+		assert(await box(page).inputValue() === "", "A9 the box is empty once the longest question is sent");
 		const heldQuestion = "Held QWORD-a9h HOLD?";
 		const heldBefore = held.length;
 		await box(page).fill(heldQuestion);
 		await box(page).press("Enter");
 		await waitUntil(() => held.length > heldBefore, "[control] A9 the model holds the question", ANSWERED_MS);
-		assert(await box(page).inputValue() === heldQuestion, `A9 while it is asked, the question stays in the box: ${JSON.stringify(await box(page).inputValue())}`);
+		assert(await box(page).inputValue() === "", `A9 while it is asked, the box is empty: ${JSON.stringify(await box(page).inputValue())}`);
+		assert((await questions(page)).includes(heldQuestion), "A9 while it is asked, the question shows in the chat");
 		release();
 		await answers(page).filter({ hasText: "AWORD-a9h" }).waitFor({ timeout: ANSWERED_MS });
-		await waitUntil(async () => await box(page).inputValue() === "", "A9 once answered, the box is empty", DRAWN_MS);
+		assert(await box(page).inputValue() === "", "A9 once answered, the box is still empty");
 		// The held question leaves the chat, so no later question carries it to the model.
 		await newQuestion(page).click();
 		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A9 the chat is cleared");
-		// The same words typed again once the answer has begun are a new draft: the rest of the answer leaves them in the box.
+		// The same words typed again while the answer comes are a new draft: the rest of the answer leaves them in the box.
 		const splitQuestion = "Again QWORD-a9s SPLIT?";
 		const splitBefore = held.length;
 		await box(page).fill(splitQuestion);
 		await box(page).press("Enter");
 		await waitUntil(() => held.length > splitBefore, "[control] A9 the model has sent the answer's first words and holds the rest", ANSWERED_MS);
-		await waitUntil(async () => await box(page).inputValue() === "", "[control] A9 the answer's first words empty the box", DRAWN_MS);
+		await firstWordsDrawn(page, "a9s");
+		assert(await box(page).inputValue() === "", "[control] A9 the box is empty while the answer comes");
 		await box(page).fill(splitQuestion);
 		release();
 		await answers(page).filter({ hasText: "AWORD-a9s from memory." }).waitFor({ timeout: ANSWERED_MS });
@@ -701,7 +820,7 @@ try {
 		await box(page).fill("");
 		await newQuestion(page).click();
 		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A9 the chat is cleared again");
-		// The same words typed again once the answer has begun, and then the answer's stream cut on its way to the page: the
+		// The same words typed again while the answer comes, and then the answer's stream cut on its way to the page: the
 		// chat read on the cut finds the question kept, and the new draft stays in the box. The page's fetch hands the next
 		// question's answer through a stream the smoke can break.
 		type Cuttable = { cutNextAsk?: boolean; cutAsk?: () => void };
@@ -729,7 +848,8 @@ try {
 		await box(page).fill(cutQuestion);
 		await box(page).press("Enter");
 		await waitUntil(() => held.length > cutBefore, "[control] A9 the model has sent the cut answer's first words and holds the rest", ANSWERED_MS);
-		await waitUntil(async () => await box(page).inputValue() === "", "[control] A9 the cut answer's first words empty the box", DRAWN_MS);
+		await firstWordsDrawn(page, "a9c");
+		assert(await box(page).inputValue() === "", "[control] A9 the box is empty while the cut answer comes");
 		await box(page).fill(cutQuestion);
 		// The chat reads wait until the cut question is drawn with Ask again; let go, they take the kept question in its place.
 		const heldReads: Route[] = [];
@@ -756,7 +876,8 @@ try {
 		await box(page).fill(againQuestion);
 		await box(page).press("Enter");
 		await waitUntil(() => held.length > againBefore, "[control] A9 the model has sent the second cut answer's first words and holds the rest", ANSWERED_MS);
-		await waitUntil(async () => await box(page).inputValue() === "", "[control] A9 the second cut answer's first words empty the box", DRAWN_MS);
+		await firstWordsDrawn(page, "a9d");
+		assert(await box(page).inputValue() === "", "[control] A9 the box is empty while the second cut answer comes");
 		const heldAgain: Route[] = [];
 		await page.route("**/api/memory/ask/chat*", (route) => { heldAgain.push(route); });
 		await page.evaluate(() => (window as unknown as Cuttable).cutAsk?.());
@@ -774,10 +895,10 @@ try {
 		await box(page).fill("");
 		await newQuestion(page).click();
 		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A9 the chat is cleared after the second cut");
-		ok("A9 the box takes 2,000 characters and says how many are left; a question stays in the box until it is answered, and the same words typed again once its answer began stay there, also when its stream is cut, and over the question a cut put back");
+		ok("A9 the box takes 2,000 characters and says how many are left; a question sent leaves the box empty while it is asked, and the same words typed again while its answer comes stay there, also when its stream is cut, and over the question a cut put back");
 
-		// A10 Clear chat pressed while a question is out and still in the box, its DELETE held, then the answer's first words
-		// empty the box. Then a cut puts the question back, the page's own doing, or she types the question again herself.
+		// A10 Clear chat pressed while a question is out, its DELETE held, then the answer's first words come. Then a cut puts
+		// the question back in the empty box, the page's own doing, or she types the question again herself.
 		// What the box holds once the chat is cleared is returned.
 		const clearWhileOut = async (row: string, typed: string, then: "cut" | "she types it again"): Promise<string> => {
 			await ask(page, `Before QWORD-${row}b?`);
@@ -786,7 +907,7 @@ try {
 			await box(page).fill(typed);
 			await box(page).press("Enter");
 			await waitUntil(() => held.length > before, `[control] ${row} the model holds the question before its first words`, ANSWERED_MS);
-			assert(await box(page).inputValue() === typed, `[control] ${row} the question out stays in the box, got ${JSON.stringify(await box(page).inputValue())}`);
+			assert(await box(page).inputValue() === "", `[control] ${row} the box is empty while the question is out, got ${JSON.stringify(await box(page).inputValue())}`);
 			let clearHeld: Route | null = null;
 			await page.route("**/api/memory/ask/chat", (route) => { if (route.request().method() === "DELETE" && !clearHeld) clearHeld = route; else void route.fallback(); });
 			await newQuestion(page).click();
@@ -794,7 +915,8 @@ try {
 			// The held question is let go: its first words go out and the rest is held again.
 			release();
 			await waitUntil(() => held.length > 0, `[control] ${row} the model has sent the first words and holds the rest`, ANSWERED_MS);
-			await waitUntil(async () => await box(page).inputValue() === "", `[control] ${row} the answer's first words empty the box`, DRAWN_MS);
+			await firstWordsDrawn(page, /QWORD-(\w+)/.exec(typed)![1]!);
+			assert(await box(page).inputValue() === "", `[control] ${row} the box stays empty as the answer's first words come`);
 			if (then === "cut") {
 				assert(await page.evaluate(() => typeof (window as unknown as Cuttable).cutAsk === "function"), `[setup] ${row} the answer's stream on its way can be cut`);
 				await page.evaluate(() => (window as unknown as Cuttable).cutAsk?.());
@@ -816,7 +938,268 @@ try {
 		// Sent from a box that held a space after it, the question comes back without it: it goes all the same.
 		const spaced = await clearWhileOut("a10s", "Out QWORD-a10s HOLD SPLIT? ", "cut");
 		assert(spaced === "", `A10 a question typed with a space after it, put back by the page, is gone from the box once Clear chat has cleared the chat, got ${JSON.stringify(spaced)}`);
-		ok("A10 Clear chat pressed while a question is out and in the box empties the box, also after the answer's first words and a cut put the question back, with or without a space after it; the same words she types again after the press stay");
+		ok("A10 Clear chat pressed while a question is out leaves the box empty once it has cleared the chat, also after a cut put the question back, with or without a space after it; the same words she types again after the press stay");
+
+		// A11 Stop, by its button and by Esc, and what the chat keeps of a stopped answer.
+		const stopButton = page.locator(".memory-ask-box").getByRole("button", { name: "Stop", exact: true });
+		assert(await stopButton.count() === 0, "[control] A11 with no question out there is no Stop");
+		const stopped = lineWith(page, STOPPED_LINE);
+		const stopQuestion = "Stop QWORD-a11 SPLIT?";
+		const stopBefore = held.length;
+		await box(page).fill(stopQuestion);
+		await box(page).press("Enter");
+		await waitUntil(() => held.length > stopBefore, "[setup] A11 the model has sent the answer's first words and holds the rest", ANSWERED_MS);
+		await firstWordsDrawn(page, "a11");
+		// Nothing can be asked until the answer ends, so Stop keeps its place while she types.
+		await box(page).fill("A thought for later");
+		assert(await stopButton.count() === 1 && await stopButton.isEnabled(), "A11 Stop stays while she types");
+		await stopButton.click();
+		await stopped.waitFor({ timeout: ANSWERED_MS });
+		await waitUntil(() => keptChat().exchanges.some((e) => e.question === stopQuestion && e.state === "stopped" && e.answer === "AWORD-a11"), "A11 the chat keeps the stopped answer as far as it came", ANSWERED_MS);
+		assert(await answers(page).filter({ hasText: /AWORD-a11\b/ }).count() === 1, "A11 the stopped answer shows as far as it came");
+		assert(await box(page).inputValue() === "A thought for later" && await stopButton.count() === 0 && await askButton(page).count() === 1, "A11 once stopped, her words stay in the box and Send is back");
+		await box(page).fill("");
+		// The stopped answer's rest has no one to go to now; the follow-up carries SPLIT too, so it is held and let go.
+		release();
+		const followFrom = memoryAsks.length;
+		await askAfterHold(page, "After stop QWORD-a11f?");
+		assert(memoryAsks.slice(followFrom).some((body) => /AWORD-a11(?!\w)/.test(body)), "A11 a follow-up carries the stopped answer to the model");
+		const escBefore = held.length;
+		// Sent once Send is back: the follow-up's first words were drawn before its release, and its last ones may still be
+		// on their way.
+		await ask(page, "Esc QWORD-a11e?", false);
+		await waitUntil(() => held.length > escBefore, "[setup] A11 the model has sent the next answer's first words and holds the rest", ANSWERED_MS);
+		await firstWordsDrawn(page, "a11e");
+		await box(page).press("Escape");
+		await waitUntil(async () => await stopped.count() === 2, "A11 Esc in the box stops the answer too", ANSWERED_MS);
+		release();
+		// The stop route, asked by the same window while an answer runs, with ids that aren't that answer's.
+		const runsOn = "Runs on QWORD-a11r?";
+		const runsBefore = held.length;
+		await box(page).fill(runsOn);
+		await box(page).press("Enter");
+		await waitUntil(() => held.length > runsBefore, "[setup] A11 an answer runs, its first words sent", ANSWERED_MS);
+		await firstWordsDrawn(page, "a11r");
+		const stopRoute = (askId: unknown) => authedFetch(`${baseUrl}/api/memory/ask/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ askId }) });
+		assert((await stopRoute("../x")).status === 400, "A11 the stop route refuses a malformed id");
+		const noSuch = await stopRoute("no-such-question-a11");
+		assert(noSuch.ok && (await noSuch.json() as { stopped?: boolean }).stopped === false, "A11 an id no question has stops nothing");
+		release();
+		await waitUntil(() => keptChat().exchanges.some((e) => e.question === runsOn && e.state === "answered" && e.answer?.startsWith("AWORD-a11r from memory.")), "A11 the answer running meanwhile comes in full", ANSWERED_MS);
+		assert(await stopped.count() === 2, "A11 the answer running meanwhile is not stopped on screen");
+		ok("A11 Stop, which stays while she types, and Esc stop the answer where it is, the chat keeps it with its line, and a follow-up carries it; an id that isn't the running answer's stops nothing");
+
+		// A12 the box under a scrolled chat: on the window's bottom edge, nothing of the chat under or behind it.
+		await page.setViewportSize({ width: 1280, height: 420 });
+		const list = page.locator(".memory-chat-thread");
+		await waitUntil(() => list.evaluate((el) => el.scrollHeight > el.clientHeight + 200), "[setup] A12 the chat is taller than its space");
+		await list.evaluate((el) => el.scrollTo(0, (el.scrollHeight - el.clientHeight) / 2));
+		const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? null);
+		for (const shown of ["light", "dark"]) {
+			const edge = await page.evaluate((name) => {
+				document.documentElement.dataset.theme = name;
+				const b = document.querySelector(".memory-chat .memory-ask-box")!;
+				const chat = document.querySelector(".memory-chat-thread")!.getBoundingClientRect();
+				return { top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom, height: innerHeight, chatBottom: chat.bottom, background: getComputedStyle(b).backgroundColor };
+			}, shown);
+			assert(Math.abs(edge.bottom - edge.height) <= 1, `A12 the box sits on the window's bottom edge (${shown}): ${edge.bottom} of ${edge.height}`);
+			assert(edge.chatBottom <= edge.top + 1, `A12 the chat ends above the box (${shown}): ${edge.chatBottom}, the box from ${edge.top}`);
+			assert(/^rgb\(/.test(edge.background) || /^rgba\(.*,\s*1\)$/.test(edge.background), `A12 the box has a solid background (${shown}): ${edge.background}`);
+		}
+		await page.evaluate((name) => { if (name === null) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = name; }, theme);
+		await page.setViewportSize({ width: 1280, height: 900 });
+		// A short chat: the page's padding above it changes with the window's height, and the box stays on the edge.
+		await newQuestion(page).click();
+		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A12 the chat is cleared");
+		await ask(page, "Short QWORD-a12s?");
+		for (const height of [720, 900]) {
+			await page.setViewportSize({ width: 1280, height });
+			const edge = await page.evaluate(() => ({ bottom: document.querySelector(".memory-chat .memory-ask-box")!.getBoundingClientRect().bottom, height: innerHeight }));
+			assert(Math.abs(edge.bottom - edge.height) <= 1, `A12 a short chat's box sits on the window's bottom edge at ${height} high: ${edge.bottom} of ${edge.height}`);
+		}
+		ok("A12 the box sits on the window's bottom edge under a scrolled chat, which ends above it, in both themes, and a short chat's box too");
+
+		// A13 a paste longer than the box takes.
+		await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl });
+		const cutLine = page.locator(".ask-cut-line");
+		const paste = async (words: string) => {
+			await page.evaluate((w) => navigator.clipboard.writeText(w), words);
+			await box(page).focus();
+			await page.keyboard.press("ControlOrMeta+v");
+		};
+		await box(page).fill("");
+		await paste("A short paste QWORD-a13s");
+		await waitUntil(async () => await box(page).inputValue() === "A short paste QWORD-a13s", "[setup] A13 the short paste is in the box");
+		assert(await cutLine.innerText() === "", "[control] A13 a paste that fits says nothing");
+		await box(page).fill("");
+		await paste(`Paste QWORD-a13 ${"y".repeat(ASK_QUESTION_CHARS)}`);
+		await waitUntil(async () => (await box(page).inputValue()).length === ASK_QUESTION_CHARS, "[setup] A13 the box took what fits");
+		assert(await cutLine.innerText() === askPasteCutLine(ASK_QUESTION_CHARS), `A13 a paste cut by the box says so: ${await cutLine.textContent()}`);
+		// Away from Home and back: the box keeps the words, and the line stays with them.
+		await page.evaluate(() => { location.hash = "#/rooms"; });
+		await page.locator(".home-view").waitFor({ state: "detached" });
+		await toHome(page);
+		await waitUntil(async () => (await box(page).inputValue()).length === ASK_QUESTION_CHARS, "[setup] A13 back on Home, the box keeps the words");
+		assert(await cutLine.innerText() === askPasteCutLine(ASK_QUESTION_CHARS), `A13 back on Home, the line is still there: ${await cutLine.textContent()}`);
+		await box(page).press("Backspace");
+		await waitUntil(async () => await cutLine.innerText() === "", "A13 her next edit takes the line away");
+		await box(page).press("x");
+		await paste("more");
+		await waitUntil(async () => await cutLine.innerText() === askPasteCutLine(ASK_QUESTION_CHARS), "A13 a paste into a full box says so too");
+		// Back on Home the chat left open is open again, with Clear chat in it.
+		await newQuestion(page).click();
+		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A13 the chat is cleared");
+		ok("A13 a paste longer than the box takes says the end didn't fit, also into a full box, until her next edit");
+
+		// A14 Stop pressed while the question is still on its way to the server: the page sends it once the answer has begun
+		// to come back, when the server has the question.
+		let early: Route | undefined;
+		await page.route("**/api/memory/ask", (route) => { early = route; });
+		await box(page).fill("Early QWORD-a14 HOLD?");
+		await box(page).press("Enter");
+		await waitUntil(() => early !== undefined, "[setup] A14 the question is held before it reaches the server");
+		await stopButton.click();
+		const earlyStop = page.waitForResponse((r) => r.url().endsWith("/api/memory/ask/stop"));
+		await early!.continue();
+		assert((await (await earlyStop).json() as { stopped?: boolean }).stopped === true, "A14 Stop goes once the server has the question, and stops it");
+		await stopped.waitFor({ timeout: ANSWERED_MS });
+		// Only now, so the route never goes while the Stop the page sends at once is on its way; the context's kept route
+		// guards every other removal.
+		await page.unroute("**/api/memory/ask");
+		await waitUntil(() => keptChat().exchanges.some((e) => e.question === "Early QWORD-a14 HOLD?" && e.state === "stopped"), "A14 the chat keeps it as stopped", ANSWERED_MS);
+		assert(await answers(page).count() === 0, "A14 no answer came");
+		release();
+		await newQuestion(page).click();
+		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A14 the chat is cleared");
+		// The page's fetch of the next question, held in the page: "start" holds the answer's beginning from the page until the
+		// smoke lets it go; "rest" hands its lines through until the first words and breaks the rest when the smoke says.
+		type Holding = { installed?: boolean; holdNextAsk?: "start" | "rest"; letStart?: () => void; breakAsk?: () => void };
+		const holdNextAsk = (how: "start" | "rest") => page.evaluate((how) => {
+			const w = window as unknown as Holding;
+			if (!w.installed) {
+				w.installed = true;
+				const real = window.fetch.bind(window);
+				window.fetch = async (input, init) => {
+					const res = await real(input, init);
+					const holding = w.holdNextAsk;
+					if (!holding || init?.method !== "POST" || !String(input).endsWith("/api/memory/ask") || !res.body) return res;
+					w.holdNextAsk = undefined;
+					if (holding === "start") { await new Promise<void>((resolve) => { w.letStart = resolve; }); return res; }
+					const reader = res.body.getReader();
+					const broken = new Promise<void>((resolve) => { w.breakAsk = () => resolve(); });
+					let delivered = false;
+					const body = new ReadableStream<Uint8Array>({ async pull(controller) {
+						if (delivered) { await broken; controller.error(new TypeError("The stream was cut.")); return; }
+						const read = await reader.read();
+						if (read.done) controller.close();
+						// The empty first line comes at once; the first words come after it.
+						else { delivered = new TextDecoder().decode(read.value).trim() !== ""; controller.enqueue(read.value); }
+					} });
+					return new Response(body, { status: res.status, headers: res.headers });
+				};
+			}
+			w.letStart = undefined;
+			w.breakAsk = undefined;
+			w.holdNextAsk = how;
+		}, how);
+		// Stop pressed before the page hears the answer has begun, then Clear chat: the Stop still goes once it hears.
+		await ask(page, "Before it QWORD-a14e?");
+		await holdNextAsk("start");
+		const droppedBefore = held.length;
+		await box(page).fill("Dropped QWORD-a14d HOLD?");
+		await box(page).press("Enter");
+		await waitUntil(() => held.length > droppedBefore, "[setup] A14 the server has the question and the model holds it", ANSWERED_MS);
+		await stopButton.click();
+		await newQuestion(page).click();
+		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A14 Clear chat drops the question on screen");
+		const droppedStop = page.waitForResponse((r) => r.url().endsWith("/api/memory/ask/stop"));
+		assert(await page.evaluate(() => typeof (window as unknown as Holding).letStart === "function"), "[setup] A14 the answer's beginning is held in the page");
+		await page.evaluate(() => (window as unknown as Holding).letStart?.());
+		assert((await (await droppedStop).json() as { stopped?: boolean }).stopped === true, "A14 a Stop pressed before Clear chat still stops the question once its answer begins");
+		release();
+		/** Asks, stops once its first words are drawn, and breaks its stream before its end reaches the page. */
+		const stopThenBreak = async (question: string, word: string) => {
+			await holdNextAsk("rest");
+			const before = held.length;
+			await box(page).fill(question);
+			await box(page).press("Enter");
+			await waitUntil(() => held.length > before, `[setup] A14 the model has sent the first words of ${word}`, ANSWERED_MS);
+			await firstWordsDrawn(page, word);
+			const stopAnswer = page.waitForResponse((r) => r.url().endsWith("/api/memory/ask/stop"));
+			await stopButton.click();
+			assert((await (await stopAnswer).json() as { stopped?: boolean }).stopped === true, `[setup] A14 the server stopped ${word}`);
+			assert(await page.evaluate(() => typeof (window as unknown as Holding).breakAsk === "function"), `[setup] A14 the stream of ${word} can be broken`);
+			await page.evaluate(() => (window as unknown as Holding).breakAsk?.());
+			await waitUntil(async () => await stopped.count() === 1 && await answers(page).filter({ hasText: new RegExp(`AWORD-${word}\\b`) }).count() === 1, `A14 ${word} stopped and then broken: the chat shows the answer as far as it came, stopped`, ANSWERED_MS);
+			assert(await cuts(page).count() === 0 && await box(page).inputValue() === "", `A14 ${word} stopped and then broken: there is no cut line and the box is empty`);
+			release();
+		};
+		/** A follow-up asked now carries the stopped answer to the model. */
+		const followUpCarries = async (question: string, word: string) => {
+			const from = memoryAsks.length;
+			await askAfterHold(page, question);
+			assert(memoryAsks.slice(from).some((body) => new RegExp(`AWORD-${word}(?!\\w)`).test(body)), `A14 a follow-up carries the stopped answer of ${word} to the model`);
+		};
+		// In a kept chat whose reads fail meanwhile, and then bring the chat as it was before the stopped answer was saved.
+		const reads = "**/api/memory/ask/chat*";
+		const broken = "Break QWORD-a14b SPLIT?";
+		await page.route(reads, (route) => (route.request().method() === "GET" ? route.abort() : route.fallback()));
+		await stopThenBreak(broken, "a14b");
+		await waitUntil(() => keptChat().exchanges.some((e) => e.question === broken && e.state === "stopped"), "[setup] A14 the kept chat has the stopped answer", ANSWERED_MS);
+		const onDisk = keptChat();
+		const beforeSave = { ...onDisk, version: onDisk.version - 1, exchanges: onDisk.exchanges.map((e) => (e.question === broken ? { id: e.id, question: e.question, askedAt: e.askedAt, state: "asking" } : e)) };
+		let earlyReads = 0;
+		await page.unroute(reads);
+		await page.route(reads, (route) => { if (route.request().method() !== "GET") return route.fallback(); earlyReads++; return route.fulfill({ json: { kept: true, chat: beforeSave } }); });
+		// Two such reads: the page has taken the first by the time the second is asked for.
+		await waitUntil(() => earlyReads >= 2, "[setup] A14 two reads bring the chat from before the stopped answer was saved", ANSWERED_MS);
+		assert(await stopped.count() === 1 && await answers(page).filter({ hasText: /AWORD-a14b\b/ }).count() === 1 && (await questions(page)).filter((q) => q === broken).length === 1, "A14 a read from before the stopped answer was saved leaves it on screen, once");
+		await followUpCarries("After the break QWORD-a14c?", "a14b");
+		await page.unroute(reads);
+		await waitUntil(async () => (await questions(page)).filter((q) => q === broken).length === 1 && await stopped.count() === 1, "A14 with the chat as the server keeps it, the stopped question shows once", ANSWERED_MS);
+		await newQuestion(page).click();
+		await waitUntil(async () => (await questions(page)).length === 0, "[setup] A14 the chat is cleared again");
+		// In a chat the page keeps alone: the server says it keeps none.
+		await page.route(reads, (route) => (route.request().method() === "GET" ? route.fulfill({ json: { kept: false } }) : route.fallback()));
+		await page.reload();
+		await toHome(page);
+		await stopThenBreak("Alone QWORD-a14p SPLIT?", "a14p");
+		await followUpCarries("After that QWORD-a14q?", "a14p");
+		await page.unroute(reads);
+		await page.reload();
+		await toHome(page);
+		ok("A14 Stop pressed before the question reaches the server stops it once it does, also after Clear chat; stopped and then broken, the chat keeps the stopped answer and a follow-up carries it, with the chat's reads failing and in a chat the page keeps alone");
+
+		// A15 Ask again on a question a cut put back in the box.
+		await page.route("**/api/memory/ask", (route) => route.abort());
+		await ask(page, "Again QWORD-a15?", false);
+		await waitUntil(async () => await box(page).inputValue() === "Again QWORD-a15?" && await cuts(page).count() === 1, "[setup] A15 the cut question is back in the box");
+		await page.unroute("**/api/memory/ask");
+		await answerDrawn(page, "Again QWORD-a15?", () => cuts(page).getByRole("button", { name: "Ask again", exact: true }).click());
+		await waitUntil(() => standsAtTop(page, "Again QWORD-a15?"), "A15 asked again and answered, the question stands at the top of the chat with the room kept under it", 5_000).catch(async (error) => {
+			throw new Error(`${(error as Error).message}: ${JSON.stringify(await turnPlace(page, "Again QWORD-a15?"))}`);
+		});
+		assert(await box(page).inputValue() === "", `A15 Ask again empties the box that held the question, got ${JSON.stringify(await box(page).inputValue())}`);
+		// A question typed before Clear chat was pressed and sent while it is on its way: nothing runs yet, so there is no Stop.
+		let clearHeld: Route | undefined;
+		await page.route("**/api/memory/ask/chat", (route) => { if (route.request().method() === "DELETE" && !clearHeld) clearHeld = route; else void route.fallback(); });
+		await box(page).fill("Waiting QWORD-a15w?");
+		await newQuestion(page).click();
+		await waitUntil(() => clearHeld !== undefined, "[setup] A15 Clear chat is held on its way");
+		await box(page).press("Enter");
+		await waitUntil(async () => (await questions(page)).includes("Waiting QWORD-a15w?"), "[setup] A15 the question waits for Clear chat");
+		assert(await stopButton.count() === 0, "A15 a question waiting for Clear chat has no Stop");
+		await box(page).press("Escape");
+		await clearHeld!.continue();
+		// The route goes once the question it let out is answered, so never while that request is on its way; the context's
+		// kept route guards every other removal.
+		await answers(page).filter({ hasText: "AWORD-a15w" }).waitFor({ timeout: ANSWERED_MS });
+		await page.unroute("**/api/memory/ask/chat");
+		assert(keptChat().exchanges.length === 1 && keptChat().exchanges[0]!.question === "Waiting QWORD-a15w?", "A15 Esc leaves it be, and once the chat is cleared it is asked there");
+		await waitUntil(() => standsAtTop(page, "Waiting QWORD-a15w?"), "A15 in the cleared chat the question stands at the top, with room kept under it as after any question", 5_000).catch(async (error) => {
+			throw new Error(`${(error as Error).message}: ${JSON.stringify(await turnPlace(page, "Waiting QWORD-a15w?"))}`);
+		});
+		ok("A15 Ask again empties the box that held the question; a question waiting for Clear chat has no Stop, and is asked once the chat is cleared");
 
 		// B3 twelve rooms.
 		const extras = Array.from({ length: 9 }, (_, i) => { const id = create(`Extra ${i + 1}`); conversation(id, said(`Extra talk ${i + 1}.`)); return id; });
@@ -878,14 +1261,35 @@ try {
 		conversation(gone, said("Soon gone."));
 		await page.reload();
 		await toHome(page);
-		// With one room picked, Home's box writes into that room: a question to all rooms opens the chat first.
-		await ask(page, "Before the pick QWORD-b4c?");
+		// The chat left open is open again, where a question to one picked room is asked as to many: Home's own box
+		// would write into that room.
+		await back.waitFor({ timeout: DRAWN_MS });
 		await pick(page, "Gone Soon");
 		await ask(page, "And from QWORD-b4b SOURCE?");
-		await archive(gone);
-		await from("Gone Soon").click();
-		await page.getByText("This room is no longer available.", { exact: false }).waitFor({ timeout: 15_000 });
-		ok("B4 an answer's room opens where it moved on in another window, and a room deleted meanwhile lands on Home with its line");
+		// The page reads its room list again on its own (a message from the server, the window's focus, a status poll), and
+		// an answer offers only the rooms on it: the list's reads wait until the click has landed, then all go on. The route
+		// stays until the context closes, passing reads on.
+		let listReads: Route[] | null = [];
+		await page.route("**/api/persistent-agents", (route) => { if (listReads && route.request().method() === "GET") listReads.push(route); else void route.fallback(); });
+		try {
+			await archive(gone);
+			await from("Gone Soon").click();
+		} finally {
+			const held = listReads ?? [];
+			listReads = null;
+			await Promise.allSettled(held.map((route) => route.fallback()));
+		}
+		const allRoomsShown = async () => await page.locator(".product-nav").getByRole("button", { name: "All rooms", exact: true }).getAttribute("aria-current") === "page";
+		await waitUntil(async () => await page.getByText("This room is no longer available.", { exact: false }).isVisible() && await allRoomsShown(), "B4 the click on the gone room lands on All rooms, with its line", 15_000);
+		// Once the page has read its list again, here as the window gets focus back, the answer stays without the room.
+		await toHome(page);
+		await back.waitFor({ timeout: DRAWN_MS });
+		const listRead = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/persistent-agents");
+		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+		await listRead;
+		const lastAnswer = page.locator(".memory-chat-turn").last().locator(".bubble:not(.user)").filter({ hasText: "AWORD-b4b" });
+		await waitUntil(async () => await lastAnswer.count() === 1 && await from("Gone Soon").count() === 0, "B4 once the page has read its list again, the answer stays and no longer offers the room", DRAWN_MS);
+		ok("B4 an answer's room opens where it moved on in another window, a room deleted meanwhile lands on All rooms with its line, and once the page has read its list again the answer no longer offers it");
 		await ctx.close();
 
 		// B6 the desktop: Client Brief's conversation still holds a message Remember hasn't added,

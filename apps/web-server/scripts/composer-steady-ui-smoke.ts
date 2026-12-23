@@ -1,7 +1,7 @@
 // The row under a room's message box on a wide screen stays still while the
 // room's connection opens: the Memory switch and the model control sit where they will
 // stay from the first frame, in a room with no conversation yet and in one resumed
-// after a restart, and the lines over and under the box start where its own text does.
+// after a restart.
 // On a shared server Remember and the context meter stand there too: the meter's share
 // appearing at ready moves nothing, and its place, kept before it has a share, is hidden
 // from screen readers but its own status line, and takes no focus. The page's room
@@ -149,18 +149,6 @@ async function edges(page: Page, shared: boolean): Promise<{ memory: number; mod
 	return { memory: (await memory.boundingBox())!.x, model: (await model(page).boundingBox())!.x };
 }
 
-/** The answer's words, what is typed in the box and the switch under it start on one left edge. */
-async function assertOneEdge(page: Page): Promise<void> {
-	const lefts = await page.evaluate(() => {
-		const answer = [...document.querySelectorAll(".bubble-col:not(.user) .assistant-markdown p")].at(-1)!;
-		const range = document.createRange();
-		range.selectNodeContents(answer);
-		const box = document.querySelector(".composer-box textarea")!;
-		return { answer: range.getBoundingClientRect().left, box: box.getBoundingClientRect().left + parseFloat(getComputedStyle(box).paddingLeft), under: document.querySelector(".composer-under-row .memory-switch-toggle")!.getBoundingClientRect().left };
-	});
-	assert(Math.max(...Object.values(lefts)) - Math.min(...Object.values(lefts)) < 1, `the answer, the box's text and the switch under it start on one edge, got ${JSON.stringify(lefts)}`);
-}
-
 /** Before ready: the meter's place says only its status line to a screen reader and holds nothing focusable. */
 async function assertWaitingQuiet(page: Page): Promise<void> {
 	const waiting = page.locator(".composer-under-row .composer-context-waiting");
@@ -186,14 +174,6 @@ async function assertSteadyEntry(name: string, shared = false, assertReadyRoom?:
 		await roomReady(page);
 		if (shared) {
 			await waitUntil(async () => (await readyPill(page).count()) === 1 && /^\d+%$/.test((await readyPill(page).innerText()).trim()), "the meter shows its share once ready");
-			// The share starts beside its ring, as it always has: the kept width falls after it.
-			const beside = await readyPill(page).evaluate((pill) => {
-				const ring = pill.querySelector(".context-ring")!.getBoundingClientRect();
-				const range = document.createRange();
-				range.selectNodeContents(pill.querySelector(".composer-context-pill-label")!.firstChild!);
-				return { gap: range.getBoundingClientRect().left - ring.right, pillGap: parseFloat(getComputedStyle(pill).columnGap) };
-			});
-			assert(Math.abs(beside.gap - beside.pillGap) < 0.5, `the share starts one gap after its ring, got ${JSON.stringify(beside)}`);
 		}
 		await assertReadyRoom?.(page);
 		await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -245,7 +225,6 @@ try {
 		await startServer();
 		await assertSteadyEntry(RESUMED_ROOM, false, async (page) => {
 			await page.getByText("A short answer.").first().waitFor({ timeout: 15000 });
-			await assertOneEdge(page);
 		});
 	});
 

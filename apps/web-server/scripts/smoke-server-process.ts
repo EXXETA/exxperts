@@ -329,7 +329,7 @@ export async function stopSmokeServer(server: ChildProcessWithoutNullStreams | n
 // SIGKILL (taskkill /F on Windows), and the wait for its exit is bounded,
 // its timer cleared. Printed as a stop too, so the runner
 // never retries a port clash after it.
-export async function killSmokeServer(server: ChildProcessWithoutNullStreams | null | undefined): Promise<void> {
+export async function killSmokeServer(server: ChildProcess | null | undefined): Promise<void> {
 	if (!server || server.exitCode != null || server.pid == null) return;
 	console.error("smoke server stopped (killed)");
 	const exited = new Promise<void>((resolve) => server.once("exit", () => resolve()));

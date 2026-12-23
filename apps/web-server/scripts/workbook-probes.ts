@@ -22,6 +22,19 @@ export async function swellingWorkbook(comment = ""): Promise<Buffer> {
 	return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 9 }, comment });
 }
 
+/**
+ * The same zip with `comment` as its comment, from one that has none, as JSZip writes it: a zip ends with its end
+ * record, whose last field is the comment's length, and the comment follows. No sheet is packed again.
+ */
+export function withZipComment(zip: Buffer, comment: string): Buffer {
+	const end = zip.length - 22;
+	if (end < 0 || zip.readUInt32LE(end) !== 0x06054b50 || zip.readUInt16LE(end + 20) !== 0) throw new Error("withZipComment: the zip does not end with an end record and no comment");
+	const words = Buffer.from(comment, "utf8");
+	const length = Buffer.alloc(2);
+	length.writeUInt16LE(words.length);
+	return Buffer.concat([zip.subarray(0, end + 20), length, words]);
+}
+
 /** 9.9 MB of CSV, 500 columns of ones: under the read tool's 10 MB cap for a workbook. */
 export function csvNamedXlsx(): Buffer {
 	return Buffer.from(`${"1,".repeat(499)}1\n`.repeat(Math.floor((9.9 * 1024 * 1024) / 1000)));

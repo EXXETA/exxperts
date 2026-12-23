@@ -18,6 +18,7 @@ import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, free
 import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { createHash } from "node:crypto";
 import { CHOOSE_FOLDER, DISMISS, FOLDER_CHOOSE_FAILED, FOLDER_PICK_REFUSED, folderRefusedLine, NO_FOLDER_LINE, ROOM_FOLDER_REFUSED_LINE, SAVED } from "../src/room-box/card-text.js";
 
@@ -149,6 +150,7 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		await openAppHome(page, baseUrl);
 		const hint = page.locator(".room-workspace-nudge[role=note]");

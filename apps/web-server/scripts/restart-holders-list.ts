@@ -60,6 +60,7 @@ export const RESTART_HOLDERS: RestartHolder[] = [
 	{ holder: "memory-learn.ts:stops", fate: "ends by design", told: "A working learn's stop goes with the learn itself; its journal is on disk and it goes on at the next start, unless Memory was turned off or the conversation forgotten meanwhile." },
 	{ holder: "memory-pause.ts:pauseTimers", fate: "ends by design", told: "A room left less than five minutes before the stop makes its notes when it is next opened; a longer chat also after the first answer in any room, once it was quiet for three hours." },
 	{ holder: "memory-resume.ts:resumes", fate: "rebuilt at start", why: "Each run kind registers its start-up step while its module loads." },
+	{ holder: "memory-routes.ts:runningAsks", fate: "ends by design", told: "A running Ask your rooms answer's Stop goes with the answer, which ends with the process: the chat shows that question as cut short, as at any stop, with Ask again." },
 	{ holder: "memory-search-sources.ts:ROOM_CORPUS", fate: "cache", why: "A room's search corpus, built again from its files." },
 	{ holder: "memory-search-sources.ts:TRANSCRIPTS", fate: "cache", why: "A transcript's pieces and their index by file, size and time, read and indexed again." },
 	{ holder: "memory-search-sources.ts:RECORDS", fate: "cache", why: "A room's event records by file, size and time, read again." },

@@ -50,6 +50,12 @@ describe("clampThinkingLevel", () => {
 		expect(clampThinkingLevel(model!, "off")).toBe("minimal");
 	});
 
+	it.each(["claude-opus-5-6", "claude-sonnet-5-6"] as const)("settles a stored off on %s the same way: neither 5.6 model can stop thinking", (modelId) => {
+		const model = getModel("anthropic", modelId);
+		expect(getSupportedThinkingLevels(model!)).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
+		expect(clampThinkingLevel(model!, "off")).toBe("minimal");
+	});
+
 	it("keeps a stored off on the Sonnet 5.5 row, which stops thinking through between_tools", () => {
 		const model = getModel("anthropic", "claude-sonnet-5-5");
 		expect(getSupportedThinkingLevels(model!)).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);

@@ -149,6 +149,8 @@ const LISTED_MODELS = [
 	"claude-opus-4-8",
 	"claude-sonnet-5-5",
 	"claude-haiku-5-5",
+	"claude-opus-5-6",
+	"claude-sonnet-5-6",
 ];
 
 describe("a final room-state message on the listed models (API key)", () => {
@@ -201,7 +203,7 @@ function expectUserText(messages: WireMessage[]) {
 }
 
 describe("everywhere else it stays plain user text", () => {
-	it.each(["claude-opus-5-5", "claude-fable-5-2"])("the Claude sign-in (subscription token) on a listed model, %s", async (id) => {
+	it.each(["claude-opus-5-5", "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"])("the Claude sign-in (subscription token) on a listed model, %s", async (id) => {
 		const { messages } = await wireParams(anthropicModel(id), [user("Hello"), roomState()], OAUTH_KEY);
 		expectUserText(messages);
 	});

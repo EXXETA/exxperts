@@ -28,11 +28,15 @@ export function contrast(one: string, other: string): number {
 	const [hi, lo] = [luminance(one), luminance(other)].sort((a, b) => b - a);
 	return (hi + 0.05) / (lo + 0.05);
 }
-/** Two #rrggbb colours within one step per channel: a mix's rounding. */
-export function nearColour(actual: string, expected: string, what: string): void {
+/** Whether two #rrggbb colours are within one step per channel: a mix's rounding. */
+export function isNearColour(actual: string, expected: string): boolean {
 	const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
 	const [a, b] = [channels(actual), channels(expected)];
-	assert(/^#[0-9a-f]{6}$/.test(actual) && a.every((value, i) => Math.abs(value - b[i]) <= 1), `${what}: got ${actual}, expected ${expected}`);
+	return /^#[0-9a-f]{6}$/.test(actual) && a.every((value, i) => Math.abs(value - b[i]) <= 1);
+}
+/** Two #rrggbb colours within one step per channel: a mix's rounding. */
+export function nearColour(actual: string, expected: string, what: string): void {
+	assert(isNearColour(actual, expected), `${what}: got ${actual}, expected ${expected}`);
 }
 
 export const SWITCH_CLASS = ".settings-dialog.settings-look-next";

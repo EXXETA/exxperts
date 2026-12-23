@@ -103,7 +103,7 @@ Current identities:
 | Product profile id | `anthropic` |
 | Web profile label | Claude |
 | Runtime provider id | `anthropic` |
-| Recommended approved persistent-room model | `anthropic/claude-opus-5-5` |
+| Recommended approved persistent-room model | `anthropic/claude-opus-5-6` |
 
 Requirements:
 
@@ -251,9 +251,9 @@ Current `anthropic` mapping:
 
 | Process | Approved provider/model |
 | --- | --- |
-| Persistent-room conversation | `anthropic/claude-opus-5-5`, `anthropic/claude-fable-5-2`, `anthropic/claude-sonnet-5-5`, `anthropic/claude-haiku-5-5`, `anthropic/claude-fable-5-1`, `anthropic/claude-opus-5`, `anthropic/claude-sonnet-5` |
+| Persistent-room conversation | `anthropic/claude-opus-5-6`, `anthropic/claude-fable-5-2`, `anthropic/claude-sonnet-5-6`, `anthropic/claude-haiku-5-5`, `anthropic/claude-opus-5-5`, `anthropic/claude-sonnet-5-5`, `anthropic/claude-fable-5-1`, `anthropic/claude-opus-5`, `anthropic/claude-sonnet-5` |
 
-`claude-opus-5-5` is the default/recommended model. The list puts the default first, then follows Anthropic's order (Fable, Opus, Sonnet, Haiku), current models before the previous ones. Claude Fable 5, Opus 4.8, Opus 4.7, Opus 4.6, Sonnet 4.6 and Haiku 4.5 are no longer on the list: a conversation started on one of them keeps answering, and a new conversation in a room set on one asks for another model.
+`claude-opus-5-6` is the default/recommended model of a new install. An install that already has its default models keeps them until you choose another in **Settings, AI models**, under **Default models**, and a room keeps its own pick. The list puts the default first, then Anthropic's other current models (Fable, Sonnet, Haiku), then the previous ones. Claude Fable 5, Opus 4.8, Opus 4.7, Opus 4.6, Sonnet 4.6 and Haiku 4.5 are no longer on the list: a conversation started on one of them keeps answering, and a new conversation in a room set on one asks for another model.
 
 The room list of these two providers is fixed by the release. Each room picks its model from it in Room settings, General. A conversation keeps the model it started on even after a list change; new conversations start on the room's model.
 

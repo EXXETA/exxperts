@@ -27,6 +27,7 @@ import { RELS, type SlidePart, deckFile, esc, prefixedPackage, rels, sheetCell, 
 import { openAppHome } from "./smoke-open-app.js";
 import { closeBrowser } from "./smoke-close-context.js";
 import { freePort } from "./smoke-server-process.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { chooseForFile, fileMenuItems, flipAsWritten } from "./file-viewer-smoke-parts.js";
 import { CANT_SHOW, CANT_SHOW_KIND, LINK_QUESTION, ONLY_PART, TOO_BIG } from "../../web-ui/src/components/file-previews/file-view-words.js";
 import { pageBackground } from "../../web-ui/src/components/file-previews/office/word-protocol.js";
@@ -389,6 +390,7 @@ try {
 	const view = (name: string) => requestJson(`/api/persistent-agents/${roomId}/files/${encodeURIComponent(name)}/view`);
 	browser = await chromium.launch();
 	const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+	await keepARoute(context);
 	const page = await context.newPage();
 	const consoleErrors: string[] = [];
 	const consoleLines: string[] = [];

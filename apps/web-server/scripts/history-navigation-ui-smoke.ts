@@ -21,6 +21,7 @@ import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "
 import { clickInSidebar, openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 const MAC_APP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 ExxpertsDesktop/0.14.3";
 const WINDOWS_APP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 ExxpertsDesktop/0.14.3";
@@ -61,6 +62,7 @@ const serverOutput: string[] = [];
 
 async function openApp(browser: Browser, userAgent: string, viewport = { width: 1280, height: 900 }, deviceScaleFactor = 1): Promise<Page> {
 	const page = await (await browser.newContext({ viewport, deviceScaleFactor, userAgent })).newPage();
+	await keepARoute(page.context());
 	await openAppHome(page, baseUrl);
 	await page.locator(".persistent-agent-card").first().waitFor({ timeout: 20_000 });
 	return page;
@@ -434,10 +436,28 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	await back.click();
 	await on("#/rooms", ROOMS, "Back to All rooms before the room");
 	await notMoved(page, "#/rooms", "All rooms settled");
+	// Each read of the room list while no room is open reads the room's waiting conversation too
+	// (refreshPersistentAgentStatus in App.tsx), the same request a Forward's opening makes; the list is read again a
+	// second after a leave whose first read still showed the room open here, which can land among these steps. A Forward
+	// makes its read inside the page's popstate, which follows a Back's or Forward's change of entry in the same task:
+	// only a read made between the two carries the mark that holds it. The page's own popstate listener runs before the
+	// one added here.
+	await page.evaluate(() => {
+		const marks = window as unknown as { navigation: EventTarget; moving?: boolean; plainFetch?: typeof fetch };
+		marks.plainFetch = window.fetch;
+		marks.navigation.addEventListener("currententrychange", (event) => { marks.moving = (event as Event & { navigationType: string }).navigationType === "traverse"; });
+		window.addEventListener("popstate", () => { marks.moving = false; });
+		window.fetch = (input, init) => {
+			if (!marks.moving) return marks.plainFetch!(input, init);
+			const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+			headers.set("x-smoke-forward", "1");
+			return marks.plainFetch!(input, { ...init, headers });
+		};
+	});
 	const heldReads: Route[] = [];
 	let holdingReads = true;
 	await page.route(threadSave, (route) => {
-		if (holdingReads && route.request().method() === "GET") heldReads.push(route);
+		if (holdingReads && route.request().method() === "GET" && route.request().headers()["x-smoke-forward"]) heldReads.push(route);
 		else void route.continue();
 	});
 	await forward.click();
@@ -451,6 +471,7 @@ async function checkMacApp(browser: Browser, agentId: string): Promise<void> {
 	holdingReads = false;
 	for (const read of heldReads.slice(1)) await read.continue();
 	await page.unrouteAll();
+	await page.evaluate(() => { window.fetch = (window as unknown as { plainFetch: typeof fetch }).plainFetch; });
 	await on(room, ROOM, "the newer Forward opens the room");
 	await page.getByText("Plan the launch.").first().waitFor({ timeout: 10_000 });
 	await arrows("true,true", "the entries after the room are kept");

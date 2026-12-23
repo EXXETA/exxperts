@@ -17,6 +17,7 @@ import { chooseDeleteConversation, openAppHome } from "./smoke-open-app.js";
 import { DELETE_CONVERSATION } from "../../web-ui/src/forget-clears-words.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 const waitUntil = waitEvery(150);
 
@@ -123,6 +124,7 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await keepARoute(ctx);
 		const page = await ctx.newPage();
 		const failedSaves: string[] = [];
 		page.on("response", async (r) => {

@@ -826,6 +826,10 @@ h2 > .skill-tag {
 .skill-detail-problem {
 	color: var(--exx-warning, #c47f00);
 }
+/* A refused save's line over the list, where the search hides the skill's own row. */
+.room-skills-failed {
+	margin: 10px 2px 0;
+}
 /* A library row's line for a skill that can't be opened: under the name, across the row. */
 .skill-table-problem {
 	grid-column: 1 / -1;

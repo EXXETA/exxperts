@@ -284,6 +284,19 @@ const ASK_SOME_NOTES_ONE_ROOM_LINE = "This room remembers too much to read at on
 /** An answer still being written is sent at most this often. */
 const ASK_SEND_MS = 60;
 
+// The questions being answered now, so Stop reaches the model. Each is found by
+// who asks it (on a shared server the person, from a paired device that device)
+// and the random id its page made for it. Only a running answer is held here,
+// and it goes when that answer ends.
+const runningAsks = new Map<string, AbortController>();
+/** Who asks: no room is asked for, so the usage row names them; and Stop finds their question by them. */
+async function askerOf(req: FastifyRequest) {
+	const who = await serverHooks().whoIsAsking?.(req);
+	const device = (req as { exxRemoteDevice?: { id: string } }).exxRemoteDevice?.id ?? null;
+	return { who, stopKey: (askId: string) => JSON.stringify([device, who?.space ?? null, who?.person ?? null, askId]) };
+}
+const askIdFrom = (raw: unknown): string | null => (typeof raw === "string" && /^[A-Za-z0-9-]{16,64}$/.test(raw) ? raw : null);
+
 // Hivemind: chat with your memory across all rooms. Read-only for memory:
 // retrieves memory, asks the active model one question, returns the answer +
 // the rooms it consulted. Requires a connected model (auth-gated). With the
@@ -293,7 +306,7 @@ const ASK_SEND_MS = 60;
 // answered in lines of JSON: the answer so far, again and again, then what the
 // plain answer would be.
 app.post("/api/memory/ask", async (req, reply) => {
-	const body = (req.body ?? {}) as { question?: string; rooms?: unknown; history?: unknown; chatId?: unknown; model?: unknown; stream?: unknown };
+	const body = (req.body ?? {}) as { question?: string; rooms?: unknown; history?: unknown; chatId?: unknown; model?: unknown; stream?: unknown; askId?: unknown };
 	const question = String(body.question ?? "").trim().slice(0, ASK_QUESTION_CHARS);
 	if (!question) return reply.code(400).send({ error: "Ask a question." });
 	let folder: string | null;
@@ -304,6 +317,10 @@ app.post("/api/memory/ask", async (req, reply) => {
 		return reply.code(500).send({ ok: false, reason: "error", message: ASK_CHAT_SERVER_ERROR });
 	}
 	const keep = folder && typeof body.chatId === "string" ? { folder, chatId: body.chatId } : null;
+	const asker = await askerOf(req);
+	// What Stop aborts: the model call takes it.
+	const stop = new AbortController();
+	const askId = askIdFrom(body.askId);
 
 	// Optional room scope (1-to-many) and prior conversation for follow-ups.
 	// The scope is cut to the viewer's rooms before any room is read: a room
@@ -412,11 +429,13 @@ app.post("/api/memory/ask", async (req, reply) => {
 	const refused = notBegun(start);
 	if (refused) return refused;
 	// The outcome lands in the chat only while it is still the kept one: after New chat it is dropped.
-	const end = (result: { ok: true; answer: string; sources: string[]; provider: string; note?: string } | { ok: false; reason: string; message: string }) => {
+	type Stopped = { ok: false; reason: "stopped"; answer: string; sources: string[]; provider: string };
+	const end = (result: { ok: true; answer: string; sources: string[]; provider: string; note?: string } | { ok: false; reason: string; message: string } | Stopped) => {
 		if (start.is !== "started") return result;
 		const outcome: AskOutcome = result.ok
 			? { state: "answered", answer: result.answer, sources: result.sources, provider: result.provider, ...(result.note ? { note: result.note } : {}) }
-			: { state: "failed", message: result.message };
+			: "message" in result ? { state: "failed", message: result.message }
+			: { state: "stopped", answer: result.answer, sources: result.sources, provider: result.provider };
 		let chat: AskChat | null = null;
 		try {
 			chat = endAskExchange(keep!.folder, keep!.chatId, start.exchangeId, outcome);
@@ -426,9 +445,17 @@ app.post("/api/memory/ask", async (req, reply) => {
 		return chat ? { ...result, chat } : result;
 	};
 
-	// No room is asked for, so the usage row names the person who asked.
-	const who = await serverHooks().whoIsAsking?.(req);
+	// Stopped: the answer as far as it came is kept, maybe nothing.
+	let soFar = "";
+	const stopped = () => {
+		const { text, sources } = readAskAnswer(soFar, asked.rooms);
+		return end({ ok: false, reason: "stopped", answer: text, sources, provider: modelLock.provider });
+	};
 	const answer = async (onText?: (soFar: string) => void) => {
+		// Stop reaches the question while its answer is being made, also once the page has gone. It is in place before
+		// the answer's first byte, which is when the page first sends Stop here.
+		const key = askId ? asker.stopKey(askId) : null;
+		if (key) runningAsks.set(key, stop);
 		try {
 			const { text } = await withinLimit(
 				runIsolatedLifecycleWorker(
@@ -438,8 +465,8 @@ app.post("/api/memory/ask", async (req, reply) => {
 					"memory ask worker",
 					trigger,
 					"memory ask worker produced no text",
-					{ agent: "hivemind:memory", kind: "hivemind", who },
-					{ callKind: "memory-ask", ...(onText ? { onText } : {}) },
+					{ agent: "hivemind:memory", kind: "hivemind", who: asker.who },
+					{ callKind: "memory-ask", signal: stop.signal, onText: (text) => { soFar = text; onText?.(text); } },
 				),
 				60_000,
 				() => {
@@ -449,6 +476,7 @@ app.post("/api/memory/ask", async (req, reply) => {
 			const { text: answer, sources } = readAskAnswer(text, asked.rooms);
 			return end({ ok: true, answer, sources, provider: modelLock.provider, ...(note ? { note } : {}) });
 		} catch (e) {
+			if (stop.signal.aborted) return stopped();
 			// A question that ran out its minute has no provider failure to read codes from.
 			app.log.warn((e as Error).message === "timeout" ? { cause: "busy:timed-out" } : { ...providerFailureLogFields(e, modelLock.provider) }, "memory ask failed");
 			// One room asked: its own Memory model, in its Room settings. Several: the Memory default. The desktop offers neither.
@@ -461,6 +489,8 @@ app.post("/api/memory/ask", async (req, reply) => {
 			// On a shared server the model connection is the admin's.
 			const message = isSharedServer() && (e as Error).message !== "timeout" ? "Couldn't answer right now. Try again in a moment; if it repeats, tell your admin." : msg;
 			return end({ ok: false, reason: (e as Error).message === "timeout" ? "timeout" : "error", message });
+		} finally {
+			if (key && runningAsks.get(key) === stop) runningAsks.delete(key);
 		}
 	};
 	if (body.stream !== true) return answer();
@@ -468,13 +498,25 @@ app.post("/api/memory/ask", async (req, reply) => {
 	// The page may have gone; the answer is kept all the same.
 	lines.on("error", () => {});
 	const write = (line: unknown) => { if (!lines.destroyed) lines.write(`${JSON.stringify(line)}\n`); };
+	// An empty line at once, before any words: from it the page knows the question is here, so its Stop can come.
+	lines.write("\n");
 	let sentAt = 0;
 	void answer((soFar) => {
 		if (Date.now() - sentAt < ASK_SEND_MS) return;
 		sentAt = Date.now();
-		write({ soFar: readAskAnswer(soFar, asked.rooms).text });
+		// The provider comes with the words, so an answer stopped before its end can still go back to it.
+		write({ soFar: readAskAnswer(soFar, asked.rooms).text, provider: modelLock.provider });
 	}).then(write).finally(() => lines.end());
 	return reply.type("application/x-ndjson").send(lines);
+});
+
+// Stop: the question this page asked with this id stops where its answer is. Whether one was running comes back.
+app.post("/api/memory/ask/stop", async (req, reply) => {
+	const askId = askIdFrom((req.body as { askId?: unknown } | undefined)?.askId);
+	if (!askId) return reply.code(400).send({ error: "Name the question to stop." });
+	const running = runningAsks.get((await askerOf(req)).stopKey(askId));
+	running?.abort();
+	return { stopped: !!running };
 });
 
 app.get("/api/memory/search", async (req) => {

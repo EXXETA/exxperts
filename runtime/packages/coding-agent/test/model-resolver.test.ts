@@ -400,7 +400,7 @@ describe("resolveCliModel", () => {
 
 describe("default model selection", () => {
 	test("anthropic and bedrock defaults track current models", () => {
-		expect(defaultModelPerProvider.anthropic).toBe("claude-opus-5-5");
+		expect(defaultModelPerProvider.anthropic).toBe("claude-opus-5-6");
 		expect(defaultModelPerProvider["amazon-bedrock"]).toBe("us.anthropic.claude-opus-5-5");
 	});
 

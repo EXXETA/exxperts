@@ -34,6 +34,7 @@ import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { closeBrowser } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const p = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -240,6 +241,7 @@ async function turn(roomId: string, calls: Call[][]): Promise<{ results: string[
 const browser = await chromium.launch();
 async function newPage(context: { remote?: boolean } = {}): Promise<Page> {
 	const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+	await keepARoute(page.context());
 	if (context.remote) {
 		await page.route("**/api/remote/client-context", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ remote: true, capability: "full", sharedServer: false }) }));
 	}

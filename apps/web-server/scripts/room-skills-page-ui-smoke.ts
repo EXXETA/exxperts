@@ -22,7 +22,9 @@
 // open says why under its description; one whose name another skill has says
 // so and has no switch. Enable all and Disable all turn every switchable
 // skill on or off at once — the whole list, whatever the search shows — and a
-// save the server refuses stops the rest, said on its row. Offline.
+// save the server refuses stops the rest, said over the list, beside the
+// buttons; one whose answer was lost though it took doesn't; closing the
+// settings ends a run. Offline.
 // Throwaway HOME.
 import fs from "node:fs";
 import path from "node:path";
@@ -34,6 +36,7 @@ import { sha256, writeSkillProvenance } from "../src/skills-store.js";
 import * as skillCopy from "../../web-ui/src/skill-source-copy.js";
 import { OPEN_SKILL, ROOM_SKILLS_EMPTY_LIBRARY, ROOM_SKILLS_MANAGE, ROOM_SKILLS_ENABLE_ALL, ROOM_SKILLS_DISABLE_ALL, roomListOnCount, ROOM_SKILL_UNREADABLE_LINE, SKILL_BY_HAND_TAG, roomSkillsNoMatch, roomSkillSwitchFailedLine, roomSkillSwitchName, skillNameTakenByOtherLine, skillPickHowLine } from "../../web-ui/src/skill-source-copy.js";
 import { closeBrowser } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const executable = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -130,6 +133,7 @@ try {
 
 	browser = await chromium.launch();
 	const context = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
+	await keepARoute(context);
 	const page = await context.newPage();
 	await openAppHome(page, baseUrl);
 
@@ -671,7 +675,7 @@ try {
 
 	// 18. Enable all and Disable all: the two buttons turn every switchable skill on or off at
 	// once, the whole list whatever the search shows; a skill that can't be read is never
-	// switched on; a save the server refuses stops the rest and says so on its row; the room keeps it.
+	// switched on; a save the server refuses stops the rest and says so over the list; the room keeps it.
 	if (wants(18)) {
 		// A known start: nothing on in the room.
 		for (const name of await onInRoom(busy)) await switchInRoom(busy, "disable", name);
@@ -702,15 +706,109 @@ try {
 		await page.reload();
 		pane = await openSkillsPane(page, "Busy Desk");
 		assert(JSON.stringify((await onInRoom(busy)).sort()) === JSON.stringify([...eligible].sort()), "after a reload the room still has them on");
-		// A save the server refuses stops the rest and says so on its row, as a single switch's does.
-		await page.route("**/api/persistent-agents/*/skill-settings", (route) => route.request().method() === "PUT" ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "refused by the smoke" }) }) : route.continue());
+		for (const name of eligible) assert(await switchOf(pane, name).isChecked(), `after a reload ${name} shows on`);
+		// Disable all reaches a skill that is on though its files can't be opened, and one the search hides.
+		fs.unlinkSync(path.join(brokenOn, "elsewhere.md"));
+		await switchInRoom(busy, "enable", "broken-on");
+		breakSkill(brokenOn);
+		await page.reload();
+		pane = await openSkillsPane(page, "Busy Desk");
+		assert(await switchOf(pane, "broken-on").isChecked(), "broken-on shows on, though its files can't be opened");
+		await pane.getByRole("searchbox").fill("alpha");
+		await waitUntil(async () => (await namesIn(pane)).join() === "alpha-notes", "the search shows alpha-notes alone");
 		await pane.getByRole("button", { name: ROOM_SKILLS_DISABLE_ALL, exact: true }).click();
-		const refused = pane.getByRole("alert");
+		await waitUntil(async () => (await onInRoom(busy)).length === 0, "Disable all switched every skill off, the unreadable one and the hidden ones included");
+		await pane.getByRole("searchbox").fill("");
+		await pane.getByRole("button", { name: ROOM_SKILLS_ENABLE_ALL, exact: true }).click();
+		await waitUntil(async () => (await onInRoom(busy)).join() === [...eligible].sort().join(), "Enable all switched the switchable ones back on");
+		await waitUntil(async () => await pane.getByRole("button", { name: ROOM_SKILLS_DISABLE_ALL, exact: true }).isEnabled(), "the run is over");
+		// A save the server refuses stops the rest and says so over the list, in view where the buttons were
+		// pressed, however far down its row is: the saves before it took, and none after it is sent.
+		const saves = "**/api/persistent-agents/*/skill-settings";
+		const sent: string[] = [];
+		const savedName = (body: string | null) => String((JSON.parse(body ?? "{}") as { name?: string }).name ?? "");
+		const refuseOnly = (refusedName: string) => page.route(saves, (route) => {
+			if (route.request().method() !== "PUT") return route.continue();
+			const name = savedName(route.request().postData());
+			sent.push(name);
+			return name === refusedName ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "refused by the smoke" }) }) : route.continue();
+		});
+		await refuseOnly("by-hand");
+		await pane.getByRole("button", { name: ROOM_SKILLS_DISABLE_ALL, exact: true }).click();
+		const refused = pane.locator(".room-skills-failed");
 		await refused.waitFor({ timeout: 10_000 });
-		assert((await refused.innerText()).trim() === roomSkillSwitchFailedLine("alpha-notes", false), `the refused skill's row says so, got ${JSON.stringify(await refused.innerText())}`);
-		assert(await switchOf(pane, "alpha-notes").isChecked(), "the refused switch went back to on");
-		assert(JSON.stringify((await onInRoom(busy)).sort()) === JSON.stringify([...eligible].sort()), "the rest of the list was not touched");
-		await page.unroute("**/api/persistent-agents/*/skill-settings");
+		assert((await refused.innerText()).trim() === roomSkillSwitchFailedLine("by-hand", false), `the line over the list names the refused skill, got ${JSON.stringify(await refused.innerText())}`);
+		assert((await pane.getByRole("alert").count()) === 1, "the line shows once");
+		assert(sent.join() === "alpha-notes,beta-report,by-hand", `the saves before the refused one were sent and none after it, got ${sent.join()}`);
+		assert(await switchOf(pane, "by-hand").isChecked() && !(await switchOf(pane, "alpha-notes").isChecked()), "the refused switch went back to on, and the ones saved before it show off");
+		assert((await onInRoom(busy)).join() === "by-hand,plain-four,plain-one,plain-three,plain-two", `the room kept the refused skill and the ones after it on, got ${(await onInRoom(busy)).join()}`);
+		await page.unroute(saves);
+		// A search that hides the refused skill's row still shows its line: the buttons act on the whole
+		// list, so what stopped them is said where the person is looking.
+		sent.length = 0;
+		await pane.getByRole("searchbox").fill("plain");
+		await waitUntil(async () => (await namesIn(pane)).join() === "plain-four,plain-one,plain-three,plain-two", "the search shows the four plain skills again");
+		await refuseOnly("alpha-notes");
+		await pane.getByRole("button", { name: ROOM_SKILLS_ENABLE_ALL, exact: true }).click();
+		await waitUntil(async () => sent.length === 1 && await pane.getByRole("button", { name: ROOM_SKILLS_ENABLE_ALL, exact: true }).isEnabled(), "the run ended at the refused save");
+		assert((await pane.getByRole("alert").allInnerTexts()).map((text) => text.trim()).join("|") === roomSkillSwitchFailedLine("alpha-notes", true), `with its row hidden by the search the refusal still shows, got ${JSON.stringify(await pane.getByRole("alert").allInnerTexts())}`);
+		assert((await namesIn(pane)).join() === "plain-four,plain-one,plain-three,plain-two" && sent.join() === "alpha-notes", "the search still shows its four rows, and no save followed the refused one");
+		await pane.getByRole("searchbox").fill("");
+		await waitUntil(async () => (await rowOf(pane, "alpha-notes").count()) === 1, "the search shows alpha-notes again");
+		assert((await pane.getByRole("alert").count()) === 1 && (await pane.locator(".room-skills-failed").count()) === 1, "with its row shown again the line stays over the list, once");
+		await page.unroute(saves);
+		// A window too short to show the refused skill's row: the line is in view all the same.
+		const full = page.viewportSize()!;
+		await page.setViewportSize({ width: full.width, height: 420 });
+		await refuseOnly("plain-two");
+		await pane.getByRole("button", { name: ROOM_SKILLS_DISABLE_ALL, exact: true }).click();
+		await waitUntil(async () => (await pane.getByRole("alert").allInnerTexts()).join().trim() === roomSkillSwitchFailedLine("plain-two", false), "the run ended at plain-two");
+		const inView = (locator: Locator) => locator.evaluate((element) => new Promise<boolean>((resolve) => { const watch = new IntersectionObserver(([seen]) => { watch.disconnect(); resolve(seen.intersectionRatio > 0.9); }); watch.observe(element); }));
+		assert(!(await inView(rowOf(pane, "plain-two"))), "the refused skill's row is out of view, so the case proves something");
+		assert(await inView(pane.getByRole("alert")), "the line that says what stopped the run is in view");
+		await page.setViewportSize(full);
+		await page.unroute(saves);
+		// A save that reached the room though its answer was lost: the run goes on to the end, with no line.
+		await page.route(saves, async (route) => {
+			if (route.request().method() !== "PUT" || savedName(route.request().postData()) !== "beta-report") return route.continue();
+			await route.fetch();
+			return route.abort();
+		});
+		await pane.getByRole("button", { name: ROOM_SKILLS_ENABLE_ALL, exact: true }).click();
+		await waitUntil(async () => await pane.getByRole("button", { name: ROOM_SKILLS_ENABLE_ALL, exact: true }).isDisabled() && await pane.getByRole("button", { name: ROOM_SKILLS_DISABLE_ALL, exact: true }).isEnabled(), "Enable all went on to the end past the lost answer");
+		assert((await onInRoom(busy)).sort().join() === [...eligible].sort().join() && (await pane.getByRole("alert").count()) === 0, `every skill is on and nothing says otherwise, got ${(await onInRoom(busy)).join()}`);
+		await page.unroute(saves);
+		for (const name of ["alpha-notes", "beta-report"]) await switchInRoom(busy, "disable", name);
+		await closeSettings(page);
+		pane = await openSkillsPane(page, "Busy Desk");
+		// Closing the settings ends a run: the save on its way finishes and no further one is sent, so a
+		// page opened again never has an older run saving under it.
+		sent.length = 0;
+		let release = (): void => {};
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		await page.route(saves, async (route) => {
+			if (route.request().method() === "PUT") {
+				sent.push(savedName(route.request().postData()));
+				await held;
+			}
+			return route.continue();
+		});
+		await pane.getByRole("button", { name: ROOM_SKILLS_ENABLE_ALL, exact: true }).click();
+		await waitUntil(async () => sent.length === 1, "the run's first save is on its way");
+		// While a run is saving, no switch and neither button can be used.
+		for (const button of [ROOM_SKILLS_ENABLE_ALL, ROOM_SKILLS_DISABLE_ALL]) assert(await pane.getByRole("button", { name: button, exact: true }).isDisabled(), `while a run is saving ${button} can't be pressed`);
+		for (const name of ["alpha-notes", "by-hand", "plain-one"]) assert(await switchOf(pane, name).isDisabled(), `while a run is saving the switch of ${name} can't be used`);
+		await closeSettings(page);
+		const firstSave = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().includes("/skill-settings"));
+		release();
+		await (await firstSave).finished();
+		await pageTurn(page);
+		await pageTurn(page);
+		assert(sent.join() === "alpha-notes", `after the settings closed no further save was sent, got ${sent.join()}`);
+		assert((await onInRoom(busy)).join() === "alpha-notes,by-hand,plain-four,plain-one,plain-three,plain-two", `the save on its way reached the room and beta-report stayed off, got ${(await onInRoom(busy)).join()}`);
+		await page.unroute(saves);
+		pane = await openSkillsPane(page, "Busy Desk");
+		assert(await switchOf(pane, "alpha-notes").isChecked() && !(await switchOf(pane, "beta-report").isChecked()), "opened again, the page shows what the room has");
 		// On a remote device the server refuses the save: the line is its own sentence, which says why.
 		const remoteLine = "This action is only available on the computer running Exxperts.";
 		await page.route("**/api/persistent-agents/*/skill-settings", (route) => route.request().method() === "PUT" ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: remoteLine, code: "remote_local_only" }) }) : route.continue());
@@ -719,7 +817,7 @@ try {
 		assert(await switchOf(pane, "alpha-notes").isChecked(), "the remote device's refusal left the skill on");
 		await page.unroute("**/api/persistent-agents/*/skill-settings");
 		await closeSettings(page);
-		console.log("  ok  Enable all and Disable all: every switchable skill at once, the whole list whatever the search, a refusal stops the rest and says so");
+		console.log("  ok  Enable all and Disable all: every switchable skill at once, the whole list whatever the search, a refusal stops the rest and shows in view over the list, a lost answer stops nothing, closing the settings ends a run");
 	}
 
 	console.log("room-skills-page-ui-smoke: OK");

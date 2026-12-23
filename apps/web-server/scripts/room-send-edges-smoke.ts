@@ -54,7 +54,9 @@ import { chromium, type Page } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort, waitForServer, putRunWithoutAsking } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { closeBrowser } from "./smoke-close-context.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { STOP_CUT_ANSWER_SENTENCE } from "../src/turn-ended-by.js";
+import { withoutAnswerNote } from "../src/cut-answer-note.js";
 import { SENDING_COUNTS_AS_NOT_NOW } from "../src/room-box/card-text.js";
 import { PERSISTENT_ROOM_COMMAND_APPROVAL_TITLE } from "../src/room-approval-titles.js";
 
@@ -213,6 +215,7 @@ try {
 
 	browser = await chromium.launch();
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: MAC });
+	await keepARoute(ctx);
 	// Every frame each page's room socket carries, both ways, passed through untouched;
 	// while frames are held, a socket's frames from the named one on wait until they are let go.
 	const frames: { out: boolean; frame: any }[] = [];
@@ -1035,7 +1038,8 @@ try {
 		assert((await queued(second).filter({ hasText: "Keep this for later." }).locator(".bubble-queued-word").innerText()).trim() === "Being edited" && heldOnDisk().length === 3, `Edit keeps the held copy, said to be edited, got ${JSON.stringify(heldOnDisk())}`);
 		legs = [{ text: "Sent from the box." }];
 		await sendFromBox(second);
-		await waitUntil(() => calls.some((call) => call.userTexts.at(-1) === "Keep this for later."), "the box's Send sends the edited words");
+		// The first message after the stop may go with the note that the stop cut the answer, in front of the edited words.
+		await waitUntil(() => calls.some((call) => withoutAnswerNote(call.userTexts.at(-1) ?? "") === "Keep this for later."), "the box's Send sends the edited words");
 		await waitUntil(async () => (await queued(second).count()) === 2 && heldOnDisk().length === 2 && (await box.inputValue()) === "", "the box's Send replaces the held copy");
 		await roomIdle();
 		await useTool(queued(second).filter({ hasText: "Keep this too." }), "Remove");

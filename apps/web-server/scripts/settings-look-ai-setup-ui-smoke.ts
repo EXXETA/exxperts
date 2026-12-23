@@ -242,15 +242,13 @@ async function startSignIn(page: Page): Promise<void> {
 	await page.mouse.move(5, 5);
 }
 
-/** Reads until two reads a beat apart agree: a 100 ms fade has ended. */
-async function settledRead<T>(read: () => Promise<T>): Promise<T> {
-	let last = JSON.stringify(await read());
-	for (let i = 0; i < 20; i++) {
-		await new Promise((resolve) => setTimeout(resolve, 150));
-		const next = await read();
-		if (JSON.stringify(next) === last) return next;
-		last = JSON.stringify(next);
-	}
+/** Reads once every fade on the page has ended: two frames drawn first, so the pointer's last move has landed and the
+ * fade it starts is running, then each motion that ends waited out. A spinner's turn never ends and is not one. */
+async function settledRead<T>(page: Page, read: () => Promise<T>): Promise<T> {
+	await page.evaluate(async () => {
+		await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+		await Promise.all(document.getAnimations().filter((motion) => motion.playState === "running" && motion.effect?.getComputedTiming().endTime !== Infinity).map((motion) => motion.finished.catch(() => {})));
+	});
 	return read();
 }
 
@@ -316,7 +314,7 @@ async function checkOff(browser: Browser): Promise<void> {
 	const reads = Boolean(process.env.LOOK_OFF_READING || process.env.LOOK_OFF_BASE);
 	const atScene = async (name: string, root: Locator) => {
 		scenes.push(name);
-		if (reads) reading[name] = await settledRead(() => readAsItIs(root));
+		if (reads) reading[name] = await settledRead(root.page(), () => readAsItIs(root));
 		else await root.waitFor({ state: "attached" });
 	};
 	for (const [where, options] of [["1440 light", desktop(1440, 900, LIGHT)], ["390 light", phone(LIGHT)]] as const) {
@@ -441,11 +439,11 @@ async function readRows(page: Page) {
 async function readStates(page: Page, control: Locator) {
 	const fill = () => control.evaluate((element) => (window as any).__fill(element) as string);
 	await page.mouse.move(5, 5);
-	const rest = await settledRead(fill);
+	const rest = await settledRead(page, fill);
 	await control.hover();
-	const hover = await settledRead(fill);
+	const hover = await settledRead(page, fill);
 	await page.mouse.down();
-	const pressed = await settledRead(fill);
+	const pressed = await settledRead(page, fill);
 	// Let go over the page's lead, so the click lands on no control and not on the veil, which closes the window.
 	const lead = (await page.locator(".settings-dialog-pane .pane-lead").filter({ visible: true }).first().boundingBox())!;
 	await page.mouse.move(lead.x + 4, lead.y + 4);
@@ -499,7 +497,7 @@ async function checkProviderRows(browser: Browser): Promise<void> {
 		const opened = await openAiSetup(page, { states: true });
 		const at = `${theme}`;
 		await startSignIn(page);
-		const rows = await settledRead(() => readRows(page));
+		const rows = await settledRead(page, () => readRows(page));
 		const statusOf = (id: string | null): Status | "signing-in" => id === BUILTIN_ID ? "signing-in" : id === "synthetic" ? "key-saved" : id!.replace(/^look-/, "") as Status;
 		same(rows.map((row) => statusOf(row.id)).sort(), [...ORDER.filter((status) => status !== "signed-out"), "signing-in"].sort(), `${at}: a row for each state`);
 		const c = COLOUR[theme];
@@ -543,7 +541,7 @@ async function checkProviderRows(browser: Browser): Promise<void> {
 		await more.click();
 		await page.locator(".ai-profile-menu").waitFor();
 		await page.mouse.move(5, 5);
-		const moreOpen = await settledRead(() => more.evaluate((element) => [element.getAttribute("aria-expanded"), (window as any).__fill(element) as string]));
+		const moreOpen = await settledRead(page, () => more.evaluate((element) => [element.getAttribute("aria-expanded"), (window as any).__fill(element) as string]));
 		same(moreOpen, ["true", moreHover], `${at}: ··· with its menu open keeps the hover fill`);
 		await page.keyboard.press("Escape");
 		await page.locator(".ai-profile-menu").waitFor({ state: "detached" });
@@ -551,9 +549,9 @@ async function checkProviderRows(browser: Browser): Promise<void> {
 		same(await toggle.evaluate((element) => { const style = getComputedStyle(element); return [element.getBoundingClientRect().height, style.fontSize, style.fontWeight, (window as any).__painted(style.backgroundColor)]; }), [18, "13px", "400", false], `${at}: the count, words 13/18 on the status line with no fill`);
 		const countColour = () => toggle.evaluate((element) => (window as any).__seen(element, getComputedStyle(element).color) as string);
 		await page.mouse.move(5, 5);
-		const countRest = await settledRead(countColour);
+		const countRest = await settledRead(page, countColour);
 		await toggle.hover();
-		const countHover = await settledRead(countColour);
+		const countHover = await settledRead(page, countColour);
 		await page.mouse.move(5, 5);
 		nearColour(countRest, c.muted, `${at}, the count at rest: muted`);
 		nearColour(countHover, c.text, `${at}, the count under the pointer: the text colour`);
@@ -574,8 +572,8 @@ async function checkProviderRows(browser: Browser): Promise<void> {
 		await toggle.click();
 		// The shared disclosure chevron: right while shut, turned a quarter to point down while open, at its own pace.
 		const chevron = (models: Locator) => models.evaluate((element) => { const style = getComputedStyle(element.querySelector(".disclosure-chevron")!); return [style.transform, style.transitionDuration]; });
-		same(await settledRead(() => chevron(outside)), ["none", "0.12s"], `${at}: the chevron points right while shut`);
-		same(await settledRead(() => chevron(toggle)), ["matrix(0, 1, -1, 0, 0, 0)", "0.12s"], `${at}: the chevron points down while open`);
+		same(await settledRead(page, () => chevron(outside)), ["none", "0.12s"], `${at}: the chevron points right while shut`);
+		same(await settledRead(page, () => chevron(toggle)), ["matrix(0, 1, -1, 0, 0, 0)", "0.12s"], `${at}: the chevron points down while open`);
 		if (shots) await page.screenshot({ path: path.join(shots, `rows-${theme}.png`) });
 		await closePage(page);
 	}
@@ -584,7 +582,7 @@ async function checkProviderRows(browser: Browser): Promise<void> {
 	await openAiSetup(touch, { states: true });
 	same(await touch.evaluate(() => [matchMedia("(hover: none)").matches, matchMedia("(max-width: 760px)").matches]), [true, false], "touch 1000: no hover, not a phone");
 	await startSignIn(touch);
-	const touchRows = await settledRead(() => readRows(touch));
+	const touchRows = await settledRead(touch, () => readRows(touch));
 	same([...new Set(touchRows.map((row) => row.fixRight).filter((x) => x !== null))].length, 1, `touch 1000: the fix buttons' right edges (${touchRows.map((row) => row.fixRight).join(", ")})`);
 	same(touchRows.filter((row) => row.countInLine === false).map((row) => row.id), [], "touch 1000: a count not ending its status line");
 	// A finger 12 above or under "N room models" still reaches it: 44 tall, its line 18.
@@ -618,7 +616,7 @@ async function checkInk(browser: Browser): Promise<void> {
 		const opened = await openAiSetup(page, { states: true, savedKey: true });
 		const ink = COLOUR[theme].ink;
 		const add = opened.locator(".add-provider-toggle");
-		same(await settledRead(() => inkButtons(page, ink)), [], `${theme}: the ink buttons`);
+		same(await settledRead(page, () => inkButtons(page, ink)), [], `${theme}: the ink buttons`);
 		const states = await readStates(page, add);
 		assert(states.hover !== states.rest && states.pressed !== states.hover, `${theme}: Add provider's hover and pressed (${states.rest}, ${states.hover}, ${states.pressed})`);
 		same(states.ring, [true, "solid", "2px"], `${theme}: Add provider's ring`);
@@ -626,19 +624,19 @@ async function checkInk(browser: Browser): Promise<void> {
 		await rowOf(page, KEY_ROW).getByRole("button", { name: "Add API key", exact: true }).click();
 		await opened.locator(".ai-profile-key-form input").fill("synthetic-look-key");
 		await page.mouse.move(5, 5);
-		same(await settledRead(() => inkButtons(page, ink)), ["Save key"], `${theme}, a row's key form: the ink buttons`);
+		same(await settledRead(page, () => inkButtons(page, ink)), ["Save key"], `${theme}, a row's key form: the ink buttons`);
 		await opened.locator(".ai-profile-key-form").getByRole("button", { name: "Cancel", exact: true }).click();
-		same(await settledRead(() => inkButtons(page, ink)), [], `${theme}, the form closed: the ink buttons`);
+		same(await settledRead(page, () => inkButtons(page, ink)), [], `${theme}, the form closed: the ink buttons`);
 		// So does the panel's.
 		await add.click();
 		await opened.locator(".add-provider-block .settings-row").first().waitFor({ timeout: 15000 });
 		await answered(page, `${theme}, the panel`);
 		await page.mouse.move(5, 5);
-		same(await settledRead(() => inkButtons(page, ink)), [], `${theme}, the panel open: the ink buttons`);
+		same(await settledRead(page, () => inkButtons(page, ink)), [], `${theme}, the panel open: the ink buttons`);
 		await opened.locator(".add-provider-block").getByRole("button", { name: "Add key", exact: true }).first().click();
 		await opened.locator(".add-provider-row-key-form input").fill("synthetic-look-key");
 		await page.mouse.move(5, 5);
-		same(await settledRead(() => inkButtons(page, ink)), ["Save key"], `${theme}, the panel's key form: the ink buttons`);
+		same(await settledRead(page, () => inkButtons(page, ink)), ["Save key"], `${theme}, the panel's key form: the ink buttons`);
 		// The provider's note: 6 px under the field, 12 above the line before the next provider.
 		same(await opened.locator(".add-provider-row-group.key-open").evaluate((group) => {
 			const field = group.querySelector(".add-provider-row-key-form input")!.getBoundingClientRect();
@@ -650,13 +648,13 @@ async function checkInk(browser: Browser): Promise<void> {
 		const filter = opened.locator(".add-provider-filter");
 		await filter.fill("no provider is called this");
 		await opened.locator(".add-provider-row-key-form").waitFor({ state: "detached" });
-		same(await settledRead(() => inkButtons(page, ink)), [], `${theme}, the panel's key form filtered away: the ink buttons`);
+		same(await settledRead(page, () => inkButtons(page, ink)), [], `${theme}, the panel's key form filtered away: the ink buttons`);
 		await filter.fill("");
 		await opened.locator(".add-provider-row-key-form").waitFor();
 		await page.mouse.move(5, 5);
-		same(await settledRead(() => inkButtons(page, ink)), ["Save key"], `${theme}, the filter cleared: the ink buttons`);
+		same(await settledRead(page, () => inkButtons(page, ink)), ["Save key"], `${theme}, the filter cleared: the ink buttons`);
 		await opened.locator(".add-provider-row-key-form").getByRole("button", { name: "Cancel", exact: true }).click();
-		same(await settledRead(() => inkButtons(page, ink)), [], `${theme}, the panel's form closed: the ink buttons`);
+		same(await settledRead(page, () => inkButtons(page, ink)), [], `${theme}, the panel's form closed: the ink buttons`);
 		await closePage(page);
 	}
 	console.log("  ok  no ink button at rest, Add provider with hover, pressed and the ring; while a row's or the panel's key form shows, its Save key is the one, both themes");
@@ -724,7 +722,7 @@ async function checkPhone(browser: Browser): Promise<void> {
 		const page = await lookPages({ baseUrl, room: ROOM }).openPage(browser, phone(theme), "on");
 		await openAiSetup(page, { states: true });
 		await installReach(page);
-		const read = await settledRead(() => page.evaluate((section) => {
+		const read = await settledRead(page, () => page.evaluate((section) => {
 			const pane = document.querySelector(".settings-dialog-pane")!;
 			const rows = [...document.querySelectorAll(`${section} .ai-profile-row`)].map((row) => {
 				const top = (selector: string) => { const element = row.querySelector(selector); return element ? Math.round(element.getBoundingClientRect().top) : null; };

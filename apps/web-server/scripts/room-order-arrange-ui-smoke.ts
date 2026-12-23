@@ -19,6 +19,7 @@ import { SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, freePort } from "
 import { openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { ROOM_ARRANGE_DONE_FAILED, ROOM_ARRANGE_FAILED_AWAY, ROOM_ARRANGE_HINT_POINTER, ROOM_ARRANGE_HINT_TOUCH, ROOM_ARRANGE_MOVE_EARLIER, ROOM_ARRANGE_MOVE_LATER } from "../../web-ui/src/home-room-arrange.js";
 import { ROOM_LONG_PRESS_MS } from "../../web-ui/src/home-room-drag.js";
 import { ROOM_ORDER_SAVE_FAILED_SENTENCE } from "../src/room-order-store.js";
@@ -64,6 +65,7 @@ const ROOMS = ["Alpha Room", "Bravo Room", "Charlie Room"];
  * touch screen ("touch") has Arrange… in the sort menu; a mouse alone has it only as Custom the first time. */
 async function openHome(browser: Browser, screen: "mouse" | "touch" | "phone" = "mouse") {
 	const context = await browser.newContext(screen === "phone" ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 }, hasTouch: screen === "touch" });
+	await keepARoute(context);
 	const page = await context.newPage();
 	const saves: { mode: string; customOrder?: string[] }[] = [];
 	const boxes: string[] = [];

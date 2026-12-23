@@ -20,6 +20,7 @@ import path from "node:path";
 
 import { SMOKE_SERVER_AUTH_ENV } from "./smoke-server-process.js";
 import { openRoomSettings } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 const home = fs.realpathSync(os.homedir());
 const sharedTemp = fs.realpathSync(os.tmpdir());
@@ -797,6 +798,7 @@ async function pageRows(): Promise<void> {
 		const setList = (roomId: string, folders: { path: string; access: "read" | "write" }[], sites: { host: string; port: number }[] = []) => writeRoomJson(listFile(roomId), { folders, sites });
 
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		await page.goto(`${baseUrl}/auth/session?token=${SMOKE_AUTH_TOKEN}#/rooms`);
 		await page.waitForLoadState("networkidle");

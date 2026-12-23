@@ -9,6 +9,8 @@
 //   whole request at OpenAI's long-context prices, output and cache reads
 //   included; the ChatGPT rows and Azure's keep one price;
 // - ChatGPT lists GPT-6.3 Astra second, and no pick for a job of its own moved;
+// - Opus 5.6 and Sonnet 5.6 on the Claude sign-in and the Claude key: names,
+//   prices, window, output, pictures and efforts, and Opus 5.6 as the default;
 // - the hand-kept rows: Haiku 5.5's price over 100,000 prompt tokens, the two
 //   OpenCode Go Qwen rows on the path rooms use, and the ChatGPT windows.
 import { calculateCost, getModel, getModels, getThinkingLevelLadder, type Usage } from "@exxeta/exxperts-ai";
@@ -53,6 +55,23 @@ for (const [provider, window] of [["openai", 1_050_000], ["github-copilot", 1_05
 	assert(getThinkingLevelLadder(row(provider, "gpt-6.2-astra")).map((rung) => rung.level).join() === ASTRA_LEVELS, `${provider}: GPT-6.2 Astra offers the same levels`);
 	pass(`${provider}: GPT-6.3 Astra, $8 in and $40 out, a ${window} window, pictures, efforts low to max and no off`);
 }
+// --- Opus 5.6 and Sonnet 5.6, with a sign-in and with a key -------------------
+
+for (const provider of ["anthropic", "anthropic-api-key"]) {
+	for (const [id, name, cost] of [
+		["claude-opus-5-6", "Claude Opus 5.6", { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 }],
+		["claude-sonnet-5-6", "Claude Sonnet 5.6", { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }],
+	] as const) {
+		const model = row(provider, id);
+		assert(model.name === name, `${provider}/${id}: named ${name}, got ${model.name}`);
+		assert(JSON.stringify(model.cost) === JSON.stringify(cost), `${provider}/${id}: costs ${JSON.stringify(cost)}, got ${JSON.stringify(model.cost)}`);
+		assert(model.contextWindow === 1_000_000 && model.maxTokens === 128_000, `${provider}/${id}: a 1,000,000 window and 128,000 out, got ${model.contextWindow} and ${model.maxTokens}`);
+		assert(model.input.includes("text") && model.input.includes("image"), `${provider}/${id}: takes pictures`);
+		const ladder = getThinkingLevelLadder(model).map((rung) => rung.level).join();
+		assert(ladder === "low,medium,high,xhigh,max", `${provider}/${id}: the picker offers low to max and never off, got ${ladder}`);
+	}
+	pass(`${provider}: Opus 5.6 and Sonnet 5.6 with their names, prices, window, output and efforts`);
+}
 // --- Usage at OpenAI's long-context prices -----------------------------------
 
 const LONG_CONTEXT: Array<{ id: string; short: [number, number, number]; long: [number, number, number] }> = [
@@ -92,13 +111,13 @@ for (const lock of [getAbsorbModelLock("chatgpt-codex"), getStructuralReviewMode
 	assert(lock.provider === "openai-codex" && lock.model === "gpt-6.2-sol", `ChatGPT's Memorize, Review and Ask your rooms stay on GPT-6.2 Sol, got ${lock.model}`);
 }
 for (const lock of [getPersistentRoomModelLocks("anthropic")[0], getAbsorbModelLock("anthropic"), getStructuralReviewModelLock("anthropic")]) {
-	assert(lock.model === "claude-opus-5-5", `Claude's default, Memorize and Review stay on Opus 5.5, got ${lock.model}`);
+	assert(lock.model === "claude-opus-5-6", `Claude's default, Memorize and Review are on Opus 5.6, got ${lock.model}`);
 }
 assert(JSON.stringify(DEFAULT_MOVES) === JSON.stringify({
 	conversation: [{ from: { provider: "openai-codex", model: "gpt-6-sol" }, to: { provider: "openai-codex", model: "gpt-6.1-sol" } }],
 	memory: [{ from: { provider: "openai-codex", model: "gpt-6-sol" }, to: { provider: "openai-codex", model: "gpt-6.1-sol" } }],
 }), "no new default move: a stored default stays where it is");
-pass("ChatGPT lists GPT-6.3 Astra second; no default, Memorize, Review or Ask your rooms pick moved, and no stored default moves");
+pass("ChatGPT lists GPT-6.3 Astra second and its picks stay on GPT-6.2 Sol; Claude's are on Opus 5.6; no stored default moves");
 
 // --- Hand-kept rows ----------------------------------------------------------
 

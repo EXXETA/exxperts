@@ -84,7 +84,7 @@ function bulkTargets(rows: RoomSkillRow[], on: boolean): RoomSkillRow[] {
  * run their scripts, read again each time the page is shown, since the Folder
  * page beside it changes that. The two buttons over the list turn every
  * switchable skill on or off at once, one save after another, stopping where
- * a save is refused.
+ * a save is refused or the page is left.
  */
 export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { status: PersistentAgentStatus; /** The page is the one shown in Room settings. */ visible: boolean; /** Opens Settings, Skills, at a skill's page when given its name. */ onOpenSkillsLibrary?: (skillName?: string) => void }) {
 	const readOnly = useRoomReadOnly();
@@ -96,7 +96,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 	// A switch being saved, shown at the place it was moved to until the room's answer comes back.
 	const [saving, setSaving] = useState<{ name: string; on: boolean } | null>(null);
 	// A switch that did not take; `line` is the server's own sentence when a remote device may not save here.
-	const [failed, setFailed] = useState<{ name: string; on: boolean; line?: string } | null>(null);
+	const [failed, setFailed] = useState<{ name: string; on: boolean; line?: string; run?: boolean } | null>(null);
 	// A bulk switch saving: every switchable skill turned on or off one save after another.
 	const [bulk, setBulk] = useState<{ on: boolean } | null>(null);
 	const [query, setQuery] = useState("");
@@ -108,6 +108,11 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 	const sectionRef = useRef<HTMLDivElement | null>(null);
 	// Counts saves, so the read after one is dropped once a later save has started.
 	const saveCount = useRef(0);
+	// Leaving the page ends a run of saves: the one on its way finishes and no further one is sent,
+	// so the page opened again never has an older run saving under it.
+	useEffect(() => () => {
+		saveCount.current += 1;
+	}, []);
 	const remoteClient = useRemoteClientContext();
 	const canAddSkills = !remoteClient.remote && !sharedServerNonAdmin(remoteClient);
 	const lookNext = useSettingsLookNext();
@@ -165,6 +170,28 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 		};
 	}, [visible, status.id]);
 
+	// What a failed save shows, for one switch and for a run of them. True when the switch took all the same.
+	async function showFailed(e: unknown, save: number, name: string, on: boolean, run = false): Promise<boolean> {
+		// A remote device may not switch a room's skills (only the computer itself saves them):
+		// nothing was saved, and the server's sentence says why. Any other failure gets the plain line.
+		if (apiErrorCode(e) === "remote_local_only") {
+			setFailed({ name, on, line: (e as Error).message, run });
+			return false;
+		}
+		// A save whose answer was lost may still have reached the room: what the room says now wins,
+		// and the failure line stays only where the switch did not take.
+		try {
+			const read = (await fetchPersistentRoomSkillSettings(status.id)).skills;
+			if (save !== saveCount.current) return false;
+			setEnabled(read);
+			if (read.some((state) => state.name === name) === on) return true;
+			setFailed({ name, on, run });
+		} catch {
+			if (save === saveCount.current) setFailed({ name, on, run });
+		}
+		return false;
+	}
+
 	async function flip(name: string, on: boolean) {
 		const hadFocus = document.activeElement instanceof HTMLInputElement && document.activeElement.dataset.skill === name;
 		const save = ++saveCount.current;
@@ -175,22 +202,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 		} catch (e) {
 			setSaving(null);
 			if (hadFocus) setRefocus(name);
-			// A remote device may not switch a room's skills (only the computer itself saves them):
-			// nothing was saved, and the server's sentence says why. Any other failure gets the plain line.
-			if (apiErrorCode(e) === "remote_local_only") {
-				setFailed({ name, on, line: (e as Error).message });
-				return;
-			}
-			// A save whose answer was lost may still have reached the room: what the room says now wins,
-			// and the failure line stays only where the switch did not take.
-			try {
-				const read = (await fetchPersistentRoomSkillSettings(status.id)).skills;
-				if (save !== saveCount.current) return;
-				setEnabled(read);
-				if (read.some((state) => state.name === name) !== on) setFailed({ name, on });
-			} catch {
-				if (save === saveCount.current) setFailed({ name, on });
-			}
+			await showFailed(e, save, name, on);
 			return;
 		}
 		setSaving(null);
@@ -206,8 +218,9 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 
 	// Turn every switchable skill on or off at once, one save after another: the room's answer to
 	// each shows as it comes, and a save the server refuses stops the rest where it happened, said
-	// on its row as a single switch's does. The whole list is acted on, whatever the search shows:
-	// the buttons belong to the room, and so does its count.
+	// over the list: its row may be out of view. One whose answer was lost though it took stops nothing.
+	// The whole list is acted on, whatever the search shows: the buttons belong to the room, and so
+	// does its count.
 	async function bulkSet(on: boolean) {
 		if (readOnly || bulk !== null || saving !== null || !rows) return;
 		const targets = bulkTargets(rows, on);
@@ -215,13 +228,15 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 		const save = ++saveCount.current;
 		setBulk({ on });
 		setFailed(null);
-		let current = targets[0].name;
 		try {
 			for (const row of targets) {
-				current = row.name;
-				const response = await updatePersistentRoomSkillSetting(status.id, on ? "enable" : "disable", row.name);
-				if (save !== saveCount.current) return;
-				setEnabled(response.skills);
+				try {
+					const response = await updatePersistentRoomSkillSetting(status.id, on ? "enable" : "disable", row.name);
+					if (save !== saveCount.current) return;
+					setEnabled(response.skills);
+				} catch (e) {
+					if (save !== saveCount.current || !(await showFailed(e, save, row.name, on, true))) return;
+				}
 			}
 			// The saves' answers carry no author's mark; one read at the end adds it, as a single switch's does.
 			try {
@@ -229,23 +244,6 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 				if (save === saveCount.current) setEnabled(read);
 			} catch {
 				// The switches already show what the room saved.
-			}
-		} catch (e) {
-			if (save !== saveCount.current) return;
-			// A save whose answer was lost may still have reached the room: what the room says now wins,
-			// and the failure line stays only where the switch did not take.
-			if (apiErrorCode(e) === "remote_local_only") {
-				setFailed({ name: current, on, line: (e as Error).message });
-				return;
-			}
-			try {
-				const read = (await fetchPersistentRoomSkillSettings(status.id)).skills;
-				if (save === saveCount.current) {
-					setEnabled(read);
-					if (read.some((state) => state.name === current) !== on) setFailed({ name: current, on });
-				}
-			} catch {
-				if (save === saveCount.current) setFailed({ name: current, on });
 			}
 		} finally {
 			if (save === saveCount.current) setBulk(null);
@@ -273,6 +271,10 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 		return rows.filter((row) => `${row.label} ${row.name} ${row.description}`.toLowerCase().includes(q));
 	}, [rows, query]);
 	const anyOn = (rows ?? []).some(placedOn);
+	// A switch that did not take says so on its row; what stopped one of the two buttons says so over the list, near them, as its row may be hidden or out of view.
+	const failedRow = failed ? rows?.find((row) => row.name === failed.name) : undefined;
+	const failedLine = failed && failedRow ? failed.line ?? roomSkillSwitchFailedLine(failedRow.label, failed.on) : null;
+	const failedOverList = failedLine !== null && (failed!.run === true || !shown.some((row) => row.name === failedRow!.name));
 	// Only where a skill that is on has files beside SKILL.md that rooms open: the person's own, or a shared-folder skill's that list them. Other skills' files open in no room.
 	const filesLine = skillFiles && skillFiles !== "run" && !remoteClient.sharedServer && library && enabled
 		&& library.some((skill) => (skill.source === "user" || skill.source === "shared") && skill.fileCount > 1 && enabled.some((state) => state.name === skill.name))
@@ -315,7 +317,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 					{opens
 						? <button type="button" className="rs-text-btn room-skill-open" aria-labelledby={nameId} aria-describedby={line ? lineId : undefined} onClick={() => onOpenSkillsLibrary(row.name)}>{head}{line}</button>
 						: <>{head}{line}</>}
-					{failed?.name === row.name && <span className="settings-row-sub room-skill-problem" role="alert">{failed.line ?? roomSkillSwitchFailedLine(row.label, failed.on)}</span>}
+					{failed?.name === row.name && !failedOverList && <span className="settings-row-sub room-skill-problem" role="alert">{failedLine}</span>}
 				</div>
 				{/* The label around the switch widens what a finger can hit, the drawn switch unchanged. A skill whose name another has can't be on here: no switch. */}
 				{!row.nameTaken && <label className="room-skill-switch">
@@ -388,6 +390,7 @@ export function RoomSkillsSection({ status, visible, onOpenSkillsLibrary }: { st
 							if (rows) setPlacement(placeRows(rows));
 						}}
 					/>}
+					{failedOverList && <p className="settings-row-sub room-skill-problem room-skills-failed" role="alert">{failedLine}</p>}
 					{shown.length === 0 && <p className="ai-setup-copy room-skills-empty">{roomSkillsNoMatch(query.trim())}</p>}
 					{shown.length > 0 && groups.map((group) => (
 						<div key={group.id} className="settings-group room-skills-group">

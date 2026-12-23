@@ -47,6 +47,7 @@ import { answered, assert, desktop, goToPage, isPhone, lookPages, phone, request
 import { closeBrowser, closeContext } from "./smoke-close-context.js";
 import { waitEvery } from "./smoke-wait.js";
 import { clickSidebarGear } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 {
 	const p = typeof chromium?.executablePath === "function" ? chromium.executablePath() : "";
@@ -90,7 +91,12 @@ const LONG_PATH = "/Users/alexandra.example/Library/Mobile Documents/com~apple~C
 const LONG_REASON = `The change could not be saved to ${LONG_PATH}/settings.json because the disk is full, so nothing was changed.`;
 
 const desktopRoom = lookPages({ baseUrl, room: ROOM });
-const { openPage } = desktopRoom;
+/** A page whose context keeps a route: each state's routes are removed while the page is still in use. */
+const openPage: typeof desktopRoom.openPage = async (...args) => {
+	const page = await desktopRoom.openPage(...args);
+	await keepARoute(page.context());
+	return page;
+};
 const bareRoom = lookPages({ baseUrl, room: BARE_ROOM });
 const phoneRoom = lookPages({ baseUrl, room: PHONE_ROOM });
 

@@ -14,6 +14,7 @@ import { authedFetch, SMOKE_SERVER_AUTH_ENV, smokeHomeEnv, stopSmokeServer, free
 import { clickSidebarGear, openAppHome } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
 import { waitEvery } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -63,6 +64,7 @@ try {
 	const browser = await chromium.launch();
 	try {
 		const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+		await keepARoute(page.context());
 		await openAppHome(page, baseUrl);
 		const card = page.locator(".persistent-agent-card").filter({ hasText: "Early room" });
 		const door = card.getByRole("link");

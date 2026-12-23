@@ -95,9 +95,10 @@ if (held) {
 	const kinds: Record<string, Record<string, string>> = { on: {}, off: { probe: "appcontainer" }, broken: { crash: "check" } };
 	let answer: ReturnType<typeof heldCheck> | null = null;
 	(globalThis as { windowsSwitchOnHeldCheck?: () => ReturnType<typeof heldCheck> }).windowsSwitchOnHeldCheck = () => (answer ??= heldWithin(async () => {
-		while (!fs.existsSync(held)) await settle(50);
-		const kind = fs.readFileSync(held, "utf8").trim();
-		return heldCheck({ system: WINDOWS_11, readMachine: async () => MACHINE, worker: standIn(kinds[kind], folder).worker, root: path.join(folder, heldRoot), requestPath: heldPath, passed: { before: () => false, note: () => {} } });
+		// The file is there a moment before its word is.
+		const said = () => (fs.existsSync(held) ? fs.readFileSync(held, "utf8").trim() : "");
+		while (!(said() in kinds)) await settle(50);
+		return heldCheck({ system: WINDOWS_11, readMachine: async () => MACHINE, worker: standIn(kinds[said()], folder).worker, root: path.join(folder, heldRoot), requestPath: heldPath, passed: { before: () => false, note: () => {} } });
 	}, Number(process.env.WINDOWS_SWITCH_ON_HELD_LIMIT_MS)));
 	await import("../src/index.js");
 	// The server runs until the smoke stops it; nothing below runs here.

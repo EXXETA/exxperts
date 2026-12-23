@@ -46,6 +46,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page, type Request as PageRequest, type WebSocketRoute } from "playwright";
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { roomReady, sendFromBox, waitEvery, watchRoomReady } from "./smoke-wait.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { RECONNECT_QUIETLY_CLOSE_CODE } from "../src/server-hooks.js";
 
 const waitUntil = waitEvery(150);
@@ -953,6 +954,7 @@ try {
 		const readings: Array<{ where: string; ratio: number }> = [];
 		for (const theme of ["dark", "light"]) for (const width of widths) {
 			const ringCtx = await browser.newContext({ viewport: width.viewport, ...(width.phone ? { isMobile: true, hasTouch: true } : {}) });
+			await keepARoute(ringCtx);
 			await ringCtx.addInitScript(({ appearance, version }) => {
 				localStorage.setItem("exxperts.appearance", appearance);
 				localStorage.setItem("exxperts.whats-new-seen", version);

@@ -25,6 +25,7 @@ import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { CHOOSE_FOLDER } from "../src/room-box/card-text.js";
 import { SETTINGS_LOOK_KEY, SETTINGS_LOOK_OLD } from "../../web-ui/src/settings-look.js";
 import { chooseDeleteConversation, clickSidebarGear, closeSidebarDrawer, openRoomSettings } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { CONVERSATION_DELETED_LINE, DELETE_CONVERSATION, DELETE_CONVERSATION_TITLE, deleteConversationBody } from "../../web-ui/src/forget-clears-words.js";
 
 const waitUntil = waitEvery(100);
@@ -770,6 +771,7 @@ async function checkForget(browser: Browser, look: Look): Promise<void> {
 	const rooms = ROOMS[look];
 	const at = (what: string) => `${look} look: ${what}`;
 	const context = await lookContext(browser, look, { viewport: { width: 1280, height: 900 } });
+	await keepARoute(context);
 	const page = await context.newPage();
 	const mementos: string[] = [];
 	// The deletes sent: the question's own count of what stays (a preview) deletes nothing, so it is not one.

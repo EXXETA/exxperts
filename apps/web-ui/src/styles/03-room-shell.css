@@ -274,7 +274,8 @@
 	align-items: center;
 	gap: 18px;
 }
-/* One turn: a user message and what answers it (groupIntoTurns). It lays its
+/* One turn: a user message and what answers it (groupIntoTurns in a room, the
+   open chat in memory-ask.tsx on Home). It lays its
    rows out exactly as the transcript does. The turn just sent is at least as
    tall as the box's content area, so the message sits at the top and the
    answer grows into the space below while the viewport stands still; the
@@ -294,7 +295,7 @@
 	min-height: calc(100% + var(--reserved-turn-lift, 0px));
 }
 /* The consult/task dock column above the composer. The wrapper is observed
-   (ResizeObserver in InRoomChatShellView) so the messages re-pin to the bottom
+   (ResizeObserver in useChatScroll, chat-scroll.tsx) so the messages re-pin to the bottom
    when a dock appears or grows; the fade below marks the scroll boundary as
    deliberate instead of a hard cut. */
 .above-composer-dock {

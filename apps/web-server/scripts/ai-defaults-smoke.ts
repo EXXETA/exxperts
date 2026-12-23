@@ -136,7 +136,7 @@ try {
 	const chatgpt = providers.find((provider) => provider.id === "openai-codex");
 	assert(gateway?.ready && claude?.ready && chatgpt && !chatgpt.ready, `the model status lists every provider with whether it is ready, got ${JSON.stringify(providers.map((provider) => [provider.id, provider.ready]))}`);
 	assert(gateway.conversation.map((option: any) => option.model).join() === "room-model" && gateway.memory.some((option: any) => option.model === "maint-model"), "the gateway offers its room model to rooms and its Memorize model to memory work");
-	assert(claude.conversation[0].model === "claude-opus-5-5" && claude.conversation[0].recommended === true && claude.memory.find((option: any) => option.recommended)?.model === "claude-opus-5-5", "each list marks its provider's recommended model");
+	assert(claude.conversation[0].model === "claude-opus-5-6" && claude.conversation[0].recommended === true && claude.memory.find((option: any) => option.recommended)?.model === "claude-opus-5-6", "each list marks its provider's recommended model");
 	pass("the model status lists every provider, ready or not, with its conversation and memory models and their recommended ones");
 
 	// --- The defaults survive a profile switch and a gateway delete ------------------------------

@@ -56,6 +56,8 @@ const NAME_CASES: Array<{ model?: string; modelLabel?: string; provider?: string
 	{ model: "gpt-6-astra", name: "GPT-6 Astra" },
 	{ model: "claude-opus-5-5", name: "Claude Opus 5.5" },
 	{ model: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+	{ model: "claude-opus-5-6", name: "Claude Opus 5.6" },
+	{ model: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" },
 	{ model: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
 	{ model: "claude-haiku-5-5", provider: "anthropic", name: "Claude Haiku 5.5", providerName: "Claude" },
 	{ model: "gpt-6-sol", name: "GPT-6 Sol" },

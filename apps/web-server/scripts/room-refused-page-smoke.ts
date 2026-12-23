@@ -17,6 +17,7 @@ import { chromium, type BrowserContext, type BrowserContextOptions, type Page } 
 import { authedFetch, SMOKE_AUTH_TOKEN, SMOKE_SERVER_AUTH_ENV, SMOKE_SERVER_SPAWN_TREE_OPTIONS, smokeHomeEnv, stopSmokeServer, freePort } from "./smoke-server-process.js";
 import { sendFromBox, waitEvery } from "./smoke-wait.js";
 import { openAllRooms } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 const waitUntil = waitEvery(150);
 const waitForQuiet = waitEvery(250);
@@ -263,6 +264,7 @@ try {
 		assert(whatsNewVersion, "the server names its version for What's new");
 		const signedIn = async (device: BrowserContextOptions = { viewport: { width: 1280, height: 900 } }): Promise<BrowserContext> => {
 			const ctx = await browser.newContext(device);
+			await keepARoute(ctx);
 			// The page's clock runs with the wall's until a row moves it. Installed
 			// before any page loads, so the socket's and the retries' timers are on it.
 			await ctx.clock.install();
@@ -593,16 +595,17 @@ try {
 				await page.getByRole("textbox", { name: "Write to Set Aside Room" }).fill(words);
 				await page.locator(".memory-ask-home").getByRole("button", { name: "Send", exact: true }).click();
 			};
-			// Earlier words from Home whose open failed: the room's conversation can't be read once, so they stay parked for it.
-			let failedOpen = false;
+			// Earlier words from Home whose open failed: the room's conversation can't be read while the room opens, so they stay
+			// parked for it. Every read fails until the page says the open failed: Home's own status read reads the left room's
+			// conversation too, and when it comes first, a single failed read leaves the open to succeed and send the words.
+			const UNREAD = "The stand-in could not read the conversation.";
 			await page.route(THREADS, async (route) => {
 				const request = route.request();
-				if (failedOpen || request.method() !== "GET" || !request.url().includes(setAsideRoom)) return route.fallback();
-				failedOpen = true;
-				await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "The stand-in could not read the conversation." }) });
+				if (request.method() !== "GET" || !request.url().includes(setAsideRoom)) return route.fallback();
+				await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: UNREAD }) });
 			});
 			await sendFromHome(EARLIER);
-			await waitUntil(() => failedOpen, "the earlier words' open is refused");
+			await page.getByText(UNREAD, { exact: true }).waitFor({ timeout: 15000 });
 			await page.unroute(THREADS);
 			await page.getByRole("button", { name: "Home", exact: true }).first().click();
 			await waitUntil(() => new URL(page.url()).hash === "#/", "the page is on Home again");

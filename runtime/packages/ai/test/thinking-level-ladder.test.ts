@@ -12,11 +12,11 @@ describe("getThinkingLevelLadder", () => {
 		expect(ladder.map((rung) => rung.label)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
 	});
 
-	it.each(["claude-fable-5-1", "claude-fable-5", "claude-opus-5-5"] as const)("gives %s no off rung, because its thinking cannot be disabled", (modelId) => {
+	it.each(["claude-fable-5-1", "claude-fable-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"] as const)("gives %s no off rung, because its thinking cannot be disabled", (modelId) => {
 		const model = getModel("anthropic", modelId);
 		expect(model).toBeDefined();
 		const ladder = getThinkingLevelLadder(model!);
-		// The Fable family and Opus 5.5 reject thinking disabled with a 400, and
+		// The Fable family, Opus 5.5 and the 5.6 models reject thinking disabled with a 400, and
 		// have no other way to stop, so the dial never offers "off".
 		expect(ladder.map((rung) => rung.level)).toEqual(["low", "medium", "high", "xhigh", "max"]);
 		expect(ladder.map((rung) => rung.label)).toEqual(["low", "medium", "high", "xhigh", "max"]);
@@ -26,7 +26,7 @@ describe("getThinkingLevelLadder", () => {
 		const model = getModel("anthropic", modelId);
 		expect(model).toBeDefined();
 		const ladder = getThinkingLevelLadder(model!);
-		// Only the Fable and Mythos families and Opus 5.5 cannot stop thinking;
+		// Only the Fable and Mythos families, Opus 5.5 and the 5.6 models cannot stop thinking;
 		// every other Claude row keeps "off" as its first rung. Haiku 5.5 refuses
 		// disabled only beside xhigh or max, which off never sends, and Sonnet 5.5
 		// stops through thinking type between_tools.

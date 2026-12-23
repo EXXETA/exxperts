@@ -131,7 +131,12 @@ try {
 						if (seen.at(-1) !== line) seen.push(line);
 					}).observe(document.body, { subtree: true, childList: true, characterData: true });
 				});
+				// The summary waits until the page has drawn the shortening: answered at once, its start and its end can
+				// reach a busy page before one render, which then never shows the shortening at all.
+				rooms.gateway.holdSummaries = true;
 				await pick(page, /pick.128k/i);
+				await page.getByText("Shortening the conversation so far").first().waitFor({ timeout: 30_000 });
+				rooms.gateway.letSummariesGo();
 				await page.getByText("Continued on Pick 128k").first().waitFor({ timeout: 30_000 });
 				const seen = (await page.evaluate(() => (window as any).pickLines)) as string[];
 				const shortened = seen.indexOf("shortening");
@@ -139,6 +144,7 @@ try {
 				await context.close();
 				console.log(`  ok  ${name}`);
 			} catch (error) {
+				rooms.gateway.letSummariesGo();
 				console.log(`  FAIL  ${name}: ${error instanceof Error ? error.message : String(error)}`);
 				failures.push(name);
 			}

@@ -18,6 +18,7 @@ import { closeBrowser } from "./smoke-close-context.js";
 import { MESSAGE_NOT_SENT_BELOW } from "../../web-ui/src/turn-failure-line.js";
 import { ROOM_STATE_HEADING } from "../src/room-state-message.js";
 import { openAllRooms } from "./smoke-open-app.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 export function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
@@ -206,7 +207,8 @@ let server: ChildProcessWithoutNullStreams | undefined;
 const serverOutput: string[] = [];
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 
-export async function openFailureRoom() {
+/** `keepRoute`: the context keeps a route from its start (smoke-keep-route.ts), for a part whose scenes remove their own. */
+export async function openFailureRoom({ keepRoute = false }: { keepRoute?: boolean } = {}) {
 	try {
 		await new Promise<void>((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
 		const endpointUrl = `http://127.0.0.1:${(endpoint.address() as AddressInfo).port}`;
@@ -246,6 +248,7 @@ export async function openFailureRoom() {
 
 		browser = await chromium.launch();
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+		if (keepRoute) await keepARoute(ctx);
 		const page = await ctx.newPage();
 		// The room's socket, passed through; a message whose text says so is refused the way the server refuses one sent while an answer runs.
 		// The page's end of the room's socket, so a scene can send it a frame of its own.

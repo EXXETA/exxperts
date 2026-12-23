@@ -1678,6 +1678,10 @@ try {
 	const cutAll = await rooms.room("Delete Cut Close All Room");
 	await say(cutAll, "The first cut code PC3611", "i_ca_first");
 	await say(cutAll, "The second cut code PC3612", "i_ca_second");
+	// The page's close at the answer's end runs on after the answer has ended, and would read the summary and the cut made
+	// below and finish the part itself: they are made once the bin's question, asked while the page is open, says the
+	// delete can go, as it says only once that close is done.
+	await waitUntil(async () => (await post(cutAll, { item: "i_ca_first", preview: true })).status === 200, "the page's close at the answer's end is done");
 	cutAll.close();
 	// A summary whose kept tail starts after her newest message: the close puts every screen item in its part.
 	const cutAllEntries = entriesOf(cutAll);

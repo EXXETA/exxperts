@@ -11,6 +11,7 @@ import { chromium, type Locator, type Page } from "playwright";
 import { authedFetch, SMOKE_SERVER_AUTH_ENV, stopSmokeServer, freePort, waitForServer } from "./smoke-server-process.js";
 import { openAppHome, openRoomSettings } from "./smoke-open-app.js";
 import { startSmokeServer } from "./smoke-server-start.js";
+import { keepARoute } from "./smoke-keep-route.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "exxperts-save-and-close-"));
 process.env.HOME = tempHome;
@@ -153,6 +154,7 @@ try {
 	try {
 		// English numbers in the page, so "8,100 / 8,000" reads the same on every machine.
 		const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "en-US" });
+		await keepARoute(ctx);
 		const page = await ctx.newPage();
 		await openAppHome(page, baseUrl);
 

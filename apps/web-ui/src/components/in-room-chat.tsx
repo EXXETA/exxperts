@@ -1,6 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ClipboardEvent, CSSProperties, HTMLAttributes, KeyboardEvent, MutableRefObject, ReactNode, Ref } from "react";
+import type { ClipboardEvent, CSSProperties, HTMLAttributes, KeyboardEvent, ReactNode, Ref } from "react";
 import { answersHere, keyboardAnswers } from "./Approval";
+import { assignRef, ChatMessages, useChatScroll } from "./chat-scroll";
 import { BubbleEditor, ConsultThreadItem, Message, QueuedBubbles, TaskThreadItem, WaitingLine, type FailureLineActions, type MessageAttachmentAccess, type QueuedBubbleActions, type WaitingLineActions } from "./Message";
 import { deletableMessages } from "../../../web-server/src/deletable-message";
 import { DeleteHolder } from "./delete-messages";
@@ -216,37 +217,6 @@ export interface LastMessageEdit {
 	onSend: (text: string) => void;
 }
 
-/**
- * Following the answer is decided by the reader's gestures, not by position
- * math (the tail of a trackpad gesture used to count as a move down, and a
- * near-bottom threshold then pulled the reader back). A gesture up (wheel,
- * touch, PageUp/ArrowUp/Home, a scrollbar drag) stops following at once,
- * wherever the view is; a wheel up only where the chat overflows, so a
- * wheel on a short chat does not leave the answer growing out of sight.
- * Following resumes when the reader reaches the true bottom themselves
- * (within this distance) or clicks the pill; or when a scroll down driven by
- * a downward wheel, finger or key, or by the scroll bar (a scroll with no
- * wheel or finger behind it), lands within FOLLOW_CATCH_BOTTOM_PX of a
- * bottom that keeps moving away, with no gesture up in the last
- * UP_GESTURE_QUIET_MS (that rules out a gesture's tail). After Send the
- * message glides to the top of the view and the view stays there while the
- * answer grows below it: only the reader's own scroll to the end, or the
- * pill, starts following.
- */
-const FOLLOW_RESUME_BOTTOM_PX = 2;
-const FOLLOW_CATCH_BOTTOM_PX = 24;
-const UP_GESTURE_QUIET_MS = 300;
-/** A scroll this soon after a wheel or touch event belongs to that gesture. */
-const GESTURE_SCROLL_WINDOW_MS = 100;
-/** A scroll this soon after the app wrote scrollTop is the app's own. */
-const PROGRAMMATIC_SCROLL_WINDOW_MS = 50;
-/**
- * A smooth programmatic scroll is the page's own until it lands on its
- * target; this caps one that never lands. A long glide runs well past half a
- * second, and its last steps reach the bottom: read as the reader's, they
- * would start following.
- */
-const SMOOTH_SCROLL_MAX_MS = 2000;
 /** A dropped socket this short is a blink, not news: the banner waits this long. */
 const CONNECTION_BANNER_DELAY_MS = 800;
 
@@ -277,53 +247,6 @@ export interface ConnectionStopped {
 /** Whether the stopped notice shows: with the connection up, or once reconnecting gave up. */
 export function stoppedNoticeShows(stopped: ConnectionStopped | undefined, connected: boolean, reconnectState: "idle" | "reconnecting" | "failed"): boolean {
 	return Boolean(stopped) && (connected || reconnectState === "failed");
-}
-
-function bottomDistance(el: HTMLElement): number {
-	return el.scrollHeight - el.scrollTop - el.clientHeight;
-}
-
-/**
- * The newest thing the reader could read: the last row of the last turn
- * (the thinking row aside), measured at its message body when it has one so
- * the time row under a message never counts. For a fresh send with no answer
- * yet that is the user's own bubble; while an answer streams it is the
- * growing reply. Empty reserved space below it is never content.
- */
-function newestContent(el: HTMLElement): Element | null {
-	const turns = el.querySelectorAll(":scope > .transcript-turn");
-	const scope = turns.length > 0 ? turns[turns.length - 1] : el;
-	let row = scope.lastElementChild;
-	while (row && row.classList.contains("thinking-row")) row = row.previousElementSibling;
-	if (!row) return null;
-	const bodies = row.querySelectorAll(".bubble");
-	return bodies.length > 0 ? bodies[bodies.length - 1] : row;
-}
-
-/**
- * The pill shows while not following once the newest content has gone past
- * the box's visible bottom edge; one rect pair per call. The pill's fade only
- * exists while the pill does, so a line still above the edge is fully
- * readable; the half pixel only absorbs subpixel rounding.
- */
-function shouldShowJumpToLatest(el: HTMLElement, empty: boolean): boolean {
-	if (empty) return false;
-	const newest = newestContent(el);
-	if (!newest) return false;
-	return newest.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom > 0.5;
-}
-
-function prefersReducedMotion(): boolean {
-	return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
-function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
-	if (!ref) return;
-	if (typeof ref === "function") {
-		ref(value);
-		return;
-	}
-	(ref as MutableRefObject<T | null>).current = value;
 }
 
 function fmtCost(n: number): string {
@@ -877,32 +800,6 @@ function groupIntoTurns(items: ChatItem[], nodes: IndexedNode[], trailing: React
 	return out;
 }
 
-/**
- * Sizes the sent message's reserved turn so the glide to the bottom stops
- * with the bottom of what sits above the message (an answer's copy row, a
- * failure line, a steps card) at the box's top edge, whatever gap that item
- * keeps. At the box's top padding alone it would stop with the bottom of that
- * item showing under the header, since items sit closer together than the
- * padding. Measured on the turn's first layout, before any lift is set.
- */
-function fitReservedTurn(box: HTMLElement): void {
-	const turn = box.querySelector<HTMLElement>(":scope > .transcript-turn.reserved");
-	const above = turn?.previousElementSibling;
-	if (!turn || !above) return;
-	// A scroll position is whole pixels and the browser rounds a fractional
-	// scroll range to the nearest one, so the stop is the position that brings
-	// the bottom of the item above to the top edge, rounded up, and the lift
-	// makes the range reach just under half a pixel past it: it still rounds
-	// to the stop when what is above settles by under a pixel after the send
-	// (the end of a steps card's fold). Worked out from the boxes' positions:
-	// the box's scroll sizes are rounded too.
-	const edges = box.getBoundingClientRect();
-	const paddingBottom = Number.parseFloat(getComputedStyle(box).paddingBottom) || 0;
-	const stop = Math.ceil(box.scrollTop + above.getBoundingClientRect().bottom - edges.top - 0.001);
-	const lift = edges.bottom + (stop - box.scrollTop) - turn.getBoundingClientRect().bottom - paddingBottom + 31 / 64;
-	turn.style.setProperty("--reserved-turn-lift", `${lift}px`);
-}
-
 const TranscriptItems = memo(function TranscriptItems({
 	items,
 	empty,
@@ -1004,6 +901,16 @@ interface ComposerInputProps {
 	initialNote?: BoxNote;
 	/** Told the people picked in the box on each change. */
 	onNoteChange?: (note: BoxNote) => void;
+	/** The box's name for a screen reader, where its placeholder doesn't say it. */
+	boxLabel?: string;
+	/** The Send button's name, where the box's message is not a message to the room ("Ask" on Home). */
+	sendLabel?: string;
+	/** The most characters the box takes. */
+	maxLength?: number;
+	/** Told the words after each edit the person makes, never the box's own emptying or refilling. */
+	onEdit?: (draft: string) => void;
+	/** Stop keeps Send's place while words are in the box, where nothing can be sent until the answer ends (Home). */
+	stopWhileTyping?: boolean;
 }
 
 /**
@@ -1049,6 +956,11 @@ export function ComposerInput({
 	notes,
 	initialNote,
 	onNoteChange,
+	boxLabel,
+	sendLabel = "Send",
+	maxLength,
+	onEdit,
+	stopWhileTyping = false,
 }: ComposerInputProps) {
 	// The box draws again once the page hears which server it is on.
 	useRemoteClientContext();
@@ -1331,10 +1243,12 @@ export function ComposerInput({
 			pendingCaretRef.current = Math.max(0, (box.selectionStart ?? next.length) - (next.length - labelled.rest.length));
 			setAsking(labelled.room.id);
 			setDraftKeepingPicks(labelled.rest);
+			onEdit?.(labelled.rest);
 			return;
 		}
 		setDraftKeepingPicks(next, box.selectionStart ?? undefined);
 		syncCaret(box);
+		onEdit?.(next);
 	}
 
 	// A note: the words as typed and each person still picked in them, with the last try's key while those stay the same.
@@ -1569,6 +1483,8 @@ export function ComposerInput({
 					onKeyDown={handleComposerKeyDown}
 					onPaste={handleComposerPaste}
 					placeholder={placeholder}
+					aria-label={boxLabel}
+					maxLength={maxLength}
 					rows={2}
 					spellCheck={false}
 				/>
@@ -1577,10 +1493,10 @@ export function ComposerInput({
 				<div className="composer-box-status">{statusSlot}</div>
 				<div className="composer-box-controls">
 					{rightActions && <div className="composer-actions">{rightActions}</div>}
-					{stopVisible && !draft.trim() ? (
+					{stopVisible && (stopWhileTyping || !draft.trim()) ? (
 						<button className="send-btn stop-btn" onClick={onStop} disabled={stopDisabled} aria-label={stopLabel} title={stopLabel}><span aria-hidden="true">■</span></button>
 					) : (
-						<button className="send-btn" onClick={submitDraft} disabled={sendDisabled} aria-label={noting ? notes!.words.send : "Send"} title={sendButtonTitle}>↑</button>
+						<button className="send-btn" onClick={submitDraft} disabled={sendDisabled} aria-label={noting ? notes!.words.send : sendLabel} title={sendButtonTitle}>↑</button>
 					)}
 				</div>
 			</div>
@@ -1776,35 +1692,10 @@ export function InRoomChatShellView({
 }: InRoomChatShellViewProps) {
 	// At the phone breakpoint the model moves to the header and the row under the box goes.
 	const phone = usePhoneWidth();
-	const messagesElRef = useRef<HTMLDivElement | null>(null);
 	const dockElRef = useRef<HTMLDivElement | null>(null);
 	// The column holding the dock and the composer, where the dock's height is
 	// kept for the composer's notices to read.
 	const columnElRef = useRef<HTMLElement | null>(null);
-	const autoFollowRef = useRef(true);
-	const lastItemIdRef = useRef<string | null>(null);
-	const lastScrollTopRef = useRef(0);
-	const prevItemsRef = useRef<ChatItem[]>(items);
-	// The list on screen, by its first item, and its newest question as it opened; none once the view has gone to it.
-	const openedRef = useRef<{ list?: string; asked?: string }>({});
-	// The turn the user just sent (see groupIntoTurns). Kept until the next
-	// send so a short answer never snaps the view back when the turn ends.
-	const [reservedTurnId, setReservedTurnId] = useState<string | null>(null);
-	// A smooth programmatic scroll (the send, a pill click) is running until
-	// this time: the per-tick bottom pin must not cut it short.
-	const smoothScrollUntilRef = useRef(0);
-	// Where that smooth scroll lands: its scroll there ends it.
-	const glideTargetRef = useRef<number | null>(null);
-	// A glide the reader cut short: until it would have landed, reaching the
-	// bottom is the glide's leftover, not the reader coming back.
-	const glideInterruptedUntilRef = useRef(0);
-	// Gesture bookkeeping for the follow decision (see FOLLOW_RESUME_BOTTOM_PX).
-	const lastGestureAtRef = useRef(0);
-	const lastDownGestureAtRef = useRef(0);
-	const lastUpGestureAtRef = useRef(0);
-	const lastProgrammaticScrollAtRef = useRef(0);
-	const lastScrollHeightRef = useRef(0);
-	const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 	const lastItem = items[items.length - 1];
 	// A message another person sent, or a schedule's run, as the newest item: it never pulls the reader down. One whose
 	// sender is not told yet counts as another's unless this page sent it.
@@ -1873,101 +1764,20 @@ export function InRoomChatShellView({
 		composerRightActions ? "with-actions" : "",
 	].filter(Boolean).join(" ");
 
-	const setMessagesNode = useCallback((node: HTMLDivElement | null) => {
-		messagesElRef.current = node;
-		assignRef(messagesRef, node);
-	}, [messagesRef]);
+	// How the list scrolls: it follows the answer, stays where the reader went, keeps room under a message just sent, and
+	// offers the way back to the newest (chat-scroll.tsx).
+	const scroll = useChatScroll({
+		items,
+		busy,
+		empty,
+		othersNewest,
+		earlier,
+		dock: { el: dockElRef, column: columnElRef, shown: aboveComposerSlot != null },
+		watch: [showThinkingIndicator, queued?.length, waitingLine?.length, askedSize],
+		listRef: messagesRef,
+	});
+	const { reservedTurnId, showJumpToLatest } = scroll;
 
-	// The app's own bottom pin: remembered, so the scroll event it causes is
-	// never mistaken for the reader.
-	const pinToBottom = useCallback((el: HTMLElement) => {
-		lastProgrammaticScrollAtRef.current = performance.now();
-		el.scrollTop = el.scrollHeight;
-		lastScrollTopRef.current = el.scrollTop;
-		lastScrollHeightRef.current = el.scrollHeight;
-	}, []);
-
-	// Gestures up stop following at once. Passive listeners, a boolean and a
-	// timestamp each; a gesture up also stops a send or pill glide in progress
-	// where the reader is, so it holds from the first moment after Send.
-	useEffect(() => {
-		const el = messagesElRef.current;
-		if (!el) return;
-		const stopFollowing = () => {
-			autoFollowRef.current = false;
-			const now = performance.now();
-			if (now < smoothScrollUntilRef.current) {
-				glideInterruptedUntilRef.current = smoothScrollUntilRef.current;
-				lastProgrammaticScrollAtRef.current = now;
-				// An instant write to the current position cancels the smooth one.
-				if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollTop, behavior: "auto" });
-				else el.scrollTop = el.scrollTop;
-			}
-			smoothScrollUntilRef.current = 0;
-			glideTargetRef.current = null;
-		};
-		const onWheel = (event: WheelEvent) => {
-			const now = performance.now();
-			lastGestureAtRef.current = now;
-			if (event.deltaY > 0) lastDownGestureAtRef.current = now;
-			if (event.deltaY < 0) {
-				lastUpGestureAtRef.current = now;
-				// Whether the chat overflows, not scrollTop: the browser may have applied
-				// this wheel's scroll already, so a wheel that reached the top reads 0.
-				if (el.scrollHeight - el.clientHeight > FOLLOW_RESUME_BOTTOM_PX) stopFollowing();
-			}
-		};
-		let touchY: number | null = null;
-		const onTouchStart = (event: TouchEvent) => {
-			lastGestureAtRef.current = performance.now();
-			touchY = event.touches[0]?.clientY ?? null;
-		};
-		const onTouchMove = (event: TouchEvent) => {
-			lastGestureAtRef.current = performance.now();
-			const y = event.touches[0]?.clientY;
-			// A finger moving down drags the content down: reading back up.
-			if (y !== undefined && touchY !== null && y > touchY) {
-				lastUpGestureAtRef.current = lastGestureAtRef.current;
-				stopFollowing();
-			} else if (y !== undefined && touchY !== null && y < touchY) lastDownGestureAtRef.current = lastGestureAtRef.current;
-			if (y !== undefined) touchY = y;
-		};
-		const onKeyDown = (event: globalThis.KeyboardEvent) => {
-			const up = event.key === "PageUp" || event.key === "ArrowUp" || event.key === "Home";
-			const down = event.key === "PageDown" || event.key === "ArrowDown" || event.key === "End";
-			if (!up && !down) return;
-			const target = event.target as HTMLElement | null;
-			if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.tagName === "SELECT" || target.isContentEditable)) return;
-			if (down) {
-				lastDownGestureAtRef.current = performance.now();
-				return;
-			}
-			lastUpGestureAtRef.current = performance.now();
-			stopFollowing();
-		};
-		el.addEventListener("wheel", onWheel, { passive: true });
-		el.addEventListener("touchstart", onTouchStart, { passive: true });
-		el.addEventListener("touchmove", onTouchMove, { passive: true });
-		document.addEventListener("keydown", onKeyDown);
-		return () => {
-			el.removeEventListener("wheel", onWheel);
-			el.removeEventListener("touchstart", onTouchStart);
-			el.removeEventListener("touchmove", onTouchMove);
-			document.removeEventListener("keydown", onKeyDown);
-		};
-	}, [empty]);
-
-	// The chat's earlier messages: the next part is asked for while the reader is within a screen of the top, which
-	// is also where a chat that does not fill the view sits. The asker drops a repeat while one is on its way.
-	const earlierRef = useRef(earlier);
-	earlierRef.current = earlier;
-	const askEarlierNearTop = useCallback((el: HTMLElement) => {
-		if (earlierRef.current?.more && el.scrollTop <= el.clientHeight) earlierRef.current.onLoad();
-	}, []);
-	useEffect(() => {
-		const el = messagesElRef.current;
-		if (el) askEarlierNearTop(el);
-	}, [earlier, askEarlierNearTop]);
 	// One rule over the whole chat, as the server reads it: a message taken into an answer can open the part after the
 	// message whose answer took it, which then loses its bin all the same. Kept while every part holds the same items: the
 	// page hands in `earlier` anew on each of its renders, and a new set would draw every part again.
@@ -1976,203 +1786,6 @@ export function InRoomChatShellView({
 	const kept = deletableRef.current;
 	if (!kept || kept.lists.length !== lists.length || kept.lists.some((list, index) => list !== lists[index])) deletableRef.current = { lists, set: deletableMessages(lists.flat()) };
 	const deletable = deletableRef.current!.set;
-
-	const handleMessagesScroll = useCallback(() => {
-		const el = messagesElRef.current;
-		if (!el) return;
-		askEarlierNearTop(el);
-		const now = performance.now();
-		const previousScrollTop = lastScrollTopRef.current;
-		const previousScrollHeight = lastScrollHeightRef.current;
-		lastScrollTopRef.current = el.scrollTop;
-		lastScrollHeightRef.current = el.scrollHeight;
-		// A glide that has landed: its own last step, and from here a scroll is the reader's again.
-		if (now < smoothScrollUntilRef.current && glideTargetRef.current !== null && Math.abs(el.scrollTop - glideTargetRef.current) <= 1) {
-			smoothScrollUntilRef.current = 0;
-			glideTargetRef.current = null;
-			lastProgrammaticScrollAtRef.current = now;
-			return;
-		}
-		// The app's own writes and glides decide nothing.
-		if (now < smoothScrollUntilRef.current || now - lastProgrammaticScrollAtRef.current < PROGRAMMATIC_SCROLL_WINDOW_MS) return;
-		// Content that shrank clamps scrollTop; that is not the reader either.
-		const shrank = el.scrollHeight < previousScrollHeight;
-		if (!shrank) {
-			// Moving with no wheel or touch behind it: the scrollbar, or keys.
-			const noGesture = now - lastGestureAtRef.current > GESTURE_SCROLL_WINDOW_MS;
-			if (el.scrollTop < previousScrollTop - 1 && noGesture) {
-				autoFollowRef.current = false;
-			}
-			// The reader reached the true bottom themselves: follow again.
-			if (!autoFollowRef.current && bottomDistance(el) <= FOLLOW_RESUME_BOTTOM_PX && now >= glideInterruptedUntilRef.current) {
-				autoFollowRef.current = true;
-			}
-			// Or scrolled down to just short of a bottom that keeps moving away.
-			const downOnPurpose = noGesture || now - lastDownGestureAtRef.current <= GESTURE_SCROLL_WINDOW_MS;
-			const caughtUp = el.scrollTop > previousScrollTop && bottomDistance(el) <= FOLLOW_CATCH_BOTTOM_PX && downOnPurpose && now - lastUpGestureAtRef.current > UP_GESTURE_QUIET_MS;
-			if (!autoFollowRef.current && caughtUp && now >= glideInterruptedUntilRef.current) {
-				autoFollowRef.current = true;
-			}
-		}
-		setShowJumpToLatest(!autoFollowRef.current && shouldShowJumpToLatest(el, empty));
-	}, [empty]);
-
-	/** Glides to the bottom; false when there is no glide to run (reduced motion, no smooth scroll, already there). */
-	const glideToBottom = useCallback((el: HTMLElement): boolean => {
-		const target = Math.max(0, el.scrollHeight - el.clientHeight);
-		if (prefersReducedMotion() || typeof el.scrollTo !== "function" || Math.abs(el.scrollTop - target) <= 1) return false;
-		smoothScrollUntilRef.current = performance.now() + SMOOTH_SCROLL_MAX_MS;
-		glideTargetRef.current = target;
-		el.scrollTo({ top: target, behavior: "smooth" });
-		return true;
-	}, []);
-
-	// The one animated scroll besides the send: the stream's own ticks never
-	// animate, and they hold off until this glide has landed.
-	const jumpToLatest = useCallback(() => {
-		const el = messagesElRef.current;
-		if (!el) return;
-		autoFollowRef.current = true;
-		setShowJumpToLatest(false);
-		if (!glideToBottom(el)) pinToBottom(el);
-	}, [pinToBottom, glideToBottom]);
-
-	// The above-composer dock (consult / task card) shares the column with the
-	// messages: when it mounts or grows it shrinks the scroll area from below,
-	// which used to cut the latest message mid-line. Observe the messages box
-	// and the dock slot, and re-pin to the bottom while auto-following (or
-	// refresh the jump-to-latest affordance otherwise). The re-pin runs now AND
-	// on the next frame: WebKit can deliver the observation while the scroll
-	// geometry still reflects the previous layout, which would clamp the write.
-	useEffect(() => {
-		const el = messagesElRef.current;
-		if (!el || typeof ResizeObserver === "undefined") return;
-		const dock = dockElRef.current;
-		// With no dock nothing is measured, so what the last dock left behind
-		// is cleared here.
-		const column = columnElRef.current;
-		if (!dock) column?.style.removeProperty("--above-composer-dock-height");
-		// Re-pins only while following; a resize never moves a reader who
-		// stopped following, it only refreshes the pill.
-		const pinOrRefresh = () => {
-			if (performance.now() < smoothScrollUntilRef.current) return;
-			if (autoFollowRef.current) pinToBottom(el);
-			else setShowJumpToLatest(shouldShowJumpToLatest(el, empty));
-		};
-		const observer = new ResizeObserver(() => {
-			if (dock) {
-				// The room's notices float above the composer; this keeps them
-				// above the dock too (the workspace hint, a consult card).
-				column?.style.setProperty("--above-composer-dock-height", `${dock.offsetHeight}px`);
-			}
-			pinOrRefresh();
-			requestAnimationFrame(pinOrRefresh);
-		});
-		observer.observe(el);
-		if (dock) observer.observe(dock);
-		return () => observer.disconnect();
-	}, [empty, aboveComposerSlot != null, pinToBottom]);
-
-	// Earlier messages drawn above keep what the reader sees where it was, the newest message included while following:
-	// the view moves down by what was added. The height is the one the last commit left (measured below, after the pin).
-	const earlierCountRef = useRef(0);
-	const heightAfterCommitRef = useRef(0);
-	useLayoutEffect(() => {
-		const el = messagesElRef.current;
-		const count = earlier?.parts.reduce((sum, part) => sum + part.items.length, 0) ?? 0;
-		if (el && count > earlierCountRef.current && heightAfterCommitRef.current > 0) {
-			lastProgrammaticScrollAtRef.current = performance.now();
-			// From where the reader was, not where the browser left it: a browser that keeps its own anchor has moved it already.
-			el.scrollTop = lastScrollTopRef.current + el.scrollHeight - heightAfterCommitRef.current;
-			lastScrollTopRef.current = el.scrollTop;
-			lastScrollHeightRef.current = el.scrollHeight;
-		}
-		earlierCountRef.current = count;
-	}, [earlier?.parts]);
-
-	useLayoutEffect(() => {
-		const el = messagesElRef.current;
-		if (!el) return;
-
-		// A live send appends exactly one user message to the list as it was
-		// (its last answer may get its unshown rest in the same render, so it
-		// is compared by id); anything else that changes the first item (a
-		// room switch, a fresh thread, a refetch after reattach) is a new list
-		// and drops the reservation, so those still open at the bottom as before.
-		const prevItems = prevItemsRef.current;
-		prevItemsRef.current = items;
-		const appendedSend = items.length === prevItems.length + 1
-			&& lastItem?.kind === "user"
-			&& !othersNewest
-			&& (prevItems.length === 0 || items[items.length - 2]?.id === prevItems[prevItems.length - 1]?.id);
-		if (appendedSend) {
-			if (lastItem.id !== reservedTurnId) {
-				// Render the reserved space first; this effect runs again for it.
-				autoFollowRef.current = true;
-				setReservedTurnId(lastItem.id);
-				return;
-			}
-		} else if (reservedTurnId && items !== prevItems && items[0] !== prevItems[0]) {
-			setReservedTurnId(null);
-		}
-
-		// Back in a room that is still answering: its question stands at the top and the view stays there, as if the
-		// person had never left. Never once the reader has moved.
-		const question = [...items].reverse().find((item) => item.kind === "user" && !item.steered)?.id;
-		if (items[0]?.id !== openedRef.current.list) openedRef.current = { list: items[0]?.id, asked: question };
-		if (busy && question && question === openedRef.current.asked && autoFollowRef.current) {
-			if (reservedTurnId !== question) {
-				setReservedTurnId(question);
-				return;
-			}
-			openedRef.current.asked = undefined;
-			fitReservedTurn(el);
-			const above = el.querySelector(":scope > .transcript-turn.reserved")?.previousElementSibling;
-			lastProgrammaticScrollAtRef.current = performance.now();
-			el.scrollTop = above ? Math.ceil(el.scrollTop + above.getBoundingClientRect().bottom - el.getBoundingClientRect().top) : 0;
-			lastScrollTopRef.current = el.scrollTop;
-			lastScrollHeightRef.current = el.scrollHeight;
-			lastItemIdRef.current = lastItem?.id ?? null;
-			autoFollowRef.current = false;
-			setShowJumpToLatest(shouldShowJumpToLatest(el, empty));
-			return;
-		}
-
-		const lastItemId = lastItem?.id ?? null;
-		const lastItemChanged = lastItemIdRef.current !== lastItemId;
-		lastItemIdRef.current = lastItemId;
-		if (lastItemChanged && lastItem?.kind === "user" && !othersNewest) {
-			autoFollowRef.current = true;
-			if (lastItem.id === reservedTurnId) {
-				// The reserved turn is at least the box's height, so the bottom
-				// of the list is the sent message at the top of the box, with
-				// what sits above it just out of view (fitReservedTurn). The
-				// view stays where it lands: the answer grows below until the
-				// reader scrolls down to it.
-				fitReservedTurn(el);
-				if (!glideToBottom(el)) pinToBottom(el);
-				autoFollowRef.current = false;
-				setShowJumpToLatest(false);
-				return;
-			}
-		}
-
-		if (performance.now() < smoothScrollUntilRef.current) return;
-
-		if (autoFollowRef.current) {
-			pinToBottom(el);
-			setShowJumpToLatest(false);
-			return;
-		}
-
-		// Each reveal tick commits one items change, so while not following
-		// this measures the growing reply once per tick and never per token.
-		setShowJumpToLatest(shouldShowJumpToLatest(el, empty));
-	}, [busy, empty, items, lastItem, showThinkingIndicator, reservedTurnId, pinToBottom, glideToBottom, queued?.length, waitingLine?.length, othersNewest, askedSize]);
-
-	useLayoutEffect(() => {
-		heightAfterCommitRef.current = messagesElRef.current?.scrollHeight ?? 0;
-	});
 
 	// While the reader follows the newest, every message is seen; while they read further up, other people's new
 	// messages, sent or waiting in the line, are counted once each (a waiting one keeps its id when its turn starts).
@@ -2221,67 +1834,60 @@ export function InRoomChatShellView({
 					</div>
 
 					{beforeMessagesSlot}
-					<div className="messages-frame">
-						<div className="messages" ref={setMessagesNode} onScroll={handleMessagesScroll} data-has-unseen-latest={showJumpToLatest ? "true" : undefined}>
-							{onEarlierMessages && <p className="cleared-messages"><button type="button" onClick={onEarlierMessages}>Earlier messages</button></p>}
-							{/* Each part on its own: one a later release wrote in a shape this page can't draw is left out, and the rest still show. */}
-							{earlier?.parts.map((part) => (
-								<AppErrorBoundary key={part.seq} leaveOut>
-									<DeleteHolder.Provider value={part.from}>
-										<TranscriptItems
-											items={part.items}
-											empty={false}
-											renderItem={renderItem}
-											onResolveApproval={onResolveApproval}
-											onApprovalPreview={onApprovalPreview}
-											pendingConsultIds={pendingConsultIds}
-											onOpenTaskArtifact={onOpenTaskArtifact}
-											attachmentAccess={attachmentAccess}
-											teamNotes={teamNotes}
-											learnedLines={learnedLines}
-											forgottenRows={forgottenRows}
-											showThinkingIndicator={false}
-											busy={false}
-											reservedTurnId={null}
-											earlierPart
-											deletable={deletable}
-										/>
-									</DeleteHolder.Provider>
-								</AppErrorBoundary>
-							))}
-							<TranscriptItems
-								items={items}
-								empty={empty}
-								emptySlot={emptySlot}
-								renderItem={renderItem}
-								onResolveApproval={onResolveApproval}
-								onApprovalPreview={onApprovalPreview}
-								pendingConsultIds={pendingConsultIds}
-								onOpenTaskArtifact={onOpenTaskArtifact}
-								attachmentAccess={attachmentAccess}
-								newFrom={newFrom}
-								teamNotes={teamNotes}
-								learnedLines={learnedLines}
-								forgottenRows={forgottenRows}
-								showThinkingIndicator={showThinkingIndicator}
-								busy={busy}
-								reservedTurnId={reservedTurnId}
-								failureLineActions={failureLineActions}
-								answerDrawnAtOnceId={answerDrawnAtOnceId}
-								turnStatusLine={turnStatusLine}
-								stepsElsewhere={stepsElsewhere}
-								earlierStepsLater={earlierStepsLater}
-								queuedSlot={queuedSlot}
-								edit={edit}
-								deletable={deletable}
-							/>
-						</div>
-						{showJumpToLatest && (
-							<button type="button" className="jump-to-latest" onClick={jumpToLatest} aria-label="Jump to latest message" title="Jump to the newest message">
-								{jumpWords(unseenOthers.size, busy)}
-							</button>
-						)}
-					</div>
+					<ChatMessages scroll={scroll} jumpWords={jumpWords(unseenOthers.size, busy)}>
+						{onEarlierMessages && <p className="cleared-messages"><button type="button" onClick={onEarlierMessages}>Earlier messages</button></p>}
+						{/* Each part on its own: one a later release wrote in a shape this page can't draw is left out, and the rest still show. */}
+						{earlier?.parts.map((part) => (
+							<AppErrorBoundary key={part.seq} leaveOut>
+								<DeleteHolder.Provider value={part.from}>
+									<TranscriptItems
+										items={part.items}
+										empty={false}
+										renderItem={renderItem}
+										onResolveApproval={onResolveApproval}
+										onApprovalPreview={onApprovalPreview}
+										pendingConsultIds={pendingConsultIds}
+										onOpenTaskArtifact={onOpenTaskArtifact}
+										attachmentAccess={attachmentAccess}
+										teamNotes={teamNotes}
+										learnedLines={learnedLines}
+										forgottenRows={forgottenRows}
+										showThinkingIndicator={false}
+										busy={false}
+										reservedTurnId={null}
+										earlierPart
+										deletable={deletable}
+									/>
+								</DeleteHolder.Provider>
+							</AppErrorBoundary>
+						))}
+						<TranscriptItems
+							items={items}
+							empty={empty}
+							emptySlot={emptySlot}
+							renderItem={renderItem}
+							onResolveApproval={onResolveApproval}
+							onApprovalPreview={onApprovalPreview}
+							pendingConsultIds={pendingConsultIds}
+							onOpenTaskArtifact={onOpenTaskArtifact}
+							attachmentAccess={attachmentAccess}
+							newFrom={newFrom}
+							teamNotes={teamNotes}
+							learnedLines={learnedLines}
+							forgottenRows={forgottenRows}
+							showThinkingIndicator={showThinkingIndicator}
+							busy={busy}
+							reservedTurnId={reservedTurnId}
+							failureLineActions={failureLineActions}
+							answerDrawnAtOnceId={answerDrawnAtOnceId}
+							turnStatusLine={turnStatusLine}
+							stepsElsewhere={stepsElsewhere}
+							earlierStepsLater={earlierStepsLater}
+							queuedSlot={queuedSlot}
+							edit={edit}
+							deletable={deletable}
+						/>
+					</ChatMessages>
 					{aboveComposerSlot && (
 						<div className="above-composer-dock" ref={dockElRef}>
 							{aboveComposerSlot}

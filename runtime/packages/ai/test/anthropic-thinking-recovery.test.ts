@@ -219,7 +219,7 @@ describe("anthropic thinking validation recovery", () => {
 		expect(result.diagnostics?.filter((d) => d.type === "anthropic-history-validation-recovery").length).toBe(1);
 	});
 
-	it.each(["claude-opus-5-5", "claude-sonnet-5-5"] as const)("recovers a %s turn the same way: thinking stays adaptive and the binding field stays on the retry", async (modelId) => {
+	it.each(["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-6", "claude-sonnet-5-6"] as const)("recovers a %s turn the same way: thinking stays adaptive and the binding field stays on the retry", async (modelId) => {
 		const model = getModel("anthropic", modelId)!;
 		const done = sse([
 			messageStart("msg_recovered"),

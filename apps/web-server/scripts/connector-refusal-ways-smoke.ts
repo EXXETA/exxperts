@@ -28,6 +28,7 @@ import { startSmokeServer } from "./smoke-server-start.js";
 import { waitForTurnSettled } from "./smoke-turn-settle.js";
 import { waitEvery } from "./smoke-wait.js";
 import { modelGateway, type GatewayCall } from "./smoke-model-gateway.js";
+import { keepARoute } from "./smoke-keep-route.js";
 import { connectorFailureLine, connectorFailureModelWords, OPEN_IN_SETTINGS, unknownToolLine, type ConnectorCallFailure } from "../src/connector-call-failures.js";
 import { connectorEntryPrint } from "../src/connector-tool-choices.js";
 
@@ -284,6 +285,7 @@ try {
 	browser = await chromium.launch();
 	{
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		await keepARoute(context);
 		const page = await context.newPage();
 		await openAppHome(page, `http://127.0.0.1:${port}`);
 		await page.locator(".persistent-agent-card").filter({ hasText: "Connector Room" }).getByRole("link").click();

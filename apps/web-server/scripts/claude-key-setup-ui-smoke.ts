@@ -337,6 +337,7 @@ try {
 		// The key's models carry the sign-in's Recommended tag.
 		let groups = await chatDefaults(page, { group: "Claude API key", option: "Claude" });
 		checkRecommended(groups, "the old look");
+		assert(groups["Claude API key"].names.join() === "Claude Opus 5.6", `a key saved with nothing changed in its Models window offers Opus 5.6 alone, got ${JSON.stringify(groups["Claude API key"])}`);
 		pass(`the key's list tags ${groups.Claude.recommended[0]}, as the sign-in does`);
 
 		// A second Models window that adds a model shows at once.
@@ -390,8 +391,8 @@ try {
 
 		// A chat turn refused because the key is outside a workspace: the workspace line, with Replace key.
 		await page.keyboard.press("Escape");
-		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${keyRoom}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: { provider: KEY_PROVIDER, model: "claude-opus-5-5" } }) });
-		assert(picked.ok, `the key room picks Opus 5.5 on the key, got ${picked.status}`);
+		const picked = await authedFetch(`${baseUrl}/api/persistent-agents/${keyRoom}/models`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversation: { provider: KEY_PROVIDER, model: "claude-opus-5-6" } }) });
+		assert(picked.ok, `the key room picks Opus 5.6 on the key, got ${picked.status}`);
 		await openAllRooms(page, baseUrl);
 		await page.reload();
 		await page.waitForLoadState("networkidle");
@@ -403,7 +404,7 @@ try {
 		await composer.fill("A question on a key outside a workspace.");
 		await page.getByRole("button", { name: "Send" }).click();
 		// The notice says why; the message shows once below, not sent, its bubble gone, and the box stays empty.
-		const workspaceLine = page.getByText("Claude Opus 5.5 cannot answer because its key isn't tied to a workspace.", { exact: true });
+		const workspaceLine = page.getByText("Claude Opus 5.6 cannot answer because its key isn't tied to a workspace.", { exact: true });
 		await workspaceLine.waitFor({ timeout: 20000 });
 		const notSent = page.locator("[data-queued-id][data-not-sent]").filter({ has: page.locator(".bubble.user.queued", { hasText: "A question on a key outside a workspace." }) });
 		await waitUntil(async () => (await notSent.count()) === 1 && (await page.locator(".bubble-row.user:not(.queued)", { hasText: "A question on a key outside a workspace." }).count()) === 0, `the refused message shows once below, not sent, its bubble gone`);
